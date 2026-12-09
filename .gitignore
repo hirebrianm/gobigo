@@ -1,0 +1,13 @@
+# macOS metadata
+.DS_Store
+
+# Local build and test output
+/bin/
+/dist/
+/gobigo
+/coverage.out
+/coverage.html
+*.test
+
+# Local agent artifacts
+/.qwen/

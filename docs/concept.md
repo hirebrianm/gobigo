@@ -1,0 +1,269 @@
+# GoBigO: Initial Project Concept
+
+**Status:** Proposed design; no implementation yet.
+
+## 1. Mission
+
+GoBigO is a source-level algorithmic complexity analyzer and educational toolkit for Go. Its distinguishing feature
+is an explainable, hierarchical account of how individual operations contribute to the time and space complexity of
+a function.
+
+The project should be useful to developers learning algorithms, reviewing existing implementations, preparing for
+technical interviews, or evaluating generated code. It should also provide a foundation for automated complexity
+checks without compromising the accuracy or educational value of its results.
+
+## 2. Scope and non-goals
+
+The first implementation targets statically analyzable Go source and a small set of well-understood language
+constructs. It should run locally, work without an AI model, and provide reversible annotations as its primary
+demonstration.
+
+The initial implementation will not attempt whole-program proof, arbitrary recurrence solving, general alias
+analysis, comprehensive concurrency analysis, automatic code rewriting, or empirical timing predictions. No feature
+should imply that an exact bound can always be derived from arbitrary Go programs.
+
+Support for these areas can be considered when the underlying analysis model and tests justify expansion.
+
+### Source targeting
+
+All source-oriented commands must use consistent target selection. Support explicit `.go` file paths, multiple
+explicit files, package directories such as `.`, and recursive package patterns such as `./...`. Deduplicate
+selected files when targets overlap. An invalid explicit file target must produce an actionable error.
+
+A standalone Go file must be analyzable and annotatable without a `go.mod` file or Git repository. The loader
+should use package and type information when available and fall back to supported syntax-based analysis when it is
+not. Missing type information or unresolved calls must be reported as limitations, never assumed constant-time.
+Malformed source must not be rewritten by annotation operations.
+
+Separate the analysis context from the selected output and edit targets. Package siblings and dependencies may be
+inspected to resolve calls and types, but reports and generated source edits must be scoped to the requested files
+or packages. Explicitly selecting one file must not modify its siblings, dependencies, module files, or other source.
+The strip command must not require successful type checking or dependency resolution to remove valid tool-owned
+annotations safely.
+
+## 3. Complexity model
+
+### 3.1 Symbolic input sizes
+
+Input sizes must be defined explicitly rather than treating all collections as the same variable. For example, n =
+len(values), m = len(other), or k = len(result). Independent loop bounds remain independent unless a relationship
+can be established.
+
+A symbolic expression system should eventually support constants, variables, sums, products, maxima, logarithms, and
+powers. Bounds should be simplified conservatively. Summation and recurrence analysis can be introduced as dedicated
+capabilities.
+
+### 3.2 Time complexity
+
+Each relevant source node may carry distinct measures:
+
+| Measure | Meaning |
+| --- | --- |
+| Local time | Cost of the operation itself, per evaluation or execution, excluding separately reported child costs. |
+| Inclusive time | Cost of the node and its children per entry into that node, including repetitions within it. |
+| Execution frequency | Number of evaluations, executions, or entries within an explicitly stated enclosing scope. |
+| Cumulative time | Total cost within that enclosing scope, accounting for execution frequency. |
+
+Execution frequency must distinguish condition evaluation, body execution, and loop entry. A branch may be evaluated
+on every iteration while one of its bodies is executed only for some inputs. Avoid summing inclusive costs and child
+costs twice.
+
+Best-case, worst-case, expected, and amortized bounds describe different mathematical claims. They should be
+reported only when the analysis supports the stated case. Average or expected behavior requires a specified
+probabilistic model; amortized behavior requires a defined sequence of operations.
+
+The model should distinguish O (upper bound), Ω (lower bound), and Θ (tight bound). A known upper bound alone is not
+sufficient evidence for a tight bound.
+
+### 3.3 Space complexity
+
+Space analysis should state the memory model and scope. For the initial abstract model, fixed-width scalar values
+occupy constant storage, and input size refers to logical input storage rather than the Go runtime's process-level
+memory usage.
+
+| Measure | Meaning |
+| --- | --- |
+| Auxiliary space | Peak extra working storage, excluding existing input and required output under the chosen convention. |
+| Output space | Storage required for the returned or produced result. |
+| Total space | Peak logical storage including input, working memory, and output, without double-counting shared storage. |
+| Stack space | Peak call-stack storage, including recursion when supported; a component of working storage. |
+| Cumulative allocation | Total storage allocated across executions, distinct from peak live storage. |
+
+Local declarations are not necessarily heap allocations. Copying a slice descriptor is different from copying its
+backing array. String comparisons, array assignments, interface operations, append growth, maps, and calls must be
+analyzed with type and runtime assumptions where needed.
+
+The tool must not multiply a temporary object's space by the loop count merely because it is created in a loop. It
+must distinguish retained storage from temporary storage. Conversely, it must not assume an object is released when
+its lexical scope ends if the available analysis cannot establish that fact.
+
+### 3.4 Evidence and uncertainty
+
+Each reported bound should carry its scope, size variables, case, evidence, assumptions, and analysis status:
+
+- Established: supported by the implemented rules under the explicitly stated cost model.
+- Conditional: valid provided listed assumptions or preconditions hold.
+- Estimated: a heuristic result, clearly labeled and never represented as established.
+- Unknown: the analyzer does not have sufficient evidence to justify a classification.
+
+Unsupported constructs must not silently be treated as O(1). A known portion of an expression or function can be
+reported separately when another portion is unknown. Confidence is categorical evidence, not an invented numerical
+probability.
+
+## 4. Source annotations
+
+Source annotation is a first-class feature, not a wrapper around a function-level linter.
+
+GoBigO should support function summaries and progressively more detailed annotations for declarations, assignments,
+expressions, calls, loops, branches, and returns. Every supported operation should be attributable to a source
+location, with an explanation of its local and relevant cumulative cost.
+
+A proposed format uses `gobigo:begin` / `gobigo:end` boundaries for generated summaries and `gobigo:` prefixes for
+individual statement annotations. The exact ownership format must be settled and tested before writing source files.
+Multi-line comments must have unambiguous ownership; ordinary human comments must never be inferred to be generated
+simply because of their wording.
+
+### Annotation contract
+
+1. Analysis is read-only unless an explicit annotation or strip command is invoked.
+2. Annotate and strip must preserve executable code and existing human comments.
+3. For unchanged files, `strip(annotate(original))` must restore the original bytes, including whitespace, newline
+   style, and final newline state.
+4. Annotating an already annotated file must be idempotent under the same inputs and configuration.
+5. Refreshing annotations after edits must replace stale tool-owned annotations, not duplicate them. Malformed or
+   ambiguous ownership markers must be reported rather than removed speculatively.
+6. Dry-run must show intended edits without writing them. Source writes should be atomic per file and preserve
+   permissions.
+7. Annotations must avoid interfering with build tags, compiler directives, `//go:` directives, cgo preambles, Go
+   documentation associations, and other syntax-sensitive comments.
+8. Source edits must preserve parseability and the meaning of the program. Tests must verify the round-trip contract
+   and compare semantic syntax after excluding the generated comments and source-position differences.
+9. Generated files and vendored source should be excluded by default. No source outside the requested scope should be
+   modified.
+
+Some Go expressions cannot safely receive their own preceding comment. In those cases, report subexpression costs in
+a structured annotation at the enclosing statement or in the terminal report. Do not restructure source merely to
+place a comment. The tool should explicitly report any source region it skips.
+
+## 5. Proposed architecture
+
+```mermaid
+flowchart TD
+    A[CLI and configuration] --> B[Package loading and type information]
+    B --> C[Source nodes and analysis context]
+    C --> D[Complexity rules and symbolic bounds]
+    D --> E[Hierarchical aggregation and evidence]
+    E --> F[Analysis results]
+    F --> G[Terminal explanations]
+    F --> H[Annotation planning]
+    H --> I[Preview or reversible source edits]
+    F --> J[Future structured reports and integrations]
+```
+
+Use Go's existing compiler and tooling infrastructure where appropriate:
+
+- `go/parser`, `go/ast`, and `go/token` for syntax and source positions.
+- `go/types` and `golang.org/x/tools/go/packages` for resolved symbols, types, and package loading.
+- `golang.org/x/tools/go/analysis` as a possible integration layer for analysis tooling.
+- Control-flow graphs and SSA only when a supported analysis feature requires them.
+
+The analysis engine should be independent of CLI output and annotation formatting. Source rewriting should consume
+an explicit edit plan rather than regenerate the complete file through an AST printer. Reprinting can change
+unrelated whitespace and comments, which would violate the round-trip requirement.
+
+The following is a proposed starting layout, not a requirement to create every directory or interface before the
+implementation needs it:
+
+```text
+gobigo/
+├── cmd/gobigo/          Command-line entry point
+├── internal/analysis/  Analysis rules and result aggregation
+├── internal/annotate/  Source edit planning and reversible annotations
+├── internal/report/    Human-readable analysis output
+├── examples/           Educational reference algorithms
+├── testdata/           Analyzer and annotation fixtures
+├── docs/               Concept, architecture, and development notes
+├── go.mod
+├── Makefile
+├── README.md
+└── LICENSE
+```
+
+Keep symbolic expressions within the analysis package until their complexity warrants a separate package. Avoid
+speculative abstractions and circular dependencies.
+
+## 6. Optimization guidance
+
+Optimization suggestions should be rules supported by recognizable code patterns, not guesses based solely on a
+reported complexity class.
+
+A suggestion should identify the original cost, the proposed cost, relevant input assumptions, the memory trade-off,
+and behavioral constraints. For example, counting equal pairs with a frequency map trades additional storage for
+avoiding pairwise comparisons. The suggestion must recognize cases where a replacement is not equivalent or where a
+map's expected cost model does not apply.
+
+Suggestions are advisory. GoBigO will not rewrite executable code as part of the annotation operation.
+
+## 7. Milestones
+
+| Milestone | Deliverable and acceptance criteria |
+| --- | --- |
+| M0: Foundation | Establish repositories, project identity, license, Go module, basic CLI, local QA, and CI. Document the annotation ownership format. |
+| M1: Reversible source annotation | Discover Go functions and statements; emit previewable annotations for a small set of known constant-time operations; strip exactly those annotations; report unsupported constructs. Demonstrate byte-for-byte restoration and idempotency. |
+| M2: Loop analysis | Analyze bounded linear, logarithmic, and selected nested loops. Distinguish local, inclusive, and cumulative costs, independent input dimensions, and conditional execution counts. Verify with reference fixtures. |
+| M3: Space analysis | Distinguish fixed storage, input-dependent allocations, output, auxiliary memory, and cumulative allocation. Model simple slices, maps, and allocation lifetimes conservatively. |
+| M4: Calls and composition | Resolve supported built-ins and standard-library operations; propagate supported function costs and expose uncertainty at opaque or unresolved calls. |
+| M5: Recursion and richer bounds | Support selected recurrences, stack-depth analysis, dependent loop bounds, and justified best/worst/amortized results. |
+| M6: Educational guidance | Provide symbolic derivations, verified optimization suggestions, time-space trade-offs, and a curated educational algorithm catalog. |
+| M7: Integrations | Consider structured reports, complexity comparisons, regression checks, editor support, and empirical scaling experiments as separate features. |
+
+M1 acceptance criteria include single-file and multiple-file targeting, package targeting, and standalone files
+outside a Go module. Verify that analyze and explain are read-only, dry-run does not write, and annotation and strip
+only modify selected files. Later milestones can improve resolution of calls into other files without expanding the
+edit scope.
+
+Do not consider a milestone complete simply because its code compiles. Its declared acceptance criteria must be
+backed by passing tests and reviewable evidence. Future work should include a simplification and refactoring review
+to reduce complexity within GoBigO itself while preserving verified behavior.
+
+## 8. Initial correctness strategy
+
+A reference suite should pair small Go programs with independently reasoned expectations. Store expected symbolic
+bounds, scope, case, and assumptions explicitly rather than generating expected results using the same code being
+tested.
+
+Initial fixtures should include:
+
+| Fixture | Expected property under its stated cost model |
+| --- | --- |
+| Fixed-width arithmetic | Constant local time and additional storage. |
+| Slice length and indexing | Constant local cost for ordinary supported operations. |
+| Linear traversal | Θ(n) traversal time for a constant-cost body. |
+| Independent nested traversals | Θ(nm) for a constant-cost inner body when both dimensions grow. |
+| Triangular traversal | Θ(n²), with n(n-1)/2 inner body executions. |
+| Doubling loop | Θ(log n) under a documented termination/no-overflow assumption. |
+| Conditional increments | Constant local cost; cumulative upper bound, not necessarily a tight bound. |
+| Output slice creation | Θ(n) logical output storage; distinct from auxiliary space. |
+| Unknown call or data-dependent loop | Explicit uncertainty instead of an invented bound. |
+| Comments and formatting | Preserve existing comments, line endings, and untouched source through annotation round trips. |
+| Malformed annotation markers | Report and avoid destructive edits. |
+
+Source targeting tests must cover a standalone file in a temporary directory without a module or Git metadata,
+multiple explicit files, package directories, recursive patterns, overlapping targets, and invalid file paths.
+Include a multi-file package in which a selected file calls a sibling function. Verify that the sibling remains
+byte-for-byte unchanged, even if it is inspected for analysis. Test partial results when type resolution fails,
+read-only analysis and previews, and stripping valid annotations without requiring dependency resolution.
+
+Use table-driven unit tests, integration tests with real Go files, golden annotation fixtures, and targeted
+fuzz/property tests for source editing. Validate that formatting, parsing, and compilation of supported fixtures
+remain sound after annotation and stripping. Race detection and static checks should be part of the shared
+quality-assurance workflow as applicable.
+
+## 9. First demonstration
+
+The first usable release should analyze a compact Go file containing constant-cost declarations, slice traversal,
+and nested loops; show how those costs aggregate; insert readable comments; and remove them while restoring the
+original file exactly.
+
+That demonstration should work without a cloud service, LLM, or editor plugin. It is a stronger foundation than a
+wide but unreliable list of supported constructs.
