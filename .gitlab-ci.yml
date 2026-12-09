@@ -1,0 +1,108 @@
+# GitLab CI — GoBigO
+#
+# Pipeline: QA (make qa: formatting, go vet, golangci-lint, Markdown lint,
+# gosec, tests with race detection, whitespace validation) followed by build
+# (make build plus executable smoke checks).
+#
+# GitLab is the authoritative repository; GitHub is its public mirror
+# (.github/workflows/ci.yml runs the same Makefile targets there).
+#
+# QA tool versions are pinned solely in the Makefile (GOLDMARK_LINT_VERSION,
+# GOLANGCI_LINT_VERSION, GOSEC_VERSION) and installed with `make install-tools`
+# — no version duplication in this file. The Makefile's check_tool gates only
+# report missing tools; `make qa` never installs anything itself.
+#
+# The runner executes one job at a time; splitting QA into multiple jobs would
+# not reduce elapsed time and would multiply container preparation and tool
+# installation cost, so the single `qa` job is preserved (GossipGrid
+# convention). Caching uses the runner's persistent /cache volume for the Go
+# module and build caches. Git whitespace validation creates throwaway index
+# and object stores under mktemp that are never cached, and build output
+# (bin/) is smoke-checked inline rather than archived.
+
+variables:
+  # Full clone: whitespace-check reads HEAD from the repository (git read-tree
+  # HEAD) and validates staged, unstaged, and untracked files. The repository
+  # is small, so a full clone is cheap and removes any doubt about the history
+  # depth the runner's default shallow clone would provide.
+  GIT_DEPTH: "0"
+  # Use exactly the toolchain provided by the pinned image; Go must never
+  # switch toolchains automatically in CI. go.mod keeps its `go 1.27`
+  # minimum; the CI toolchain (1.27.4) satisfies it.
+  GOTOOLCHAIN: local
+
+stages:
+  - qa
+  - build
+
+# Pipeline triggers: merge requests and branch pushes. Per GitLab's
+# documentation, tag pushes use CI_PIPELINE_SOURCE == "push". Branch pushes
+# are suppressed when a merge request is open for the same ref
+# (CI_OPEN_MERGE_REQUESTS) to avoid duplicate branch/MR pipelines; merge
+# request pipelines always run. These workflow rules gate every job, so
+# job-level rules would be redundant.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "push"
+      when: always
+    - when: never
+
+# Base image pinned to the exact patch version verified in the development
+# environment (go1.27.4). go.mod declares `go 1.27` as the minimum supported
+# Go version; the CI toolchain is 1.27.4, which satisfies that minimum, and
+# GOTOOLCHAIN=local above prevents any automatic toolchain switching.
+# The alpine variant keeps the image small; build-base (installed below)
+# provides make and the C toolchain required by the Go race detector (CGO).
+image: golang:1.27.4-alpine
+
+# Shared setup: point Go's module cache and build cache at the runner's
+# persistent /cache volume (GossipGrid convention), create the directories,
+# and print the resolved locations for pipeline-log visibility. Cache
+# archives (GitLab cache entries) are deliberately not used: the volume is
+# already persistent, so compress/extract would only add overhead. If the
+# volume is not mounted, the directories are created inside the container
+# filesystem and caching degrades to per-job without failing the pipeline.
+.cache_setup: &cache_setup
+  - export GOMODCACHE=/cache/go-mod
+  - export GOCACHE=/cache/go-build
+  - mkdir -p "$GOMODCACHE" "$GOCACHE"
+  - 'echo "GOMODCACHE: $GOMODCACHE"'
+  - 'echo "GOCACHE:    $GOCACHE"'
+  - 'echo "GOENV GOMODCACHE: $(go env GOMODCACHE)"'
+  - 'echo "GOENV GOCACHE:    $(go env GOCACHE)"'
+
+qa:
+  stage: qa
+  before_script:
+    # Log the effective toolchain so the pinned version is visible in every job.
+    - go version
+    - *cache_setup
+    # build-base: make plus the C toolchain (the race detector needs CGO).
+    # git: whitespace-check requires Git history and metadata.
+    - apk add --no-cache build-base git
+    # Installs the Makefile-pinned QA tools (goldmark-lint, golangci-lint,
+    # gosec). Their module downloads land in the cached GOMODCACHE.
+    - make install-tools
+  script:
+    # GitLab fails the job as soon as a script command exits non-zero, so
+    # every validation failure propagates; no allow_failure is used.
+    - make qa
+
+build:
+  stage: build
+  before_script:
+    # Log the effective toolchain so the pinned version is visible in every job.
+    - go version
+    - *cache_setup
+    # Only make is needed here: the build is pure Go (no CGO) and the QA
+    # tools are not required. The module cache from the qa job is reused.
+    - apk add --no-cache make
+  script:
+    - make build
+    # Smoke-check the built executable's implemented commands; a non-zero
+    # exit status from either check fails the job.
+    - ./bin/gobigo --help
+    - ./bin/gobigo --version

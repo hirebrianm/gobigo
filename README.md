@@ -2,15 +2,17 @@
 
 **Understand complexity. One statement at a time.**
 
+[![CI](https://github.com/hirebrianm/gobigo/actions/workflows/ci.yml/badge.svg)](https://github.com/hirebrianm/gobigo/actions/workflows/ci.yml)
+
 GoBigO is a Go-native static analysis and educational tool designed to reveal, explain, and annotate the algorithmic
 complexity of Go source code. It aims to show not only how an entire function scales, but how individual
 declarations, expressions, function calls, branches, and loops contribute to that result.
 
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
-> **Project status:** Foundation milestone (M0.2). The Go module, a CLI skeleton (`help` and `version`), and local QA
-> workflow are implemented. The analyzer and the analysis commands are not yet implemented. The examples and commands
-> describe the intended behavior, not currently available functionality.
+> **Project status:** Foundation milestone (M0.3). The Go module, a CLI skeleton (`help` and `version`), the local QA
+> workflow, and continuous integration are implemented. The analyzer and the analysis commands are not yet implemented.
+> The examples and commands describe the intended behavior, not currently available functionality.
 > See [Building and running the CLI](#building-and-running-the-cli) for what works today.
 
 ## Motivation
@@ -194,19 +196,44 @@ drive source annotations, terminal reports, and future integrations.
 See the [initial project concept](docs/concept.md) for the proposed analysis semantics, annotation contract,
 architecture, and milestone roadmap.
 
-Development will use a common local quality-assurance workflow, with validation through GitLab CI and GitHub Actions
-as the implementation matures.
+Development uses a common local quality-assurance workflow; see [Continuous integration](#continuous-integration)
+for the pipelines that run the same validation.
+
+### Continuous integration
+
+GitLab is the authoritative repository; GitHub is its public mirror. Both run the same validation and build sequence
+on every push and merge request or pull request:
+
+1. `make qa` — formatting, `go vet`, golangci-lint, Markdown lint, gosec, tests with race detection, and whitespace
+   validation. Any failing check fails the pipeline.
+2. `make build` — compiles `./bin/gobigo`.
+3. Smoke checks — the built executable's `--help` and `--version` commands must exit with status 0.
+
+CI installs the pinned QA tools with `make install-tools` before validating. `make qa` itself never installs tools or
+modifies files. QA tool versions are defined once, in the Makefile, and both pipelines use those exact versions.
+
+The CI toolchain is pinned to the exact patch version Go 1.27.4, with `GOTOOLCHAIN=local` so pipelines never switch
+toolchains automatically. This is distinct from the minimum supported Go version: `go.mod` declares `go 1.27` as the
+minimum, and the CI toolchain (1.27.4) satisfies it while matching the version used to verify development.
+
+| Pipeline | Configuration | Triggers |
+| --- | --- | --- |
+| GitLab CI (authoritative) | `.gitlab-ci.yml` | Branch pushes, tag pushes, and merge requests; a duplicate branch pipeline is suppressed when a merge request is open for the same ref. |
+| GitHub Actions (public mirror) | `.github/workflows/ci.yml` | Pushes to `main` (including commits mirrored from GitLab) and pull requests against `main`. |
+
+Caching keeps pipelines fast without storing build output or Git validation artifacts: the Go module and build caches
+are reused across runs (a persistent cache volume on GitLab; `actions/setup-go` caching on GitHub). Whitespace
+validation uses throwaway index and object stores and is never cached. The badge above reports the GitHub mirror's
+workflow status.
 
 ### Requirements
 
-- Go 1.27 or newer. The module declares `go 1.27`; development was verified with Go 1.27.4.
-- QA tooling, installed with `go install` and expected on your `PATH` (the Makefile prints these install instructions
-  when a tool is missing):
+- Go 1.27 or newer. The module declares `go 1.27` as the minimum; development and both CI pipelines use the exact
+  patch version 1.27.4.
+- QA tooling, installed at the versions pinned in the Makefile and expected on your `PATH`:
 
 ```bash
-go install github.com/mrueg/goldmark-lint/cmd/goldmark-lint@v0.6.3
-go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
-go install github.com/securego/gosec/v2/cmd/gosec@v2.30.0
+make install-tools
 ```
 
 | Tool | Version | Responsibility |
@@ -250,6 +277,7 @@ before QA. When preparing an approved commit, still run the final QA pass after 
 
 | Target | Responsibility |
 | --- | --- |
+| `make install-tools` | Install the pinned QA tools (goldmark-lint, golangci-lint, gosec); explicit and opt-in. |
 | `make qa` | Run all validation checks; validation-only, never modifies source files. |
 | `make fmt` | Format Go sources (modifies files). |
 | `make fmt-check` | Verify Go formatting without modifying files. |

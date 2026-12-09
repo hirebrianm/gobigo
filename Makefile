@@ -30,11 +30,20 @@ define check_tool
 	}
 endef
 
-.PHONY: help qa lint lint-go docs-lint docs-fix-preview whitespace-check \
+.PHONY: help install-tools qa lint lint-go docs-lint docs-fix-preview whitespace-check \
 	fmt fmt-check vet security test test-race test-cover build clean
 
 help: ## Show available targets
 	@awk 'BEGIN{FS="##"} /^[a-zA-Z0-9_-]+:.*## /{split($$1, target, ":"); printf "  \033[36m%-22s\033[0m %s\n", target[1], $$2}' $(MAKEFILE_LIST)
+
+# Explicit, opt-in installation of the pinned QA tools. The versions come
+# solely from the variables above, so CI pipelines and local installs always
+# use the same tool versions. `qa` never installs tools automatically; its
+# check_tool gates only report what is missing.
+install-tools: ## Install the pinned QA tools (goldmark-lint, golangci-lint, gosec)
+	go install github.com/mrueg/goldmark-lint/cmd/goldmark-lint@$(GOLDMARK_LINT_VERSION)
+	go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
+	go install github.com/securego/gosec/v2/cmd/gosec@$(GOSEC_VERSION)
 
 # `qa` is validation-only: it verifies formatting, static analysis, Go and
 # Markdown linting, security scanning, tests (with race detection), and
@@ -47,15 +56,15 @@ qa: fmt-check vet lint security test-race whitespace-check ## Run all QA checks 
 lint: lint-go docs-lint ## Run golangci-lint and the Markdown linter
 
 lint-go: ## Run golangci-lint (fails on findings)
-	$(call check_tool,golangci-lint,go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION))
+	$(call check_tool,golangci-lint,make install-tools)
 	golangci-lint run ./...
 
 docs-lint: ## Lint Markdown documents
-	$(call check_tool,goldmark-lint,go install github.com/mrueg/goldmark-lint/cmd/goldmark-lint@$(GOLDMARK_LINT_VERSION))
+	$(call check_tool,goldmark-lint,make install-tools)
 	goldmark-lint --no-cache --config $(MD_LINT_CONFIG) '**/*.md'
 
 docs-fix-preview: ## Preview Markdown corrections without modifying files
-	$(call check_tool,goldmark-lint,go install github.com/mrueg/goldmark-lint/cmd/goldmark-lint@$(GOLDMARK_LINT_VERSION))
+	$(call check_tool,goldmark-lint,make install-tools)
 	goldmark-lint --no-cache --fix-dry-run --config $(MD_LINT_CONFIG) '**/*.md'
 
 whitespace-check: ## Validate whitespace in staged, unstaged, and new nonignored files
@@ -91,7 +100,7 @@ vet: ## Run go vet static analysis
 	go vet ./...
 
 security: ## Run gosec security scan (fails on actionable findings)
-	$(call check_tool,gosec,go install github.com/securego/gosec/v2/cmd/gosec@$(GOSEC_VERSION))
+	$(call check_tool,gosec,make install-tools)
 	gosec ./...
 
 test: ## Run Go unit tests

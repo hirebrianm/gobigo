@@ -1,0 +1,108 @@
+# GitHub Actions — GoBigO CI
+#
+# GitHub is the public mirror of the authoritative GitLab repository. This
+# workflow mirrors the GitLab pipeline: `make qa` (formatting, go vet,
+# golangci-lint, Markdown lint, gosec, tests with race detection, whitespace
+# validation), then `make build` and executable smoke checks.
+#
+# QA tool versions are pinned solely in the Makefile and installed with
+# `make install-tools` — no version duplication in this file. The Go
+# toolchain is pinned to the exact patch version (1.27.4) used by the GitLab
+# image and verified in the development environment; go.mod keeps its `go 1.27`
+# minimum, and GOTOOLCHAIN=local prevents automatic toolchain switching.
+#
+# Caching: actions/setup-go caches the Go module and build caches. The
+# repository has no go.sum (no third-party dependencies), so go.mod and the
+# Makefile (which defines the QA tool versions) are the cache-key inputs;
+# the cached module store also spares re-downloading the QA tools'
+# dependencies on subsequent runs.
+#
+# A single job is used: the repository is small and `make qa` is already the
+# aggregate target, so splitting it would multiply setup cost without
+# reducing elapsed time (same rationale as the GitLab pipeline).
+
+name: CI
+
+on:
+  # Pushes to main include the commits mirrored from the authoritative
+  # GitLab repository. Pull requests against main are validated too.
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+# Least privilege: the workflow only reads repository contents. No
+# repository secrets are required.
+permissions:
+  contents: read
+
+# For pull request events, a new run cancels any in-progress run of the same
+# ref. For pushes to main, cancellation is disabled so an in-progress run is
+# never killed mid-flight; note this does not preserve every pending run — if
+# multiple runs queue for the same ref, only the most recent queued run starts
+# when the group frees up, and older queued runs are superseded.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Exact patch version, matching the GitLab image (golang:1.27.4-alpine)
+  # and the development environment. go.mod declares `go 1.27` as the
+  # minimum supported version; 1.27.4 satisfies it.
+  GO_VERSION: "1.27.4"
+  # Never switch toolchains automatically; use exactly the version above.
+  GOTOOLCHAIN: local
+
+jobs:
+  ci:
+    name: QA and build
+    # Standard hosted runner: no privileged execution. The preinstalled C
+    # toolchain keeps CGO enabled, so the race detector works out of the box.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        # actions/checkout v7.0.1 (SHA-pinned; same pin as GossipGrid)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          # Full clone: whitespace-check reads HEAD from the repository
+          # (git read-tree HEAD) and validates staged, unstaged, and
+          # untracked files. The repository is small, so this is cheap.
+          fetch-depth: 0
+          # The workflow never pushes; do not persist the token in .git/config.
+          persist-credentials: false
+
+      - name: Set up Go
+        # actions/setup-go v7.1.0 (SHA-pinned; same pin as GossipGrid)
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+          # go.mod tracks module dependencies; the Makefile defines the QA
+          # tool versions, so changes to either invalidate the cache.
+          cache-dependency-path: |
+            go.mod
+            Makefile
+
+      - name: Show Go version
+        # Log the effective toolchain to confirm the pinned version is in use.
+        run: go version
+
+      - name: Install QA tools
+        # Makefile-pinned versions (goldmark-lint, golangci-lint, gosec);
+        # installation stays separate from validation.
+        run: make install-tools
+
+      - name: Run QA
+        # Default bash -e semantics: any failing check fails the job.
+        run: make qa
+
+      - name: Build
+        run: make build
+
+      - name: Verify executable
+        # Smoke-check the built executable's implemented commands.
+        run: |
+          ./bin/gobigo --help
+          ./bin/gobigo --version
