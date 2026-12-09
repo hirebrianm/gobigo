@@ -8,8 +8,10 @@ declarations, expressions, function calls, branches, and loops contribute to tha
 
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
-> **Project status:** Initial design. The analyzer and CLI are not yet implemented. The examples and commands below
+> **Project status:** Foundation milestone (M0.2). The Go module, a CLI skeleton (`help` and `version`), and local QA
+> workflow are implemented. The analyzer and the analysis commands are not yet implemented. The examples and commands
 > describe the intended behavior, not currently available functionality.
+> See [Building and running the CLI](#building-and-running-the-cli) for what works today.
 
 ## Motivation
 
@@ -118,7 +120,8 @@ Go's language specification guarantees constant-time map operations.
 ## Proposed command-line interface
 
 The following commands illustrate the planned interface. They are not executable until the corresponding features
-are implemented.
+are implemented. Only `help` and `version` are implemented today; see
+[Building and running the CLI](#building-and-running-the-cli).
 
 ```bash
 # Analyze individual files or packages without changing files.
@@ -194,18 +197,83 @@ architecture, and milestone roadmap.
 Development will use a common local quality-assurance workflow, with validation through GitLab CI and GitHub Actions
 as the implementation matures.
 
-### Local quality assurance
+### Requirements
 
-Install the Go-native Markdown linter using the version specified in the Makefile:
+- Go 1.27 or newer. The module declares `go 1.27`; development was verified with Go 1.27.4.
+- QA tooling, installed with `go install` and expected on your `PATH` (the Makefile prints these install instructions
+  when a tool is missing):
 
 ```bash
 go install github.com/mrueg/goldmark-lint/cmd/goldmark-lint@v0.6.3
+go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
+go install github.com/securego/gosec/v2/cmd/gosec@v2.30.0
 ```
 
-Ensure the Go binary installation directory is on your `PATH`. Run `make help` for available targets and `make qa`
-to validate the repository. Stage new files before the final QA run so Git whitespace checks include them.
+| Tool | Version | Responsibility |
+| --- | --- | --- |
+| goldmark-lint | v0.6.3 | Markdown linting. |
+| golangci-lint | v2.15.0 | Go linting. |
+| gosec | v2.30.0 | Security scanning. |
 
-QA is validation-only. Use `make docs-fix-preview` to preview suggested Markdown corrections without editing files.
+### Building and running the CLI
+
+Build the `gobigo` executable into `./bin`:
+
+```bash
+make build
+./bin/gobigo --help
+```
+
+Development builds report version `dev`. Override the version at link time with:
+
+```bash
+make build VERSION=v0.1.0
+```
+
+Implemented commands:
+
+| Command | Behavior |
+| --- | --- |
+| `gobigo` (no arguments) | Print help to standard output; exit status 0. |
+| `gobigo --help`, `gobigo -h`, `gobigo help` | Print help to standard output; exit status 0. |
+| `gobigo --version`, `gobigo -v`, `gobigo version` | Print the version to standard output; exit status 0. |
+
+Unknown commands, unknown flags, and extra arguments to `help` or `version` exit with status 1 and print an
+actionable error to standard error. A failure writing help, version, or diagnostic output also exits with status 1.
+The `analyze`, `explain`, `annotate`, and `strip` commands described below are planned and are not yet implemented.
+
+### Local quality assurance
+
+Run `make help` for the available targets and `make qa` to validate the repository.
+Whitespace validation covers staged, unstaged, and new nonignored files, so new files do not need to be staged
+before QA. When preparing an approved commit, still run the final QA pass after staging.
+
+| Target | Responsibility |
+| --- | --- |
+| `make qa` | Run all validation checks; validation-only, never modifies source files. |
+| `make fmt` | Format Go sources (modifies files). |
+| `make fmt-check` | Verify Go formatting without modifying files. |
+| `make vet` | Run `go vet` static analysis. |
+| `make lint-go` | Run golangci-lint. |
+| `make lint` | Run golangci-lint and the Markdown linter. |
+| `make security` | Run the gosec security scan. |
+| `make test` | Run Go unit tests. |
+| `make test-race` | Run Go tests with race detection. |
+| `make test-cover` | Measure test coverage (writes `coverage.out`). |
+| `make docs-lint` | Lint Markdown documents. |
+| `make docs-fix-preview` | Preview suggested Markdown corrections without editing files. |
+| `make whitespace-check` | Validate whitespace in staged, unstaged, and new nonignored files. |
+| `make build` | Build the executable into `./bin`. |
+| `make clean` | Remove generated build artifacts. |
+
+`make qa` combines `fmt-check`, `vet`, `lint`, `security`, `test-race`, and `whitespace-check`; `lint` runs both
+`lint-go` and `docs-lint`. `make whitespace-check` validates staged changes, unstaged changes, and new nonignored
+files — including filenames containing spaces — against a throwaway index and object store (GIT_INDEX_FILE,
+GIT_OBJECT_DIRECTORY, and GIT_ALTERNATE_OBJECT_DIRECTORIES), so it never modifies the repository index or object
+database, never persists untracked file contents as Git objects, and never requires staging new files first.
+QA is validation-only: it never formats, repairs, annotates, or otherwise modifies repository source files.
+Use `make fmt` to format Go sources and `make docs-fix-preview` to preview suggested Markdown corrections
+without editing files.
 
 ## Limitations
 
