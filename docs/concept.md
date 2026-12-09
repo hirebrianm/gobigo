@@ -118,20 +118,37 @@ GoBigO should support function summaries and progressively more detailed annotat
 expressions, calls, loops, branches, and returns. Every supported operation should be attributable to a source
 location, with an explanation of its local and relevant cumulative cost.
 
-A proposed format uses `gobigo:begin` / `gobigo:end` boundaries for generated summaries and `gobigo:` prefixes for
-individual statement annotations. The exact ownership format must be settled and tested before writing source files.
-Multi-line comments must have unambiguous ownership; ordinary human comments must never be inferred to be generated
-simply because of their wording.
+The format is settled in [annotations.md](annotations.md) and is summarized here. Generated annotations are `//`
+line comments built from a reserved `gobigo` token. A declaration summary is a delimited block opened by
+`gobigo:begin` and closed by `gobigo:end` — or by `gobigo:end:sep`, which additionally owns the single blank
+separator line that follows the block; **every content line inside the block carries its own field marker**
+(`gobigo|`), with `gobigo+` for continuation lines. A per-statement annotation is a single compact line whose
+marker is `gobigo` followed by a space. Ownership is therefore decided per line from the comment text alone, so
+a comment a human writes between two GoBigO markers is detected as unexpected and the whole block is reported
+and preserved rather than silently absorbed. Ordinary human comments are never inferred to be generated simply
+because of their wording, and a comment that shares a physical line with source code or with another comment is
+never owned — only indentation may precede an owned line comment.
+
+The specification defines the compact and block annotation forms, the ownership grammar and its three-way
+classification (owned, malformed, near-miss), the complexity information model, the byte-level round-trip model
+including generated separator lines, the in-memory refresh lifecycle, placement and safety rules, target
+selection, worked examples, and the acceptance test matrix for future implementation. That specification is
+design-only; no annotation behavior exists yet.
 
 ### Annotation contract
 
 1. Analysis is read-only unless an explicit annotation or strip command is invoked.
 2. Annotate and strip must preserve executable code and existing human comments.
 3. For unchanged files, `strip(annotate(original))` must restore the original bytes, including whitespace, newline
-   style, and final newline state.
+   style, byte-order mark, and final newline state. The only non-comment line an insertion may add is a block's
+   generated separator line, and its ownership is explicitly declared by the block's `end:sep` marker and
+   validated at removal time, never inferred from adjacency.
 4. Annotating an already annotated file must be idempotent under the same inputs and configuration.
-5. Refreshing annotations after edits must replace stale tool-owned annotations, not duplicate them. Malformed or
-   ambiguous ownership markers must be reported rather than removed speculatively.
+5. Refreshing annotations after edits must replace stale tool-owned annotations, not duplicate them. Refresh works
+   by removing valid owned insertions in memory, analyzing the resulting snapshot, and writing only when the
+   planned bytes differ; no intermediate stripped file is written. Malformed or ambiguous ownership markers must be
+   reported rather than removed speculatively, and a file containing a malformed region is conservatively skipped
+   for modification by both commands.
 6. Dry-run must show intended edits without writing them. Source writes should be atomic per file and preserve
    permissions.
 7. Annotations must avoid interfering with build tags, compiler directives, `//go:` directives, cgo preambles, Go

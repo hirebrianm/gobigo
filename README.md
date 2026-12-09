@@ -10,8 +10,9 @@ declarations, expressions, function calls, branches, and loops contribute to tha
 
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
-> **Project status:** Foundation milestone (M0.3). The Go module, a CLI skeleton (`help` and `version`), the local QA
-> workflow, and continuous integration are implemented. The analyzer and the analysis commands are not yet implemented.
+> **Project status:** Foundation milestone (M0.4). The Go module, a CLI skeleton (`help` and `version`), the local QA
+> workflow, continuous integration, and the source annotation specification ([docs/annotations.md](docs/annotations.md),
+> design only) are implemented. The analyzer and the analysis commands are not yet implemented.
 > The examples and commands describe the intended behavior, not currently available functionality.
 > See [Building and running the CLI](#building-and-running-the-cli) for what works today.
 
@@ -32,44 +33,46 @@ GoBigO is intended to help developers:
 ## Example
 
 Consider the following function, which counts pairs of equal integers. The proposed annotation mode makes the
-analysis visible alongside the original implementation.
+analysis visible alongside the original implementation. Every generated line carries its own `gobigo` ownership
+marker, so a comment a human adds inside a block is detectable rather than silently absorbed; the format is
+specified in [docs/annotations.md](docs/annotations.md).
 
 ```go
-// CountEqualPairs counts unordered pairs of equal values.
-//
 // gobigo:begin
-// Input size:      n = len(values)
-// Time (best):     Θ(n²)
-// Time (worst):    Θ(n²)
-// Auxiliary space: Θ(1)
-// Output space:    Θ(1)
-// Total space:     Θ(n), including logical input storage
-// Reason:          The loops examine n(n-1)/2 pairs.
-// Improvement:     A frequency map can count pairs in expected O(n) time
-//                  using O(n) auxiliary space in the worst case.
-// Assumptions:     Fixed-width integers and the usual hash-table cost model.
-// gobigo:end
+// gobigo| Function: CountEqualPairs
+// gobigo| Input size: n = len(values)
+// gobigo| Time (best): Θ(n²)
+// gobigo| Time (worst): Θ(n²)
+// gobigo| Additional space: Θ(1)
+// gobigo| Output space: Θ(1)
+// gobigo| Total space: Θ(n) (counting logical input storage)
+// gobigo| Assumptions: fixed-width integers; uniform hashing cost model.
+// gobigo| Reason: the loops examine n(n-1)/2 pairs.
+// gobigo| Improvement: a frequency map can count pairs in expected O(n)
+// gobigo+ time under the stated cost model, using O(n) auxiliary space.
+// gobigo:end:sep
+
+// CountEqualPairs counts unordered pairs of equal values.
 func CountEqualPairs(values []int) int {
-    // gobigo: Time Θ(1) | Additional space Θ(1)
+    // gobigo Time: Θ(1) | Additional space: Θ(1)
     n := len(values)
 
-    // gobigo: Time Θ(1) | Additional space Θ(1)
+    // gobigo Time: Θ(1) | Additional space: Θ(1)
     count := 0
 
-    // gobigo: Iterations Θ(n) | Inclusive time Θ(n²)
+    // gobigo Time: Θ(n²) | Iterations: n (total)
     for i := 0; i < n; i++ {
-        // gobigo: Iterations n-i-1 | Inclusive time O(n-i) per outer iteration
-        // gobigo: Cumulative body iterations n(n-1)/2
+        // gobigo Time: Θ(n-i) | Iterations: n-i-1 (per outer iteration)
         for j := i + 1; j < n; j++ {
-            // gobigo: Condition Θ(1) per evaluation | Evaluations Θ(n²)
+            // gobigo Time: Θ(1) | Evaluations: n(n-1)/2 (total)
             if values[i] == values[j] {
-                // gobigo: Time Θ(1) per execution | Cumulative time O(n²)
+                // gobigo Time: Θ(1) | Executions: 0 to n(n-1)/2 (total)
                 count++
             }
         }
     }
 
-    // gobigo: Time Θ(1) | Output space Θ(1)
+    // gobigo Time: Θ(1) | Output space: Θ(1)
     return count
 }
 ```
@@ -81,8 +84,10 @@ iterations on every pass, the combined number of comparisons grows quadratically
 (n-1) + (n-2) + ... + 1 + 0 = n(n-1)/2 = Θ(n²)
 ```
 
-The increment is constant-time when executed, but its cumulative cost depends on the input values. It may execute
-zero times or once for every pair.
+That iteration count depends only on `n`. What *is* input-value dependent is the `count++` statement inside the
+comparison: it is constant-time when executed, but it runs zero times or once for every pair depending on the
+data. The annotation reports the two separately — `Iterations` for the loop, `Executions` for the conditional
+statement — because they are different claims.
 
 A frequency-map approach can avoid enumerating the pairs:
 
@@ -100,9 +105,13 @@ func CountEqualPairs(values []int) int {
 }
 ```
 
-Under the usual expected hash-table cost assumptions, this has expected O(n) time and O(d) auxiliary space, where d
-is the number of distinct input values and d ≤ n. This illustrates the time-space trade-off without implying that
-Go's language specification guarantees constant-time map operations.
+Under a **uniform hashing cost model**, this has expected O(n) time and O(d) auxiliary space, where d is the
+number of distinct input values and d ≤ n. This illustrates the time-space trade-off. It is a cost-model
+assumption, not a language guarantee: the Go specification does not promise constant-time map operations, and a
+real implementation may degenerate. GoBigO reports map costs as **expected** bounds under the named model,
+tagged conditional or estimated rather than established, and never as worst-case bounds — the language
+guarantees no worst-case bound for map operations, so none is invented. The model is named in the annotation's
+`Assumptions` field.
 
 ## Planned capabilities
 
@@ -154,13 +163,13 @@ If full type information cannot be resolved, the analyzer should report supporte
 
 Planned annotation detail levels:
 
-| Level | Coverage |
-| --- | --- |
-| `summary` | Functions and methods. |
-| `blocks` | Functions, loops, branches, and other control-flow blocks. |
-| `statements` | Individual declarations, assignments, calls, and statements. |
-| `expressions` | Relevant subexpressions, represented safely at their enclosing source location. |
-| `educational` | Detailed reasoning, symbolic derivations, assumptions, and supported improvement suggestions. |
+| Level | Declaration targets | Statement targets |
+| --- | --- | --- |
+| `summary` | Summary block above each function, method, and other top-level declaration. | None. |
+| `blocks` | Summary block. | Compact annotations at control structures. |
+| `statements` | Summary block. | Compact annotations at each supported statement. |
+| `expressions` | Summary block, plus subexpression fields. | Compact annotations; a statement with subexpression results becomes a block. |
+| `educational` | As `expressions`, plus reasoning fields. | As `expressions`, plus reasoning fields. |
 
 Additional capabilities under consideration include machine-readable reports, complexity comparisons between
 revisions, editor integrations, complexity regression checks, and interactive exercises. They are not part of the
@@ -175,8 +184,15 @@ GoBigO must not infer complexity solely from the presence or nesting depth of lo
 assumptions, and aggregation rules that support them.
 
 **Reversible, non-destructive annotations.** Generated comments must be identifiable and removable without deleting
-developer comments or changing executable code. Annotating and stripping an unchanged file must restore its original
-bytes.
+developer comments or changing executable code. Every generated line carries its own ownership marker, so ownership
+is decided per line from the comment text alone; a comment a human writes between GoBigO markers is reported and
+preserved rather than absorbed, and a blank separator line is removed only when the block's `end:sep` marker
+explicitly declares — and the bytes validate — that ownership. A file containing a malformed annotation region is
+conservatively skipped for modification. Annotating and stripping an unchanged file must restore its
+original bytes exactly.
+Inserted comment lines shift the line numbers that follow them, so debugger positions, caller information, and
+stack-trace line numbers after an annotation change; the format, its byte-level round-trip model, and its limits are
+specified in [docs/annotations.md](docs/annotations.md).
 
 **Deterministic operation.** Identical source, analysis configuration, and tool version should produce identical
 results.
@@ -194,7 +210,8 @@ will represent source locations, operation costs, execution bounds, evidence, an
 drive source annotations, terminal reports, and future integrations.
 
 See the [initial project concept](docs/concept.md) for the proposed analysis semantics, annotation contract,
-architecture, and milestone roadmap.
+architecture, and milestone roadmap. The format, ownership model, and safety guarantees for GoBigO-generated
+source comments are specified in the [source annotation specification](docs/annotations.md).
 
 Development uses a common local quality-assurance workflow; see [Continuous integration](#continuous-integration)
 for the pipelines that run the same validation.
