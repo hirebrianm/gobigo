@@ -10,13 +10,13 @@ declarations, expressions, function calls, branches, and loops contribute to tha
 
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
-> **Project status:** First functional milestone (M1.1). The Go module, a CLI skeleton (`help` and `version`), the
-> local QA workflow, continuous integration, the source annotation specification ([docs/annotations.md](docs/annotations.md),
-> design only), and deterministic target selection with read-only source loading are implemented. Selection and
-> loading live in the internal packages `internal/targets` and `internal/source`; no public command uses them yet.
-> The analyzer and the analysis commands are not yet implemented. The examples and commands describe the intended
-> behavior, not currently available functionality. See [Building and running the CLI](#building-and-running-the-cli)
-> for what works today.
+> **Project status:** Milestone M1.2. The Go module, a CLI skeleton (`help` and `version`), the local QA workflow,
+> continuous integration, the source annotation specification ([docs/annotations.md](docs/annotations.md), design
+> only), deterministic target selection with read-only source loading, and syntactic discovery of Go source with
+> physical source positions are implemented. Selection, loading, and discovery live in the internal packages
+> `internal/targets`, `internal/source`, and `internal/syntax`; no public command uses them yet. The analyzer and the
+> analysis commands are not yet implemented. The examples and commands describe the intended behavior, not currently
+> available functionality. See [Building and running the CLI](#building-and-running-the-cli) for what works today.
 
 ## Motivation
 
@@ -299,6 +299,49 @@ text, tabs, and the final-newline state — and never normalizes, reformats, par
 file set is the maximum permitted scope for later **modification**. It is not a limit on read-only analysis: later
 milestones may load sibling, imported, and dependency source to resolve types and calls, and doing so never extends
 what a command may write.
+
+### Syntax discovery and source positions
+
+Milestone M1.2 implements syntactic discovery (`internal/syntax`). It parses each loaded snapshot with `go/parser`
+and walks the resulting syntax tree once, recording what the source contains and where. Discovery uses only the Go
+standard library — `go/parser`, `go/ast`, and `go/token` — and parses the bytes `internal/source` already loaded, so
+it never reopens a file, never invokes the Go command, never resolves dependencies, and never executes analyzed
+code. Standalone Go files work without a module or Git repository.
+
+**What is discovered.** Functions and methods, including value and pointer receivers and generic declarations;
+anonymous functions, closures, and nested function literals; package-level and local declarations; assignments, short
+variable declarations, increments and decrements; sequential statements; control structures and the expressions in
+their headers; labels, `break`, `continue`, `goto`, and `fallthrough`; `go` and `defer` statements; channel sends and
+receives; and expressions, including calls, indexing, slicing, selectors, composite literals, type assertions, and
+conversions. Each node carries its enclosing function, its parent, and its physical range — enough to tell a statement
+inside a nested closure from one in the function that contains it, and to tell package-level initializers from
+statements in a body. Comment groups are retained on the file rather than reported as constructs.
+
+**Positions.** Byte offsets are zero-based and ranges are half-open — start inclusive, end exclusive — so a valid
+range denotes exactly the bytes the snapshot holds. Lines and columns are one-based, and columns count UTF-8 bytes
+rather than runes, matching `go/token`. Every position is taken unadjusted from `token.File`, so a `//line` directive
+can never substitute a logical filename or line number for a physical location. Where the syntax tree does not
+establish a reliable range, the range reports itself invalid rather than being invented, and callers must not slice
+source with it. A file node does not span its snapshot: trailing comments and newlines lie beyond the last
+declaration.
+
+**Incomplete source.** Each snapshot is parsed independently. A file that cannot be parsed still contributes what the
+parser recovered, its result is explicitly marked incomplete, and every problem is reported with the affected file and
+its physical location where one is known. Syntax errors never abort discovery of the other files and never turn into a
+panic. A partial result is not a complete syntax analysis and authorizes no source modification.
+
+**Syntax is not semantics.** Discovery reports constructs, not meaning. A call is reported as a call: whether it
+invokes a function, performs a conversion, or reaches a built-in is a semantic question, and names such as `len`,
+`append`, `make`, and `new` may be shadowed by ordinary declarations. Nothing here classifies runtime cost, resolves
+types, or analyzes control or data flow, and no construct is assumed to be constant-time or to allocate. Discovery
+reports the syntax tree's own nodes, so a structural node — a block, a parameter list, a signature — stays
+distinguishable from a statement a function performs, and declaring a type or a constant is never implied to cost
+anything at runtime. Results are deterministic: files come back in snapshot order, nodes in a single depth-first
+pre-order traversal that stays stable where nodes share a position, with no node reported twice and no dependence on
+map iteration order.
+
+Discovery is a foundation, not an analysis. Annotation placement, complexity classification, and every analysis
+command remain unimplemented, and no public command exposes discovery today.
 
 ### Continuous integration
 
