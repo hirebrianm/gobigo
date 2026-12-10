@@ -41,6 +41,37 @@ or packages. Explicitly selecting one file must not modify its siblings, depende
 The strip command must not require successful type checking or dependency resolution to remove valid tool-owned
 annotations safely.
 
+The selected file set therefore bounds **modification**, not analysis. It is the maximum set of files a command may
+write, and nothing more: loading related source to resolve types and calls is read-only and never extends it. Any
+later scope limit on what may be *read* would be a separate decision, and must not be inferred from the modification
+scope.
+
+Target selection resolves every path to a physical path before using it, and reports rather than follows any symbolic
+link at or below the resolution base. Conventional operating-system path aliases above the base — macOS `/var` and
+`/tmp`, for instance — are accepted, since refusing them would make the tool unusable on such systems. This policy is
+static: it describes the file system at resolution time and does not defend against a path being replaced
+afterwards. That gap is harmless while GoBigO only reads source, and must be closed before any command writes.
+
+## 2.1 Complexity QA
+
+A future `check` command will evaluate complexity read-only and report a result suitable for continuous integration,
+for a single file, a package, or a whole project recursively.
+
+Each evaluation reaches one of three outcomes: **pass**, when every evaluated declaration is within its declared
+complexity budget; **needs improvement**, when at least one exceeds its budget; and **inconclusive**, when the
+analyzer could not establish a bound. Findings name the declaration and the budget it failed, so a report is
+actionable. Results are deterministic for identical source and configuration, and exit statuses distinguish the three
+outcomes so the command is usable from the Makefile and from CI.
+
+Two limits are deliberate. A high complexity class is not by itself poor code — an algorithm may be genuinely
+necessary — so `check` reports a budget violation, never a quality judgement. And an unknown bound is never a pass:
+inconclusive is its own outcome, because treating "could not determine" as success would let the check certify
+nothing. GoBigO must not claim algorithmic optimality without evidence.
+
+The initial QA capability is scheduled after the first working analyzer. Explicit budgets, policy configuration, and
+complexity regression detection across revisions follow incrementally. GoBigO will eventually evaluate its own source
+code the same way.
+
 ## 3. Complexity model
 
 ### 3.1 Symbolic input sizes
@@ -227,12 +258,13 @@ Suggestions are advisory. GoBigO will not rewrite executable code as part of the
 | --- | --- |
 | M0: Foundation | Establish repositories, project identity, license, Go module, basic CLI, local QA, and CI. Document the annotation ownership format. |
 | M1: Reversible source annotation | Discover Go functions and statements; emit previewable annotations for a small set of known constant-time operations; strip exactly those annotations; report unsupported constructs. Demonstrate byte-for-byte restoration and idempotency. |
+| M1.6: Complexity QA | Add the read-only `check` command: single-file, package, and recursive evaluation; pass, needs-improvement, and inconclusive outcomes; actionable findings with deterministic reports and meaningful exit statuses; Makefile and CI integration. Scheduled after the first working analyzer. |
 | M2: Loop analysis | Analyze bounded linear, logarithmic, and selected nested loops. Distinguish local, inclusive, and cumulative costs, independent input dimensions, and conditional execution counts. Verify with reference fixtures. |
 | M3: Space analysis | Distinguish fixed storage, input-dependent allocations, output, auxiliary memory, and cumulative allocation. Model simple slices, maps, and allocation lifetimes conservatively. |
 | M4: Calls and composition | Resolve supported built-ins and standard-library operations; propagate supported function costs and expose uncertainty at opaque or unresolved calls. |
 | M5: Recursion and richer bounds | Support selected recurrences, stack-depth analysis, dependent loop bounds, and justified best/worst/amortized results. |
 | M6: Educational guidance | Provide symbolic derivations, verified optimization suggestions, time-space trade-offs, and a curated educational algorithm catalog. |
-| M7: Integrations | Consider structured reports, complexity comparisons, regression checks, editor support, and empirical scaling experiments as separate features. |
+| M7: Integrations | Consider structured reports, complexity comparisons, complexity regression detection for `check`, editor support, and empirical scaling experiments as separate features. GoBigO evaluating its own source code with `check` belongs here. |
 
 M1 acceptance criteria include single-file and multiple-file targeting, package targeting, and standalone files
 outside a Go module. Verify that analyze and explain are read-only, dry-run does not write, and annotation and strip
