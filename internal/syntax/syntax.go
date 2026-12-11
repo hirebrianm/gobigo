@@ -57,6 +57,7 @@
 package syntax
 
 import (
+	"crypto/sha256"
 	"errors"
 	"go/ast"
 	"go/parser"
@@ -157,9 +158,63 @@ type File struct {
 	// are not constructs and are retained separately in Comments.
 	Nodes []*Node
 	// Comments holds the file's comment groups in source order, retained as
-	// the parser produced them. Their go/token positions are not interpreted
-	// by this package.
+	// the parser produced them. Discovery does not interpret their go/token
+	// positions; File.Physical resolves one into a physical position.
 	Comments []*ast.CommentGroup
+
+	// tf is the token file the positions of this result's syntax tree resolve
+	// against. It is retained so a consumer can resolve a position it holds
+	// from an ast node, and it is nil for a File this package did not
+	// discover.
+	tf *token.File
+
+	// digest is the SHA-256 of the exact snapshot bytes this result was
+	// discovered from. It binds the result to those bytes so a consumer can
+	// detect a stale result — one discovered from different content under the
+	// same path — before acting on it. It is unexported in-memory provenance,
+	// not a source-visible checksum: it is never emitted into source, never
+	// compared against anything in the file, and claims nothing about the
+	// content's authorship or ownership. The zero digest belongs to no snapshot,
+	// because no SHA-256 sum is all zeroes, so a File this package did not
+	// discover never matches any snapshot.
+	digest [sha256.Size]byte
+}
+
+// MatchesSnapshot reports whether this result was discovered from the exact
+// bytes of the given snapshot.
+//
+// Discovery parses a snapshot's bytes and nothing else, so a result whose
+// digest matches the snapshot was produced from precisely those bytes. A
+// result that does not match — because it was discovered from different
+// content, or because this package did not discover it — describes another
+// source snapshot, and a consumer must not interpret its comments, nodes, or
+// positions against these bytes.
+func (f File) MatchesSnapshot(snapshot source.Snapshot) bool {
+	return f.digest == sha256.Sum256(snapshot.Data)
+}
+
+// Physical resolves a go/token position carried by this result's syntax tree
+// into the physical position it denotes in the source snapshot.
+//
+// Comments are the construct that motivates it: discovery retains comment
+// groups as go/ast nodes without interpreting their positions, and a consumer
+// that must correlate a comment with a physical line needs the same resolution
+// every discovered node already reports through Node.Range.
+//
+// The position is the unadjusted one, so a //line directive cannot substitute
+// a logical filename or line number for a physical location.
+//
+// A token.Pos must originate from this result's syntax tree: its numeric value
+// does not establish file-set provenance. Positions from different file sets
+// share the same integer space, and one from another tree can fall within this
+// file's numeric range and resolve to a location that is not where its author
+// meant. Physical cannot detect that case and does not claim to; a caller must
+// only pass positions it holds from this result's tree. A position is reported
+// as invalid rather than fabricated where it cannot be resolved: for an invalid
+// token.Pos, for one outside this file's numeric range, or for a File this
+// package did not discover.
+func (f File) Physical(p token.Pos) Position {
+	return tokenPosition(f.tf, p)
 }
 
 // Discover parses each snapshot from its bytes and discovers its syntax.
@@ -192,9 +247,14 @@ func discover(snapshot source.Snapshot) File {
 
 	file := File{Path: snapshot.Path, Complete: err == nil}
 	tf := registeredFile(fset)
+	file.tf = tf
 	file.Diagnostics = diagnostics(tf, snapshot.Path, err)
 	file.Comments = parsed.Comments
 	file.Nodes = discoverNodes(tf, parsed)
+	// Bind the result to the exact bytes it was parsed from, so a consumer can
+	// detect a stale result before interpreting its positions against other
+	// content. The digest covers the snapshot as given, BOM included.
+	file.digest = sha256.Sum256(snapshot.Data)
 	return file
 }
 

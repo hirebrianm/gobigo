@@ -552,6 +552,34 @@ exact `end` or `end:sep` line, contains only field and continuation lines in bet
 code line, is not nested inside another block, and — when closed by `end:sep` — is followed by exactly one
 empty line.
 
+A recognized standalone field or continuation marker is malformed outside a valid block even when its payload
+is absent or whitespace-only: the marker itself states a block form, so a line carrying it with no owning
+block is a structural defect, not a near-miss. When a block fails validation, its malformed region runs
+conservatively to the end of the file — discovery never resumes inside an unresolved malformed block, and no
+annotation-like line in the region receives an owned classification.
+
+**Ownership and safe modification are distinct.** Whether a line is owned is a syntactic fact, decided by its text
+and the parser's comment list alone, and it does not by itself authorize removal. A removal plan is refused — the
+file is skipped, every byte is preserved, and the refusal is reported, while stripping remains legitimate
+elsewhere in the file — when either of two safeguards is disturbed:
+
+- **Protected zones.** A removal plan that would disturb a build-constraint header — a `//go:build` or legacy
+  `// +build` constraint deciding the file's build eligibility — or a directive association is refused. A
+  directive association is read from the parsed syntax: when a `//go:`, `//export`, or `//cgo` directive sits in
+  a comment group the parser attached as a declaration's documentation, the directive and everything attached
+  beneath it form one protected association, and a removal plan overlapping it is refused. A directive the
+  parser left detached — a standalone `//go:generate` behind a blank line — protects nothing, and stripping
+  elsewhere stays legitimate. The entire effective cgo preamble is protected, including its ordinary comments
+  and any annotation-like lines within it.
+- **Established associations.** Before any byte is removed, the plan's own bytes are built in memory and parsed
+  as a candidate snapshot. The associations the parser establishes there — the comments retained, the groups
+  they sit in, and their `Doc` and `Comment` associations on corresponding syntax nodes — must match the
+  original for surviving developer comments. A plan
+  that would attach a previously detached comment or directive to a declaration (a cgo preamble that never
+  was, a documentation comment that never documented), detach an attached one, or otherwise change an
+  association is refused. A plan that removes owned annotations and leaves every surviving association exactly
+  as the parser holds it is not.
+
 ### 4.4 Refresh lifecycle
 
 `annotate` on an already-annotated file is a **refresh**, not an append. It is implemented as a six-step

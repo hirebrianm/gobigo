@@ -10,13 +10,15 @@ declarations, expressions, function calls, branches, and loops contribute to tha
 
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
-> **Project status:** Milestone M1.2. The Go module, a CLI skeleton (`help` and `version`), the local QA workflow,
+> **Project status:** Milestone M1.3A. The Go module, a CLI skeleton (`help` and `version`), the local QA workflow,
 > continuous integration, the source annotation specification ([docs/annotations.md](docs/annotations.md), design
-> only), deterministic target selection with read-only source loading, and syntactic discovery of Go source with
-> physical source positions are implemented. Selection, loading, and discovery live in the internal packages
-> `internal/targets`, `internal/source`, and `internal/syntax`; no public command uses them yet. The analyzer and the
-> analysis commands are not yet implemented. The examples and commands describe the intended behavior, not currently
-> available functionality. See [Building and running the CLI](#building-and-running-the-cli) for what works today.
+> only), deterministic target selection with read-only source loading, syntactic discovery of Go source with physical
+> source positions, and annotation ownership discovery with in-memory stripping are implemented. Selection, loading,
+> discovery, and ownership live in the internal packages `internal/targets`, `internal/source`, `internal/syntax`, and
+> `internal/annotate`; no public command uses them yet, and nothing in the repository writes to a source file. The
+> analyzer and the analysis commands are not yet implemented. The examples and commands describe the intended
+> behavior, not currently available functionality. See [Building and running the CLI](#building-and-running-the-cli)
+> for what works today.
 
 ## Motivation
 
@@ -342,6 +344,73 @@ map iteration order.
 
 Discovery is a foundation, not an analysis. Annotation placement, complexity classification, and every analysis
 command remain unimplemented, and no public command exposes discovery today.
+
+### Annotation ownership and in-memory stripping
+
+Milestone M1.3A implements annotation ownership discovery and in-memory stripping (`internal/annotate`). It is the
+first half of the reversible annotation engine the [source annotation specification](docs/annotations.md) describes:
+it decides which comments GoBigO owns and removes them from a source snapshot held in memory. It never writes to
+disk, never reopens a source file, and never mutates the bytes it was given.
+
+**Ownership is syntactic and conservative.** A comment is owned if and only if it is a `//` comment on a physical line
+of its own — with only indentation before it — whose text states one of the six version-1 line forms with a payload
+valid for that form and, for a field, continuation, or `end:sep` line, only if it sits inside a valid block. Nothing
+else makes a comment owned: not its wording, its position, its proximity to other annotations, its complexity
+notation, or its resemblance to generated output. A trailing comment and a comment sharing its physical line with
+source code or another comment are never owned. Marker-like text inside a string literal, a raw string literal, or an
+ordinary block comment is not a comment and is never owned. A hand-written comment that matches the grammar exactly is
+owned, because the tool cannot tell it apart from a generated one and the reserved token is a published contract.
+
+**Three-way classification.** Every annotation-like comment — any `//` comment whose text begins with the reserved
+token `gobigo` — is reported as owned, malformed, or near-miss, with a physical location and an explanation. An
+ordinary developer comment produces no finding at all. A near-miss is informational: never owned, never removed, and
+never enough on its own to refuse a file. A malformed region makes the whole file ineligible, so a file holding one is
+never stripped partially — every byte survives, the malformed region included, and a valid annotation elsewhere in the
+same file is left in place.
+
+**Valid blocks.** A block opens with an exact `gobigo:begin` line, holds only field and continuation lines, is not
+nested inside another block, and is closed by the first subsequent `gobigo:end` or `gobigo:end:sep` line. A blank
+line, a line of executable source, a foreign comment, a nested marker, a field outside the section 2.8 vocabulary or
+canonical order, a continuation with no preceding field, and an `end:sep` whose declared separator is missing or not
+empty all make the region malformed. A recognized standalone field or continuation marker outside a valid block is
+malformed even when its payload is absent or whitespace-only. A failed block's malformed region runs conservatively
+to the end of the file — discovery never resumes inside an unresolved malformed block, and no line inside it is ever
+classified owned. A separator line is owned only where the marker declares it *and* the snapshot's own bytes confirm
+the line is empty; a plain `end` marker owns no separator, and a blank line no marker claims is never removed.
+
+**Stripping preserves bytes exactly.** Removal is expressed as ordered, non-overlapping, in-bounds half-open byte
+ranges applied by a single forward copy, so every byte outside a validated range survives verbatim: LF, CRLF, and
+mixed line endings; a UTF-8 BOM, which is never inside a removal range; Unicode source and annotation text; tabs and
+spaces; developer comments; unowned blank lines; trailing whitespace; and the final-newline state. Source is never
+reformatted and never regenerated through an AST printer, and the executable token stream is unchanged.
+
+**Line contents come from the source, not the parser.** Ownership is evaluated against the comments the Go parser
+retained, but the snapshot's own bytes are the authority for what a line says, because the parser's stored comment
+text need not retain every original byte. Positions are resolved unadjusted, so a `//line` directive cannot substitute
+a logical filename or line number for a physical location, and a position that cannot be resolved makes the snapshot
+ineligible rather than being guessed at.
+
+**Independence.** Stripping requires only a successful syntax parse. It performs no type checking and no dependency,
+import, or module resolution, it classifies no complexity and resolves no call, and it does not execute analyzed code
+or invoke external commands. A standalone file outside any module strips exactly as well as a file in a large project.
+
+**Conservative refusals.** A snapshot is returned unchanged with an explicit skipped outcome — never silently — when
+its syntax parse did not complete, when a comment position cannot be resolved, when it has no matching discovery
+result, when it holds a malformed region, when the removal plan would disturb a protected build-constraint header or
+a directive association or cgo preamble, or when the plan would change a comment association the parser
+established. Before any byte is removed, the plan's own bytes are built in memory and parsed as a candidate
+snapshot: surviving comments, their groups, and their `Doc` and `Comment` associations on corresponding syntax
+nodes must match the original's.
+Stripping can therefore never attach a previously detached comment or directive to a declaration — a cgo preamble
+that never was, a documentation comment that never documented — nor detach one that was attached. Syntactic ownership
+and permission to modify are distinct: an owned line inside a protected header or directive association is still
+reported as owned, but the file is refused and every byte survives, while stripping stays legitimate elsewhere in the
+same file. A caller can therefore tell an unchanged valid file apart from one it must not touch. Results are
+deterministic: snapshots are processed independently and reported in input order, findings and removal ranges come
+from a single pass over the snapshot's physical lines, and the package keeps no state between calls.
+
+Annotation insertion, serialization, placement, refresh, and every command that writes are later milestones. No
+public command exposes ownership discovery or stripping today.
 
 ### Continuous integration
 
