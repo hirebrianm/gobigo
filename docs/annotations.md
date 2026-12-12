@@ -265,9 +265,17 @@ analysis result can accidentally produce a line that the ownership validator mis
 - **S3 — Payloads are opaque.** Ownership matching is anchored to the whole physical line, and the payload
   always follows the owned marker. A payload may therefore contain `gobigo:begin`, `gobigo:end`, `//`, or any
   other marker-like text verbatim without forming a delimiter.
-- **S4 — Source excerpts are field values.** An excerpt is rendered verbatim inside a value and wrapped by S2.
-  An excerpt containing a line break becomes a continuation boundary, never a raw newline. Non-printable
-  control characters are escaped, since a comment cannot carry them meaningfully.
+- **S4 — Source excerpts are field values, and unsafe payloads are refused rather than escaped.** An excerpt is
+  rendered verbatim inside a value and wrapped by S2. A payload never carries a raw line break: content spanning
+  lines is represented through the caller-supplied continuation lines of S2, one line per continuation, rather
+  than by embedding a break in the value. Version-1 serialization additionally **rejects** a payload carrying
+  invalid UTF-8, an embedded byte order mark, or a Unicode `Cc` control character — which includes the tab.
+  Refusal replaces an escape sequence: an escape would introduce a second payload encoding that neither the
+  ownership grammar nor the stripping engine reads back, and nothing in the pipeline unescapes one, so refusing
+  keeps one grammar and one verbatim rendering. It is also strictly stronger for this rule's purpose, since no
+  such character is emitted either way. The refusal is scoped to invalid encodings and `Cc` controls only:
+  legitimate Unicode and marker-like text are carried verbatim, because a payload is opaque and always follows
+  its owned marker (S3).
 - **S5 — Payloads are non-empty and carry no trailing whitespace.** Empty content is expressed by omitting the
   field, never by an empty payload. This keeps generated lines free of trailing whitespace.
 - **S6 — The separator is reserved.** In the compact form ` | ` separates fields and must not occur inside a
@@ -801,8 +809,27 @@ round-tripped byte-identically (SHA-256 equality).
 **gofmt stability.** Insertion positions are chosen so that the annotated file remains gofmt-stable: if the
 original file is gofmt-clean, the annotated file is gofmt-clean too (test `FMT-1`). Blank lines between
 declarations, inside type bodies, and between statements are preserved by `gofmt`, so the separator does not
-disturb formatting. If an insertion would not be gofmt-stable, the placement is skipped and explained
-(guarantee 8).
+disturb formatting in general. Trailing-comment alignment is not the only position `gofmt` does not preserve,
+however. Two are, and the planner refuses each with an explanation rather than reformatting (guarantee 8):
+
+- **Aligned trailing comments.** `gofmt` widens the gap before each comment so consecutive comments line up, and
+  a generated line carries no trailing comment of its own, so an insertion between two such lines splits the run
+  and `gofmt` then re-aligns each half on its own, changing bytes the insertion must not touch. The planner
+  refuses any placement whose anchor line and preceding line both carry a trailing comment.
+- **Adjacent top-level declarations.** `gofmt` keeps a run of consecutive top-level declarations tight, so a
+  separated summary block and its separator placed between two of them makes `gofmt` insert a blank line before
+  the block, changing bytes the insertion must not touch. The planner refuses any file-scope declaration whose
+  anchor line is preceded by a content line. A local declaration statement is unaffected, because `gofmt` does
+  not enforce blank-line separation between the statements of a function body.
+
+These are the positions the planner can identify, and a placement rule could still miss one. A final
+formatter-based safeguard therefore runs once per changed file for originally gofmt-clean source: if the
+annotated candidate is not gofmt-stable, the insertion is refused and the original bytes are preserved. The
+formatter is the oracle and never a source of replacement bytes, and an original the formatter would already
+change is outside the guarantee. Conservative skips are reported rather than reformatted, and the placements
+that remain safe still land. Stability is verified against the standard library's formatter and against the
+project's `gofmt -s` convention; the two agree, because simplification rewrites expression tokens and never reads
+a comment.
 
 ### 5.3 Placement rules
 

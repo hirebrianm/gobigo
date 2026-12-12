@@ -275,6 +275,22 @@ func validateField(text string, block bool) (fieldSpec, string) {
 	if !ok {
 		return fieldSpec{}, fmt.Sprintf("field %q is not of the form \"label: value\"", text)
 	}
+	return validateLabelled(label, value, block)
+}
+
+// validateLabelled validates one label and its value against the canonical
+// vocabulary for the form that carries them, and is the single statement of the
+// vocabulary rules: a label must be in the vocabulary, a block-only label must
+// not appear in the compact form, and a count field's value must carry its scope
+// qualifier.
+//
+// It exists so a caller holding a label and a value separately can be held to
+// exactly the rule a rendered line is held to. Validating the two only after
+// concatenating them into "label: value" would let a label that is not in the
+// vocabulary be re-read as part of a value, because the split lands on the first
+// colon it finds; the serializer therefore validates through this function and
+// never through the concatenated form.
+func validateLabelled(label, value string, block bool) (fieldSpec, string) {
 	spec, ok := lookupField(label)
 	if !ok {
 		return fieldSpec{}, fmt.Sprintf("field label %q is not in the canonical vocabulary", label)

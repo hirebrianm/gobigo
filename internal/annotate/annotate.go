@@ -279,10 +279,7 @@ func strip(snapshot source.Snapshot, file syntax.File, reason string) Result {
 		return result
 	}
 
-	removals := make([]Removal, 0, len(units))
-	for _, u := range units {
-		removals = append(removals, Removal{Start: u.start, End: u.end})
-	}
+	removals := removalsFor(units)
 
 	data, applied := applyRemovals(snapshot.Data, removals)
 	if !applied {
@@ -324,6 +321,17 @@ func paired(files []syntax.File, i int, snapshot source.Snapshot) (syntax.File, 
 		return syntax.File{}, reasonStale
 	}
 	return files[i], ""
+}
+
+// removalsFor converts validated owned units into the removal ranges stripping
+// applies, in source order. The conversion is shared so stripping and candidate
+// validation apply one analysis's units identically.
+func removalsFor(units []unit) []Removal {
+	removals := make([]Removal, 0, len(units))
+	for _, u := range units {
+		removals = append(removals, Removal{Start: u.start, End: u.end})
+	}
+	return removals
 }
 
 // applyRemovals returns data with every range omitted, preserving all other

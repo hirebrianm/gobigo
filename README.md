@@ -10,14 +10,15 @@ declarations, expressions, function calls, branches, and loops contribute to tha
 
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
-> **Project status:** Milestone M1.3A. The Go module, a CLI skeleton (`help` and `version`), the local QA workflow,
+> **Project status:** Milestone M1.3B. The Go module, a CLI skeleton (`help` and `version`), the local QA workflow,
 > continuous integration, the source annotation specification ([docs/annotations.md](docs/annotations.md), design
 > only), deterministic target selection with read-only source loading, syntactic discovery of Go source with physical
-> source positions, and annotation ownership discovery with in-memory stripping are implemented. Selection, loading,
-> discovery, and ownership live in the internal packages `internal/targets`, `internal/source`, `internal/syntax`, and
-> `internal/annotate`; no public command uses them yet, and nothing in the repository writes to a source file. The
-> analyzer and the analysis commands are not yet implemented. The examples and commands describe the intended
-> behavior, not currently available functionality. See [Building and running the CLI](#building-and-running-the-cli)
+> source positions, annotation ownership discovery with in-memory stripping, and annotation serialization with
+> conservative placement and in-memory insertion are implemented. Selection, loading, discovery, ownership,
+> serialization, and insertion live in the internal packages `internal/targets`, `internal/source`,
+> `internal/syntax`, and `internal/annotate`; no public command uses them yet, and nothing in the repository writes to
+> a source file. The analyzer and the analysis commands are not yet implemented. The examples and commands describe
+> the intended behavior, not currently available functionality. See [Building and running the CLI](#building-and-running-the-cli)
 > for what works today.
 
 ## Motivation
@@ -409,8 +410,106 @@ same file. A caller can therefore tell an unchanged valid file apart from one it
 deterministic: snapshots are processed independently and reported in input order, findings and removal ranges come
 from a single pass over the snapshot's physical lines, and the package keeps no state between calls.
 
-Annotation insertion, serialization, placement, refresh, and every command that writes are later milestones. No
-public command exposes ownership discovery or stripping today.
+Annotation refresh and every command that writes are later milestones; serialization, placement, and in-memory
+insertion are the subject of the next section. No public command exposes ownership discovery, stripping, or insertion
+today.
+
+### Annotation serialization and in-memory insertion
+
+Milestone M1.3B implements annotation serialization, conservative placement planning, and in-memory insertion
+(`internal/annotate`). It is the second half of the reversible annotation engine: it turns caller-supplied complexity
+information into owned comment lines, plans where each annotation is inserted without disturbing protected source, and
+produces the annotated bytes entirely in memory. It never writes to disk, never reopens a source file, never mutates
+the bytes it was given, and never regenerates source through an AST printer.
+
+**Values are supplied, not calculated.** This milestone does not analyze complexity. The annotation information is
+supplied by the caller; nothing here parses a bound, computes a complexity class, resolves a call, or performs type
+checking, dependency resolution, or loop-bound analysis. Serialization renders the supplied values verbatim into the
+version-1 grammar, reusing the same canonical field vocabulary and line forms the ownership validator reads, so a
+serialized annotation and its validation can never disagree.
+
+**Serialization is deterministic.** Fields are emitted in the canonical order of the specification regardless of the
+order they were supplied in; repeated `Subexpression` fields each start a group carrying its cost as continuation
+lines; identical input always produces identical lines. A value or label the grammar rejects — an unknown label, an
+invalid scope qualifier, a duplicate or mutually exclusive field, a compact value colliding with the field separator,
+or a payload carrying a newline — is refused with an actionable diagnostic rather than emitted.
+
+**Placement is conservative.** Each request resolves against the snapshot's bytes and its syntax discovery result, in
+physical byte offsets only. A declaration receives an expanded summary separated from the declaration by a generated
+blank line, so it never becomes the declaration's documentation; a statement receives a compact line or a block at its
+own indentation. Insertion happens only at standalone physical-line boundaries. The planner applies the specification's
+conservative exclusions — build constraints, package documentation, compiler directives, cgo preambles, line
+directives, labels, multi-statement lines, control-structure headers, multiline expressions and composite literals,
+and incomplete syntax — and skips any request whose only candidate position is unsafe, reporting the reason rather
+than forcing the annotation.
+
+**Insertion keeps `gofmt` stable.** Originally `gofmt`-clean source stays `gofmt`-clean after annotation. Trailing
+comment alignment is not the only position that breaks this. Two are, and the planner refuses each with an
+explanation rather than reformatting: an insertion between two consecutive lines whose trailing comments `gofmt`
+aligns into one run (a generated line carries no trailing comment, so it splits the run and `gofmt` re-aligns each
+half on its own), and a separated declaration summary placed against a preceding top-level declaration (`gofmt`
+keeps consecutive top-level declarations tight, so the generated block makes it insert a blank line). Because a
+placement rule could still miss a position, a final formatter-based safeguard runs once per changed file for
+originally clean source and refuses a candidate the formatter would change. The planner still lands every request
+that remains safe, source bytes are never replaced by formatter output, and stability is verified against the
+standard library's formatter and the project's `gofmt -s` convention.
+
+**Insertion preserves bytes exactly.** The annotated bytes are produced by one forward copy, so every original byte
+outside a generated insertion survives verbatim: LF, CRLF, and mixed line endings (each generated line follows its
+local terminator), a UTF-8 BOM, Unicode source and payload text, tabs and spaces, developer comments, and the
+final-newline state. Before a successful transformation is returned, the actual annotated candidate is validated: it
+must parse, hold an executable token stream equivalent to the original, preserve every comment association the parser
+established, keep protected directives and build constraints intact, hold only well-formed owned annotations, and
+strip back to the original bytes exactly. A candidate that fails any check is refused and the original bytes are
+returned.
+
+**Round-trip example.** The source below is held in memory, annotated with supplied complexity information, and then
+stripped back to its exact original bytes. The annotation values are fixture data supplied to the tool; the tool does
+not calculate them.
+
+```go
+// Original source.
+package demo
+
+// Sum adds every element of values.
+func Sum(values []int) int {
+    total := 0
+    for _, v := range values {
+        total += v
+    }
+    return total
+}
+```
+
+```go
+// In-memory annotated source, with supplied annotation information.
+package demo
+
+// gobigo:begin
+// gobigo| Function: Sum
+// gobigo| Time: Θ(n)
+// gobigo:end:sep
+
+// Sum adds every element of values.
+func Sum(values []int) int {
+    total := 0
+    // gobigo Time: Θ(n) | Iterations: n (total)
+    for _, v := range values {
+        // gobigo Time: Θ(1)
+        total += v
+    }
+    return total
+}
+```
+
+Stripping removes exactly the owned generated lines and the single separator their `end:sep` marker declares, and
+restores the original source shown above byte-for-byte.
+
+**What this milestone does not do.** Insertion requires an annotation-free snapshot apart from preserved near-miss
+comments: a snapshot already holding owned annotations is refused rather than duplicated, so repeated insertion never
+accumulates annotations, and a malformed region keeps the whole-file refusal behavior. Full annotation refresh is
+deferred to a later milestone. The public `annotate` and `strip` commands are not operational yet, no dry-run diff is
+presented, and nothing is written to disk.
 
 ### Continuous integration
 

@@ -215,10 +215,7 @@ func planRefusal(data []byte, file syntax.File, lines []line, findings []Finding
 	if len(units) == 0 {
 		return ""
 	}
-	removals := make([]Removal, len(units))
-	for i, u := range units {
-		removals[i] = Removal{Start: u.start, End: u.end}
-	}
+	removals := removalsFor(units)
 
 	// The first safeguard: the zones the source protects.
 	zones := buildConstraintZone(file)
