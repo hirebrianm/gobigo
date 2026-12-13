@@ -8,6 +8,7 @@ import (
 
 	"github.com/hirebrianm/gobigo/internal/analysis"
 	"github.com/hirebrianm/gobigo/internal/annotate"
+	"github.com/hirebrianm/gobigo/internal/syntax"
 )
 
 // This file decides which of a file's analysis results become annotation requests
@@ -26,17 +27,31 @@ import (
 // in the report the caller receives, so no finding disappears: an expression result
 // describes work inside a statement's token span, where no insertion point exists,
 // and a function literal is classified per invocation of the literal.
-func requestsFor(report analysis.Report, level Detail) ([]annotate.Request, error) {
-	var requests []annotate.Request
+func requestsFor(report analysis.Report, level Detail, file syntax.File) ([]annotate.Request, []Omission, error) {
+	var (
+		requests []annotate.Request
+		// hosts indexes the requests by target node, which is how an expression
+		// result finds the annotation that carries it without a second walk.
+		hosts = make(map[*syntax.Node]int, len(report.Results))
+		// sources holds the result behind each request, so the educational level can
+		// add the reasoning for the target the request describes.
+		sources []analysis.Result
+	)
 	for _, result := range report.Results {
 		kind, ok := targetKind(result, level)
 		if !ok {
 			continue
 		}
+		hosts[result.Target] = len(requests)
 		requests = append(requests, annotate.Request{
 			Target:     result.Target,
 			Annotation: annotationFor(result, kind),
 		})
+		sources = append(sources, result)
+	}
+	var omissions []Omission
+	if foldsExpressions(level) {
+		omissions = foldExpressions(file, report, requests, hosts, sources, level)
 	}
 	// Every payload is rendered once here, so a request this function returns is a
 	// request the annotate engine can emit. Refusing beats handing back a request
@@ -44,11 +59,11 @@ func requestsFor(report analysis.Report, level Detail) ([]annotate.Request, erro
 	// would read as a placement problem rather than the payload problem it is.
 	for _, request := range requests {
 		if _, err := annotate.Serialize(request.Annotation); err != nil {
-			return nil, fmt.Errorf("gobigo: %s: the annotation for the target at line %d could not be rendered: %w",
+			return nil, nil, fmt.Errorf("gobigo: %s: the annotation for the target at line %d could not be rendered: %w",
 				report.Path, request.Target.Range.Start.Line, err)
 		}
 	}
-	return requests, nil
+	return requests, omissions, nil
 }
 
 // target is the annotation form a target's kind requires: a declaration target
@@ -70,14 +85,17 @@ const (
 // A function, method, or top-level declaration is a target at every level. Control
 // structures are targets from the blocks level up. Every other supported statement
 // — a return, an assignment, a call, an increment, a local declaration statement —
-// is a target at the statements level, which is the default.
+// is a target at the statements level, which is the default. The two wider levels
+// add no target: they carry the same target set and put more inside each target's
+// one annotation.
 //
 // Three result kinds are never targets. An expression result describes work inside
 // a statement's token span, where no insertion point exists (specification section
-// 5.5), so its result is reported and not requested. A function literal is
-// classified per invocation of the literal and is not a declaration the placement
-// rules accept as a target. An import is resolved by the compiler and must never
-// receive an annotation that would separate it from a cgo preamble.
+// 5.5), so it is never requested on its own; the levels that carry expression detail
+// fold it into the enclosing target instead. A function literal is classified per
+// invocation of the literal and is not a declaration the placement rules accept as a
+// target. An import is resolved by the compiler and must never receive an annotation
+// that would separate it from a cgo preamble.
 //
 // What is *not* decided here is whether a target can be placed. A statement the
 // placement rules decline — one inside a control header, one sharing a line with
@@ -98,19 +116,19 @@ func targetKind(result analysis.Result, level Detail) (target, bool) {
 		// A declaration statement is a statement target — the blocks level covers
 		// control structures only — but it renders as the separated block a
 		// declaration receives, because the placement rules require that of it.
-		if level != Statements {
+		if level.width() < widthStatements {
 			return targetStmt, false
 		}
 		return targetDecl, true
 	case *ast.ForStmt, *ast.RangeStmt, *ast.IfStmt,
 		*ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
-		if level == Summary {
+		if level.width() < widthBlocks {
 			return targetStmt, false
 		}
 		return targetStmt, true
 	case *ast.AssignStmt, *ast.IncDecStmt, *ast.ReturnStmt, *ast.ExprStmt,
 		*ast.LabeledStmt, *ast.GoStmt, *ast.DeferStmt, *ast.SendStmt, *ast.BranchStmt:
-		if level != Statements {
+		if level.width() < widthStatements {
 			return targetStmt, false
 		}
 		return targetStmt, true
@@ -120,6 +138,10 @@ func targetKind(result analysis.Result, level Detail) (target, bool) {
 		return targetStmt, false
 	}
 }
+
+// foldsExpressions reports whether a level carries expression detail folded into the
+// annotation of the target that encloses it.
+func foldsExpressions(level Detail) bool { return level.width() >= widthExpressions }
 
 // annotationFor renders one result into the annotation information for its target.
 //

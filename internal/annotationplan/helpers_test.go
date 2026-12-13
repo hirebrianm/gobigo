@@ -153,7 +153,12 @@ func checkFields(t *testing.T, index int, label string, fields []annotate.Field,
 			t.Errorf("request %d (%s) field %d is %q: %q, want %q: %q",
 				index, label, i, field.Label, field.Value, want[i][0], want[i][1])
 		}
-		if len(field.Continuations) != 0 {
+		// A subexpression group is the one field that carries its own continuation
+		// lines: its excerpt and its cost are content the serializer must not place,
+		// because they are the group's. Every other field leaves the wrapping to the
+		// serializer, so a continuation there would be this package second-guessing
+		// the column budget.
+		if field.Label != "Subexpression" && len(field.Continuations) != 0 {
 			t.Errorf("request %d (%s) field %q carries %d caller-supplied continuations, want none: "+
 				"a continuation is the serializer's to place", index, label, field.Label, len(field.Continuations))
 		}

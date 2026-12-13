@@ -5,8 +5,9 @@ discovery, stripping, serialization, placement, insertion, refresh lifecycle, at
 both dry-run previews print, and the per-file orchestration that drives selection through to preview or publication
 exist in the internal packages `internal/annotate`, `internal/writeback`, `internal/preview`, and `internal/workflow`,
 and are exercised by tests. The first conservative constant-time analysis engine exists in `internal/analysis`, and
-the mapping that turns its results into the annotation requests the refresh lifecycle places — at the summary,
-blocks, and statements detail levels — exists in `internal/annotationplan`; both are exercised by tests. The
+the mapping that turns its results into the annotation requests the refresh lifecycle places — at all five detail
+levels this document names, `summary`, `blocks`, `statements`, `expressions`, and `educational` — exists in
+`internal/annotationplan`; both are exercised by tests. The
 `annotate` and `strip` commands, the `--dry-run` presentation that would print the diff, and the command pipeline
 that would supply those requests do not exist: those parts of this document, and every command example in it, describe
 intended behavior only. The current status reference is the [README](../README.md).

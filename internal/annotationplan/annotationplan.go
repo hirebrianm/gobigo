@@ -21,11 +21,13 @@
 // Control structures receive an annotation at the blocks level and above; the
 // remaining supported statement targets receive one at the statements level.
 //
-// Expression results are not targets at these levels: a subexpression has no
-// standalone insertion point (specification section 5.5), and its result stays
-// visible in PlanResult.Report. Nor does a function literal, whose classification
-// is per invocation of the literal and which the planner never accepts as a
-// target.
+// No expression is a target of its own at any level: a subexpression has no
+// standalone insertion point (specification section 5.5), so an expression result
+// is never requested on its own. At the two levels that carry expression detail it
+// is folded into the one annotation of the nearest enclosing target instead, and at
+// the narrower levels it stays where the report holds it, in PlanResult.Report. Nor
+// is a function literal a target: its classification is per invocation of the
+// literal, and the placement rules do not accept it.
 //
 // An unknown control-flow cost never erases the separately known work inside it:
 // the enclosing construct and the statements of its body are distinct targets and
@@ -33,11 +35,22 @@
 //
 // # Detail levels
 //
-// Detail selects the target set, and the unimplemented levels are rejected
-// explicitly rather than silently downgraded. An expression-level annotation
-// needs verified source excerpts (specification section 5.5), and no verified
-// excerpt mechanism exists yet, so expressions and educational are refused with an
-// error naming what is implemented.
+// Detail selects the target set and the detail each target carries. The target set
+// stops widening after statements: expressions and educational annotate the same
+// targets, and what they add is content inside each target's one annotation — the
+// expression results folded into it, and at educational the reasoning behind a
+// supported bound. Any other level is invalid: it is refused by name rather than
+// silently downgraded to one of the five.
+//
+// # Omissions
+//
+// A piece of expression detail this package cannot represent faithfully is never
+// dropped quietly and the source is never rewritten to make it fit. The construct
+// keeps its own bytes, and the detail that could not be carried is reported in
+// PlanResult.Omissions with the physical position it belongs to and the reason. A
+// target that survives with detail missing also carries a concise Limitations field
+// saying so, because the Provider callback returns requests alone and a consumer
+// reading an annotated file must be able to see that something was left out.
 //
 // # Honesty
 //
@@ -77,6 +90,24 @@ const (
 	// Statements annotates declarations and every supported statement target.
 	// It is the default level.
 	Statements Detail = "statements"
+	// Expressions annotates the same targets as statements, and folds each
+	// expression result into the one block of the target that encloses it. A
+	// statement carrying expression detail becomes a block.
+	Expressions Detail = "expressions"
+	// Educational is expressions plus the explanatory field behind a supported
+	// bound: the rules that produced it.
+	Educational Detail = "educational"
+)
+
+// The relative widths the detail levels have. A target is requested at a level at
+// least as wide as the level that introduced it, which is what lets the target
+// selection state one rule per target kind instead of one per level.
+const (
+	widthSummary = iota
+	widthBlocks
+	widthStatements
+	widthExpressions
+	widthEducational
 )
 
 // String renders the level, so a message can name it.
@@ -98,6 +129,28 @@ type PlanResult struct {
 	// Requests are the annotation requests, in discovery order, one per target.
 	// It is nil when the analysis reported no target at this level.
 	Requests []annotate.Request
+	// Omissions are the pieces of expression detail this plan computed but could
+	// not represent in an annotation, in discovery order. It is nil when nothing
+	// was omitted, which is the case at every level that carries no expression
+	// detail at all, and whenever an excerpt was carried faithfully.
+	Omissions []Omission
+}
+
+// Omission is one piece of expression detail the analysis reported and this plan
+// could not carry into an annotation.
+//
+// Nothing is rewritten to make the detail fit: the expression keeps its own source
+// bytes, and what is missing is reported here instead of being dropped or
+// approximated.
+type Omission struct {
+	// Target is the expression the omitted detail describes: the exact
+	// *syntax.Node analysis reported, never a copy and never a reparse.
+	Target *syntax.Node
+	// Position is the physical location the expression starts at, invalid when the
+	// syntax tree establishes none for it.
+	Position syntax.Position
+	// Reason states why the detail could not be represented. It is never empty.
+	Reason string
 }
 
 // Plan analyzes one discovered file and maps its results onto annotation requests
@@ -127,11 +180,11 @@ func mapFile(file syntax.File, level Detail) (PlanResult, error) {
 	if err != nil {
 		return PlanResult{}, err
 	}
-	requests, err := requestsFor(report, level)
+	requests, omissions, err := requestsFor(report, level, file)
 	if err != nil {
 		return PlanResult{}, err
 	}
-	return PlanResult{Report: report, Requests: requests}, nil
+	return PlanResult{Report: report, Requests: requests, Omissions: omissions}, nil
 }
 
 // Provider returns the request callback a refresh lifecycle or a workflow run is
@@ -169,21 +222,41 @@ func (d Detail) orDefault() Detail {
 	return d
 }
 
+// width returns the level's position from the narrowest to the widest, so a target
+// kind can state the level that introduces it once instead of naming every level
+// above it.
+//
+// The empty level and any level validate has not accepted both resolve to the
+// default, which is what keeps an unvalidated caller from being treated as the
+// widest level.
+func (d Detail) width() int {
+	switch d.orDefault() {
+	case Summary:
+		return widthSummary
+	case Blocks:
+		return widthBlocks
+	case Expressions:
+		return widthExpressions
+	case Educational:
+		return widthEducational
+	default:
+		return widthStatements
+	}
+}
+
 // validate rejects a detail level this package does not implement.
 //
-// The unimplemented levels are named in the error rather than downgraded: a caller
-// that asked for expression-level or educational annotations would otherwise receive
-// statement-level ones and have no way to tell.
+// A level is named in the error rather than downgraded: a caller that asked for a
+// level it misspelled would otherwise receive the default's annotations and have no
+// way to tell. The message states which level that default is, so it names the
+// level a caller gets by asking for nothing rather than leaving it to be inferred
+// from where the level happens to sit in the list.
 func (d Detail) validate() error {
 	switch d.orDefault() {
-	case Summary, Blocks, Statements:
+	case Summary, Blocks, Statements, Expressions, Educational:
 		return nil
-	case "expressions", "educational":
-		return fmt.Errorf("gobigo: the %s detail level is not implemented; an expression-level annotation needs "+
-			"verified source excerpts and none is available, so the implemented levels are %s, %s, and %s "+
-			"(the default)", d, Summary, Blocks, Statements)
 	default:
-		return fmt.Errorf("gobigo: %q is not an annotation detail level; the implemented levels are %s, %s, and "+
-			"%s (the default)", string(d), Summary, Blocks, Statements)
+		return fmt.Errorf("gobigo: %q is not a valid annotation detail level; the implemented levels are %s, %s, "+
+			"%s (the default), %s, and %s", string(d), Summary, Blocks, Statements, Expressions, Educational)
 	}
 }

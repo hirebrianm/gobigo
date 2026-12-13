@@ -639,11 +639,12 @@ func TestAnalysisFailureIsNeverAnEmptySuccess(t *testing.T) {
 	}
 }
 
-// TestProviderValidatesBeforeAnyFileWork covers the once-only validation: an
-// unimplemented level is refused by Provider itself, before any file is loaded or
-// analyzed, and the implemented levels — including the empty default — are accepted.
+// TestProviderValidatesBeforeAnyFileWork covers the once-only validation: a level
+// that is not one of the five is refused by Provider itself, before any file is
+// loaded or analyzed, and the implemented levels — including the empty default — are
+// accepted.
 func TestProviderValidatesBeforeAnyFileWork(t *testing.T) {
-	for _, detail := range []annotationplan.Detail{"expressions", "educational", "nonsense"} {
+	for _, detail := range []annotationplan.Detail{"nonsense", "expression", "Educational"} {
 		provider, err := annotationplan.Provider(detail)
 		if err == nil {
 			t.Errorf("Provider(%q) succeeded, want an error", detail)
@@ -653,7 +654,8 @@ func TestProviderValidatesBeforeAnyFileWork(t *testing.T) {
 		}
 	}
 	for _, detail := range []annotationplan.Detail{"", annotationplan.Summary,
-		annotationplan.Blocks, annotationplan.Statements} {
+		annotationplan.Blocks, annotationplan.Statements, annotationplan.Expressions,
+		annotationplan.Educational} {
 		provider, err := annotationplan.Provider(detail)
 		if err != nil {
 			t.Errorf("Provider(%q): %v", detail, err)

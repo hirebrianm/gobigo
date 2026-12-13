@@ -1,6 +1,7 @@
 package annotationplan_test
 
 import (
+	"fmt"
 	"go/ast"
 	"strings"
 	"testing"
@@ -462,17 +463,26 @@ func TestNoUnrequestedFieldsAreInvented(t *testing.T) {
 	}
 }
 
-// TestUnimplementedDetailLevelsAreRejected covers the explicit rejection: a level
-// this package does not implement is an error naming what is implemented, and the
-// levels it does implement are accepted, with the empty level meaning statements.
-func TestUnimplementedDetailLevelsAreRejected(t *testing.T) {
+// TestUnknownDetailLevelsAreRejected covers the explicit rejection: a level that is
+// not one of the five is an error naming it and listing the implemented levels, and
+// every implemented level is accepted, with the empty level meaning statements.
+//
+// The message is compared exactly, because it is the whole of what a caller is told:
+// it must call the level invalid, name it, list every implemented level, and state
+// that statements is the default rather than whichever level the list ends on.
+func TestUnknownDetailLevelsAreRejected(t *testing.T) {
 	_, file := load(t, "levels.go", knownFixture)
 
-	for _, detail := range []annotationplan.Detail{"expressions", "educational", "Expressions", "detail"} {
+	for _, detail := range []annotationplan.Detail{"Expressions", "Educational", "expression", "detail", "x"} {
 		t.Run(string(detail), func(t *testing.T) {
 			result, err := annotationplan.Plan(file, detail)
 			if err == nil {
 				t.Fatalf("Plan(%q) succeeded with %d requests, want an error", detail, len(result.Requests))
+			}
+			want := fmt.Sprintf("gobigo: %q is not a valid annotation detail level; the implemented levels "+
+				"are summary, blocks, statements (the default), expressions, and educational", detail)
+			if err.Error() != want {
+				t.Errorf("Plan(%q) error is\n%q\nwant\n%q", detail, err, want)
 			}
 			if !strings.Contains(err.Error(), string(detail)) {
 				t.Errorf("Plan(%q) error %q does not name the level", detail, err)
@@ -490,9 +500,12 @@ func TestUnimplementedDetailLevelsAreRejected(t *testing.T) {
 	}
 
 	for _, detail := range []annotationplan.Detail{"", annotationplan.Summary, annotationplan.Blocks,
-		annotationplan.Statements} {
+		annotationplan.Statements, annotationplan.Expressions, annotationplan.Educational} {
 		if _, err := annotationplan.Provider(detail); err != nil {
 			t.Errorf("Provider(%q): %v", detail, err)
+		}
+		if _, err := annotationplan.Plan(file, detail); err != nil {
+			t.Errorf("Plan(%q): %v", detail, err)
 		}
 	}
 }

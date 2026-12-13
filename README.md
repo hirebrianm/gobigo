@@ -10,7 +10,7 @@ declarations, expressions, function calls, branches, and loops contribute to tha
 
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
-> **Project status:** Milestone M1.4, in progress. This section is the current status reference for the project.
+> **Project status:** Milestone M1.4, complete. This section is the current status reference for the project.
 >
 > Implemented: the Go module, a CLI skeleton (`help` and `version`), the local QA workflow, continuous integration,
 > the source annotation specification ([docs/annotations.md](docs/annotations.md)), deterministic target selection
@@ -20,15 +20,16 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 > deterministic unified diff both dry-run previews print, the per-file orchestration that drives selection through to
 > preview or publication, the first conservative constant-time analysis engine that classifies evidence-backed time
 > bounds for the operations one file contains, and the mapping that turns those classifications into the annotation
-> requests the refresh lifecycle places, at the summary, blocks, and statements detail levels. They live in the
-> internal packages `internal/targets`, `internal/source`, `internal/syntax`, `internal/annotate`,
-> `internal/writeback`, `internal/preview`, `internal/workflow`, `internal/analysis`, and `internal/annotationplan`.
+> requests the refresh lifecycle places, at all five specification detail levels: `summary`, `blocks`, `statements`,
+> `expressions`, and `educational`. They live in the internal packages `internal/targets`, `internal/source`,
+> `internal/syntax`, `internal/annotate`, `internal/writeback`, `internal/preview`, `internal/workflow`,
+> `internal/analysis`, and `internal/annotationplan`.
 >
 > Not implemented: every analysis command, so the annotation and preview pipeline still takes complexity values from
-> the caller rather than from the engine — the mapping exists and fits `workflow.Annotate` directly, but no command
-> supplies it yet; the public `annotate` and `strip` commands, including the `--dry-run` presentation that would call
-> the diff and print the report; and the complexity QA `check` command. No public command uses the internal packages
-> yet, and no user-facing command writes to a source file.
+> the caller rather than from the engine — `annotationplan.Provider` supplies the requests and fits `workflow.Annotate`
+> directly, but no command drives it yet; the public `annotate` and `strip` commands, including the `--dry-run`
+> presentation that would call the diff and print the report; and the complexity QA `check` command. No public command
+> uses the internal packages yet, and no user-facing command writes to a source file.
 >
 > The planned command-line interface below describes intended behavior, not available functionality. The annotation
 > example under [Mapping time results to annotation
@@ -750,9 +751,9 @@ resolution. Complexity comes from the request provider it is handed, which `inte
 
 ### Conservative constant-time analysis
 
-Milestone M1.4, in progress, begins the analyzer with `internal/analysis`, the first small, independent analysis
-engine. What exists now is evidence-backed time classification, which the next section maps onto annotation requests;
-no command consumes a classification yet. The engine never writes to disk, never reopens a source file, never executes
+Milestone M1.4 begins the analyzer with `internal/analysis`, the first small, independent analysis engine. What it
+delivers is evidence-backed time classification, which the next section maps onto annotation requests; no command
+consumes a classification yet. The engine never writes to disk, never reopens a source file, never executes
 analyzed code, and retains no state between calls.
 
 **One entry point, exact nodes.** `Analyze(file syntax.File) (Report, error)` classifies the operations one discovered
@@ -787,33 +788,48 @@ its parent.
 
 ### Mapping time results to annotation requests
 
-Milestone M1.4, in progress, completes the link with `internal/annotationplan`. It decides which of a file's analysis
-results become annotation targets and renders each as the annotation information `internal/annotate` serializes and
-places. It is the link and nothing else: it performs no classification, no analysis of its own, and no file I/O, and
-it never mutates the file it was given. It does call `annotate.Serialize` — to confirm a payload renders and to choose
+Milestone M1.4 completes the link with `internal/annotationplan`. It decides which of a file's analysis results become
+annotation targets and renders each as the annotation information `internal/annotate` serializes and places. It is the
+link and nothing else: it performs no classification, no analysis of its own, and no file I/O, and it never mutates
+the file it was given. It does call `annotate.Serialize` — to confirm a payload renders and to choose
 the compact form over a block — but decides no insertion point.
 
 **One entry point, two shapes.** `Plan(file, detail)` returns the requests together with the report they were derived
 from, so a consumer reads every finding — including the results that are not targets at this level — without analyzing
 the file again or reading the source a second time. `Provider(detail)` validates the level once at creation and
 returns the callback `workflow.Annotate` takes, which captures nothing but the resolved level; both paths run the
-analysis once per file and share one mapping. An incomplete parse, a missing file root, and an unimplemented level are
+analysis once per file and share one mapping. An incomplete parse, a missing file root, and an invalid level are
 actionable errors with no requests.
 
 **Detail levels.** `summary` annotates declarations, `blocks` adds control structures, and `statements` — the default,
-which the empty level also means — adds every supported statement. A declaration target receives the separated summary
-block the placement rules require of it; a conditional bound receives a block, because the assumptions it rests on are
-a block-only field and dropping them to save lines would report a precondition as though it were settled. `expressions`
-and `educational` are rejected explicitly rather than silently downgraded: an expression-level annotation needs verified
-source excerpts, and none is available yet.
+which the empty level also means — adds every supported statement. The target set stops widening there: `expressions`
+and `educational` annotate the same targets and add content inside each target's one annotation, the expression results
+folded into it, and at `educational` the reasoning behind a supported bound. A declaration target receives the separated
+summary block the placement rules require of it; a conditional bound receives a block, because the assumptions it rests
+on are a block-only field and dropping them to save lines would report a precondition as though it were settled. Any
+other level is invalid: it is refused by name, never silently downgraded.
+
+**Expression detail is folded, never inserted.** An expression describes work inside a statement's token span, where no
+insertion point exists (specification section 5.5), so no expression ever receives a comment of its own. At the two
+wider levels each expression result becomes a `Subexpression` field group in the one block of the nearest enclosing
+target: the expression's own source bytes as the value, then its inclusive time, the assumptions a conditional bound
+rests on, and at `educational` the evidence behind the bound. A function literal is a boundary — the walk stops at it,
+so a closure's expressions never bubble out into the enclosing declaration. A target carries at most eight such groups:
+the budget is per target, and an expression past it is reported as an omission rather than silently truncated.
+
+**Omissions are typed and visible.** `PlanResult.Omissions` holds the expression detail a plan computed but could not
+represent — an excerpt the grammar could not carry, an expression with no target to carry it, a group past the budget —
+each with the exact node, its physical position, and the reason. A target that survives with detail missing also
+carries a `Limitations` field, because the `Provider` callback returns requests alone and a reader of an annotated file
+must be able to see that something was left out. The source's own bytes are never rewritten to make detail fit.
 
 **What is and is not a target.** Functions, methods, and top-level declarations are targets at every level; an import
 never is, because an annotation above it would separate it from a cgo preamble. Control structures join at `blocks`.
 The remaining supported statements — returns, assignments, calls, increments, control transfer, and local declaration
-statements — join at `statements`. An expression result describes work inside a statement's token span, where no
-insertion point exists, and a function literal is classified per invocation of the literal; neither is a target, and
-both stay visible in the report. An unknown control-flow cost never erases the separately known work in its body: the
-enclosing construct and the statements inside it are distinct targets, requested independently.
+statements — join at `statements`. Expression results are never targets, and neither is a function literal, whose
+classification is per invocation of the literal; both stay visible in `PlanResult.Report` at every level. An unknown
+control-flow cost never erases the separately known work in its body: the enclosing construct and the statements inside
+it are distinct targets, requested independently.
 
 **Placement is the planner's decision.** A request is never pre-filtered for placement safety, so a statement the
 placement rules decline is still requested and its skip is reported with the planner's own reason rather than
@@ -867,6 +883,22 @@ func Width(xs []int) int {
 
 Stripping the result restores the original bytes exactly, and a second run plans no change, so the file keeps its
 identity and its modification time.
+
+The same file at the `expressions` level shows what the wider levels add inside a target. This is the real block the
+mapping produces for the last statement above — same source, same run, nothing else about the file changed:
+
+```go
+    // gobigo:begin
+    // gobigo| Time: Θ(1)
+    // gobigo| Subexpression: n + 1
+    // gobigo+ inclusive time per execution: Θ(1)
+    // gobigo:end
+    return n + 1
+```
+
+`Subexpression` carries the expression's own source bytes, and the `gobigo+` line states that expression's inclusive
+time per execution. At `educational` the same block also carries the evidence behind the bound and the reason field
+behind the target's own.
 
 ### Continuous integration
 

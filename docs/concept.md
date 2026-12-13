@@ -245,7 +245,7 @@ gobigo/
 ```
 
 The layout above is a proposal, not the current tree. The packages that exist today are the ones
-[README](../README.md) lists; the analysis and report packages are proposed.
+[README](../README.md) lists; `internal/report`, `examples`, and `testdata` are still proposed.
 
 Keep symbolic expressions within the analysis package until their complexity warrants a separate package. Avoid
 speculative abstractions and circular dependencies.

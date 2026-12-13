@@ -37,6 +37,16 @@
 // source with it. File nodes in particular do not span the snapshot: trailing
 // comments and newlines lie beyond the last declaration.
 //
+// # Excerpts
+//
+// File.Excerpt returns the snapshot's own bytes for one discovered node's physical
+// range, so a consumer that already located a construct can quote its source
+// without reopening the path, reparsing, or rendering the tree through an AST
+// printer. Discovery retains one private immutable copy of the bytes for this
+// purpose. Excerpt refuses a node this result does not hold, a node whose syntax
+// node has been replaced, and any range that is not the one the tree establishes
+// for it — an in-bounds range included — rather than approximating.
+//
 // # Incomplete source
 //
 // Each snapshot is parsed independently. A file that fails to parse still
@@ -168,6 +178,21 @@ type File struct {
 	// discover.
 	tf *token.File
 
+	// src is a private immutable copy of the snapshot bytes this result was
+	// discovered from, retained so Excerpt can return the exact source a node
+	// occupies without reopening the path or reparsing. It is one copy for the
+	// whole result, never one per node, and it is a copy rather than an alias of
+	// the caller's buffer, so a later edit to those bytes cannot change what an
+	// excerpt reports.
+	src string
+
+	// recorded maps each discovered node this result holds to the syntax node it was
+	// built from, by identity. It is what lets an excerpt be refused for a node this
+	// result does not hold, or for one whose Node has since been replaced, without
+	// rescanning the tree. It is an identity map rather than a set of booleans
+	// because the value it holds is what Excerpt recomputes the recorded range from.
+	recorded map[*Node]ast.Node
+
 	// digest is the SHA-256 of the exact snapshot bytes this result was
 	// discovered from. It binds the result to those bytes so a consumer can
 	// detect a stale result — one discovered from different content under the
@@ -240,6 +265,56 @@ func (f File) Physical(p token.Pos) Position {
 	return tokenPosition(f.tf, p)
 }
 
+// Excerpt returns the exact source bytes one discovered node occupies, and
+// reports whether they were obtained.
+//
+// The text is the snapshot's own bytes for the node's physical range: the
+// half-open range Node.Range denotes, sliced out of the copy discovery retained.
+// Nothing is reformatted, trimmed, re-encoded, or rendered through an AST printer,
+// and the path is never reopened, so the text a consumer holds is the text the
+// author wrote at that position.
+//
+// Node.Range is exported and therefore mutable, so it is trusted only once its
+// consistency with this result has been established. Excerpt reports false rather
+// than approximating when the node is not one this result holds — a node from
+// another tree, another file, or a zero File — when the node no longer holds the
+// syntax node discovery recorded for it, when the syntax tree establishes no range
+// for it, when that range falls outside the source, or when it differs from the
+// range discovery recorded for that node, however plausible the difference looks.
+// An in-bounds range the tree does not establish for the node denotes someone
+// else's source, and quoting it as the node's own would report another construct as
+// authentic.
+//
+// Every check is a lookup, a comparison of the recorded AST node, and one range
+// recomputed from the retained token file, so the cost is constant: the tree is
+// never walked and no node is copied per call.
+//
+// Excerpt mutates nothing, reads no file, and is safe to call concurrently.
+func (f File) Excerpt(node *Node) (string, bool) {
+	if node == nil {
+		return "", false
+	}
+	// The node must be one this result holds, and must still hold the very syntax
+	// node discovery built it from: a replaced Node.Node is another construct even
+	// when the surrounding *Node is one this result holds.
+	original, held := f.recorded[node]
+	if !held || original != node.Node {
+		return "", false
+	}
+	r := node.Range
+	if !r.Valid() || r.Start.Offset < 0 || r.End.Offset > len(f.src) {
+		return "", false
+	}
+	// Compare against the range the token file establishes for that syntax node,
+	// which is the range discovery recorded and the only range this result can
+	// vouch for. A forged range is rejected even when it is valid and wholly
+	// in-bounds, because it still points at bytes the node does not occupy.
+	if r != nodeRange(f.tf, original) {
+		return "", false
+	}
+	return f.src[r.Start.Offset:r.End.Offset], true
+}
+
 // Discover parses each snapshot from its bytes and discovers its syntax.
 //
 // Snapshots are parsed independently and reported in the same order. A file
@@ -274,6 +349,12 @@ func discover(snapshot source.Snapshot) File {
 	file.Diagnostics = diagnostics(tf, snapshot.Path, err)
 	file.Comments = parsed.Comments
 	file.Nodes = discoverNodes(tf, parsed)
+	// The source is copied once here, from the same bytes the digest below is
+	// taken over, so the copy and the digest can never describe different content.
+	// Converting to a string copies, which is what keeps the retained text from
+	// aliasing a buffer the caller may still edit.
+	file.src = string(snapshot.Data)
+	file.recorded = nodeRecord(file.Nodes)
 	// Bind the result to the exact bytes it was parsed from, so a consumer can
 	// detect a stale result before interpreting its positions against other
 	// content. The digest covers the snapshot as given, BOM included.
@@ -415,6 +496,19 @@ func functionContext(n *Node) *Node {
 // parser left incomplete — yields an invalid range rather than a fabricated one.
 func nodeRange(tf *token.File, n ast.Node) Range {
 	return Range{Start: tokenPosition(tf, n.Pos()), End: tokenPosition(tf, n.End())}
+}
+
+// nodeRecord records the nodes one discovery result holds by identity, each with
+// the syntax node it was built from, so a consumer can be told whether a *Node it
+// holds belongs to this result and still describes the syntax discovery reported.
+func nodeRecord(nodes []*Node) map[*Node]ast.Node {
+	recorded := make(map[*Node]ast.Node, len(nodes))
+	for _, node := range nodes {
+		if node != nil && node.Node != nil {
+			recorded[node] = node.Node
+		}
+	}
+	return recorded
 }
 
 // isComment reports whether a node is comment syntax rather than a Go
