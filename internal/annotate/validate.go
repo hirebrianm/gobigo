@@ -33,6 +33,32 @@ import (
 // expected is the number of insertions the plan resolved, used to confirm every
 // generated annotation is recognized as exactly one owned unit.
 func validateCandidate(original []byte, originalFile syntax.File, candidate []byte, expected int) string {
+	return validateCandidateAgainst(original, originalFile, candidate, expected, original)
+}
+
+// validateCandidateAgainst verifies the candidate the same way validateCandidate
+// does, and additionally enforces the FMT-1 guarantee against every baseline that can
+// establish it. baselines are the byte strings whose gofmt stability binds the
+// candidate: when any one of them is gofmt-stable, the candidate must be too.
+//
+// Insert supplies the single snapshot it was given, so the guarantee it enforces is
+// the one its contract states. Refresh supplies two — the incoming annotated file and
+// the annotation-free snapshot stripping produced — because there stripping is part of
+// the transformation, and neither byte string alone states the guarantee:
+//
+//   - An incoming file whose annotation gofmt was already re-indenting is not
+//     gofmt-stable, while the snapshot stripping leaves behind is. A candidate the
+//     formatter would rewrite is then a regression the refresh introduced, and the
+//     stripped snapshot is the only baseline that shows it.
+//   - An incoming file the formatter leaves alone binds the candidate even when
+//     stripping changes it, because that file is the state the caller handed over.
+//
+// Every other check compares against the annotation-free snapshot: that is the source
+// the replacement was built from.
+//
+// The formatter stays an oracle here as everywhere: it is never a source of
+// replacement bytes, and an unstable candidate is refused rather than reformatted.
+func validateCandidateAgainst(original []byte, originalFile syntax.File, candidate []byte, expected int, baselines ...[]byte) string {
 	// 1. The candidate parses successfully.
 	candidateFile := syntax.Discover([]source.Snapshot{{Path: originalFile.Path, Data: candidate}})[0]
 	if !candidateFile.Complete {
@@ -82,35 +108,58 @@ func validateCandidate(original []byte, originalFile syntax.File, candidate []by
 		return "stripping the annotated candidate does not restore the original bytes, so the insertion is refused"
 	}
 
-	// 11. FMT-1: an originally gofmt-clean snapshot must yield a gofmt-stable
-	// candidate. This is the final safeguard for originally clean source, run once
-	// per changed file after the whole plan is applied — not once per request — so a
+	// 11. FMT-1: a gofmt-stable baseline must yield a gofmt-stable candidate. This is
+	// the final safeguard for source the formatter already leaves alone, run once per
+	// changed file after the whole plan is applied — not once per request — so a
 	// placement the conservative planner rules could not rule out is still caught
 	// here. The formatter is the oracle and never a source of replacement bytes: an
 	// unstable candidate is refused and the original bytes are preserved.
-	if reason := fmtStability(original, candidate); reason != "" {
+	if reason := fmtStabilityAcross(candidate, baselines...); reason != "" {
 		return reason
 	}
 
 	return ""
 }
 
-// fmtStability enforces the FMT-1 guarantee for originally gofmt-clean source. When
-// the original is gofmt-stable, the candidate must be too: an annotation that makes
-// the formatter rewrite the file would break the guarantee that annotating clean
-// source keeps it clean. It runs the standard library's formatter as the oracle and
-// never uses its output as replacement source — the refusal preserves the original
-// bytes. An original the formatter would already change is outside the guarantee and
-// is not checked, so such a snapshot is not refused for producing a candidate the
+// fmtStability enforces the FMT-1 guarantee for one baseline: when the baseline is
+// gofmt-stable, the candidate must be too. An annotation that makes the formatter
+// rewrite the file would break the guarantee that annotating clean source keeps it
+// clean. A baseline the formatter would already change is outside the guarantee and
+// binds nothing, so such a snapshot is not refused for producing a candidate the
 // formatter would also change.
 func fmtStability(original, candidate []byte) string {
-	if !fmtStable(original) {
-		return ""
+	return fmtStabilityAcross(candidate, original)
+}
+
+// fmtStabilityAcross enforces the same guarantee over every baseline that can
+// establish it, and ends at the first one that does — a stable baseline either clears
+// the candidate or refuses it, so the candidate is formatted at most once and only
+// when a baseline is stable enough to demand it. A baseline identical to the one
+// before it is not formatted again, which happens on a refresh of a file that carried
+// no annotation, where the incoming bytes and the stripped snapshot are the same bytes.
+func fmtStabilityAcross(candidate []byte, baselines ...[]byte) string {
+	seen := make([][]byte, 0, len(baselines))
+	for _, baseline := range baselines {
+		duplicate := false
+		for _, earlier := range seen {
+			if bytes.Equal(earlier, baseline) {
+				duplicate = true
+				break
+			}
+		}
+		if duplicate {
+			continue
+		}
+		seen = append(seen, baseline)
+		if !fmtStable(baseline) {
+			continue
+		}
+		if fmtStable(candidate) {
+			return ""
+		}
+		return "the annotated candidate is not gofmt-stable even though the original was, so it would break the FMT-1 formatting guarantee and the insertion is refused"
 	}
-	if fmtStable(candidate) {
-		return ""
-	}
-	return "the annotated candidate is not gofmt-stable even though the original was, so it would break the FMT-1 formatting guarantee and the insertion is refused"
+	return ""
 }
 
 // fmtStable reports whether the standard library's formatter leaves data unchanged.

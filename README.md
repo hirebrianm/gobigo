@@ -10,16 +10,17 @@ declarations, expressions, function calls, branches, and loops contribute to tha
 
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
-> **Project status:** Milestone M1.3B. The Go module, a CLI skeleton (`help` and `version`), the local QA workflow,
+> **Project status:** Milestone M1.3C.1. The Go module, a CLI skeleton (`help` and `version`), the local QA workflow,
 > continuous integration, the source annotation specification ([docs/annotations.md](docs/annotations.md), design
 > only), deterministic target selection with read-only source loading, syntactic discovery of Go source with physical
-> source positions, annotation ownership discovery with in-memory stripping, and annotation serialization with
-> conservative placement and in-memory insertion are implemented. Selection, loading, discovery, ownership,
-> serialization, and insertion live in the internal packages `internal/targets`, `internal/source`,
-> `internal/syntax`, and `internal/annotate`; no public command uses them yet, and nothing in the repository writes to
-> a source file. The analyzer and the analysis commands are not yet implemented. The examples and commands describe
-> the intended behavior, not currently available functionality. See [Building and running the CLI](#building-and-running-the-cli)
-> for what works today.
+> source positions, annotation ownership discovery with in-memory stripping, annotation serialization with
+> conservative placement and in-memory insertion, and the in-memory annotation refresh lifecycle are implemented.
+> Selection, loading, discovery, ownership, serialization, insertion, and refresh live in the internal packages
+> `internal/targets`, `internal/source`, `internal/syntax`, and `internal/annotate`; no public command uses them yet,
+> there is no public refresh command, and nothing in the repository writes to a source file. The analyzer and the
+> analysis commands are not yet implemented, so complexity values are supplied by the caller rather than calculated.
+> The examples and commands describe the intended behavior, not currently available functionality. See
+> [Building and running the CLI](#building-and-running-the-cli) for what works today.
 
 ## Motivation
 
@@ -507,9 +508,99 @@ restores the original source shown above byte-for-byte.
 
 **What this milestone does not do.** Insertion requires an annotation-free snapshot apart from preserved near-miss
 comments: a snapshot already holding owned annotations is refused rather than duplicated, so repeated insertion never
-accumulates annotations, and a malformed region keeps the whole-file refusal behavior. Full annotation refresh is
-deferred to a later milestone. The public `annotate` and `strip` commands are not operational yet, no dry-run diff is
-presented, and nothing is written to disk.
+accumulates annotations, and a malformed region keeps the whole-file refusal behavior. Refreshing an annotated file is
+the next milestone's subject, described below. The public `annotate` and `strip` commands are not operational yet, no
+dry-run diff is presented, and nothing is written to disk.
+
+### In-memory annotation refresh
+
+Milestone M1.3C.1 composes the earlier components into the refresh lifecycle of specification section 4.4: annotating a
+file that may already carry annotations replaces them rather than appending to them. `annotate.Refresh` takes a snapshot,
+its syntax discovery result, and a callback that supplies the desired annotation requests.
+
+**Refresh is not an append, and it does not match annotations to targets.** The lifecycle strips the existing owned
+units in memory, discovers syntax against the resulting annotation-free snapshot, and inserts the replacement built
+from that clean snapshot's own nodes. A stale complexity value is therefore replaced, a duplicated annotation collapses
+to one, and an annotation whose target was deleted simply produces no replacement — with no orphan detection, no
+proximity matching, and no target identity, none of which Go provides. Because positions are not stable identifiers,
+this is the only model that works: any edit above an annotation shifts every position below it.
+
+**Requests reference the clean snapshot.** Removing annotations changes physical offsets and AST identities, so a
+request must target a node of the annotation-free tree. The callback receives that tree's discovery result, and a node
+from any other result is rejected by the planner's membership guard. This makes the requirement enforceable rather than
+merely documented.
+
+**Complexity values are supplied by the caller.** Nothing in the lifecycle calculates a complexity class. The callback
+is the seam the future analysis engine will occupy, and a callback rather than an interface keeps the coupling out of
+this package.
+
+The following is real output from the lifecycle, with caller-supplied values:
+
+```go
+// Before
+package allocator
+
+// Sum adds the elements of values.
+func Sum(values []int) int {
+    total := 0
+    for _, v := range values {
+        total += v
+    }
+    return total
+}
+```
+
+```go
+// Refreshed
+package allocator
+
+// gobigo:begin
+// gobigo| Function: Sum
+// gobigo| Input size: n = len(values)
+// gobigo| Time: Θ(n)
+// gobigo| Additional space: Θ(1)
+// gobigo:end:sep
+
+// Sum adds the elements of values.
+func Sum(values []int) int {
+    // gobigo Time: Θ(1)
+    total := 0
+    // gobigo Time: Θ(n) | Iterations: n (total)
+    for _, v := range values {
+        total += v
+    }
+    return total
+}
+```
+
+Stripping the refreshed bytes restores the original source exactly. Refreshing the refreshed bytes with the same
+requests produces byte-identical output and reports no change, which is what makes a later write step a no-op.
+
+**Refresh is all-or-nothing and entirely in memory.** Every safety failure — a malformed annotation region, a refused
+strip, an incomplete parse on either side, a stale or unpaired discovery result, a missing or failing provider, or a
+replacement that fails candidate validation — returns the complete original input with an explicit refusal. The
+intermediate annotation-free snapshot is never returned as a successful refresh. No intermediate source is written to
+disk at any point. A missing provider is refused rather than read as an empty set: a callback that supplied no analysis
+asked for nothing, which is not the request an empty request slice makes.
+
+**Refresh preserves formatting across the whole transformation, not only the insertion.** Whichever byte string the
+formatter already leaves alone — the incoming annotated file, or the annotation-free snapshot stripping produced — binds
+the candidate, and a candidate the formatter would rewrite is refused. Stripping is part of a refresh, so either side can
+hold the guarantee: an annotation sitting between two statements whose trailing comments `gofmt` aligns into one run is
+what keeps them apart, so removing it leaves them adjacent for the formatter to re-align, while an annotation `gofmt`
+was already re-indenting leaves the incoming file unstable and the stripped snapshot clean. Such a refresh is refused
+with the original preserved rather than reformatting the caller's file. The formatter stays the oracle and never a source
+of replacement bytes.
+
+Individual placement skips are not failures: a request the conservative placement rules cannot satisfy is reported in
+the result's plan alongside the placements that were applied, so a skip is never concealed. A refusal after planning
+keeps the plan's skips, so a skipped request still reports its target and its explanation — but a refused refresh
+reports no placements, because it applied none. An explicitly empty request set is distinguished from a failed request —
+it produces clean source, while a set nothing could be placed into leaves the source untouched.
+
+**What this milestone does not do.** Refresh is entirely in memory. There is no public refresh command, no filesystem
+modification capability, no atomic replacement, no dry-run presentation, and no complexity classification: the caller
+supplies the annotation information. The public `annotate` and `strip` commands remain unimplemented.
 
 ### Continuous integration
 

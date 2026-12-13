@@ -1,9 +1,14 @@
 // Package annotate discovers and validates the source annotations GoBigO owns,
-// and removes them from a source snapshot in memory.
+// removes them from a source snapshot in memory, inserts generated ones, and
+// refreshes one into the other.
 //
-// It is the first half of the reversible annotation engine: ownership discovery
-// and stripping. Annotation insertion, serialization, placement, and refresh are
-// later milestones, and no command in this package writes to disk.
+// It is the reversible annotation engine: ownership discovery, stripping,
+// serialization, placement, insertion, and the refresh lifecycle of
+// specification section 4.4. Refresh composes the rest — it strips the existing
+// owned units in memory, discovers syntax against the annotation-free snapshot,
+// and inserts the replacement built from that snapshot's own nodes — so no
+// annotation is ever matched to a target. No command in this package writes to
+// disk, and no complexity class is calculated here.
 //
 // # Ownership
 //
