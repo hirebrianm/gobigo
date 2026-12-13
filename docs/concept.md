@@ -2,9 +2,9 @@
 
 **Status:** Design document for the project's direction. The annotation format and lifecycle it points to are
 specified in [annotations.md](annotations.md) and are implemented in the internal packages, together with the first
-conservative constant-time analysis engine in `internal/analysis`; the analysis commands, the mapping from analysis
-results to annotations, and the public `annotate` and `strip` commands are not. [README](../README.md) is the current
-status reference.
+conservative constant-time analysis engine in `internal/analysis` and the mapping of its results onto annotation
+requests in `internal/annotationplan`; the analysis commands and the public `annotate` and `strip` commands are not.
+[README](../README.md) is the current status reference.
 
 ## 1. Mission
 
@@ -170,7 +170,8 @@ classification (owned, malformed, near-miss), the complexity information model, 
 including generated separator lines, the in-memory refresh lifecycle, placement and safety rules, target
 selection, worked examples, and the acceptance test matrix. Its format, ownership discovery, stripping,
 serialization, placement, insertion, and refresh lifecycle are implemented in the internal packages and exercised
-by tests; the complexity analysis they consume, and the commands that would present the result, are not.
+by tests, as is the complexity analysis they consume and its mapping onto annotation requests; only the commands
+that would present the result are not.
 
 ### Annotation contract
 

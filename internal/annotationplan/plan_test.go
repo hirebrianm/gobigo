@@ -1,0 +1,564 @@
+package annotationplan_test
+
+import (
+	"go/ast"
+	"strings"
+	"testing"
+
+	"github.com/hirebrianm/gobigo/internal/annotate"
+	"github.com/hirebrianm/gobigo/internal/annotationplan"
+)
+
+// The expectations below are reasoned by hand from the cost model internal/analysis
+// documents and the form rules the annotation specification states. Each fixture
+// pairs a construct with the target set and the fields every annotation must carry,
+// and the negative cases matter as much as the positive ones: a level that silently
+// widened, or a bound that quietly became a constant, would still pass the positive
+// cases.
+//
+// The reason strings are the analysis's own, quoted here so an expectation states
+// what an annotation says rather than merely that it says something.
+
+// The analysis's explanations for the shapes these fixtures contain.
+const (
+	reasonTypeDecl = "a package-level type declaration introduces a type; no run-time execution is reported for it"
+	reasonVarDecl  = "a package-level var declaration is evaluated during initialization, outside the " +
+		"per-invocation and per-execution scopes this package reports"
+	reasonLoop = "loops are not supported; the number of iterations depends on a bound this analysis " +
+		"does not evaluate"
+	reasonBranch = "conditional execution is not supported; how many times a branch runs depends on the " +
+		"condition's value, which this analysis does not evaluate"
+	reasonWalk       = "Walk is not a supported constant-time function: " + reasonLoop + "; " + reasonBranch
+	reasonUnresolved = "call through Println is not resolved to a supported operation"
+	assumptionLen    = "the predeclared name is not shadowed by a declaration in another file of the same " +
+		"package, which this analysis cannot read"
+)
+
+// knownFixture is the representative source: one established function, one method,
+// one top-level declaration of each kind, and one function whose cost is not
+// established. It is gofmt-clean, so an end-to-end run over it is not refused for
+// formatting.
+const knownFixture = "package demo\n" +
+	"\n" +
+	"import \"fmt\"\n" +
+	"\n" +
+	"type Counter struct{ total int }\n" +
+	"\n" +
+	"var limit = 10\n" +
+	"\n" +
+	"// Add sums two counts.\n" +
+	"func Add(a, b int) int {\n" +
+	"\tsum := a + b\n" +
+	"\treturn sum\n" +
+	"}\n" +
+	"\n" +
+	"// Total reports the counter.\n" +
+	"func (c Counter) Total() int {\n" +
+	"\treturn c.total\n" +
+	"}\n" +
+	"\n" +
+	"// Walk sums a slice and prints the total.\n" +
+	"func Walk(xs []int) int {\n" +
+	"\tn := len(xs)\n" +
+	"\ttotal := 0\n" +
+	"\tfor i := 0; i < n; i++ {\n" +
+	"\t\ttotal += xs[i]\n" +
+	"\t}\n" +
+	"\tif total > 0 {\n" +
+	"\t\tfmt.Println(total)\n" +
+	"\t}\n" +
+	"\tvar local = n * 2\n" +
+	"\treturn total + local\n" +
+	"}\n"
+
+// TestSummaryLevelAnnotatesDeclarationsOnly covers the summary level: a separated
+// summary block above every function, method, and top-level declaration, and nothing
+// at a statement.
+//
+// Reasoning: a type declaration introduces a type and performs no run-time work, and
+// a var declaration is evaluated during initialization, so neither is inside the
+// per-invocation or per-execution scope the analysis reports — both are unknown,
+// stated explicitly rather than defaulted. Add and Total are straight-line bodies of
+// supported scalar operations, so both are established constant. Walk contains a loop
+// and a branch, so its inclusive cost is unknown. The import is excluded.
+func TestSummaryLevelAnnotatesDeclarationsOnly(t *testing.T) {
+	_, file := load(t, "summary.go", knownFixture)
+	result := plan(t, file, annotationplan.Summary)
+
+	checkRequests(t, result.Requests, []wantRequest{
+		{line: 5, block: true, separator: true, fields: [][2]string{{"Time", "unknown (" + reasonTypeDecl + ")"}}},
+		{line: 7, block: true, separator: true, fields: [][2]string{{"Time", "unknown (" + reasonVarDecl + ")"}}},
+		{line: 10, block: true, separator: true, fields: [][2]string{
+			{"Function", "Add"}, {"Time", "Θ(1)"}},
+		},
+		{line: 16, block: true, separator: true, fields: [][2]string{
+			{"Method", "Total"}, {"Time", "Θ(1)"}},
+		},
+		{line: 21, block: true, separator: true, fields: [][2]string{
+			{"Function", "Walk"}, {"Time", "unknown (" + reasonWalk + ")"}},
+		},
+	})
+	requireExactNodes(t, file, result.Requests)
+}
+
+// TestMethodAndFunctionAreDistinctSymbolLabels covers the method-versus-function
+// naming: a declaration with a receiver is named as a method and one without as a
+// function, and the two labels never appear on one annotation.
+func TestMethodAndFunctionAreDistinctSymbolLabels(t *testing.T) {
+	_, file := load(t, "names.go", knownFixture)
+	result := plan(t, file, annotationplan.Summary)
+
+	var functions, methods int
+	for _, request := range result.Requests {
+		funcDecl, ok := request.Target.Node.(*ast.FuncDecl)
+		if !ok {
+			continue
+		}
+		want := "Function"
+		if funcDecl.Recv != nil && len(funcDecl.Recv.List) > 0 {
+			want = "Method"
+		}
+		var symbols int
+		for _, field := range request.Annotation.Fields {
+			switch field.Label {
+			case "Function", "Method":
+				symbols++
+				if field.Label != want {
+					t.Errorf("%s is named with the %q label, want %q",
+						funcDecl.Name.Name, field.Label, want)
+				}
+				if field.Value != funcDecl.Name.Name {
+					t.Errorf("%s is named %q, want its own declared name",
+						funcDecl.Name.Name, field.Value)
+				}
+			}
+		}
+		if symbols != 1 {
+			t.Errorf("%s carries %d symbol labels, want exactly one", funcDecl.Name.Name, symbols)
+		}
+		if want == "Function" {
+			functions++
+		} else {
+			methods++
+		}
+	}
+	if functions != 2 || methods != 1 {
+		t.Errorf("the fixture names %d functions and %d methods, want 2 and 1", functions, methods)
+	}
+}
+
+// TestBlocksLevelAddsControlStructures covers the blocks level: the same declaration
+// summaries plus an annotation at each control structure, and still nothing at an
+// ordinary statement.
+//
+// Reasoning: a loop's trip count and a branch's taken path are both values the
+// analysis does not evaluate, so both controls are unknown with their own specific
+// reason. The statements inside them are not targets at this level.
+func TestBlocksLevelAddsControlStructures(t *testing.T) {
+	_, file := load(t, "blocks.go", knownFixture)
+	result := plan(t, file, annotationplan.Blocks)
+
+	checkRequests(t, result.Requests, blocksWants())
+}
+
+// blocksWants is the blocks-level target set, reused as the narrower set the wider
+// level must contain unchanged.
+//
+// The loop and the branch are blocks rather than compact lines: their explanations
+// are full sentences that run past the serializer's column budget, and a compact
+// line has no continuation to wrap them into. Rendering them as blocks keeps the
+// whole explanation instead of truncating it.
+func blocksWants() []wantRequest {
+	return []wantRequest{
+		{line: 5, block: true, separator: true, fields: [][2]string{{"Time", "unknown (" + reasonTypeDecl + ")"}}},
+		{line: 7, block: true, separator: true, fields: [][2]string{{"Time", "unknown (" + reasonVarDecl + ")"}}},
+		{line: 10, block: true, separator: true, fields: [][2]string{
+			{"Function", "Add"}, {"Time", "Θ(1)"}},
+		},
+		{line: 16, block: true, separator: true, fields: [][2]string{
+			{"Method", "Total"}, {"Time", "Θ(1)"}},
+		},
+		{line: 21, block: true, separator: true, fields: [][2]string{
+			{"Function", "Walk"}, {"Time", "unknown (" + reasonWalk + ")"}},
+		},
+		{line: 24, block: true, fields: [][2]string{{"Time", "unknown (" + reasonLoop + ")"}}},
+		{line: 27, block: true, fields: [][2]string{{"Time", "unknown (" + reasonBranch + ")"}}},
+	}
+}
+
+// TestStatementsLevelIsTheDefaultAndAddsStatements covers the default level: the
+// declaration summaries, the control structures, and every supported statement, in
+// discovery order.
+//
+// Reasoning: the scalar declarations and returns in Add, Total, and Walk are
+// established constants. Walk's len of a slice is conditional — the analysis cannot
+// read a sibling file that might shadow len — so it carries the certainty tag and the
+// assumption it depends on. The loop's init and post statements and its body keep
+// their own results even though the loop itself is unknown.
+func TestStatementsLevelIsTheDefaultAndAddsStatements(t *testing.T) {
+	_, file := load(t, "statements.go", knownFixture)
+	empty := plan(t, file, "")
+	explicit := plan(t, file, annotationplan.Statements)
+
+	if len(empty.Requests) != len(explicit.Requests) {
+		t.Fatalf("the empty level produced %d requests and statements produced %d; the default must be statements",
+			len(empty.Requests), len(explicit.Requests))
+	}
+	if annotationplan.Detail("").String() != string(annotationplan.Statements) {
+		t.Errorf("Detail(\"\").String() = %q, want %q",
+			annotationplan.Detail("").String(), annotationplan.Statements)
+	}
+
+	blocks := plan(t, file, annotationplan.Blocks)
+	// Widening the level adds targets and never reorders, rewrites, or drops one the
+	// narrower level already covered. The two plans analyze the file separately, so
+	// the sets are compared by what each request says rather than by a shared prefix.
+	checkSubsequence(t, explicit.Requests, blocks.Requests)
+
+	// What statements adds over blocks: the scalar declarations and returns in Add,
+	// Total, and Walk; the conditional len and the statement it feeds; the loop's
+	// init and post statements; the unresolved call; and the local declaration, which
+	// renders as the separated block a declaration receives.
+	checkRequests(t, requestsOutside(explicit.Requests, blocks.Requests), []wantRequest{
+		{line: 11, fields: [][2]string{{"Time", "Θ(1)"}}},
+		{line: 12, fields: [][2]string{{"Time", "Θ(1)"}}},
+		{line: 17, fields: [][2]string{{"Time", "Θ(1)"}}},
+		{
+			line: 22, block: true,
+			fields: [][2]string{{"Time", "Θ(1) (conditional)"}, {"Assumptions", assumptionLen}},
+		},
+		{line: 23, fields: [][2]string{{"Time", "Θ(1)"}}},
+		{line: 24, fields: [][2]string{{"Time", "Θ(1)"}}},
+		{line: 24, fields: [][2]string{{"Time", "Θ(1)"}}},
+		{line: 25, fields: [][2]string{{"Time", "Θ(1)"}}},
+		{line: 28, fields: [][2]string{{"Time", "unknown (" + reasonUnresolved + ")"}}},
+		{line: 30, block: true, separator: true, fields: [][2]string{{"Time", "Θ(1)"}}},
+		{line: 31, fields: [][2]string{{"Time", "Θ(1)"}}},
+	})
+	requireExactNodes(t, file, explicit.Requests)
+}
+
+// TestUnknownControlFlowKeepsKnownBodyWork covers the rule that an unknown
+// control-flow cost must not erase separately known work inside it.
+//
+// Reasoning: the loop is unknown because its trip count is not evaluated, but every
+// statement in its body still has a per-execution result, and the body's own results
+// are requested independently of the loop's.
+func TestUnknownControlFlowKeepsKnownBodyWork(t *testing.T) {
+	const src = "package demo\n" +
+		"\n" +
+		"func Sum(xs []int) int {\n" +
+		"\ttotal := 0\n" +
+		"\tfor _, x := range xs {\n" +
+		"\t\ttotal += x\n" +
+		"\t}\n" +
+		"\treturn total\n" +
+		"}\n"
+
+	_, file := load(t, "body.go", src)
+	result := plan(t, file, annotationplan.Statements)
+
+	// Line 3 is the function and carries the declaration summary; line 4 is the
+	// initialization before the loop; line 5 is the range statement; line 6 is the
+	// accumulation inside it; line 8 is the return. All five keep their own results —
+	// the unknown loop neither swallows the statements around it nor the one inside it.
+	checkRequests(t, result.Requests, []wantRequest{
+		{line: 3, block: true, separator: true, fields: [][2]string{
+			{"Function", "Sum"},
+			{"Time", "unknown (Sum is not a supported constant-time function: " + reasonLoop + ")"},
+		}},
+		{line: 4, fields: [][2]string{{"Time", "Θ(1)"}}},
+		{line: 5, block: true, fields: [][2]string{{"Time", "unknown (" + reasonLoop + ")"}}},
+		{line: 6, fields: [][2]string{{"Time", "Θ(1)"}}},
+		{line: 8, fields: [][2]string{{"Time", "Θ(1)"}}},
+	})
+
+	// The known statement inside the unknown loop is still a supported result in the
+	// report, which is what makes an erasure detectable rather than merely absent.
+	var known int
+	for _, r := range result.Report.Results {
+		if r.Target.Range.Start.Line == 6 && r.Supported() {
+			known++
+		}
+	}
+	if known != 1 {
+		t.Errorf("the accumulation inside the unknown loop has %d supported results, want 1", known)
+	}
+}
+
+// TestLocalDeclarationIsASeparatedBlock covers the local declaration statement: it is
+// a statement target at the statements level only, and it receives the separated block
+// a declaration receives rather than a compact line that would become its
+// documentation (rule P12).
+func TestLocalDeclarationIsASeparatedBlock(t *testing.T) {
+	const src = "package demo\n" +
+		"\n" +
+		"func Store() int {\n" +
+		"\tvar limit = 10\n" +
+		"\treturn limit\n" +
+		"}\n"
+
+	_, file := load(t, "local.go", src)
+	statements := plan(t, file, annotationplan.Statements)
+	checkRequests(t, statements.Requests, []wantRequest{
+		{line: 3, block: true, separator: true, fields: [][2]string{
+			{"Function", "Store"}, {"Time", "Θ(1)"}},
+		},
+		{line: 4, block: true, separator: true, fields: [][2]string{{"Time", "Θ(1)"}}},
+		{line: 5, fields: [][2]string{{"Time", "Θ(1)"}}},
+	})
+
+	// The blocks level covers control structures only, so the declaration statement is
+	// not a target there.
+	blocks := plan(t, file, annotationplan.Blocks)
+	if len(blocks.Requests) != 1 || blocks.Requests[0].Target.Range.Start.Line != 3 {
+		t.Fatalf("the blocks level targets %d requests, want only the function on line 3:\n%s",
+			len(blocks.Requests), dumpRequests(t, blocks.Requests))
+	}
+}
+
+// TestExpressionAndClosureResultsAreNotTargets covers the two result kinds that are
+// reported but never requested: an expression result, whose interior has no insertion
+// point, and a function literal, which the placement rules do not accept as a target.
+//
+// Reasoning: the arithmetic inside the short declaration is a result of the analysis
+// and stays in the report, but no comment can be placed inside the statement's token
+// span. The closure is classified per invocation of the literal, and the literal is
+// not a declaration.
+func TestExpressionAndClosureResultsAreNotTargets(t *testing.T) {
+	const src = "package demo\n" +
+		"\n" +
+		"func Compute(a int) int {\n" +
+		"\tsum := a * 2\n" +
+		"\tdouble := func(x int) int { return x * 2 }\n" +
+		"\treturn double(sum)\n" +
+		"}\n"
+
+	_, file := load(t, "expr.go", src)
+	result := plan(t, file, annotationplan.Statements)
+
+	var expressions, closures int
+	for _, r := range result.Report.Results {
+		switch r.Target.Node.(type) {
+		case *ast.BinaryExpr, *ast.CallExpr:
+			expressions++
+		case *ast.FuncLit:
+			closures++
+		}
+	}
+	if expressions == 0 || closures == 0 {
+		t.Fatalf("the fixture reports %d expression and %d closure results; both must be present to be excluded",
+			expressions, closures)
+	}
+	for _, request := range result.Requests {
+		switch request.Target.Node.(type) {
+		case *ast.BinaryExpr, *ast.CallExpr, *ast.FuncLit:
+			t.Errorf("line %d requested an annotation for %T, which is not a target",
+				request.Target.Range.Start.Line, request.Target.Node)
+		}
+	}
+}
+
+// TestImportIsNeverATarget covers the import exclusion: an import is resolved by the
+// compiler, and an annotation above it would separate it from a cgo preamble.
+func TestImportIsNeverATarget(t *testing.T) {
+	const src = "package demo\n" +
+		"\n" +
+		"import \"fmt\"\n" +
+		"\n" +
+		"func Print() {\n" +
+		"\tfmt.Println(1)\n" +
+		"}\n"
+
+	_, file := load(t, "import.go", src)
+	result := plan(t, file, annotationplan.Statements)
+
+	// The import is a reported result of the analysis, so its absence from the
+	// requests is a selection decision rather than a missing finding.
+	var reported bool
+	for _, r := range result.Report.Results {
+		if r.Target.Range.Start.Line == 3 {
+			reported = true
+		}
+	}
+	if !reported {
+		t.Error("the import produced no analysis result, so its exclusion is untested")
+	}
+	for _, request := range result.Requests {
+		if request.Target.Range.Start.Line == 3 {
+			t.Error("the import on line 3 received an annotation request")
+		}
+	}
+}
+
+// TestUnknownIsAnExplicitResultNotADefault covers the honesty rule for a result the
+// rules do not cover: the annotation states an unknown with the analysis's own
+// specific reason, and never a constant and never nothing.
+//
+// Reasoning: no importer is installed, so strings.Fields is outside this analysis and
+// the call has no established cost. The annotation must say so, and the reason must
+// be the analysis's own statement rather than a guess this package invented.
+func TestUnknownIsAnExplicitResultNotADefault(t *testing.T) {
+	const src = "package demo\n" +
+		"\n" +
+		"import \"strings\"\n" +
+		"\n" +
+		"func Shape(s string) int {\n" +
+		"\twords := strings.Fields(s)\n" +
+		"\tn := len(words)\n" +
+		"\treturn n\n" +
+		"}\n"
+
+	_, file := load(t, "unknown.go", src)
+	result := plan(t, file, annotationplan.Statements)
+
+	for _, request := range result.Requests {
+		for _, line := range render(t, request) {
+			if strings.Contains(line, "Θ") {
+				t.Errorf("line %d renders %q, which claims a bound the analysis did not establish",
+					request.Target.Range.Start.Line, line)
+			}
+		}
+	}
+
+	var unknowns int
+	for _, r := range result.Report.Results {
+		if r.Supported() {
+			continue
+		}
+		unknowns++
+		if r.Reason == "" {
+			t.Errorf("line %d is unknown with no reason", r.Target.Range.Start.Line)
+		}
+	}
+	if unknowns == 0 {
+		t.Error("the fixture produced no unknown result, so the case is untested")
+	}
+}
+
+// TestNoUnrequestedFieldsAreInvented covers the scope limit: the analysis reports
+// time only, so no annotation may carry a space measure, an execution count, an
+// input-size symbol, or a field no result supports.
+func TestNoUnrequestedFieldsAreInvented(t *testing.T) {
+	_, file := load(t, "scope.go", knownFixture)
+	result := plan(t, file, annotationplan.Statements)
+
+	forbidden := map[string]bool{
+		"Input size": true, "Iterations": true, "Evaluations": true, "Executions": true,
+		"Additional space": true, "Output space": true, "Total space": true,
+		"Stack space": true, "Peak retained": true, "Cumulative allocation": true,
+		"Time (best)": true, "Time (worst)": true, "Time (expected)": true,
+		"Time (amortized)": true, "Local time": true, "Cumulative time": true,
+		"Subexpression": true, "Bound": true, "Improvement": true, "Trade-off": true,
+		"Prerequisites": true, "Limitations": true, "Reason": true,
+	}
+	for _, request := range result.Requests {
+		for _, field := range request.Annotation.Fields {
+			if forbidden[field.Label] {
+				t.Errorf("line %d carries the %q field, which no analysis result supports",
+					request.Target.Range.Start.Line, field.Label)
+			}
+		}
+	}
+}
+
+// TestUnimplementedDetailLevelsAreRejected covers the explicit rejection: a level
+// this package does not implement is an error naming what is implemented, and the
+// levels it does implement are accepted, with the empty level meaning statements.
+func TestUnimplementedDetailLevelsAreRejected(t *testing.T) {
+	_, file := load(t, "levels.go", knownFixture)
+
+	for _, detail := range []annotationplan.Detail{"expressions", "educational", "Expressions", "detail"} {
+		t.Run(string(detail), func(t *testing.T) {
+			result, err := annotationplan.Plan(file, detail)
+			if err == nil {
+				t.Fatalf("Plan(%q) succeeded with %d requests, want an error", detail, len(result.Requests))
+			}
+			if !strings.Contains(err.Error(), string(detail)) {
+				t.Errorf("Plan(%q) error %q does not name the level", detail, err)
+			}
+			if len(result.Requests) != 0 || len(result.Report.Results) != 0 {
+				t.Errorf("Plan(%q) returned %d requests and %d results, want none",
+					detail, len(result.Requests), len(result.Report.Results))
+			}
+			// Provider validates before any file work, so the same refusal comes from
+			// it without a file being analyzed at all.
+			if provider, err := annotationplan.Provider(detail); err == nil && provider != nil {
+				t.Errorf("Provider(%q) succeeded, want an error", detail)
+			}
+		})
+	}
+
+	for _, detail := range []annotationplan.Detail{"", annotationplan.Summary, annotationplan.Blocks,
+		annotationplan.Statements} {
+		if _, err := annotationplan.Provider(detail); err != nil {
+			t.Errorf("Provider(%q): %v", detail, err)
+		}
+	}
+}
+
+// TestSerializationUsesTheOwnedGrammar checks the rendered lines verbatim for the
+// forms the mapping produces, so the markers, the certainty tag, the wrapped
+// continuation, and the separator are asserted as text rather than as fields.
+func TestSerializationUsesTheOwnedGrammar(t *testing.T) {
+	_, file := load(t, "grammar.go", knownFixture)
+	result := plan(t, file, annotationplan.Statements)
+
+	cases := []struct {
+		name string
+		line int
+		want string
+	}{
+		{
+			name: "an established declaration summary is a separated block",
+			line: 10,
+			want: "// gobigo:begin\n" +
+				"// gobigo| Function: Add\n" +
+				"// gobigo| Time: Θ(1)\n" +
+				"// gobigo:end:sep\n",
+		},
+		{
+			name: "a conditional statement carries its tag and its assumption",
+			line: 22,
+			want: "// gobigo:begin\n" +
+				"// gobigo| Time: Θ(1) (conditional)\n" +
+				"// gobigo| Assumptions: the predeclared name is not shadowed by a declaration in another file of the\n" +
+				"// gobigo+ same package, which this analysis cannot read\n" +
+				"// gobigo:end\n",
+		},
+		{
+			name: "an explanation too long for one line is wrapped, not truncated",
+			line: 24,
+			want: "// gobigo:begin\n" +
+				"// gobigo| Time: unknown (loops are not supported; the number of iterations depends on a bound this\n" +
+				"// gobigo+ analysis does not evaluate)\n" +
+				"// gobigo:end\n",
+		},
+		{
+			name: "a short unknown stays compact",
+			line: 28,
+			want: "// gobigo Time: unknown (call through Println is not resolved to a supported operation)\n",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			request := targetAt(t, result.Requests, tc.line)
+			if got := strings.Join(render(t, request), "\n") + "\n"; got != tc.want {
+				t.Errorf("the annotation for line %d renders as:\n%s\nwant:\n%s", tc.line, got, tc.want)
+			}
+		})
+	}
+}
+
+// targetAt returns the request whose target starts on the given physical line.
+func targetAt(t *testing.T, requests []annotate.Request, line int) annotate.Request {
+	t.Helper()
+	for _, request := range requests {
+		if request.Target.Range.Start.Line == line {
+			return request
+		}
+	}
+	t.Fatalf("no request targets line %d", line)
+	return annotate.Request{}
+}

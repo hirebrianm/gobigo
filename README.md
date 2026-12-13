@@ -18,21 +18,23 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 > ownership discovery with in-memory stripping, annotation serialization with conservative placement and in-memory
 > insertion, the in-memory annotation refresh lifecycle, the shared atomic write path with conflict detection, the
 > deterministic unified diff both dry-run previews print, the per-file orchestration that drives selection through to
-> preview or publication, and the first conservative constant-time analysis engine that classifies evidence-backed
-> time bounds for the operations one file contains. They live in the internal packages `internal/targets`,
-> `internal/source`, `internal/syntax`, `internal/annotate`, `internal/writeback`, `internal/preview`,
-> `internal/workflow`, and `internal/analysis`.
+> preview or publication, the first conservative constant-time analysis engine that classifies evidence-backed time
+> bounds for the operations one file contains, and the mapping that turns those classifications into the annotation
+> requests the refresh lifecycle places, at the summary, blocks, and statements detail levels. They live in the
+> internal packages `internal/targets`, `internal/source`, `internal/syntax`, `internal/annotate`,
+> `internal/writeback`, `internal/preview`, `internal/workflow`, `internal/analysis`, and `internal/annotationplan`.
 >
-> Not implemented: the mapping from analysis results to annotations — the engine now produces classifications, but
-> nothing turns them into annotation values yet — and every analysis command, so the annotation and preview pipeline
-> still takes complexity values from the caller rather than from the engine; the public `annotate` and `strip`
-> commands, including the `--dry-run` presentation that would call the diff and print the report; and the complexity
-> QA `check` command. No public command uses the internal packages yet, and no user-facing command writes to a source
-> file.
+> Not implemented: every analysis command, so the annotation and preview pipeline still takes complexity values from
+> the caller rather than from the engine — the mapping exists and fits `workflow.Annotate` directly, but no command
+> supplies it yet; the public `annotate` and `strip` commands, including the `--dry-run` presentation that would call
+> the diff and print the report; and the complexity QA `check` command. No public command uses the internal packages
+> yet, and no user-facing command writes to a source file.
 >
 > The planned command-line interface below describes intended behavior, not available functionality. The annotation
-> examples inside the milestone sections are the output the implemented engine produces for caller-supplied values.
-> See [Building and running the CLI](#building-and-running-the-cli) for what works today.
+> example under [Mapping time results to annotation
+> requests](#mapping-time-results-to-annotation-requests) is the actual output the implemented analysis and mapping
+> produce; the annotation examples inside the other milestone sections are for caller-supplied values. See [Building
+> and running the CLI](#building-and-running-the-cli) for what works today.
 
 ## Motivation
 
@@ -356,9 +358,10 @@ anything at runtime. Results are deterministic: files come back in snapshot orde
 pre-order traversal that stays stable where nodes share a position, with no node reported twice and no dependence on
 map iteration order.
 
-Discovery is a foundation, not an analysis. Complexity classification now exists as a separate engine
-(`internal/analysis`, described under milestone M1.4), but annotation placement from analysis results and every
-analysis command remain unimplemented, and no public command exposes discovery today.
+Discovery is a foundation, not an analysis. Complexity classification exists as a separate engine
+(`internal/analysis`, described under milestone M1.4), and the mapping from its results onto annotation requests
+exists too (`internal/annotationplan`, described under the same milestone), but every analysis command remains
+unimplemented and no public command exposes discovery today.
 
 ### Annotation ownership and in-memory stripping
 
@@ -544,8 +547,9 @@ from any other result is rejected by the planner's membership guard. This makes 
 merely documented.
 
 **Complexity values are supplied by the caller.** Nothing in the lifecycle calculates a complexity class. The callback
-is the seam the analysis engine will occupy once its results are mapped to annotation values — that mapping does not
-exist yet — and a callback rather than an interface keeps the coupling out of this package.
+is the seam the analysis engine occupies: `annotationplan.Provider` returns a callback that fits here directly, so a
+request is derived from an analyzed file rather than typed by hand. A callback rather than an interface keeps that
+coupling out of this package.
 
 The following is real output from the lifecycle, with caller-supplied values:
 
@@ -613,9 +617,9 @@ reports no placements, because it applied none. An explicitly empty request set 
 it produces clean source, while a set nothing could be placed into leaves the source untouched.
 
 **What this milestone does not do.** Refresh is entirely in memory. There is no public refresh command, no filesystem
-modification capability, no dry-run presentation, and nothing that fills the annotation information in: the caller
-supplies it, because the mapping from an analysis result to an annotation value does not exist yet. The public
-`annotate` and `strip` commands remain unimplemented.
+modification capability, and no dry-run presentation. Filling the annotation information in from an analysis result is
+not part of it either: the caller supplies the requests. That mapping is implemented separately in
+`internal/annotationplan`, and the public `annotate` and `strip` commands remain unimplemented.
 
 ### Unified previews
 
@@ -701,8 +705,9 @@ old target's other names retain the original contents (specification section 4.9
 
 **Limits.** No cross-process locking, and no durability claim beyond the atomicity of the rename. Cleanup is best
 effort. The code checks the temporary entry's identity before attempting removal. There are no public `annotate` or
-`strip` commands, no dry-run command, and no complexity value flowing into a write-back path yet. Platform support is
-macOS and Linux; `Replace` refuses elsewhere.
+`strip` commands and no dry-run command, so nothing drives a write-back from an analysis result on its own yet: the
+bytes to write are the caller's, though `annotationplan.Provider` now supplies the requests that produce them.
+Platform support is macOS and Linux; `Replace` refuses elsewhere.
 
 ### Annotation and strip orchestration
 
@@ -730,24 +735,25 @@ one that does not parse completely, a provider that failed, a planning or valida
 have allowed, and a refused publication fail that file and make `Report.Failed()` true. A conflict is matched with
 `errors.Is` against `writeback.ErrConflict`.
 
-**Nothing is inferred.** Complexity information arrives through the request provider `Annotate` is given, and a nil
-provider is an invalid invocation rather than an empty annotation set; `Strip` needs no analysis at all. The report
-carries what a user-facing message needs — a display path relative to the base, whether the file would or did change,
+**Nothing is inferred.** Complexity information arrives through the request provider `Annotate` is given — in a real
+run that is `annotationplan.Provider` over the analyzed file — and a nil provider is an invalid invocation rather than
+an empty annotation set; `Strip` needs no analysis at all. The report carries what a user-facing message needs — a
+display path relative to the base, whether the file would or did change,
 the diff, ownership findings, parser diagnostics, placement skips with their positions and reasons, the line-count
 shift that section 5.6 requires an `annotate` message to state, and hard-link reports — and retains no syntax tree and
 no whole-file content across the batch. A preview's diff is the one exception, and it holds excerpts of the planned
 change rather than the file.
 
-**What this milestone does not do.** There is no command, no output, and no analysis: the workflow is a library the
-future `annotate` and `strip` commands will call. It performs no type checking and no dependency resolution, so the
-complexity values remain the caller's.
+**What this milestone does not do.** There is no command, no output, and no analysis of its own: the workflow is a
+library the future `annotate` and `strip` commands will call, and it performs no type checking and no dependency
+resolution. Complexity comes from the request provider it is handed, which `internal/annotationplan` now supplies.
 
 ### Conservative constant-time analysis
 
 Milestone M1.4, in progress, begins the analyzer with `internal/analysis`, the first small, independent analysis
-engine. What exists now is evidence-backed time classification; mapping results to annotations is not implemented, so
-no command or write-back path consumes a classification yet. The engine never writes to disk, never reopens a source
-file, never executes analyzed code, and retains no state between calls.
+engine. What exists now is evidence-backed time classification, which the next section maps onto annotation requests;
+no command consumes a classification yet. The engine never writes to disk, never reopens a source file, never executes
+analyzed code, and retains no state between calls.
 
 **One entry point, exact nodes.** `Analyze(file syntax.File) (Report, error)` classifies the operations one discovered
 file contains. `Report.Results` is deterministic in discovery order, and each `Result.Target` is the exact
@@ -778,6 +784,89 @@ proven cost: the engine asserts a cost only where it has evidence for one. The r
 never sufficient on its own, a parent never claims a bound by skipping an unsupported child or by ignoring a call,
 initializer, implicit conversion, or right-hand side, and a closure is classified separately rather than summed into
 its parent.
+
+### Mapping time results to annotation requests
+
+Milestone M1.4, in progress, completes the link with `internal/annotationplan`. It decides which of a file's analysis
+results become annotation targets and renders each as the annotation information `internal/annotate` serializes and
+places. It is the link and nothing else: it performs no classification, no analysis of its own, and no file I/O, and
+it never mutates the file it was given. It does call `annotate.Serialize` — to confirm a payload renders and to choose
+the compact form over a block — but decides no insertion point.
+
+**One entry point, two shapes.** `Plan(file, detail)` returns the requests together with the report they were derived
+from, so a consumer reads every finding — including the results that are not targets at this level — without analyzing
+the file again or reading the source a second time. `Provider(detail)` validates the level once at creation and
+returns the callback `workflow.Annotate` takes, which captures nothing but the resolved level; both paths run the
+analysis once per file and share one mapping. An incomplete parse, a missing file root, and an unimplemented level are
+actionable errors with no requests.
+
+**Detail levels.** `summary` annotates declarations, `blocks` adds control structures, and `statements` — the default,
+which the empty level also means — adds every supported statement. A declaration target receives the separated summary
+block the placement rules require of it; a conditional bound receives a block, because the assumptions it rests on are
+a block-only field and dropping them to save lines would report a precondition as though it were settled. `expressions`
+and `educational` are rejected explicitly rather than silently downgraded: an expression-level annotation needs verified
+source excerpts, and none is available yet.
+
+**What is and is not a target.** Functions, methods, and top-level declarations are targets at every level; an import
+never is, because an annotation above it would separate it from a cgo preamble. Control structures join at `blocks`.
+The remaining supported statements — returns, assignments, calls, increments, control transfer, and local declaration
+statements — join at `statements`. An expression result describes work inside a statement's token span, where no
+insertion point exists, and a function literal is classified per invocation of the literal; neither is a target, and
+both stay visible in the report. An unknown control-flow cost never erases the separately known work in its body: the
+enclosing construct and the statements inside it are distinct targets, requested independently.
+
+**Placement is the planner's decision.** A request is never pre-filtered for placement safety, so a statement the
+placement rules decline is still requested and its skip is reported with the planner's own reason rather than
+suppressed here.
+
+**Nothing is invented.** Every bound, reason, and assumption in a request is the analysis's own, carried through
+unchanged. An unknown is an explicit unknown carrying the analysis's explanation, never a constant and never an
+omission; time is per entry into the target, so no request states a cumulative estimate, an iteration count, or a
+space measure. A failed analysis is an error with no requests, never an empty request set, because an empty set would
+ask the refresh lifecycle to remove the annotations a file already holds.
+
+#### An actual example
+
+This is the real output of the implemented analysis and mapping over the `statements` level, for a function that reads
+a slice length, guards the empty case with a branch, and returns a column count. The three certainty shapes appear in
+one file: the established constant inside the branch, the conditional `len` with the assumption it depends on, and the
+unknown bounds that carry their own specific reasons. The block is indented with spaces, as every code block in this
+document is; the source is tab-indented, and neither run rewrites the source's own indentation.
+
+```go
+package demo
+
+// gobigo:begin
+// gobigo| Function: Width
+// gobigo| Time: unknown (Width is not a supported constant-time function: conditional execution is
+// gobigo+ not supported; how many times a branch runs depends on the condition's value, which this
+// gobigo+ analysis does not evaluate)
+// gobigo:end:sep
+
+// Width reports the width of a row drawn from xs: zero for an empty row, and
+// otherwise one column per element plus one column for the trailing border.
+func Width(xs []int) int {
+    // gobigo:begin
+    // gobigo| Time: Θ(1) (conditional)
+    // gobigo| Assumptions: the predeclared name is not shadowed by a declaration in another file of the
+    // gobigo+ same package, which this analysis cannot read
+    // gobigo:end
+    n := len(xs)
+    // gobigo:begin
+    // gobigo| Time: unknown (conditional execution is not supported; how many times a branch runs
+    // gobigo+ depends on the condition's value, which this analysis does not evaluate)
+    // gobigo:end
+    if n == 0 {
+        // gobigo Time: Θ(1)
+        return 0
+    }
+    // gobigo Time: Θ(1)
+    return n + 1
+}
+```
+
+Stripping the result restores the original bytes exactly, and a second run plans no change, so the file keeps its
+identity and its modification time.
 
 ### Continuous integration
 

@@ -1,0 +1,263 @@
+package annotationplan
+
+import (
+	"fmt"
+	"go/ast"
+	"go/token"
+	"strings"
+
+	"github.com/hirebrianm/gobigo/internal/analysis"
+	"github.com/hirebrianm/gobigo/internal/annotate"
+)
+
+// This file decides which of a file's analysis results become annotation requests
+// at a detail level, and renders each one into the annotation information the
+// annotate engine serializes and places.
+//
+// It holds no rule of its own about cost: every bound, reason, and assumption in a
+// request is the analysis's own, carried through unchanged. What happens here is
+// target selection and field choice.
+
+// requestsFor maps one report's results onto annotation requests, in discovery
+// order and one per target. The level is the caller's resolved one: validation and
+// defaulting happen once, upstream, not per request.
+//
+// Results that are not targets at this level are left out of the requests but stay
+// in the report the caller receives, so no finding disappears: an expression result
+// describes work inside a statement's token span, where no insertion point exists,
+// and a function literal is classified per invocation of the literal.
+func requestsFor(report analysis.Report, level Detail) ([]annotate.Request, error) {
+	var requests []annotate.Request
+	for _, result := range report.Results {
+		kind, ok := targetKind(result, level)
+		if !ok {
+			continue
+		}
+		requests = append(requests, annotate.Request{
+			Target:     result.Target,
+			Annotation: annotationFor(result, kind),
+		})
+	}
+	// Every payload is rendered once here, so a request this function returns is a
+	// request the annotate engine can emit. Refusing beats handing back a request
+	// whose serialization fails later and gets reported as a placement skip, which
+	// would read as a placement problem rather than the payload problem it is.
+	for _, request := range requests {
+		if _, err := annotate.Serialize(request.Annotation); err != nil {
+			return nil, fmt.Errorf("gobigo: %s: the annotation for the target at line %d could not be rendered: %w",
+				report.Path, request.Target.Range.Start.Line, err)
+		}
+	}
+	return requests, nil
+}
+
+// target is the annotation form a target's kind requires: a declaration target
+// receives the separated summary block the placement rules require of it, and a
+// statement target receives a compact line or a block that declares no separator.
+type target int
+
+const (
+	// targetDecl is a function, method, top-level declaration, or a declaration
+	// statement.
+	targetDecl target = iota
+	// targetStmt is an executable statement.
+	targetStmt
+)
+
+// targetKind classifies one analysis result as a target at a detail level, and
+// reports whether it is one at all.
+//
+// A function, method, or top-level declaration is a target at every level. Control
+// structures are targets from the blocks level up. Every other supported statement
+// — a return, an assignment, a call, an increment, a local declaration statement —
+// is a target at the statements level, which is the default.
+//
+// Three result kinds are never targets. An expression result describes work inside
+// a statement's token span, where no insertion point exists (specification section
+// 5.5), so its result is reported and not requested. A function literal is
+// classified per invocation of the literal and is not a declaration the placement
+// rules accept as a target. An import is resolved by the compiler and must never
+// receive an annotation that would separate it from a cgo preamble.
+//
+// What is *not* decided here is whether a target can be placed. A statement the
+// placement rules decline — one inside a control header, one sharing a line with
+// another statement, a labeled statement — is still requested, so its skip is
+// reported with the planner's own reason instead of being suppressed here.
+func targetKind(result analysis.Result, level Detail) (target, bool) {
+	switch node := result.Target.Node.(type) {
+	case *ast.FuncDecl:
+		return targetDecl, true
+	case *ast.GenDecl:
+		// Only a top-level declaration reaches here: the analysis reports one inside
+		// a body as the declaration statement that wraps it.
+		if node.Tok == token.IMPORT {
+			return targetStmt, false
+		}
+		return targetDecl, true
+	case *ast.DeclStmt:
+		// A declaration statement is a statement target — the blocks level covers
+		// control structures only — but it renders as the separated block a
+		// declaration receives, because the placement rules require that of it.
+		if level != Statements {
+			return targetStmt, false
+		}
+		return targetDecl, true
+	case *ast.ForStmt, *ast.RangeStmt, *ast.IfStmt,
+		*ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
+		if level == Summary {
+			return targetStmt, false
+		}
+		return targetStmt, true
+	case *ast.AssignStmt, *ast.IncDecStmt, *ast.ReturnStmt, *ast.ExprStmt,
+		*ast.LabeledStmt, *ast.GoStmt, *ast.DeferStmt, *ast.SendStmt, *ast.BranchStmt:
+		if level != Statements {
+			return targetStmt, false
+		}
+		return targetStmt, true
+	default:
+		// Expressions, function literals, and anything else the placement rules do
+		// not accept as a target.
+		return targetStmt, false
+	}
+}
+
+// annotationFor renders one result into the annotation information for its target.
+//
+// The form follows the content, not the level. A declaration target is always a
+// block closed by a separator, because a compact annotation is never used at a
+// declaration (rule P12).
+//
+// A statement is compact when its content fits on one line, which is the everyday
+// form and the quietest one. It becomes a block in the two cases where compact
+// cannot carry the content honestly:
+//
+//   - A conditional bound. The assumptions a conditional bound depends on are a
+//     block-only field, and dropping them to save lines would report a precondition
+//     the bound rests on as though it were settled. The assumptions travel with
+//     every unit that carries one.
+//   - A value too long for one line. The analysis's explanation of an unknown is a
+//     full sentence, and the compact form has no continuation line to wrap it into.
+//     A block wraps it under the serializer's own column budget instead of
+//     truncating the explanation or running past the width every other generated
+//     line respects.
+//
+// An unknown bound states the analysis's explanation inside its value, which is how
+// specification section 2.3 renders it, rather than leaving a bare unknown that says
+// nothing about why. A supported bound's explanation restates the rule that produced
+// it and is left to the report: repeating it on every annotated statement is
+// boilerplate, and the finding is not lost by leaving it there.
+func annotationFor(result analysis.Result, kind target) annotate.Annotation {
+	bound := result.Time
+	conditional := bound.Certainty == analysis.CertaintyConditional
+
+	annotation := annotate.Annotation{Block: kind == targetDecl || conditional}
+	if label, name := symbolLabel(result); label != "" {
+		annotation.Fields = append(annotation.Fields, annotate.Field{Label: label, Value: name})
+	}
+	annotation.Fields = append(annotation.Fields, annotate.Field{Label: "Time", Value: boundValue(result)})
+	if conditional {
+		annotation.Fields = append(annotation.Fields,
+			annotate.Field{Label: "Assumptions", Value: join(bound.Assumptions)})
+	}
+	if !annotation.Block && !fitsCompact(annotation) {
+		annotation.Block = true
+	}
+	// A separator belongs to a declaration summary alone: it is what keeps the block
+	// from becoming the declaration's documentation. A statement block owns no
+	// separator (rule P12).
+	annotation.Separator = kind == targetDecl
+	return annotation
+}
+
+// fitsCompact reports whether an annotation's content is short enough for the
+// compact form, judged by the serializer rather than by a width restated here.
+//
+// The question is asked of the block rendering of the same fields: a block emits one
+// line per field unless the serializer had to wrap a value into owned continuation
+// lines, so a block longer than its fields means the content overflowed the column
+// budget. That is the serializer's own budget, read from its own output, so the two
+// forms can never disagree about what fits and no second constant can drift from the
+// first.
+//
+// The block form's field lines carry a one-character-longer marker than the compact
+// line does, so the judgement is conservative by a column or two: content that just
+// barely fits is rendered as a block, which is always safe.
+//
+// The check is a measurement, not a validation. An annotation that does not fit is
+// still valid, and the caller renders it as a block, where the serializer wraps the
+// value and nothing is lost.
+func fitsCompact(annotation annotate.Annotation) bool {
+	block := annotation
+	block.Block = true
+	lines, err := annotate.Serialize(block)
+	if err != nil {
+		// An annotation the serializer refuses is not one this package can choose a
+		// form for; requestsFor reports the refusal.
+		return true
+	}
+	// One begin line, one line per unwrapped field, and one end line.
+	return len(lines) == len(annotation.Fields)+2
+}
+
+// symbolLabel names the declaration an annotation describes, as the block's symbol
+// field. A method is named as a method and a function as a function; the two labels
+// are alternatives for one role, so an annotation carries one of them and never
+// both.
+//
+// A declaration with no single name — a var, const, or type declaration, or a
+// declaration statement — carries no symbol field. Naming its first spec would name
+// one of several things the declaration declares, and a name the analysis did not
+// report is a name this package would be inventing.
+func symbolLabel(result analysis.Result) (label, name string) {
+	funcDecl, ok := result.Target.Node.(*ast.FuncDecl)
+	if !ok {
+		return "", ""
+	}
+	if funcDecl.Recv != nil && len(funcDecl.Recv.List) > 0 {
+		return "Method", funcDecl.Name.Name
+	}
+	return "Function", funcDecl.Name.Name
+}
+
+// boundValue renders a bound the way specification section 2.3 reads it: the
+// notation and its expression, the certainty tag when the bound is not
+// established, and — for a bound that asserts nothing — the analysis's explanation
+// in place of an expression, as `unknown (reason)`.
+//
+// The kind and expression come from the analysis verbatim. An unknown bound
+// therefore renders as an explicit unknown carrying its reason rather than as an
+// empty value the grammar would refuse, and never as a constant.
+func boundValue(result analysis.Result) string {
+	bound := result.Time
+	if !bound.Supported() {
+		return bound.Kind.String() + " (" + orNoReason(result) + ")"
+	}
+	value := bound.Kind.String() + "(" + bound.Expression + ")"
+	if bound.Certainty == analysis.CertaintyConditional {
+		return value + " (" + bound.Certainty.String() + ")"
+	}
+	return value
+}
+
+// join renders a list as one field value. A field value is a single line, so the
+// items are joined with a separator the grammar carries and keep their own order:
+// reordering or dropping an assumption would change what the bound depends on.
+//
+// The list is never empty when this is called — a conditional bound always lists
+// what it is conditional on — so the fallback names the absence rather than
+// emitting an empty payload.
+func join(items []string) string {
+	if len(items) == 0 {
+		return "no assumption is stated"
+	}
+	return strings.Join(items, "; ")
+}
+
+// orNoReason is the explanation an unknown result carries, with a fallback for a
+// result that reports none, so a rendered payload is never empty.
+func orNoReason(result analysis.Result) string {
+	if result.Reason != "" {
+		return result.Reason
+	}
+	return "the analysis states no explanation for this result"
+}

@@ -4,10 +4,11 @@
 discovery, stripping, serialization, placement, insertion, refresh lifecycle, atomic write path, the unified diff
 both dry-run previews print, and the per-file orchestration that drives selection through to preview or publication
 exist in the internal packages `internal/annotate`, `internal/writeback`, `internal/preview`, and `internal/workflow`,
-and are exercised by tests. The first conservative constant-time analysis engine exists in `internal/analysis`, also
-exercised by tests, but it classifies time bounds on its own: nothing maps its results to annotation values yet. The
-`annotate` and `strip` commands, the `--dry-run` presentation that would print the diff, and the analysis pipeline
-that would supply those values do not exist: those parts of this document, and every command example in it, describe
+and are exercised by tests. The first conservative constant-time analysis engine exists in `internal/analysis`, and
+the mapping that turns its results into the annotation requests the refresh lifecycle places — at the summary,
+blocks, and statements detail levels — exists in `internal/annotationplan`; both are exercised by tests. The
+`annotate` and `strip` commands, the `--dry-run` presentation that would print the diff, and the command pipeline
+that would supply those requests do not exist: those parts of this document, and every command example in it, describe
 intended behavior only. The current status reference is the [README](../README.md).
 
 This document is the authoritative specification for annotations that GoBigO generates in Go source files. It
@@ -716,7 +717,8 @@ placement skips, hard-link reports, and a per-file failure — and a failure on 
 of the others. A snapshot the rules will not modify is skipped as a whole file and reported with its reason, which
 leaves the run clean; a declined placement request is narrower and still leaves the file processed, and a near-miss is
 informational and does not by itself skip anything (section 4.3). The commands that would print this report are not
-implemented, and neither is the mapping that would turn an `internal/analysis` classification into the requests.
+implemented, and no command supplies the requests yet: `internal/annotationplan` maps an `internal/analysis`
+classification onto them, but nothing calls it from a command.
 
 ### 4.9 Conflict detection and atomic writes
 
@@ -1382,12 +1384,14 @@ Mapping the diagram onto the code: `SEL` is `internal/targets` over `internal/pa
 `CLS` and `SNAP` are `internal/syntax` together with the ownership classification and stripping in
 `internal/annotate`, `CUT` is that same stripping path, `PLAN` corresponds to the placement planning in
 `internal/annotate`, the `PREV` diff is `internal/preview`, and `WR` and `SWR` are `internal/writeback`.
-`internal/workflow` is the loop that walks the selected paths through them and collects the per-file report. Still
-missing are the mapping from an analysis result to the annotation values a `PLAN` carries (the `ANZ` node, and the
-source of the complexity values every example in section 7 assumes) — `internal/analysis` classifies time bounds on
-its own and nothing turns them into annotation values yet — the `annotate` and `strip` commands that would drive the
-workflow and print its report, and the presentation behind the `PREV` and `HOLD` nodes. Until then the lifecycle is
-exercised end to end over real files by the workflow tests, with the complexity values supplied by the caller.
+`internal/workflow` is the loop that walks the selected paths through them and collects the per-file report.
+`internal/analysis` classifies time bounds, and `internal/annotationplan` maps them onto the annotation values a
+`PLAN` carries, so the `ANZ` node's output exists as a library. The complexity values every example in section 7
+assumes still go beyond it: they carry input-size symbols, space measures, and the best, worst, expected, and amortized
+forms, none of which the engine reports. Still missing are the `annotate` and `strip` commands that would drive the
+workflow and print its report and supply those requests, and the presentation behind the `PREV` and `HOLD` nodes.
+Until then the lifecycle is exercised end to end over real files — by the workflow tests with the complexity values
+supplied by the caller, and by the mapping tests with the values the analysis produces.
 
 ### 8.1 Lifecycle diagram
 
