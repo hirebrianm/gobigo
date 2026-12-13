@@ -10,17 +10,18 @@ declarations, expressions, function calls, branches, and loops contribute to tha
 
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
-> **Project status:** Milestone M1.3C.1. The Go module, a CLI skeleton (`help` and `version`), the local QA workflow,
+> **Project status:** Milestone M1.3C.2. The Go module, a CLI skeleton (`help` and `version`), the local QA workflow,
 > continuous integration, the source annotation specification ([docs/annotations.md](docs/annotations.md), design
 > only), deterministic target selection with read-only source loading, syntactic discovery of Go source with physical
 > source positions, annotation ownership discovery with in-memory stripping, annotation serialization with
-> conservative placement and in-memory insertion, and the in-memory annotation refresh lifecycle are implemented.
-> Selection, loading, discovery, ownership, serialization, insertion, and refresh live in the internal packages
-> `internal/targets`, `internal/source`, `internal/syntax`, and `internal/annotate`; no public command uses them yet,
-> there is no public refresh command, and nothing in the repository writes to a source file. The analyzer and the
-> analysis commands are not yet implemented, so complexity values are supplied by the caller rather than calculated.
-> The examples and commands describe the intended behavior, not currently available functionality. See
-> [Building and running the CLI](#building-and-running-the-cli) for what works today.
+> conservative placement and in-memory insertion, the in-memory annotation refresh lifecycle, and the shared atomic
+> write path with conflict detection are implemented.
+> Selection, loading, discovery, ownership, serialization, insertion, refresh, and writeback live in the internal
+> packages `internal/targets`, `internal/source`, `internal/syntax`, `internal/annotate`, and `internal/writeback`; no
+> public command uses them yet, there is no public refresh command, and no user-facing command writes to a source
+> file. The analyzer and the analysis commands are not yet implemented, so complexity values are supplied by the
+> caller rather than calculated. The examples and commands describe the intended behavior, not currently available
+> functionality. See [Building and running the CLI](#building-and-running-the-cli) for what works today.
 
 ## Motivation
 
@@ -599,8 +600,86 @@ reports no placements, because it applied none. An explicitly empty request set 
 it produces clean source, while a set nothing could be placed into leaves the source untouched.
 
 **What this milestone does not do.** Refresh is entirely in memory. There is no public refresh command, no filesystem
-modification capability, no atomic replacement, no dry-run presentation, and no complexity classification: the caller
-supplies the annotation information. The public `annotate` and `strip` commands remain unimplemented.
+modification capability, no dry-run presentation, and no complexity classification: the caller supplies the annotation
+information. The public `annotate` and `strip` commands remain unimplemented.
+
+### Atomic writeback and conflict detection
+
+Milestone M1.3C.2 implements the write path both future source-modifying commands share (`internal/writeback`). The
+refresh lifecycle decides whether the bytes differ; `writeback.Replace` is what publishes them when they do. It takes
+the snapshot the caller loaded and planned against, plus the validated final bytes, and returns whether it changed the
+file and whether that file has more than one name.
+
+**An unchanged file is not written.** When the file still holds the bytes the caller analyzed and the candidate equals
+them, nothing happens: the file keeps its directory entry, its modification time, and its permission bits, no temporary
+file is created, and the result reports no change. This is specification section 4.4 step 6, and it is what makes a
+repeated refresh a no-op. Neither buffer the caller supplies is modified.
+
+**A changed candidate requires a file GoBigO may publish to.** The target must be an existing regular file at an
+absolute, canonical, physical path — the policy `internal/paths` documents and `internal/targets` and `internal/source`
+enforce — that the caller can write. A symbolic link, a symbolic-link ancestor, a directory, a FIFO, a missing file,
+and an unwritable target are each refused with an error naming the path and the reason. A writable parent directory
+never makes a read-only target eligible, because publishing replaces the target's own entry and carries its permission
+bits; a file with no write bit is refused on those bits even for a process that could write it anyway. A FIFO is
+refused by its mode rather than by opening it, and every open this package makes refuses to follow a symbolic link and
+will not wait on a FIFO, so a file swapped for either underfoot produces a refusal rather than a hang or a write
+through a link.
+
+**One atomic swap, and no partial state.** The final bytes go to a temporary file in the target's own directory, created
+exclusively under a private, short random name, given the target's permission bits, flushed, and closed. The staged
+candidate is the only thing ever written: the target is never truncated, a missing target is never created, no
+intermediate stripped source reaches the disk (specification test REF-5), and a failure never falls back to a
+non-atomic copy. Publication is a single same-directory rename, and it is the last step: nothing runs after it that
+could report a failure for a write that already happened. A failure removes only an entry whose identity still matches
+the temporary file this call created, so a name another process reused is left holding what that process put there.
+Cleanup is best effort in the one case where it cannot be: when the descriptor of a file this call created cannot
+report its entry, there is no identity to verify the pathname against, so the name is left alone rather than removed.
+
+**The target stays the file the caller selected.** The entry the caller's path names is recorded before anything is read
+and is never replaced by a later observation. The caller's whole physical path — every component of it, re-resolved —
+must still denote the same file immediately before the rename, so a symbolic link substituted for any ancestor is
+refused too; the opened target, the directory entry, the directory the write is confined to, and the caller's path are
+each compared against that record with `os.SameFile`. The staged candidate is confirmed before the target is read a
+last time to still be the file this call created — regular, carrying the target's permission bits, and holding the
+candidate — and the target's and staged identities, modes, and paths are rechecked again as close to the rename as
+practical, so the rename cannot publish bytes this call never prepared.
+
+An identity comparison is only as good as the identity behind it, and an identity is a device and inode pair that a
+filesystem may hand to a new file at the very same name once the original has been unlinked — which Linux does
+immediately, so a retained record alone cannot tell a recreated file from the original. Each original file is
+therefore held open by a descriptor until every operation relying on its identity has finished: one on the target from
+the moment it is opened, and one on the staged candidate taken while its writing descriptor is still open and kept
+after that descriptor is closed, through publication and through the conditional cleanup that runs when publication is
+refused. While a descriptor is open the inode stays allocated, so the pair cannot be reused and no comparison can be
+answered about a different file. Every descriptor is closed on the success, no-op, and failure paths alike.
+
+**A concurrent edit is detected, not overwritten.** The bytes on disk are compared with the snapshot as soon as the
+target is opened, and the comparison is made again immediately before publication as an explicit comparison of the
+SHA-256 sums of the analyzed bytes and of the freshly read contents, whose digest is what a conflict reports. It is
+always against the analyzed bytes, never against the proposed change, so content that differs is reported as
+`ErrConflict` and nothing is written — even when the size and the recorded modification time still match, and even
+when the file now holds exactly what the caller proposed.
+
+What the guard can show is only what the file holds while this call reads it. The snapshot proves what the caller read
+at load time and nothing more, so a substitution made *before* the call that placed the analyzed bytes in a different
+file is indistinguishable from the original and is published over; a substitution made *during* the call is caught.
+
+**Hard links keep their other names.** A rename replaces one directory entry, so a target with more than one name
+reports `HardLinked` and its other names retain the original contents. The count is taken from the file information at
+publication, so a link added while the candidate was prepared is reported too. This is inherent to atomic rename
+(specification section 4.9 and test FAIL-4), and it is reported rather than concealed.
+
+**Operations are independent.** Each call concerns exactly one file. A conflict or a failure on one neither rolls back
+nor blocks the others.
+
+**What this milestone does not do.** The guard is a check at write time, not a lock. The final checks and the rename are
+separate operating-system calls, and no portable primitive makes "compare contents, then rename if unchanged" one
+atomic operation, so a file changed in that interval is overwritten. No cross-process locking is offered and no
+crash-durability claim is made beyond the atomicity of the rename — a failure between staging and renaming loses the
+prepared bytes, though it cannot corrupt the original. There is no multi-file orchestration, no preview, no CLI, and
+still no complexity classification. Platform support is macOS and Linux, where an entry's identity is its device and
+inode pair and `os.Root` confines every operation to the target's directory; `Replace` refuses with an actionable error
+on every other platform rather than claiming semantics that are not verified there.
 
 ### Continuous integration
 
