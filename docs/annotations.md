@@ -1,8 +1,11 @@
 # GoBigO source annotation specification
 
-**Status:** Proposed design. This is a specification milestone: nothing described here is implemented. The
-`annotate` and `strip` commands, the analysis pipeline, and every example in this document describe intended
-behavior only, not currently available functionality.
+**Status:** This is the normative specification, and part of it is implemented. The annotation format, ownership
+discovery, stripping, serialization, placement, insertion, refresh lifecycle, and atomic write path exist in the
+internal packages `internal/annotate` and `internal/writeback`, and are exercised by tests. The `annotate` and
+`strip` commands, the dry-run previews, and the analysis pipeline that supplies complexity values do not exist:
+those parts of this document, and every command example in it, describe intended behavior only. The current status
+reference is the [README](../README.md).
 
 This document is the authoritative specification for annotations that GoBigO generates in Go source files. It
 defines the annotation format, the complexity information an annotation may carry, the ownership and lifecycle
@@ -1035,9 +1038,11 @@ analysis proceeds on what is supported and reports the gap:
 
 ## 7. Examples
 
-All examples in this section are **proposed behavior** describing the intended output of future
-implementation. None of it exists in the tool today. Complexity claims follow the cost model of the concept
-document: fixed-width scalars occupy constant storage; logical input sizes, not process memory, define `n`.
+The annotated forms in this section are the shapes the implemented serializer, placement rules, and byte model
+produce. What does not exist today is the analysis supplying the complexity claims written inside them, and the
+commands that would put them into a file, so each example is **intended output**, not output captured from the tool.
+Complexity claims follow the cost model of the concept document: fixed-width scalars occupy constant storage; logical
+input sizes, not process memory, define `n`.
 
 Code examples are rendered with four-space indentation for readability. Real Go source is conventionally
 tab-indented, and the verification fixtures behind section 7.1 used tabs; indentation is irrelevant to the
@@ -1348,6 +1353,19 @@ continuation lines carrying its cost (section 5.5). The source is never restruct
 
 ## 8. Architecture: the annotation lifecycle
 
+Sections 2 through 7 define the contract; this section shows how the pieces connect. The internal packages implement
+the individual stages; `annotate.Refresh` already composes several of them (strip, discover, insert), but no command
+or orchestration layer yet drives the full lifecycle end to end.
+
+Mapping the diagram onto the code: `SEL` is `internal/targets` over `internal/paths`, loading is `internal/source`,
+`CLS` and `SNAP` are `internal/syntax` together with the ownership classification and stripping in
+`internal/annotate`, `CUT` is that same stripping path, `PLAN` corresponds to the placement planning in
+`internal/annotate`, and `WR` and `SWR` are `internal/writeback`. Still missing are the analyzer that turns a clean
+snapshot into a `PLAN` (the `ANZ` node, and the source of the complexity values every example in section 7 assumes),
+the `annotate` and `strip` commands that would drive selection through to publication, the `PREV` preview node, and
+the reporting layer behind `HOLD`. Joining those is the integration milestone; until then each stage is exercised by
+its own tests rather than end to end.
+
 ### 8.1 Lifecycle diagram
 
 The diagram shows the proposed lifecycle end to end. Both commands share a front end that selects targets,
@@ -1477,11 +1495,12 @@ legible; it is not a repository deliverable. Adopting the rendered-asset convent
 adjacent artifact links, is deferred to a milestone that can own the renderer configuration and its checks.
 
 **Proposed-status convention.** The GossipGrid system distinguishes implemented (solid) from planned (dashed,
-slate, labeled) elements *within* a mixed diagram. Every element of this diagram is proposed — nothing in the
-pipeline is implemented — so applying the planned treatment uniformly would render the entire diagram as dashed
-slate and destroy its semantic grouping. The status is instead carried explicitly: each pipeline subgraph title
-is marked `(proposed)`, and the document status banner at the top states that the whole design is unimplemented.
-This is a documented, deliberate adaptation of the convention to an all-proposed diagram.
+slate, labeled) elements *within* a mixed diagram. Some nodes here are implemented today and some are not, but the
+diagram's subject is the whole lifecycle, and a mixed treatment would suggest the dashed nodes are the exception
+rather than the current state: the pipelines around them are unbuilt for the same reason. The status is therefore
+carried explicitly instead: each pipeline subgraph title is marked `(proposed)`, meaning the pipeline as a whole is
+proposed, and the document status banner at the top separates the implemented stages from the rest. This is a
+documented, deliberate adaptation of the convention.
 
 ### 8.3 Second-diagram decision
 

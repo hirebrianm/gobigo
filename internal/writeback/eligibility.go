@@ -30,14 +30,9 @@ type target struct {
 	// directory moved or replaced underneath the operation is detected too.
 	givenDir fs.FileInfo
 	// pin holds an open descriptor on the target's own entry for as long as any
-	// check relies on its identity, until the operation finishes.
-	//
-	// A retained record of the entry is not enough. Identity is a device and inode
-	// pair, and once the entry is unlinked its inode can be handed to a new file at
-	// the very same name, which makes the pair — and so os.SameFile — describe two
-	// different files. A descriptor keeps the original inode allocated for as long
-	// as it is open, so the pair stays unambiguous and a recreated file is a
-	// different file by every measure the checks use.
+	// check relies on its identity, until the operation finishes. A retained record
+	// of the entry is not enough on its own: while the descriptor is open the inode
+	// stays allocated, so the device and inode pair cannot describe a different file.
 	pin *os.File
 	// perm holds the permission bits the published file must carry.
 	perm fs.FileMode
@@ -130,10 +125,9 @@ func openTarget(path string, given fs.FileInfo) (*target, error) {
 // hold opens a descriptor on the target entry and confirms it is the entry
 // eligibility passed on.
 //
-// The descriptor is returned open and is held until every check that compares
-// against the recorded entry has finished, which is what makes those comparisons
-// sound: while it is open the entry's inode cannot be reused by another file, so a
-// file unlinked and recreated at the same name cannot be mistaken for the original.
+// The descriptor is returned open and held until every check comparing against the
+// recorded entry has finished, so no file unlinked and recreated at the same name can
+// be mistaken for the original meanwhile.
 func (t *target) hold() (*os.File, error) {
 	pin, err := t.dir.OpenFile(t.name, os.O_RDONLY|openFlags, 0)
 	if err != nil {

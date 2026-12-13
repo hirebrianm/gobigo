@@ -179,8 +179,8 @@ type fieldSpec struct {
 
 // fields is the canonical field vocabulary of the annotation specification,
 // section 2.8, in canonical order. It is the single source of truth for the
-// vocabulary: the ownership validator reads it here, and the future annotation
-// serializer will read it from here too, so the grammar exists once.
+// vocabulary: both the ownership validator and the serializer read it through
+// lookupField, so the grammar exists once.
 //
 // Function and Method share the first rank as alternative symbol labels: an
 // annotation names a single symbol, so a block carries one of the two, never

@@ -1,6 +1,9 @@
 # GoBigO: Initial Project Concept
 
-**Status:** Proposed design; no implementation yet.
+**Status:** Design document for the project's direction. The annotation format and lifecycle it points to are
+specified in [annotations.md](annotations.md) and are implemented in the internal packages; the analyzer, the
+analysis commands, and the public `annotate` and `strip` commands are not. [README](../README.md) is the current
+status reference.
 
 ## 1. Mission
 
@@ -50,7 +53,8 @@ Target selection resolves every path to a physical path before using it, and rep
 link at or below the resolution base. Conventional operating-system path aliases above the base — macOS `/var` and
 `/tmp`, for instance — are accepted, since refusing them would make the tool unusable on such systems. This policy is
 static: it describes the file system at resolution time and does not defend against a path being replaced
-afterwards. That gap is harmless while GoBigO only reads source, and must be closed before any command writes.
+afterwards. That gap is harmless while GoBigO only reads source. The write path re-validates the resolved path and
+holds the target open before it renames, which reduces the window for a substitution but does not close it.
 
 ## 2.1 Complexity QA
 
@@ -163,8 +167,9 @@ never owned — only indentation may precede an owned line comment.
 The specification defines the compact and block annotation forms, the ownership grammar and its three-way
 classification (owned, malformed, near-miss), the complexity information model, the byte-level round-trip model
 including generated separator lines, the in-memory refresh lifecycle, placement and safety rules, target
-selection, worked examples, and the acceptance test matrix for future implementation. That specification is
-design-only; no annotation behavior exists yet.
+selection, worked examples, and the acceptance test matrix. Its format, ownership discovery, stripping,
+serialization, placement, insertion, and refresh lifecycle are implemented in the internal packages and exercised
+by tests; the complexity analysis they consume, and the commands that would present the result, are not.
 
 ### Annotation contract
 
@@ -236,6 +241,9 @@ gobigo/
 ├── README.md
 └── LICENSE
 ```
+
+The layout above is a proposal, not the current tree. The packages that exist today are the ones
+[README](../README.md) lists; the analysis and report packages are proposed.
 
 Keep symbolic expressions within the analysis package until their complexity warrants a separate package. Avoid
 speculative abstractions and circular dependencies.

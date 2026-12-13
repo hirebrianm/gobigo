@@ -18,8 +18,8 @@
 // Loading depends on nothing beyond the file system: no module context, no
 // dependency resolution, no Git repository, and no network access. A file
 // with unresolved imports, or syntactically invalid Go source, loads with
-// its bytes intact; syntax validation and parsing are separate
-// responsibilities owned by later milestones.
+// its bytes intact; parsing and syntax discovery belong to the syntax
+// package and are never performed here.
 package source
 
 import (

@@ -53,9 +53,9 @@
 //
 // The policy is static. It describes the file system as it appears at
 // resolution time and is not a defense against a path being replaced between
-// resolution and use. Source modification, introduced by a later milestone,
-// will need to close that gap by re-validating before any write and by
-// holding resolved paths rather than re-resolving them.
+// resolution and use. The write path re-validates the whole path and holds
+// the target open before it renames, which reduces the window for a
+// substitution but does not close it.
 package paths
 
 import (

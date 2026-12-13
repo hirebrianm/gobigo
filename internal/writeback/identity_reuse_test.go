@@ -16,7 +16,7 @@ import (
 // device and an inode pair. That pair identifies a file only while the inode is
 // allocated: unlink a file and a filesystem may hand the very same pair to the new
 // file created at its name, so a retained record of the old entry cannot tell the
-// original from the replacement. Linux does exactly this in the interval between an
+// original from the replacement. Linux commonly does this in the interval between an
 // unlink and a recreation, which is why these cases hold a descriptor on each
 // original file until the operations relying on its identity have finished.
 //
@@ -32,9 +32,9 @@ import (
 // The recreated file is a different file, so publishing over it would replace a
 // file the caller never selected. Only the identity recorded before the operation
 // began can tell the two apart, and that comparison is worth nothing if the
-// recreated file is handed the unlinked inode's device and inode pair — which is
-// what happens on Linux — so the original entry is held open until the checks are
-// through with it.
+// recreated file is handed the unlinked inode's device and inode pair — which Linux
+// commonly does — so the original entry is held open until the checks are through
+// with it.
 func TestReplaceRefusesTargetRecreatedDuringPreparation(t *testing.T) {
 	dir := injectDir(t)
 	snap := injectFixture(t, dir, "a.go", injectOriginal)

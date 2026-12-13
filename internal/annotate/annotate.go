@@ -7,8 +7,9 @@
 // specification section 4.4. Refresh composes the rest — it strips the existing
 // owned units in memory, discovers syntax against the annotation-free snapshot,
 // and inserts the replacement built from that snapshot's own nodes — so no
-// annotation is ever matched to a target. No command in this package writes to
-// disk, and no complexity class is calculated here.
+// annotation is ever matched to a target. Everything here is in memory: the write
+// path is the separate package internal/writeback, and no complexity class is
+// calculated here.
 //
 // # Ownership
 //

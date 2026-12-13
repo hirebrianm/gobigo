@@ -84,9 +84,8 @@ func publish(t *target, prepared staged, analyzed, candidate []byte, hook func(s
 	if err := t.dir.Rename(prepared.name, t.name); err != nil {
 		return Result{}, fmt.Errorf("gobigo: cannot publish the new contents of %s: %w", t.path, err)
 	}
-	// HardLinked reports what the file information at publication says, so a link
-	// added while the candidate was prepared is reported too. The entry recorded
-	// at eligibility is never overwritten.
+	// HardLinked reports whether the target had multiple names at the check
+	// before rename. The entry recorded at eligibility is never overwritten.
 	return Result{Changed: true, HardLinked: linkCount(entry) > 1}, nil
 }
 

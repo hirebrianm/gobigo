@@ -22,14 +22,10 @@ type staged struct {
 	entry fs.FileInfo
 	// pin holds a read descriptor on the same file, kept open after the writing
 	// descriptor is closed and until every operation that relies on the entry's
-	// identity has finished — the publication checks included, and the conditional
-	// cleanup that runs when they refuse.
-	//
-	// The record in entry alone cannot do this job. Once the writing descriptor is
-	// closed and the name unlinked, the inode can be handed straight to a new file
-	// at that name, so the device and inode pair in entry would then match a file
-	// this call never created and the cleanup would remove it. Holding a descriptor
-	// keeps the original inode allocated, which is what makes the comparison sound.
+	// identity has finished — the publication checks included, and the best-effort
+	// cleanup that runs when they refuse. It is what keeps entry's comparison sound:
+	// an open descriptor holds the inode allocated, so the pair cannot have been
+	// handed to a file this call never created.
 	pin *os.File
 }
 
@@ -56,13 +52,10 @@ func (s *staged) release() {
 // Every step that can fail does so here, before publication: the write itself, the
 // permission bits the published file must carry, the flush to stable storage, and
 // the close. A file that could not be prepared completely is never returned, and
-// therefore never published.
-//
-// No failure leaves a descriptor open, and the order the cleanup runs in is what
-// makes both halves of that true. The entry this call owns is discarded first,
-// while the writer — or the read pin, once the writer is closed — still holds the
-// inode, so the comparison it makes cannot be fooled by a reused inode. Only then
-// are the descriptors closed.
+// therefore never published. No failure leaves a descriptor open. Cleanup of the
+// temporary file is best effort: removal is attempted when the identity check
+// passes, and the name is left alone when the entry cannot be established or no
+// longer denotes the file this call created.
 func stage(t *target, candidate []byte, hook func(stage, path string) error) (staged, error) {
 	name := uniqueName()
 
@@ -86,14 +79,13 @@ func stage(t *target, candidate []byte, hook func(stage, path string) error) (st
 	prepared := staged{name: name, entry: entry}
 
 	// From here the temporary file is owned by this call, so a failure anywhere
-	// must close the descriptors held on it and must not leave the file behind.
+	// closes the descriptors held on it. Cleanup of the file itself is best effort:
+	// discard attempts removal when the identity check passes.
 	//
-	// The conditional discard runs first, while the writer — or, once the writer
-	// is closed, the verified read pin — still holds the inode. That is what makes
-	// its os.SameFile comparison sound: an inode freed by a close can be handed to a
-	// new file at the same name before the entry is examined, so comparing the entry
-	// after the descriptors are gone could mistake a replacement for this call's own
-	// file. The writer is then closed if it is still open, and the pin released.
+	// The discard runs first, while the writer — or, once the writer is closed, the
+	// verified read pin — still holds the inode, which is what makes its os.SameFile
+	// comparison sound. The writer is then closed if it is still open, and the pin
+	// released.
 	cleanup := true
 	writerClosed := false
 	defer func() {
@@ -171,9 +163,10 @@ func stage(t *target, candidate []byte, hook func(stage, path string) error) (st
 
 // discard removes a staged candidate this call still owns.
 //
-// The name is removed only while the entry it denotes is the one this call created.
-// A name this call no longer owns may hold an entry another process placed there,
-// and deleting that would destroy a file this call never made.
+// Removal is attempted only when the entry the name denotes is the one this call
+// created. A name this call no longer owns may hold an entry another process placed
+// there, and deleting that would destroy a file this call never made. The check and
+// the removal are separate steps, so this is best effort rather than a guarantee.
 func (t *target) discard(prepared staged) {
 	info, err := t.dir.Lstat(prepared.name)
 	if err != nil || !os.SameFile(info, prepared.entry) {

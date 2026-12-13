@@ -105,8 +105,9 @@ func Insert(snapshot source.Snapshot, file syntax.File, requests []Request) Inse
 
 	// Insertion requires an annotation-free snapshot, apart from preserved near-miss
 	// comments. A malformed region keeps the whole-file refusal behavior, and existing
-	// owned annotations are refused rather than duplicated; full refresh is a later
-	// milestone, so no competing refresh mechanism runs here.
+	// owned annotations are refused rather than duplicated: Refresh is the operation
+	// that handles a snapshot which already carries annotations, so no competing
+	// refresh mechanism runs here.
 	_, units, reason := analyze(data, file)
 	if reason != "" {
 		return refused(snapshot, reason, Plan{})
