@@ -1,11 +1,12 @@
 # GoBigO source annotation specification
 
 **Status:** This is the normative specification, and part of it is implemented. The annotation format, ownership
-discovery, stripping, serialization, placement, insertion, refresh lifecycle, and atomic write path exist in the
-internal packages `internal/annotate` and `internal/writeback`, and are exercised by tests. The `annotate` and
-`strip` commands, the dry-run previews, and the analysis pipeline that supplies complexity values do not exist:
-those parts of this document, and every command example in it, describe intended behavior only. The current status
-reference is the [README](../README.md).
+discovery, stripping, serialization, placement, insertion, refresh lifecycle, atomic write path, and the unified diff
+both dry-run previews print exist in the internal packages `internal/annotate`, `internal/writeback`, and
+`internal/preview`, and are exercised by tests. The `annotate` and `strip` commands, the `--dry-run` presentation
+that would call the diff, and the analysis pipeline that supplies complexity values do not exist: those parts of
+this document, and every command example in it, describe intended behavior only. The current status reference is
+the [README](../README.md).
 
 This document is the authoritative specification for annotations that GoBigO generates in Go source files. It
 defines the annotation format, the complexity information an annotation may carry, the ownership and lifecycle
@@ -697,6 +698,14 @@ skipped by both commands in dry-run and real runs alike, and the diff shows no c
 failed to load or plan. Dry-run is the recommended way to inspect what a command will do before committing to
 it.
 
+The diff itself is implemented and shared: `internal/preview` turns the current bytes of one file and its planned
+bytes into one standard unified diff, so both commands print the same presentation from the same code. Its output is
+deterministic — no timestamps, no colors, no locale, and no external tools — and it preserves the byte-level details
+the preservation guarantees cover: line endings, a byte-order mark, blank lines, Unicode text, and a missing final
+newline, which it marks with the conventional line. Identical bytes produce no output at all, which is the same
+condition as step 6 of section 4.4 performing no write. The commands that would call it, and the per-file
+orchestration and reporting around them, are not implemented.
+
 ### 4.9 Conflict detection and atomic writes
 
 Both `annotate` and `strip` use the same write path.
@@ -1360,10 +1369,11 @@ or orchestration layer yet drives the full lifecycle end to end.
 Mapping the diagram onto the code: `SEL` is `internal/targets` over `internal/paths`, loading is `internal/source`,
 `CLS` and `SNAP` are `internal/syntax` together with the ownership classification and stripping in
 `internal/annotate`, `CUT` is that same stripping path, `PLAN` corresponds to the placement planning in
-`internal/annotate`, and `WR` and `SWR` are `internal/writeback`. Still missing are the analyzer that turns a clean
-snapshot into a `PLAN` (the `ANZ` node, and the source of the complexity values every example in section 7 assumes),
-the `annotate` and `strip` commands that would drive selection through to publication, the `PREV` preview node, and
-the reporting layer behind `HOLD`. Joining those is the integration milestone; until then each stage is exercised by
+`internal/annotate`, the `PREV` diff is `internal/preview`, and `WR` and `SWR` are `internal/writeback`. Still
+missing are the analyzer that turns a clean snapshot into a `PLAN` (the `ANZ` node, and the source of the complexity
+values every example in section 7 assumes), the `annotate` and `strip` commands that would drive selection through to
+publication, the work around the `PREV` node that would feed it planned bytes and print its output, and the
+reporting layer behind `HOLD`. Joining those is the integration milestone; until then each stage is exercised by
 its own tests rather than end to end.
 
 ### 8.1 Lifecycle diagram

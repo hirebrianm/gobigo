@@ -10,18 +10,19 @@ declarations, expressions, function calls, branches, and loops contribute to tha
 
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
-> **Project status:** Milestone M1.3C.2. This section is the current status reference for the project.
+> **Project status:** Milestone M1.3C.3, in progress. This section is the current status reference for the project.
 >
 > Implemented: the Go module, a CLI skeleton (`help` and `version`), the local QA workflow, continuous integration,
 > the source annotation specification ([docs/annotations.md](docs/annotations.md)), deterministic target selection
 > with read-only source loading, syntactic discovery of Go source with physical source positions, annotation
 > ownership discovery with in-memory stripping, annotation serialization with conservative placement and in-memory
-> insertion, the in-memory annotation refresh lifecycle, and the shared atomic write path with conflict detection.
-> They live in the internal packages `internal/targets`, `internal/source`, `internal/syntax`, `internal/annotate`,
-> and `internal/writeback`.
+> insertion, the in-memory annotation refresh lifecycle, the shared atomic write path with conflict detection, and
+> the deterministic unified diff both dry-run previews print. They live in the internal packages `internal/targets`,
+> `internal/source`, `internal/syntax`, `internal/annotate`, `internal/writeback`, and `internal/preview`.
 >
 > Not implemented: the analyzer and every analysis command, so complexity values are supplied by the caller rather
-> than calculated; the public `annotate` and `strip` commands, including any dry-run presentation; and the
+> than calculated; the public `annotate` and `strip` commands, including the `--dry-run` presentation that would call
+> the diff; the per-file orchestration that would feed planned bytes to the diff and print its output; and the
 > complexity QA `check` command. No public command uses the internal packages yet, and no user-facing command writes
 > to a source file.
 >
@@ -610,6 +611,59 @@ it produces clean source, while a set nothing could be placed into leaves the so
 modification capability, no dry-run presentation, and no complexity classification: the caller supplies the annotation
 information. The public `annotate` and `strip` commands remain unimplemented.
 
+### Unified previews
+
+Milestone M1.3C.3 is implementing the diff the dry-run previews print (`internal/preview`); this is the diff itself,
+without the file orchestration around it. `preview.Unified` compares one file's current bytes with its planned bytes
+and returns one standard unified diff, so `annotate` and `strip` will share a single presentation rather than each
+describing its own. The package is internal and no command calls it yet.
+
+**One function, in memory.** `Unified(path string, before, after []byte) []byte` reads nothing, writes nothing, runs
+no external tool, and never modifies its inputs. Identical bytes return no output, which is the same condition as
+specification section 4.4 step 6 performing no write.
+
+**Deterministic.** No timestamps, colors, locale, or randomness: the same inputs always produce the same patch. A
+hunk carries three lines of context, hunks whose context windows touch or overlap are merged into one, and a run of
+changes reports its deletions before its additions.
+
+**Bytes are preserved, not normalized.** Line endings (LF, CRLF, and mixed), a byte-order mark, blank lines, Unicode
+text, and a missing final newline — reported with the conventional marker line — pass through unchanged. Lines are
+found by scanning rather than with a token scanner, so no line has a length limit.
+
+**A path cannot forge a header.** The caller supplies the display path, normally slash-separated and relative to the
+project root. A header holds the `a/` or `b/` prefix together with the path, and the whole name is quoted C-style —
+the way Git writes such a path — when any byte of it is a control character, a double quote, or a backslash, so no
+caller-supplied byte can end a header line or start a second one; ordinary names, including non-ASCII ones, are
+written exactly as given.
+
+**Unchanged source is matched, not rewritten.** The common head and tail of the two versions are taken directly, a
+small differing core is matched exactly, and a larger one is split at runs of lines that occur once on both sides. A
+run repeated on either side is never offered as an anchor, so a repeated brace is not mistaken for a distinctive one,
+though a repeated line can still be paired with another copy of itself when no distinctive run exists. A table-size
+limit and a total-work cap bound the memory and the work on large and repetitive sources, and a greedy last resort
+bounds the rest. Choosing the anchors and pairing the greedy lines costs `O(n log n)` on top of the scanning, hashing
+and byte comparison the layers do; the limits are counted in table entries before any product is taken, so the caps
+hold on a 32-bit `int` as well. Every layer produces a valid patch; none promises the shortest one.
+
+The following is real output for one inserted statement annotation, with the Go indentation shown as spaces:
+
+```diff
+--- a/internal/allocator/allocator.go
++++ b/internal/allocator/allocator.go
+@@ -3,6 +3,7 @@
+ // Sum adds the elements of values.
+ func Sum(values []int) int {
+        total := 0
++       // gobigo Time: Θ(n) | Iterations: n (total)
+        for _, v := range values {
+                total += v
+        }
+```
+
+**What this milestone does not do.** There is no command, no per-file orchestration, and no reporting layer: the
+package compares the two byte slices it is given. The `--dry-run` behavior of specification section 4.8 remains
+unimplemented.
+
 ### Atomic writeback and conflict detection
 
 Milestone M1.3C.2 implements the write path (`internal/writeback`). `writeback.Replace` takes the analyzed snapshot
@@ -641,8 +695,8 @@ old target's other names retain the original contents (specification section 4.9
 
 **Limits.** No cross-process locking, and no durability claim beyond the atomicity of the rename. Cleanup is best
 effort. The code checks the temporary entry's identity before attempting removal. There are no public `annotate` or
-`strip` commands, no preview, and no multi-file orchestration or complexity classification yet. Platform support is
-macOS and Linux; `Replace` refuses elsewhere.
+`strip` commands, no dry-run command, and no multi-file orchestration or complexity classification yet. Platform
+support is macOS and Linux; `Replace` refuses elsewhere.
 
 ### Continuous integration
 
