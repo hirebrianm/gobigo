@@ -1,12 +1,12 @@
 # GoBigO source annotation specification
 
 **Status:** This is the normative specification, and part of it is implemented. The annotation format, ownership
-discovery, stripping, serialization, placement, insertion, refresh lifecycle, atomic write path, and the unified diff
-both dry-run previews print exist in the internal packages `internal/annotate`, `internal/writeback`, and
-`internal/preview`, and are exercised by tests. The `annotate` and `strip` commands, the `--dry-run` presentation
-that would call the diff, and the analysis pipeline that supplies complexity values do not exist: those parts of
-this document, and every command example in it, describe intended behavior only. The current status reference is
-the [README](../README.md).
+discovery, stripping, serialization, placement, insertion, refresh lifecycle, atomic write path, the unified diff
+both dry-run previews print, and the per-file orchestration that drives selection through to preview or publication
+exist in the internal packages `internal/annotate`, `internal/writeback`, `internal/preview`, and `internal/workflow`,
+and are exercised by tests. The `annotate` and `strip` commands, the `--dry-run` presentation that would print the
+diff, and the analysis pipeline that supplies complexity values do not exist: those parts of this document, and every
+command example in it, describe intended behavior only. The current status reference is the [README](../README.md).
 
 This document is the authoritative specification for annotations that GoBigO generates in Go source files. It
 defines the annotation format, the complexity information an annotation may carry, the ownership and lifecycle
@@ -703,8 +703,18 @@ bytes into one standard unified diff, so both commands print the same presentati
 deterministic — no timestamps, no colors, no locale, and no external tools — and it preserves the byte-level details
 the preservation guarantees cover: line endings, a byte-order mark, blank lines, Unicode text, and a missing final
 newline, which it marks with the conventional line. Identical bytes produce no output at all, which is the same
-condition as step 6 of section 4.4 performing no write. The commands that would call it, and the per-file
-orchestration and reporting around them, are not implemented.
+condition as step 6 of section 4.4 performing no write.
+
+`internal/workflow` is the orchestration around it: `Annotate` and `Strip` select once, load and plan each selected
+file independently, and pass every accepted plan through one gate, so a plan that changes no byte is neither diffed
+nor written and an unchanged file is never touched. A dry run stops at the diff and creates no file of any kind, and
+a real run publishes through `internal/writeback` with the same conflict detection for both commands. Each file is
+reported on its own — display path, whether it would or did change, the diff, ownership findings, parse diagnostics,
+placement skips, hard-link reports, and a per-file failure — and a failure on one file never suppresses the results
+of the others. A snapshot the rules will not modify is skipped as a whole file and reported with its reason, which
+leaves the run clean; a declined placement request is narrower and still leaves the file processed, and a near-miss is
+informational and does not by itself skip anything (section 4.3). The commands that would print this report, and the
+analysis that would supply the requests, are not implemented.
 
 ### 4.9 Conflict detection and atomic writes
 
@@ -1363,18 +1373,18 @@ continuation lines carrying its cost (section 5.5). The source is never restruct
 ## 8. Architecture: the annotation lifecycle
 
 Sections 2 through 7 define the contract; this section shows how the pieces connect. The internal packages implement
-the individual stages; `annotate.Refresh` already composes several of them (strip, discover, insert), but no command
-or orchestration layer yet drives the full lifecycle end to end.
+the individual stages; `internal/workflow` drives the whole lifecycle from selection to preview or publication, and
+`annotate.Refresh` composes the stages inside one file (strip, discover, insert).
 
 Mapping the diagram onto the code: `SEL` is `internal/targets` over `internal/paths`, loading is `internal/source`,
 `CLS` and `SNAP` are `internal/syntax` together with the ownership classification and stripping in
 `internal/annotate`, `CUT` is that same stripping path, `PLAN` corresponds to the placement planning in
-`internal/annotate`, the `PREV` diff is `internal/preview`, and `WR` and `SWR` are `internal/writeback`. Still
+`internal/annotate`, the `PREV` diff is `internal/preview`, and `WR` and `SWR` are `internal/writeback`.
+`internal/workflow` is the loop that walks the selected paths through them and collects the per-file report. Still
 missing are the analyzer that turns a clean snapshot into a `PLAN` (the `ANZ` node, and the source of the complexity
-values every example in section 7 assumes), the `annotate` and `strip` commands that would drive selection through to
-publication, the work around the `PREV` node that would feed it planned bytes and print its output, and the
-reporting layer behind `HOLD`. Joining those is the integration milestone; until then each stage is exercised by
-its own tests rather than end to end.
+values every example in section 7 assumes), the `annotate` and `strip` commands that would drive the workflow and
+print its report, and the presentation behind the `PREV` and `HOLD` nodes. Until then the lifecycle is exercised end
+to end over real files by the workflow tests, with the complexity values supplied by the caller.
 
 ### 8.1 Lifecycle diagram
 

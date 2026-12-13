@@ -10,21 +10,21 @@ declarations, expressions, function calls, branches, and loops contribute to tha
 
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
-> **Project status:** Milestone M1.3C.3, in progress. This section is the current status reference for the project.
+> **Project status:** Milestone M1.3C.3. This section is the current status reference for the project.
 >
 > Implemented: the Go module, a CLI skeleton (`help` and `version`), the local QA workflow, continuous integration,
 > the source annotation specification ([docs/annotations.md](docs/annotations.md)), deterministic target selection
 > with read-only source loading, syntactic discovery of Go source with physical source positions, annotation
 > ownership discovery with in-memory stripping, annotation serialization with conservative placement and in-memory
-> insertion, the in-memory annotation refresh lifecycle, the shared atomic write path with conflict detection, and
-> the deterministic unified diff both dry-run previews print. They live in the internal packages `internal/targets`,
-> `internal/source`, `internal/syntax`, `internal/annotate`, `internal/writeback`, and `internal/preview`.
+> insertion, the in-memory annotation refresh lifecycle, the shared atomic write path with conflict detection, the
+> deterministic unified diff both dry-run previews print, and the per-file orchestration that drives selection
+> through to preview or publication. They live in the internal packages `internal/targets`, `internal/source`,
+> `internal/syntax`, `internal/annotate`, `internal/writeback`, `internal/preview`, and `internal/workflow`.
 >
 > Not implemented: the analyzer and every analysis command, so complexity values are supplied by the caller rather
 > than calculated; the public `annotate` and `strip` commands, including the `--dry-run` presentation that would call
-> the diff; the per-file orchestration that would feed planned bytes to the diff and print its output; and the
-> complexity QA `check` command. No public command uses the internal packages yet, and no user-facing command writes
-> to a source file.
+> the diff and print the report; and the complexity QA `check` command. No public command uses the internal packages
+> yet, and no user-facing command writes to a source file.
 >
 > The planned command-line interface below describes intended behavior, not available functionality. The annotation
 > examples inside the milestone sections are the output the implemented engine produces for caller-supplied values.
@@ -660,9 +660,9 @@ The following is real output for one inserted statement annotation, with the Go 
         }
 ```
 
-**What this milestone does not do.** There is no command, no per-file orchestration, and no reporting layer: the
-package compares the two byte slices it is given. The `--dry-run` behavior of specification section 4.8 remains
-unimplemented.
+**What this milestone does not do.** There is no command and no reporting layer: the package compares the two byte
+slices it is given. The orchestration that decides which bytes to hand it is [below](#annotation-and-strip-orchestration),
+and the `--dry-run` presentation that would print the diff remains unimplemented.
 
 ### Atomic writeback and conflict detection
 
@@ -695,8 +695,46 @@ old target's other names retain the original contents (specification section 4.9
 
 **Limits.** No cross-process locking, and no durability claim beyond the atomicity of the rename. Cleanup is best
 effort. The code checks the temporary entry's identity before attempting removal. There are no public `annotate` or
-`strip` commands, no dry-run command, and no multi-file orchestration or complexity classification yet. Platform
-support is macOS and Linux; `Replace` refuses elsewhere.
+`strip` commands, no dry-run command, and no complexity classification yet. Platform support is macOS and Linux;
+`Replace` refuses elsewhere.
+
+### Annotation and strip orchestration
+
+Milestone M1.3C.3 completes the picture with `internal/workflow`: `Annotate(base, args, dryRun, requests)` and
+`Strip(base, args, dryRun)` run one operation over the files target selection produced, and return a report. The
+package composes the components and adds no rule of its own; every classification comes from a typed result field, and
+no decision is read out of a message.
+
+**One gate for both operations.** Selection runs once, each selected path is then loaded, discovered, and planned on
+its own, and every accepted plan passes through the same gate. A plan that changes no byte is neither diffed nor
+written, so an unchanged file keeps its identity and its modification time; only final, accepted bytes reach
+`preview.Unified` or `writeback.Replace`, and an intermediate stripped snapshot never reaches either. A dry run stops
+at the diff: it calls no writeback and creates no file of any kind.
+
+**Per-file independence.** A file is loaded, planned, and published independently, so a failure on one never blocks or
+rolls back another and never suppresses the results of later files. The report holds one result per selected file in
+selection order, plus the diagnostics selection produced.
+
+**Failures are not skips.** A snapshot the rules will not modify — a malformed annotation region, a protected
+build-constraint or directive zone — is skipped as a whole file and reported with its reason, which leaves the run
+clean, the exit-status rule of specification section 4.8. A declined placement request is narrower: the file is still
+processed and the requests that were placed still apply. A near-miss comment is neither; it is informational, never
+owned or removed, and does not by itself skip anything (specification section 4.3). A file that could not be loaded,
+one that does not parse completely, a provider that failed, a planning or validation refusal on a file the rules would
+have allowed, and a refused publication fail that file and make `Report.Failed()` true. A conflict is matched with
+`errors.Is` against `writeback.ErrConflict`.
+
+**Nothing is inferred.** Complexity information arrives through the request provider `Annotate` is given, and a nil
+provider is an invalid invocation rather than an empty annotation set; `Strip` needs no analysis at all. The report
+carries what a user-facing message needs — a display path relative to the base, whether the file would or did change,
+the diff, ownership findings, parser diagnostics, placement skips with their positions and reasons, the line-count
+shift that section 5.6 requires an `annotate` message to state, and hard-link reports — and retains no syntax tree and
+no whole-file content across the batch. A preview's diff is the one exception, and it holds excerpts of the planned
+change rather than the file.
+
+**What this milestone does not do.** There is no command, no output, and no analysis: the workflow is a library the
+future `annotate` and `strip` commands will call. It performs no type checking and no dependency resolution, so the
+complexity values remain the caller's.
 
 ### Continuous integration
 

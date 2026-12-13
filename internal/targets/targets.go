@@ -26,7 +26,10 @@
 // lexicographically with duplicates removed, and Diagnostics are reported in
 // target order, then directory order. A target that fails produces a
 // diagnostic and does not prevent other targets from contributing files;
-// diagnostics are never silently discarded.
+// diagnostics are never silently discarded. Each diagnostic carries a Level: a
+// notice reports what selection did by policy rather than what failed — a symbolic
+// link it refused to follow, or an explicitly selected generated file, which is
+// selected and reported, not skipped.
 //
 // Path policy (the paths package states it in full): every selected path is a
 // physical path, and a path that reaches its final component through a
@@ -88,6 +91,32 @@ const patternSuffix = "/..."
 // is malformed rather than a pattern.
 const ellipsis = "..."
 
+// Level classifies a diagnostic by what it means for a run that acts on the
+// selection.
+type Level int
+
+const (
+	// LevelFailure means the target could not be honoured: it is empty,
+	// missing, malformed, unreadable, not selectable, or it selected nothing.
+	LevelFailure Level = iota
+	// LevelNotice means selection behaved as designed and the diagnostic only
+	// informs the user — an explicitly selected generated file, or a symbolic
+	// link selection refused to follow.
+	LevelNotice
+)
+
+// String names the level for diagnostics and reports.
+func (l Level) String() string {
+	switch l {
+	case LevelFailure:
+		return "failure"
+	case LevelNotice:
+		return "notice"
+	default:
+		return fmt.Sprintf("Level(%d)", int(l))
+	}
+}
+
 // Diagnostic records one per-target problem or skip. Diagnostics are
 // reports, not errors: the remaining targets still contribute files, and
 // the caller is expected to surface every diagnostic to the user.
@@ -98,6 +127,9 @@ type Diagnostic struct {
 	Path string
 	// Message describes the problem and, where applicable, how to proceed.
 	Message string
+	// Level says whether the diagnostic is a failure or an informational
+	// notice. A notice does not make a run fail.
+	Level Level
 
 	// order is the position of the target in the argument list. Diagnostics
 	// are collected in two passes — explicit files before directory and
@@ -270,7 +302,7 @@ func patternAnchor(arg string) (string, bool) {
 func (s *selection) resolveFile(arg string) {
 	physical, err := paths.Resolve(s.base, arg)
 	if err != nil {
-		s.diagnose(arg, "", pathMessage(err))
+		s.diagnosePath(arg, err)
 		return
 	}
 
@@ -296,7 +328,7 @@ func (s *selection) resolveFile(arg string) {
 			return
 		}
 		if generated {
-			s.diagnose(arg, physical,
+			s.diagnoseNotice(arg, physical,
 				"generated file explicitly selected; generated files are otherwise excluded from automatic discovery")
 		}
 		s.add(physical)
@@ -308,7 +340,7 @@ func (s *selection) resolveFile(arg string) {
 func (s *selection) expand(p pendingTarget) {
 	anchor, err := paths.Resolve(s.base, p.dir)
 	if err != nil {
-		s.diagnose(p.target, "", pathMessage(err))
+		s.diagnosePath(p.target, err)
 		return
 	}
 
@@ -361,7 +393,7 @@ func (s *selection) scan(dir, target string, recursive bool) int {
 			// Never descend into a symlinked directory, whether the entry is
 			// a file or a directory: doing so would let a directory target
 			// bypass the symbolic-link policy.
-			s.diagnose(target, path, "symbolic link skipped; GoBigO does not follow symbolic links")
+			s.diagnoseNotice(target, path, "symbolic link skipped; GoBigO does not follow symbolic links")
 		case e.IsDir():
 			if !recursive || isExcludedDir(e.Name()) {
 				continue
@@ -412,6 +444,24 @@ func (s *selection) add(path string) {
 func (s *selection) diagnose(target, path, message string) {
 	s.res.Diagnostics = append(s.res.Diagnostics,
 		Diagnostic{Target: target, Path: path, Message: message, order: s.order})
+}
+
+// diagnoseNotice records an informational diagnostic: selection did what it was
+// designed to do, and the user is told about it without the run failing.
+func (s *selection) diagnoseNotice(target, path, message string) {
+	s.res.Diagnostics = append(s.res.Diagnostics,
+		Diagnostic{Target: target, Path: path, Message: message, Level: LevelNotice, order: s.order})
+}
+
+// diagnosePath records a path-resolution failure. Reaching a target through a
+// symbolic link is the policy skip traversal already reports, so it is a notice
+// however the target was spelled; every other resolution failure is a failure.
+func (s *selection) diagnosePath(target string, err error) {
+	if errors.Is(err, paths.ErrSymbolicLink) {
+		s.diagnoseNotice(target, "", pathMessage(err))
+		return
+	}
+	s.diagnose(target, "", pathMessage(err))
 }
 
 // pathMessage renders a path-resolution failure as an actionable diagnostic.

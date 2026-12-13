@@ -86,6 +86,14 @@ func TestSelectRejectsSymbolicLinkAncestors(t *testing.T) {
 					res.Files)
 			}
 			requireDiagnostic(t, res.Diagnostics, args[0], "symbolic link")
+			// Refusing to follow a link is a policy skip, so it is a notice however
+			// the target was spelled: an explicit file, an ancestor component, the
+			// link itself, or a pattern anchored through it.
+			for _, d := range res.Diagnostics {
+				if d.Level != targets.LevelNotice {
+					t.Errorf("diagnostic %q for %q is %v, want a notice", d.Message, args[0], d.Level)
+				}
+			}
 		})
 	}
 }
