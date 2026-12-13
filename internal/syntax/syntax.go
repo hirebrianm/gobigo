@@ -193,6 +193,29 @@ func (f File) MatchesSnapshot(snapshot source.Snapshot) bool {
 	return f.digest == sha256.Sum256(snapshot.Data)
 }
 
+// TokenFileSet returns a fresh token.FileSet holding this result's own
+// token.File, so a consumer can run a checker over this result's syntax tree
+// and resolve the positions that tree already carries.
+//
+// A checker resolves a position against the file set that produced it, and
+// discovery does not export its own file set. AddExistingFiles registers this
+// result's token.File in a new set unchanged, so the positions the syntax
+// tree holds — and therefore the ranges Node.Range reports — resolve
+// identically. Nothing is reparsed and no position is synthesized, so a
+// consumer cannot drift away from the nodes discovery reported.
+//
+// The returned set belongs to the caller and is never retained by this
+// package. A File this package did not discover has no token file and yields
+// nil.
+func (f File) TokenFileSet() *token.FileSet {
+	if f.tf == nil {
+		return nil
+	}
+	fset := token.NewFileSet()
+	fset.AddExistingFiles(f.tf)
+	return fset
+}
+
 // Physical resolves a go/token position carried by this result's syntax tree
 // into the physical position it denotes in the source snapshot.
 //

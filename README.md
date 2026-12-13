@@ -10,21 +10,25 @@ declarations, expressions, function calls, branches, and loops contribute to tha
 
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
-> **Project status:** Milestone M1.3C.3. This section is the current status reference for the project.
+> **Project status:** Milestone M1.4, in progress. This section is the current status reference for the project.
 >
 > Implemented: the Go module, a CLI skeleton (`help` and `version`), the local QA workflow, continuous integration,
 > the source annotation specification ([docs/annotations.md](docs/annotations.md)), deterministic target selection
 > with read-only source loading, syntactic discovery of Go source with physical source positions, annotation
 > ownership discovery with in-memory stripping, annotation serialization with conservative placement and in-memory
 > insertion, the in-memory annotation refresh lifecycle, the shared atomic write path with conflict detection, the
-> deterministic unified diff both dry-run previews print, and the per-file orchestration that drives selection
-> through to preview or publication. They live in the internal packages `internal/targets`, `internal/source`,
-> `internal/syntax`, `internal/annotate`, `internal/writeback`, `internal/preview`, and `internal/workflow`.
+> deterministic unified diff both dry-run previews print, the per-file orchestration that drives selection through to
+> preview or publication, and the first conservative constant-time analysis engine that classifies evidence-backed
+> time bounds for the operations one file contains. They live in the internal packages `internal/targets`,
+> `internal/source`, `internal/syntax`, `internal/annotate`, `internal/writeback`, `internal/preview`,
+> `internal/workflow`, and `internal/analysis`.
 >
-> Not implemented: the analyzer and every analysis command, so complexity values are supplied by the caller rather
-> than calculated; the public `annotate` and `strip` commands, including the `--dry-run` presentation that would call
-> the diff and print the report; and the complexity QA `check` command. No public command uses the internal packages
-> yet, and no user-facing command writes to a source file.
+> Not implemented: the mapping from analysis results to annotations — the engine now produces classifications, but
+> nothing turns them into annotation values yet — and every analysis command, so the annotation and preview pipeline
+> still takes complexity values from the caller rather than from the engine; the public `annotate` and `strip`
+> commands, including the `--dry-run` presentation that would call the diff and print the report; and the complexity
+> QA `check` command. No public command uses the internal packages yet, and no user-facing command writes to a source
+> file.
 >
 > The planned command-line interface below describes intended behavior, not available functionality. The annotation
 > examples inside the milestone sections are the output the implemented engine produces for caller-supplied values.
@@ -352,8 +356,9 @@ anything at runtime. Results are deterministic: files come back in snapshot orde
 pre-order traversal that stays stable where nodes share a position, with no node reported twice and no dependence on
 map iteration order.
 
-Discovery is a foundation, not an analysis. Annotation placement, complexity classification, and every analysis
-command remain unimplemented, and no public command exposes discovery today.
+Discovery is a foundation, not an analysis. Complexity classification now exists as a separate engine
+(`internal/analysis`, described under milestone M1.4), but annotation placement from analysis results and every
+analysis command remain unimplemented, and no public command exposes discovery today.
 
 ### Annotation ownership and in-memory stripping
 
@@ -539,8 +544,8 @@ from any other result is rejected by the planner's membership guard. This makes 
 merely documented.
 
 **Complexity values are supplied by the caller.** Nothing in the lifecycle calculates a complexity class. The callback
-is the seam the future analysis engine will occupy, and a callback rather than an interface keeps the coupling out of
-this package.
+is the seam the analysis engine will occupy once its results are mapped to annotation values — that mapping does not
+exist yet — and a callback rather than an interface keeps the coupling out of this package.
 
 The following is real output from the lifecycle, with caller-supplied values:
 
@@ -608,8 +613,9 @@ reports no placements, because it applied none. An explicitly empty request set 
 it produces clean source, while a set nothing could be placed into leaves the source untouched.
 
 **What this milestone does not do.** Refresh is entirely in memory. There is no public refresh command, no filesystem
-modification capability, no dry-run presentation, and no complexity classification: the caller supplies the annotation
-information. The public `annotate` and `strip` commands remain unimplemented.
+modification capability, no dry-run presentation, and nothing that fills the annotation information in: the caller
+supplies it, because the mapping from an analysis result to an annotation value does not exist yet. The public
+`annotate` and `strip` commands remain unimplemented.
 
 ### Unified previews
 
@@ -695,8 +701,8 @@ old target's other names retain the original contents (specification section 4.9
 
 **Limits.** No cross-process locking, and no durability claim beyond the atomicity of the rename. Cleanup is best
 effort. The code checks the temporary entry's identity before attempting removal. There are no public `annotate` or
-`strip` commands, no dry-run command, and no complexity classification yet. Platform support is macOS and Linux;
-`Replace` refuses elsewhere.
+`strip` commands, no dry-run command, and no complexity value flowing into a write-back path yet. Platform support is
+macOS and Linux; `Replace` refuses elsewhere.
 
 ### Annotation and strip orchestration
 
@@ -736,10 +742,48 @@ change rather than the file.
 future `annotate` and `strip` commands will call. It performs no type checking and no dependency resolution, so the
 complexity values remain the caller's.
 
+### Conservative constant-time analysis
+
+Milestone M1.4, in progress, begins the analyzer with `internal/analysis`, the first small, independent analysis
+engine. What exists now is evidence-backed time classification; mapping results to annotations is not implemented, so
+no command or write-back path consumes a classification yet. The engine never writes to disk, never reopens a source
+file, never executes analyzed code, and retains no state between calls.
+
+**One entry point, exact nodes.** `Analyze(file syntax.File) (Report, error)` classifies the operations one discovered
+file contains. `Report.Results` is deterministic in discovery order, and each `Result.Target` is the exact
+`syntax.Node` discovery reported — not a reparse — so a caller can map every result back to its source location. An
+incomplete parse or a missing file root fails with an error and produces no results.
+
+**Bounds carry their evidence.** Each `Result.Time` is a `Bound` with a `Kind` (`Unknown` as the zero value, `Theta`
+for a constant tight bound), an expression, a certainty (`unknown`, `established`, or `conditional`), the evidence and
+reason supporting it, and any explicit assumptions. A result is never supported without a reason, and an unsupported
+result always says what it is ignorant of.
+
+**Single-file evidence, recorded honestly.** The engine type-checks the file alone with `go/types`, which resolves the
+names discovery could not — so `len` is told apart from a shadowing declaration in the same file. No importer is
+installed, so nothing is loaded: every import, a standard one included, is outside the analysis and is reported as a
+limitation rather than resolved from a build list, a cache, or a network. A claim that rests on a precondition this
+file cannot verify — a built-in not being shadowed in a sibling file, above all — is conditional, never established,
+and nothing claims a package-wide property.
+
+**Conservative by construction.** Only operations the rules can justify are classified constant-time: fixed-width
+scalar arithmetic and comparison, `len` of a slice, scalar indexing, and the statements built from them. Everything
+else — an opaque call, a loop, a branch, a string, a conversion, a generic, an unresolved import, an ill-typed
+subtree — is reported unknown with a specific reason. Unknown means the rules establish no bound, never that the
+construct is non-constant. A destination is accounted for by the same rule as reading it, so a map entry, an index
+reached through a call, or a field of an unresolved receiver earns no constant store on the strength of its type; a
+return is judged against the enclosing declaration's result signature, so an aggregate, a pointer, an interface, or a
+generic result is left unknown even when the expression looks scalar. An unsupported aggregate copy is not thereby a
+proven cost: the engine asserts a cost only where it has evidence for one. The result type of a complex expression is
+never sufficient on its own, a parent never claims a bound by skipping an unsupported child or by ignoring a call,
+initializer, implicit conversion, or right-hand side, and a closure is classified separately rather than summed into
+its parent.
+
 ### Continuous integration
 
 GitLab is the authoritative repository; GitHub is its public mirror. Both run the same validation and build sequence
-on every push and merge request or pull request:
+on the events the trigger table below lists — every branch push, tag push, and merge request on GitLab, and pushes to
+`main` and pull requests against `main` on GitHub:
 
 1. `make qa` — formatting, `go vet`, golangci-lint, Markdown lint, gosec, tests with race detection, and whitespace
    validation. Any failing check fails the pipeline.

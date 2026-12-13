@@ -1,8 +1,9 @@
 # GoBigO: Initial Project Concept
 
 **Status:** Design document for the project's direction. The annotation format and lifecycle it points to are
-specified in [annotations.md](annotations.md) and are implemented in the internal packages; the analyzer, the
-analysis commands, and the public `annotate` and `strip` commands are not. [README](../README.md) is the current
+specified in [annotations.md](annotations.md) and are implemented in the internal packages, together with the first
+conservative constant-time analysis engine in `internal/analysis`; the analysis commands, the mapping from analysis
+results to annotations, and the public `annotate` and `strip` commands are not. [README](../README.md) is the current
 status reference.
 
 ## 1. Mission

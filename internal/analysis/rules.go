@@ -1,0 +1,835 @@
+package analysis
+
+import (
+	"fmt"
+	"go/ast"
+	"go/token"
+	"go/types"
+	"strings"
+)
+
+// classification is the outcome of applying the rules to one target: either a
+// supported bound with its evidence, or an unknown with the specific reason.
+//
+// A classification always carries a reason. There is no path that produces an
+// empty one, so a result can never claim support without saying what supports
+// it, or admit ignorance without saying what it is ignorant of.
+//
+// Whether a classification is supported is decided by its bound, never by its
+// reason: a supported result carries a reason too, so testing the reason for
+// emptiness would read a justified constant as an unsupported one.
+type classification struct {
+	// bound is the supported bound, or the zero Bound when the target is not
+	// supported.
+	bound Bound
+	// reason explains the outcome, and is never empty.
+	reason string
+	// cause is the short root reason an enclosing operation reports in place of
+	// this classification's whole reason. Propagating the cause and not the
+	// reason is what keeps a deep expression from producing a reason as long as
+	// the expression: each level contributes its own framing and inherits the
+	// cause it was given, so no chain of parents concatenates the whole subtree.
+	cause string
+	// assumptions are preconditions the bound depends on that this file cannot
+	// verify. Non-empty forces CertaintyConditional.
+	assumptions []string
+}
+
+// supported reports whether the classification carries a supported bound.
+func (c classification) supported() bool { return c.bound.Supported() }
+
+// failed reports whether the classification is unsupported.
+func (c classification) failed() bool { return !c.supported() }
+
+// causeSet collects the distinct root causes that made an operation fail.
+//
+// The cap is what bounds a reason's size. A wide or deep expression can have
+// hundreds of unsupported parts, and naming every one of them would make the
+// reason grow with the expression rather than describe it; the causes that are
+// named are the first few, and the count of the rest is reported instead.
+type causeSet struct {
+	list    []string
+	omitted int
+}
+
+// maxCauses is how many distinct root causes one reason names.
+const maxCauses = 2
+
+// add records one child's root cause.
+func (c *causeSet) add(child classification) {
+	if child.failed() {
+		c.addCause(child.cause)
+	}
+}
+
+// addCause records one root cause, keeping the first few distinct ones.
+func (c *causeSet) addCause(cause string) {
+	if cause == "" {
+		return
+	}
+	for _, seen := range c.list {
+		if seen == cause {
+			return
+		}
+	}
+	if len(c.list) == maxCauses {
+		c.omitted++
+		return
+	}
+	c.list = append(c.list, cause)
+}
+
+// text renders the collected causes.
+func (c causeSet) text() string {
+	text := strings.Join(c.list, "; ")
+	if c.omitted == 0 {
+		return text
+	}
+	if text == "" {
+		return fmt.Sprintf("%d unsupported parts", c.omitted)
+	}
+	return text + fmt.Sprintf("; and %d more unsupported parts", c.omitted)
+}
+
+// promote builds the classification of an operation every part of which is
+// supported, carrying their assumptions up.
+//
+// A parent may never claim more certainty than the least certain thing it is made
+// of. An operation over one conditional operand and one established operand is
+// conditional, because its cost includes evaluating the conditional one: reporting
+// the parent as established would drop a precondition the parent depends on, and
+// the reader would have to know to look at the child to find it.
+func promote(evidence []string, reason string, children ...classification) classification {
+	var assumptions []string
+	for _, child := range children {
+		assumptions = appendAssumptions(assumptions, child.assumptions...)
+	}
+	if len(assumptions) > 0 {
+		return conditionalConstant(evidence, assumptions, reason)
+	}
+	return constant(evidence, reason)
+}
+
+// appendAssumptions adds the assumptions not already listed, so a list stays
+// short and free of duplicates however many children carry the same one.
+func appendAssumptions(list []string, more ...string) []string {
+	for _, value := range more {
+		if value == "" {
+			continue
+		}
+		found := false
+		for _, seen := range list {
+			if seen == value {
+				found = true
+				break
+			}
+		}
+		if !found {
+			list = append(list, value)
+		}
+	}
+	return list
+}
+
+// constant builds a supported constant bound from its evidence.
+func constant(evidence []string, reason string) classification {
+	return classification{
+		bound: Bound{
+			Kind:       Theta,
+			Expression: "1",
+			Certainty:  CertaintyEstablished,
+			Evidence:   evidence,
+		},
+		reason: reason,
+	}
+}
+
+// conditionalConstant is a constant bound that holds only if the listed
+// preconditions hold.
+func conditionalConstant(evidence []string, assumptions []string, reason string) classification {
+	return classification{
+		bound: Bound{
+			Kind:        Theta,
+			Expression:  "1",
+			Certainty:   CertaintyConditional,
+			Evidence:    evidence,
+			Assumptions: assumptions,
+		},
+		reason:      reason,
+		assumptions: assumptions,
+	}
+}
+
+// unknown builds an unsupported classification whose reason is also its root
+// cause: this is the shape of a rule that stopped at something it could not
+// account for, with nothing below it to blame.
+func unknown(reason string) classification {
+	return classification{reason: reason, cause: reason}
+}
+
+// unsupported builds an unsupported classification that frames a child's root
+// cause rather than repeating the child's whole explanation.
+func unsupported(framing string, cause string) classification {
+	return classification{reason: framing + ": " + cause, cause: cause}
+}
+
+// classifyStatement classifies one executable statement per execution,
+// memoized per node.
+//
+// The memo exists because a body is reached twice: once when the traversal
+// records the statement's own result, and once when its enclosing declaration or
+// closure composes its bound. Classifying once and reusing the outcome keeps the
+// analysis to a single evaluation of every node.
+func (a *analyzer) classifyStatement(stmt ast.Stmt) classification {
+	if cached, ok := a.statements[stmt]; ok {
+		return cached
+	}
+	classified := a.classifyStatementOnce(stmt)
+	a.statements[stmt] = classified
+	return classified
+}
+
+// classifyStatementOnce applies the rules to one statement.
+//
+// Every statement gets a result: a supported bound where the rules cover it, and
+// a specific unsupported reason otherwise. A statement inside a construct the
+// rules do not support is still classified per execution, because the question
+// "what does this statement cost when it runs" is independent of "how many times
+// does the enclosing construct run it".
+func (a *analyzer) classifyStatementOnce(stmt ast.Stmt) classification {
+	switch node := stmt.(type) {
+	case *ast.AssignStmt:
+		return a.classifyAssign(node)
+	case *ast.IncDecStmt:
+		return a.classifyIncDec(node)
+	case *ast.ReturnStmt:
+		return a.classifyReturn(node)
+	case *ast.ExprStmt:
+		return a.classifyExpr(node.X)
+	case *ast.DeclStmt:
+		return a.classifyDecl(node)
+	case *ast.IfStmt:
+		return unknown("conditional execution is not supported; how many times a branch runs depends on " +
+			"the condition's value, which this analysis does not evaluate")
+	case *ast.ForStmt, *ast.RangeStmt:
+		return unknown("loops are not supported; the number of iterations depends on a bound this analysis " +
+			"does not evaluate")
+	case *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
+		return unknown("branching constructs are not supported; which branch runs depends on values this " +
+			"analysis does not evaluate")
+	case *ast.LabeledStmt:
+		return unknown("a labeled statement is not classified; control transfer through a label is not " +
+			"analyzed")
+	case *ast.GoStmt:
+		return unknown("a go statement starts a concurrent execution whose scheduling and synchronization " +
+			"cost the cost model does not cover")
+	case *ast.DeferStmt:
+		return unknown("a defer statement's cost depends on when the deferred call runs, which is not part " +
+			"of this statement's execution")
+	default:
+		return unknown(unsupportedStatement(stmt))
+	}
+}
+
+// classifyAssign classifies a simple assignment or short variable declaration.
+//
+// The rule is narrow on purpose. An assignment is constant only when every
+// right-hand side is a supported scalar operation and every destination is
+// storage the rules can account for. Assigning a slice header, a map entry, a
+// channel, a function, an interface, or an array is reported unknown: the rules
+// justify no bound for copying those. An array is excluded as an aggregate the
+// rules do not cover, not as storage of an unfixed size: its type fixes its size.
+// The result type of the expression is never the sole basis for the claim.
+func (a *analyzer) classifyAssign(assign *ast.AssignStmt) classification {
+	if assign.Tok == token.DEFINE {
+		return a.classifyDefine(assign)
+	}
+
+	var failed causeSet
+	var children []classification
+	for _, rhs := range assign.Rhs {
+		child := a.classifyExpr(rhs)
+		children = append(children, child)
+		failed.add(child)
+	}
+	for _, lhs := range assign.Lhs {
+		child := a.destination(lhs)
+		children = append(children, child)
+		failed.add(child)
+	}
+	if cause := failed.text(); cause != "" {
+		return unsupported("assignment is not a supported constant-time operation", cause)
+	}
+	return promote(
+		[]string{
+			"every right-hand side is a supported fixed-width scalar operation",
+			"every destination is storage of a fixed width",
+		},
+		"simple assignment of supported scalar values",
+		children...,
+	)
+}
+
+// classifyDefine classifies a short variable declaration (:=).
+//
+// A declaration both evaluates its initializers and stores into fresh storage, so
+// both halves are accounted for. A declaration whose initializer copies an
+// aggregate — a slice literal with elements, a map, a struct, an array — is
+// reported unknown: building the literal is the work, and the rules justify no
+// bound for the copy. That the stored type is cheap to name — a "slice header",
+// say — settles nothing.
+func (a *analyzer) classifyDefine(define *ast.AssignStmt) classification {
+	var failed causeSet
+	var children []classification
+	for _, lhs := range define.Lhs {
+		child := a.destination(lhs)
+		children = append(children, child)
+		failed.add(child)
+	}
+	for _, rhs := range define.Rhs {
+		child := a.classifyExpr(rhs)
+		children = append(children, child)
+		failed.add(child)
+	}
+	if cause := failed.text(); cause != "" {
+		return unsupported("short variable declaration is not a supported constant-time operation", cause)
+	}
+	return promote(
+		[]string{"every initializer is a supported fixed-width scalar operation"},
+		"short declaration of supported scalar values",
+		children...,
+	)
+}
+
+// classifyIncDec classifies x++ and x--.
+//
+// The operand must be storage the rules can account for and a fixed-width scalar.
+// An increment of a map entry, of an element reached through work this analysis
+// cannot classify, or of a value whose type is unknown is not classified: the rule
+// depends on the operand's width, and an unresolved operand has none.
+func (a *analyzer) classifyIncDec(incdec *ast.IncDecStmt) classification {
+	operand := a.destination(incdec.X)
+	if operand.failed() {
+		return unsupported(fmt.Sprintf("%s does not operate on supported fixed-width scalar storage",
+			incdec.Tok), operand.cause)
+	}
+	return promote(
+		[]string{"increment or decrement of a resolved fixed-width scalar operand"},
+		fmt.Sprintf("%s updates one fixed-width scalar value", incdec.Tok),
+		operand,
+	)
+}
+
+// classifyReturn classifies a return statement.
+//
+// A return evaluates its result expressions and hands them to the caller, so each
+// result must be a supported scalar operation and every declared result of the
+// enclosing function must itself be a fixed-width scalar. Returning an aggregate,
+// a pointer, an interface value, or a value through a generic parameter is
+// reported unknown, and so is a bare return from a function whose named results
+// are aggregates: the rules justify no bound for the copy the return performs,
+// which is not a claim that the copy is non-constant. An implicit conversion is
+// never trusted to make an unsupported result supported.
+func (a *analyzer) classifyReturn(returnStmt *ast.ReturnStmt) classification {
+	haveResults := len(returnStmt.Results) > 0
+	var failed causeSet
+	var children []classification
+	for _, result := range returnStmt.Results {
+		child := a.classifyExpr(result)
+		children = append(children, child)
+		failed.add(child)
+	}
+	if cause := failed.text(); cause != "" {
+		return unsupported("return is not a supported constant-time operation", cause)
+	}
+	if signature := a.checkResultTypes(returnStmt, haveResults); signature.failed() {
+		return signature
+	}
+	if !haveResults {
+		return constant([]string{"return with no result expressions"}, "bare return transfers control")
+	}
+	return promote(
+		[]string{"every returned expression is a supported fixed-width scalar operation"},
+		"return of supported scalar values",
+		children...,
+	)
+}
+
+// checkResultTypes reports whether every declared result of the function a
+// return belongs to is a fixed-width scalar.
+//
+// The enclosing declaration or function literal is what a return hands its value
+// to, so the result signature is part of the return's own cost, and a signature
+// this isolated file cannot resolve is not trusted. A function with no declared
+// results accepts a bare return and nothing else.
+func (a *analyzer) checkResultTypes(stmt ast.Stmt, haveResults bool) classification {
+	fields, ok := a.enclosingResults(stmt)
+	if !ok {
+		return unknown("the returned value is not inside a function this analysis can read")
+	}
+	if fields == nil {
+		if haveResults {
+			return unknown("the enclosing function declares no result type, so what the return hands back " +
+				"is not established")
+		}
+		return constant([]string{"the enclosing function declares no result"}, "the function has no result to hand back")
+	}
+	for _, field := range fields.List {
+		if cause := a.resultTypeCause(field.Type); cause != "" {
+			return unknown("the declared result type is " + cause + ", which the rules do not classify")
+		}
+	}
+	return constant([]string{"every declared result of the enclosing function is a fixed-width scalar"},
+		"the function's declared results are fixed-width scalars")
+}
+
+// resultTypeCause names why a declared result type is outside the scalar subset,
+// or reports nothing when it is one.
+//
+// The shapes are rejected by their syntax because they are aggregates, pointers,
+// or channels by construction; a name is resolved through the checker and asked
+// what it denotes, because a name can be an alias for an aggregate or for a type
+// parameter.
+func (a *analyzer) resultTypeCause(expr ast.Expr) string {
+	switch node := expr.(type) {
+	case *ast.ParenExpr:
+		return a.resultTypeCause(node.X)
+	case *ast.StarExpr:
+		return "a pointer"
+	case *ast.InterfaceType:
+		return "an interface"
+	case *ast.ArrayType:
+		return "a slice or array"
+	case *ast.StructType:
+		return "a struct"
+	case *ast.MapType:
+		return "a map"
+	case *ast.ChanType:
+		return "a channel"
+	case *ast.FuncType:
+		return "a function"
+	}
+	typ := a.evidence.typeNameOf(expr)
+	if typ == nil {
+		return "a type this isolated file cannot resolve"
+	}
+	if !isFixedWidthScalar(typ) {
+		return "a non-scalar named type"
+	}
+	return ""
+}
+
+// enclosingResults returns the result fields of the innermost function that
+// lexically holds a statement.
+//
+// The function comes from discovery's own record of what encloses a node, so a
+// statement nested inside a branch or a loop is judged against the function that
+// holds it however deep the traversal reaches it.
+func (a *analyzer) enclosingResults(stmt ast.Stmt) (*ast.FieldList, bool) {
+	discovered := a.nodes[stmt]
+	if discovered == nil || discovered.Func == nil {
+		return nil, false
+	}
+	switch node := discovered.Func.Node.(type) {
+	case *ast.FuncDecl:
+		return node.Type.Results, true
+	case *ast.FuncLit:
+		return node.Type.Results, true
+	default:
+		return nil, false
+	}
+}
+
+// classifyDecl classifies a declaration inside a function body.
+//
+// Only a var declaration is executable here; a type or constant declaration
+// costs nothing at run time but is not an operation this package classifies, so
+// it is reported as unsupported rather than silently constant.
+//
+// A declaration with no initializer stores the zero value of what it declares,
+// which is one fixed-width store per name when the declared storage is scalar and
+// is not bounded at all when it is not — the declared type decides, exactly as it
+// does for an initializer.
+func (a *analyzer) classifyDecl(decl *ast.DeclStmt) classification {
+	generic, ok := decl.Decl.(*ast.GenDecl)
+	if !ok || generic.Tok != token.VAR {
+		return unknown("declaration inside a function body is not a supported constant-time operation")
+	}
+	if len(generic.Specs) != 1 {
+		return unknown("multi-spec var declaration is not a supported constant-time operation")
+	}
+	spec, ok := generic.Specs[0].(*ast.ValueSpec)
+	if !ok {
+		return unknown("var declaration is not a supported constant-time operation")
+	}
+	var failed causeSet
+	var children []classification
+	for _, value := range spec.Values {
+		child := a.classifyExpr(value)
+		children = append(children, child)
+		failed.add(child)
+	}
+	for _, name := range spec.Names {
+		if !a.declaredScalar(name) {
+			failed.addCause(fmt.Sprintf("the declared %s holds storage that is not fixed-width", name.Name))
+		}
+	}
+	if cause := failed.text(); cause != "" {
+		return unsupported("var declaration is not a supported constant-time operation", cause)
+	}
+	return promote(
+		[]string{"the initializer is a supported fixed-width scalar operation"},
+		"var declaration of supported scalar values",
+		children...,
+	)
+}
+
+// classifyExpr classifies one expression per evaluation, memoized per node.
+//
+// The memo keeps a subexpression shared by several parents — and shared between
+// the traversal's expression records and the statements that enclose them — from
+// being evaluated more than once.
+func (a *analyzer) classifyExpr(expr ast.Expr) classification {
+	if cached, ok := a.expressions[expr]; ok {
+		return cached
+	}
+	classified := a.classifyExprOnce(expr)
+	a.expressions[expr] = classified
+	return classified
+}
+
+// classifyExprOnce applies the rules to one expression.
+//
+// Each rule states the operand shapes it accepts and what it verified. The
+// default is unknown: an expression shape the rules do not recognize is never
+// constant by default, and a complex expression's result type is never treated as
+// sufficient evidence on its own.
+func (a *analyzer) classifyExprOnce(expr ast.Expr) classification {
+	switch node := expr.(type) {
+	case *ast.BinaryExpr:
+		return a.classifyBinary(node)
+	case *ast.UnaryExpr:
+		return a.classifyUnary(node)
+	case *ast.CallExpr:
+		return a.classifyCall(node)
+	case *ast.ParenExpr:
+		return a.classifyExpr(node.X)
+	case *ast.Ident:
+		return a.classifyIdent(node)
+	case *ast.BasicLit:
+		return a.classifyLiteral(node)
+	case *ast.IndexExpr:
+		return a.classifyIndex(node)
+	case *ast.SelectorExpr:
+		return a.classifySelector(node)
+	default:
+		return unknown(fmt.Sprintf("%s is not a supported expression shape", describe(expr)))
+	}
+}
+
+// classifyBinary classifies a binary operation.
+//
+// Arithmetic and comparison over resolved fixed-width scalars are constant. A
+// string operand is not: concatenation copies the operands and comparison can
+// scan them, so its cost depends on their length, which the analysis does not
+// model. A boolean operand has no arithmetic meaning but is a fixed-width
+// scalar, so a comparison of two booleans is constant.
+func (a *analyzer) classifyBinary(binary *ast.BinaryExpr) classification {
+	left := a.classifyExpr(binary.X)
+	right := a.classifyExpr(binary.Y)
+	var failed causeSet
+	failed.add(left)
+	failed.add(right)
+	if cause := failed.text(); cause != "" {
+		return unsupported("binary operation is not a supported constant-time operation", cause)
+	}
+
+	switch {
+	case isComparison(binary.Op):
+		return a.classifyComparison(binary, left, right)
+	case isArithmetic(binary.Op):
+		return a.classifyArithmetic(binary, left, right)
+	default:
+		return unknown(fmt.Sprintf("binary operator %s is not a supported operation", binary.Op))
+	}
+}
+
+// classifyComparison classifies a comparison of two resolved scalars.
+//
+// Comparing integers, floats, booleans, or runes compares fixed-width values.
+// Comparing strings, interfaces, or anything else is not: string comparison can
+// scan the operands, and an interface comparison may dispatch dynamically.
+func (a *analyzer) classifyComparison(binary *ast.BinaryExpr, left, right classification) classification {
+	resultType := a.evidence.typeOf(binary)
+	basic, ok := resultType.(*types.Basic)
+	if !ok || basic.Info()&types.IsBoolean == 0 {
+		return unknown("comparison result is not a resolved boolean")
+	}
+	for _, operand := range []ast.Expr{binary.X, binary.Y} {
+		if !a.isScalarValue(operand) {
+			return unknown(fmt.Sprintf("comparing %s is not a supported fixed-width scalar comparison",
+				describe(operand)))
+		}
+	}
+	return promote(
+		[]string{"comparison of two resolved fixed-width scalars"},
+		"comparison of fixed-width scalar values",
+		left, right,
+	)
+}
+
+// classifyArithmetic classifies arithmetic over two resolved scalars.
+//
+// Both operands must be resolved fixed-width scalars of the same width class,
+// and the operation must be one Go defines for that class. A shift's right
+// operand is separately constrained to be a scalar, since shifting by a
+// non-scalar is not an operation at all.
+func (a *analyzer) classifyArithmetic(binary *ast.BinaryExpr, left, right classification) classification {
+	if !a.resolvedScalar(binary.X) || !a.resolvedScalar(binary.Y) {
+		return unknown(fmt.Sprintf("arithmetic on %s and %s is not a supported fixed-width scalar operation",
+			describe(binary.X), describe(binary.Y)))
+	}
+	if !a.sameWidthClass(binary.X, binary.Y) {
+		return unknown("arithmetic operands are not of the same fixed-width scalar class")
+	}
+	return promote(
+		[]string{"arithmetic on two resolved fixed-width scalars of the same class"},
+		"fixed-width scalar arithmetic",
+		left, right,
+	)
+}
+
+// classifyUnary classifies a unary operation over a resolved scalar.
+//
+// The operator must be one that computes a value from a scalar. Taking an address
+// and receiving from a channel are excluded by that test: an address is a pointer,
+// and a receive waits for a peer. Neither produces a fixed-width scalar value the
+// rules account for.
+func (a *analyzer) classifyUnary(unary *ast.UnaryExpr) classification {
+	if unary.Op == token.ARROW {
+		return unknown("a channel receive is not a supported operand; waiting for a peer is not a " +
+			"fixed-width scalar operation")
+	}
+	if !isScalarUnary(unary.Op) {
+		return unknown(fmt.Sprintf("unary operator %s is not a supported fixed-width scalar operation", unary.Op))
+	}
+	operand := a.classifyExpr(unary.X)
+	if operand.failed() {
+		return unsupported(fmt.Sprintf("unary operator %s cannot be classified", unary.Op), operand.cause)
+	}
+	return promote(
+		[]string{"unary operator applied to a resolved fixed-width scalar"},
+		"fixed-width scalar unary operation",
+		operand,
+	)
+}
+
+// isScalarUnary reports whether an operator computes a value from a scalar.
+func isScalarUnary(op token.Token) bool {
+	switch op {
+	case token.ADD, token.SUB, token.XOR, token.NOT:
+		return true
+	default:
+		return false
+	}
+}
+
+// classifyCall classifies a call.
+//
+// Only the built-in len over a slice is recognized, and only when the checker
+// resolved the identifier to the predeclared built-in rather than to a shadowing
+// declaration. Every other call is unknown, because the cost of a call belongs to
+// the callee and this analysis does not follow calls.
+//
+// A conversion is reported as a conversion rather than as a call, because the
+// reason differs: a conversion between two fixed-width scalars would be constant,
+// one that copies — a string to a byte slice, for instance — is not, and the rules
+// classify no conversion either way. Saying "the callee" about a conversion would
+// name a function that does not exist.
+func (a *analyzer) classifyCall(call *ast.CallExpr) classification {
+	ident, ok := call.Fun.(*ast.Ident)
+	if !ok {
+		return unknown(fmt.Sprintf("call through %s is not resolved to a supported operation",
+			describe(call.Fun)))
+	}
+	if ident.Name != "len" {
+		if a.evidence.isConversion(ident) {
+			return unknown(fmt.Sprintf("conversion to %s is not a supported operation; its cost depends on "+
+				"the types it converts, and the rules classify no conversion", ident.Name))
+		}
+		return unknown(fmt.Sprintf("call to %s is not a supported operation; the cost of a call belongs to "+
+			"its callee, which this analysis does not read", ident.Name))
+	}
+	if !a.evidence.isBuiltin(ident) {
+		return unknown("len is not the predeclared built-in at this position; the name is shadowed here")
+	}
+	if len(call.Args) != 1 {
+		return unknown("len is called with the wrong number of arguments, so the operation is not the " +
+			"supported one-argument form")
+	}
+	argument := call.Args[0]
+	if !isSliceType(a.evidence.typeOf(argument)) {
+		return unknown(fmt.Sprintf("len is applied to %s, which is not a slice; its length is not a descriptor load",
+			describe(argument)))
+	}
+	// The bound is inclusive, so evaluating len includes evaluating its argument.
+	// A len over a value that cannot be classified cannot be classified either:
+	// computing the operand is part of performing the call.
+	operand := a.referenceClassification(argument)
+	if operand.failed() {
+		return unsupported("len cannot be classified because its operand cannot", operand.cause)
+	}
+	// This file's own view of the name is never enough to settle it: a package may
+	// shadow len in a sibling file this analysis never reads, so the claim always
+	// carries that precondition.
+	return conditionalConstant(
+		[]string{"len resolved to the predeclared built-in by the checker"},
+		appendAssumptions(operand.assumptions, lenShadowAssumption),
+		"len of a slice, conditional on the predeclared built-in not being shadowed elsewhere in the package",
+	)
+}
+
+// lenShadowAssumption is the precondition every built-in claim carries.
+const lenShadowAssumption = "the predeclared name is not shadowed by a declaration in another file of the " +
+	"same package, which this analysis cannot read"
+
+// classifyIdent classifies a variable reference.
+//
+// Reading a resolved fixed-width scalar is constant. Reading an aggregate is
+// not classified here, because whether the read copies storage depends on the
+// type; the assignment rules reject such a destination rather than guessing.
+func (a *analyzer) classifyIdent(ident *ast.Ident) classification {
+	if !a.resolvedScalar(ident) {
+		return unknown(fmt.Sprintf("%s is not a resolved fixed-width scalar", describe(ident)))
+	}
+	return constant(
+		[]string{"the identifier resolves to a fixed-width scalar variable"},
+		"read of a fixed-width scalar variable",
+	)
+}
+
+// classifyLiteral classifies a literal.
+//
+// A numeric or rune literal is a fixed-width value. A string literal is not
+// classified here on its own: the package classifies no string operation yet, so
+// a bare string literal is reported as unsupported rather than constant. Go has
+// no boolean literal token — true and false are identifiers — so they are
+// covered by the identifier rule.
+//
+// The reason names the literal's kind, which is the evidence the rule used, and
+// never quotes it: a value can be arbitrarily long, so echoing one would grow
+// every enclosing target's reason with it.
+func (a *analyzer) classifyLiteral(literal *ast.BasicLit) classification {
+	switch literal.Kind {
+	case token.INT, token.FLOAT, token.IMAG, token.CHAR:
+		return constant(
+			[]string{"the literal is a fixed-width numeric or rune constant"},
+			"fixed-width scalar literal",
+		)
+	default:
+		return unknown(fmt.Sprintf("a %s is not a supported fixed-width scalar", literalName(literal.Kind)))
+	}
+}
+
+// classifyIndex classifies a scalar index into a slice or array.
+//
+// The base must be a resolved slice or array whose value is a plain reference, the
+// index a resolved scalar, and the element a fixed-width scalar. Bounds checking
+// and address arithmetic are constant for either container and neither depends on
+// the container's length, which is why this stays constant even for a long slice;
+// what the element holds is a separate question, and reading an aggregate element
+// copies it.
+func (a *analyzer) classifyIndex(index *ast.IndexExpr) classification {
+	baseType := a.evidence.typeOf(index.X)
+	switch baseType.(type) {
+	case *types.Slice, *types.Array:
+	default:
+		return unknown(fmt.Sprintf("indexing %s is not a supported slice or array indexing operation",
+			describe(index.X)))
+	}
+	if !a.resolvedScalar(index.Index) {
+		return unknown(fmt.Sprintf("indexing with %s is not a resolved scalar index", describe(index.Index)))
+	}
+	if !a.resolvedScalar(index) {
+		return unknown(fmt.Sprintf("the element at %s is not a fixed-width scalar, so reading it copies "+
+			"storage the rules classify no bound for", describe(index)))
+	}
+	// Evaluating an index expression includes evaluating both its base and its
+	// index, so the result carries what either of them depends on. The base is
+	// the container and the index is the operand, so they are accounted for
+	// differently.
+	base := a.referenceClassification(index.X)
+	subscript := a.classifyExpr(index.Index)
+	var failed causeSet
+	failed.add(base)
+	failed.add(subscript)
+	if cause := failed.text(); cause != "" {
+		return unsupported("indexing cannot be classified because part of it cannot", cause)
+	}
+	return promote(
+		[]string{
+			"the base is a slice or array of resolved type",
+			"the index is a resolved scalar",
+			"bounds checking and address arithmetic are constant for both",
+		},
+		"scalar indexing of a slice or array",
+		base, subscript,
+	)
+}
+
+// classifySelector classifies a struct field or package-qualified selector.
+//
+// A field of a resolved fixed-width scalar is a constant read. A method call or
+// a package-qualified name is not classified here: its cost belongs to a body
+// this analysis does not read.
+func (a *analyzer) classifySelector(selector *ast.SelectorExpr) classification {
+	if !a.evidence.isResolvedSelector(selector) {
+		return unknown(fmt.Sprintf("%s is not resolved; the operation depends on an unresolved import or receiver",
+			describe(selector)))
+	}
+	if !a.resolvedScalar(selector) {
+		return unknown(fmt.Sprintf("%s selects storage that is not a resolved fixed-width scalar",
+			describe(selector)))
+	}
+	base := a.referenceClassification(selector.X)
+	if base.failed() {
+		return unsupported("the selected field cannot be classified because the receiver cannot", base.cause)
+	}
+	return promote(
+		[]string{"the selector resolves to a fixed-width scalar field"},
+		"read of a fixed-width scalar field",
+		base,
+	)
+}
+
+// destination classifies the storage a store writes to.
+//
+// A store evaluates its target exactly as a read of it does, so the target is
+// classified by the rule for the shape it has: an index with a supported base and
+// index, a field of a supported receiver, or a variable. Anything else — a map
+// entry, a channel, an aggregate, an index whose base or subscript performs work
+// this analysis cannot account for — is unsupported, and the reason says which.
+func (a *analyzer) destination(target ast.Expr) classification {
+	switch node := target.(type) {
+	case *ast.Ident:
+		if node.Name == "_" {
+			// The blank identifier is not storage. What the assignment costs is
+			// accounted for by its right-hand side, which is classified on its
+			// own; the store itself performs nothing.
+			return constant([]string{"assigning to the blank identifier stores nothing"},
+				"the blank identifier is not storage")
+		}
+		variable, ok := a.evidence.object(node).(*types.Var)
+		if !ok || !isFixedWidthScalar(variable.Type()) {
+			return unknown(fmt.Sprintf("%s holds storage that is not fixed-width", describe(node)))
+		}
+		return constant([]string{"the destination is a fixed-width scalar variable"},
+			"store into a fixed-width scalar variable")
+	case *ast.IndexExpr:
+		return a.classifyIndex(node)
+	case *ast.SelectorExpr:
+		return a.classifySelector(node)
+	default:
+		return unknown(fmt.Sprintf("%s is not a storage shape the rules support", describe(target)))
+	}
+}

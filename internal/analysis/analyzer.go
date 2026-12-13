@@ -1,0 +1,197 @@
+package analysis
+
+import (
+	"fmt"
+	"go/ast"
+	"strings"
+
+	"github.com/hirebrianm/gobigo/internal/syntax"
+)
+
+// analyzer holds the state of one Analyze call. It is created by Analyze,
+// discarded when Analyze returns, and never stored anywhere reachable later.
+type analyzer struct {
+	// evidence is the single-file evidence gathered by the checker.
+	evidence evidence
+	// nodes maps a syntax node to its discovered *syntax.Node, so a result
+	// carries the exact node discovery reported rather than a copy.
+	nodes map[ast.Node]*syntax.Node
+	// statements memoizes the classification of each statement, so a body is
+	// composed once whether it is reached through a declaration or through the
+	// traversal.
+	statements map[ast.Stmt]classification
+	// expressions memoizes the classification of each expression, for the same
+	// reason.
+	expressions map[ast.Expr]classification
+	// results accumulates the report's results in discovery order.
+	results []Result
+}
+
+// Analyze classifies the time complexity of the operations one discovered file
+// contains.
+//
+// The file must be a complete discovery result whose first node is the file
+// itself. A result that did not parse completely, or that carries no file node,
+// fails with an error and produces no results: an incomplete tree holds
+// parser-recovered nodes whose shapes and positions are not proof of anything, so
+// classifying them would be worse than refusing.
+//
+// Analyze never reads the file system, never resolves an import from source,
+// never executes analyzed code, never mutates the file it was given, and retains
+// no state between calls. It is safe to call concurrently on distinct files.
+func Analyze(file syntax.File) (Report, error) {
+	parsed, err := fileTree(file)
+	if err != nil {
+		return Report{}, err
+	}
+	if !file.Complete {
+		return Report{}, fmt.Errorf("gobigo: %s: the file did not parse completely; an incomplete tree "+
+			"supports no classification", file.Path)
+	}
+	fset := file.TokenFileSet()
+	if fset == nil {
+		return Report{}, fmt.Errorf("gobigo: %s: the discovery result carries no token file; type evidence "+
+			"cannot be gathered", file.Path)
+	}
+
+	a := &analyzer{
+		nodes:       map[ast.Node]*syntax.Node{},
+		statements:  map[ast.Stmt]classification{},
+		expressions: map[ast.Expr]classification{},
+	}
+	a.index(file.Nodes)
+	a.evidence = collectEvidence(parsed, fset)
+	a.classify(parsed)
+
+	return a.report(file), nil
+}
+
+// fileTree returns the file's own *ast.File from its discovery result.
+//
+// The tree is discovery's, not a reparse: every node a result reports is a node
+// this tree holds, which is what lets Result.Target be the exact *syntax.Node
+// discovery produced.
+func fileTree(file syntax.File) (*ast.File, error) {
+	if len(file.Nodes) == 0 || file.Nodes[0] == nil {
+		return nil, fmt.Errorf("gobigo: %s: the discovery result has no nodes; nothing to analyze", file.Path)
+	}
+	root, ok := file.Nodes[0].Node.(*ast.File)
+	if !ok || root == nil {
+		return nil, fmt.Errorf("gobigo: %s: the discovery result has no file root; nothing to analyze", file.Path)
+	}
+	return root, nil
+}
+
+// index records each discovered node by the syntax node it holds.
+//
+// The first node holding a given syntax node wins, which keeps the mapping stable
+// where discovery reports the same node more than once.
+func (a *analyzer) index(nodes []*syntax.Node) {
+	for _, node := range nodes {
+		if node == nil || node.Node == nil {
+			continue
+		}
+		if _, exists := a.nodes[node.Node]; !exists {
+			a.nodes[node.Node] = node
+		}
+	}
+}
+
+// add appends one result for a discovered node.
+//
+// A confident classification is refused for a node the type checker reported a
+// problem inside: a subtree that does not type-check has no established cost, so
+// the result fails closed there. An already-unsupported classification keeps its
+// specific reason, which is more useful than the substitution.
+func (a *analyzer) add(node *syntax.Node, kind TargetKind, name string, class classification) {
+	if node == nil {
+		return
+	}
+	if class.supported() && a.unsound(node) {
+		class = unknown("the operation is inside a subtree the type checker reported a problem for, so " +
+			"its cost is not classified")
+	}
+	a.results = append(a.results, Result{
+		Target: node,
+		Kind:   kind,
+		Name:   name,
+		Time:   class.bound,
+		Reason: class.reason,
+	})
+}
+
+// unsound reports whether a node lies in a subtree the type checker reported a
+// problem for.
+//
+// The check is by physical containment: a problem is reported at a position, and
+// every node whose range holds that position is on the path from the file to the
+// construct the problem is about. Those are the nodes whose cost cannot be
+// established. A problem the checker did not locate, or a node whose range the
+// syntax tree does not establish, cannot be confined to a subtree, so the whole
+// file fails closed rather than guessing at a boundary.
+//
+// Containment is what keeps one bad function from erasing the results of a good
+// one in the same file: a sibling statement's range does not hold the problem's
+// position, so it keeps its result.
+func (a *analyzer) unsound(node *syntax.Node) bool {
+	if !a.evidence.illTyped || len(a.evidence.problems) == 0 {
+		return false
+	}
+	for _, problem := range a.evidence.problems {
+		if !problem.Position.Valid() || !node.Range.Valid() {
+			return true
+		}
+		if problem.Position.Offset >= node.Range.Start.Offset && problem.Position.Offset < node.Range.End.Offset {
+			return true
+		}
+	}
+	return false
+}
+
+// report assembles the analysis report.
+func (a *analyzer) report(file syntax.File) Report {
+	report := Report{
+		Path:     file.Path,
+		Results:  a.results,
+		IllTyped: a.evidence.illTyped,
+	}
+	for _, problem := range a.evidence.problems {
+		report.TypeErrors = append(report.TypeErrors, formatProblem(problem))
+	}
+	report.Limitations = a.limitations()
+	return report
+}
+
+// limitations states what the analysis could not establish about the file.
+//
+// The single-file assumption is always stated, because it bounds every result in
+// the report: the evidence comes from checking this file alone with no importer
+// installed, so a claim about a predeclared identifier or an imported package is
+// only as strong as this file's own view of it.
+func (a *analyzer) limitations() []string {
+	limitations := []string{
+		"evidence is single-file: the file was type-checked as an isolated package with no importer installed, so " +
+			"no result claims a package-wide property, and a claim depending on an identifier or an imported " +
+			"package the file cannot settle is conditional",
+	}
+	if len(a.evidence.unresolvedImports) > 0 {
+		limitations = append(limitations, fmt.Sprintf(
+			"imports were not loaded: %s; every import is outside this isolated analysis, so the operations "+
+				"that depend on one are unknown",
+			strings.Join(a.evidence.unresolvedImports, ", ")))
+	}
+	if a.evidence.illTyped {
+		limitations = append(limitations,
+			"the type checker reported problems in the file's own code; operations in an affected subtree are "+
+				"not classified, and the problems are listed in TypeErrors")
+	}
+	return limitations
+}
+
+// formatProblem renders one type problem with its position when one is known.
+func formatProblem(problem problem) string {
+	if !problem.Position.Valid() {
+		return problem.Message
+	}
+	return fmt.Sprintf("line %d, column %d: %s", problem.Position.Line, problem.Position.Column, problem.Message)
+}

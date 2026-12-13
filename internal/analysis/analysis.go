@@ -1,0 +1,290 @@
+// Package analysis classifies the time complexity of the operations one
+// discovered Go source file contains.
+//
+// Analyze is deliberately small: it reads one syntax.File and reports what it
+// can support about time, and nothing else. It performs no CLI work, no
+// rendering, no source loading, no module or dependency resolution, no
+// annotation generation, and no space analysis. It never reads the file
+// system, never resolves an import over a network, never executes analyzed
+// code, and retains no state between calls.
+//
+// # What "time" means
+//
+// Every bound in a Result is an inclusive time bound, but its scope depends on
+// the kind of target:
+//
+//   - For a statement or expression, the bound is the inclusive cost of that
+//     statement or expression and everything it encloses, per one execution of
+//     it. A statement executed k times therefore costs k times its reported
+//     bound; the bound itself never counts repetitions.
+//   - For a function or method declaration, and for a function literal, the
+//     bound is the inclusive cost of one invocation: the cost of the body's
+//     statements executed once, plus the cost of every call the body makes. It
+//     does not include the cost of declaring the function, and it never includes
+//     a nested closure's body unless that body is actually invoked.
+//
+// No best, worst, expected, or amortized case is claimed. Every bound is a
+// statement about the cost of the target for any input, which for a
+// constant-time operation makes the case distinction vacuous.
+//
+// # Cost model
+//
+// The model is the Go runtime's own arithmetic and memory-access cost for the
+// operations recognized here, with these documented assumptions:
+//
+//   - A fixed-width scalar operation — arithmetic on integer, float, complex,
+//     or rune types, a comparison of two such values, a scalar variable read or
+//     write, a scalar literal — takes a constant number of machine steps
+//     regardless of the value's magnitude. This is an abstract fixed-width model:
+//     arbitrary-precision arithmetic, a constant folded by the compiler, and the
+//     body of a library call are all outside what the model describes, and it
+//     says nothing about any of them.
+//   - len of a slice is Θ(1): a slice carries its length in its own descriptor,
+//     so reading it is one load rather than a traversal.
+//   - Indexing a slice or array with a scalar index is Θ(1): bounds checking and
+//     address arithmetic are both constant, and neither depends on the
+//     container's length.
+//   - Assigning a fixed-width scalar copies a fixed number of bytes, so it is
+//     Θ(1). Copying an aggregate is a different question the model does not
+//     answer, so such a copy is reported unknown rather than bounded.
+//
+// The model says nothing about allocation, garbage collection, caching, or
+// scheduling, and this package makes no claim about any of them. It also does not
+// reach every operation whose cost it could describe: a conversion, for instance,
+// is reported unknown because the rules classify none yet, not because the model
+// has costed one.
+//
+// # Single-file evidence
+//
+// Evidence comes from go/types run over the one file's own syntax tree, against
+// a file set built from that tree's existing token positions
+// (syntax.File.TokenFileSet). No other file is read and no import is resolved, so
+// the checker sees the file as an isolated package.
+//
+// That isolation is a limitation, and it is reported rather than hidden:
+//
+//   - No importer is installed, so nothing is loaded: no dependency, no build
+//     list, no module or import cache, no network, and no file system. Every
+//     import the file has — a standard one included — is outside this analysis
+//     and is listed in Report.Limitations. The operations that depend on an
+//     unresolved import are unknown; the rest of the file keeps its results.
+//   - A predeclared identifier such as len can be shadowed by any declaration in
+//     the same package, including in a file this analysis never sees. The
+//     checker resolves a name against the file it is given, which settles
+//     shadowing inside this file but never shadowing in a sibling one, so every
+//     claim that rests on a built-in meaning what it usually means is conditional
+//     and lists that assumption.
+//   - Nothing here establishes a package-wide property. No result claims that
+//     the rest of a package behaves the way this file's results describe.
+//
+// # Ill-typed files
+//
+// Report.IllTyped reports that the type checker found a problem in the file's own
+// code, and Report.TypeErrors names those problems with their physical positions,
+// each as this analyzer's statement of what the problem means rather than as the
+// checker's prose. A diagnostic the checker reports because an import could not
+// be loaded is not one of them: that is the unresolved-import limitation, and a
+// valid file that merely imports something is never called ill typed for missing
+// context.
+//
+// The flag is not a claim about the whole file, and it does not mean the file is
+// wrong in the author's terms. What it licenses is the containment rule: a result
+// whose node lies in a subtree the checker reported a problem for is never
+// confident, because that subtree has no established cost. Sibling subtrees keep
+// their results.
+//
+// # Determinism
+//
+// Results come back in discovery order, one per target, with no dependence on
+// map iteration order. Repeated calls on the same file produce the same report,
+// and Analyze is safe to call concurrently on distinct files.
+package analysis
+
+import (
+	"github.com/hirebrianm/gobigo/internal/syntax"
+)
+
+// Kind is the asymptotic relation a Bound asserts.
+//
+// The zero value is Unknown, so a Bound nobody filled in asserts nothing rather
+// than implying a successful classification.
+type Kind int
+
+const (
+	// Unknown asserts no relation. It is the zero Kind, so an unfilled Bound is
+	// an explicit "no result" and never a default that reads as success.
+	Unknown Kind = iota
+	// Theta is a tight bound: the target's cost is bounded above and below by
+	// constant multiples of Expression.
+	Theta
+)
+
+// String renders the kind as its asymptotic notation, so a message can name a
+// bound. Unknown renders as "unknown", keeping an absent bound visibly absent.
+func (k Kind) String() string {
+	switch k {
+	case Theta:
+		return "Θ"
+	default:
+		return "unknown"
+	}
+}
+
+// Certainty is how much evidence supports a Bound.
+//
+// The zero value is CertaintyUnknown, matching Bound.Kind's zero value, so a
+// Bound that was never filled in is unknown in both respects and the pair cannot
+// accidentally read as an established result.
+type Certainty int
+
+const (
+	// CertaintyUnknown means the analysis lacks sufficient evidence.
+	CertaintyUnknown Certainty = iota
+	// CertaintyEstablished means the implemented rules support the bound under
+	// the documented cost model, with every precondition it depends on settled
+	// by the analyzed file itself.
+	CertaintyEstablished
+	// CertaintyConditional means the bound follows from rules that are sound
+	// provided the assumptions the result lists hold. A result carrying this
+	// certainty always lists what it is conditional on.
+	CertaintyConditional
+)
+
+// String renders the certainty as the specification's vocabulary word.
+func (c Certainty) String() string {
+	switch c {
+	case CertaintyEstablished:
+		return "established"
+	case CertaintyConditional:
+		return "conditional"
+	default:
+		return "unknown"
+	}
+}
+
+// Bound is one time classification.
+//
+// The zero Bound asserts nothing: Kind is Unknown and Expression is empty. A
+// supported bound carries Kind Theta, Expression "1", and a certainty of
+// CertaintyEstablished or CertaintyConditional. Nothing else is supported yet,
+// because this package classifies constant-time operations only.
+type Bound struct {
+	// Kind is the asymptotic relation asserted. Unknown asserts nothing.
+	Kind Kind
+	// Expression is the bounded function of the input sizes, in the
+	// specification's notation: "1" for a constant bound, empty when Kind is
+	// Unknown. This package supports no input-size symbol yet, so "1" is the
+	// only expression a supported bound can carry.
+	Expression string
+	// Certainty is how much evidence supports the bound.
+	Certainty Certainty
+	// Evidence names the rules that produced the bound, one clause per rule
+	// that contributed. It is empty only when the bound asserts nothing.
+	Evidence []string
+	// Assumptions lists the preconditions the bound depends on that the analyzed
+	// file could not settle. It is non-empty exactly when Certainty is
+	// CertaintyConditional.
+	Assumptions []string
+}
+
+// Supported reports whether the bound asserts a relation. A bound whose
+// Certainty is CertaintyUnknown is not supported even when its other fields are
+// filled in, so a caller cannot mistake an unfilled or unsupported Bound for a
+// result.
+func (b Bound) Supported() bool {
+	return b.Kind != Unknown && b.Expression != "" && b.Certainty != CertaintyUnknown
+}
+
+// TargetKind is the kind of construct a Result classifies.
+type TargetKind int
+
+const (
+	// TargetUnknown is not a valid kind. Every reported target has one of the
+	// others, so a zero TargetKind identifies a Result this package did not
+	// produce.
+	TargetUnknown TargetKind = iota
+	// TargetFunction is a named function or method declaration, bound per
+	// invocation. A declaration with no body is a target and is unknown.
+	TargetFunction
+	// TargetClosure is a function literal, bound per invocation of the literal.
+	// Its body is never counted as executed code of the function or statement
+	// that encloses it.
+	TargetClosure
+	// TargetStatement is an executable statement, bound per execution.
+	TargetStatement
+	// TargetExpression is an expression carrying its own result — a call or a
+	// binary operation — so a supported part stays visible inside an
+	// unsupported whole.
+	TargetExpression
+)
+
+// String renders the target kind, so a message can name a result.
+func (k TargetKind) String() string {
+	switch k {
+	case TargetFunction:
+		return "function"
+	case TargetClosure:
+		return "closure"
+	case TargetStatement:
+		return "statement"
+	case TargetExpression:
+		return "expression"
+	default:
+		return "unknown"
+	}
+}
+
+// Result is the classification of one operation in one analyzed file.
+//
+// The zero Result describes nothing: Target is nil and Time asserts no relation.
+type Result struct {
+	// Target is the discovered construct this result classifies. It is the
+	// exact *syntax.Node from the analyzed file's discovery result — never a copy
+	// and never a reparse — so a caller can compare it by identity against the
+	// nodes the discovery result holds.
+	Target *syntax.Node
+	// Kind says what the target is: a declaration, a closure, a statement, or an
+	// expression. It is never TargetUnknown.
+	Kind TargetKind
+	// Name is the declared name of a function or method target, and empty for
+	// every other target.
+	Name string
+	// Time is the inclusive time bound, with the scope documented on this
+	// package: per execution of a statement or expression, or per invocation of
+	// a declaration or function literal.
+	Time Bound
+	// Reason explains the result in one sentence — why the bound holds, or
+	// exactly which construct is unsupported and why. It is never empty, so no
+	// result can be read without its justification.
+	Reason string
+}
+
+// Supported reports whether the result carries a supported bound.
+func (r Result) Supported() bool { return r.Time.Supported() }
+
+// Report is the outcome of analyzing one file.
+type Report struct {
+	// Path is the absolute physical path of the analyzed file, carried from the
+	// discovery result.
+	Path string
+	// Results holds one entry per classified target, in discovery order.
+	Results []Result
+	// Limitations states what this analysis could not establish about the file
+	// as a whole: the single-file evidence assumption that bounds every result,
+	// every import this analysis did not load, and whether the checker reported
+	// problems in the file's own code. It is never empty, because the single-file
+	// assumption always applies.
+	Limitations []string
+	// IllTyped reports that the type checker found a problem in the file's own
+	// code. A file whose only problem is an import this analysis does not load is
+	// not ill typed: that is an unresolved-import limitation. Operations in an
+	// affected subtree are not classified, so a file can carry supported results
+	// and still be ill typed.
+	IllTyped bool
+	// TypeErrors names the problems the checker reported in the file's own code,
+	// in source order, each with the physical position it was reported at where
+	// one is known. They are this analyzer's own statements of consequence, never
+	// the raw type checker's prose, and a diagnostic about an import that was not
+	// loaded is not among them.
+	TypeErrors []string
+}
