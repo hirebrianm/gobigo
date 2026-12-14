@@ -10,10 +10,10 @@ declarations, expressions, function calls, branches, and loops contribute to tha
 
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
-> **Project status:** Milestone M1.5, part 2 complete. This section is the current status reference for the project.
+> **Project status:** Milestone M1.6, part 1 complete. This section is the current status reference for the project.
 >
-> The `gobigo` CLI implements `analyze`, `explain`, `annotate`, `strip`, `help`, and `version`. The analysis is
-> time-only and single-file: a supported bound is `Θ(1)`, anything else is reported unknown with its reason, and no
+> The `gobigo` CLI implements `analyze`, `explain`, `check`, `annotate`, `strip`, `help`, and `version`. The analysis
+> is time-only and single-file: a supported bound is `Θ(1)`, anything else is reported unknown with its reason, and no
 > space measure, iteration count, case distinction, or optimization advice is reported.
 >
 > Also implemented: the local QA workflow and continuous integration, the source annotation specification
@@ -22,18 +22,23 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 > stripping, annotation serialization with conservative placement and in-memory insertion, the in-memory annotation
 > refresh lifecycle, the shared atomic write path with conflict detection, the deterministic unified diff both dry-run
 > previews print, the per-file orchestration that drives selection through to preview or publication, the first
-> conservative constant-time analysis engine, and the mapping that turns its classifications into the annotation
+> conservative constant-time analysis engine, the mapping that turns its classifications into the annotation
 > requests the refresh lifecycle places, at all five specification detail levels: `summary`, `blocks`, `statements`,
-> `expressions`, and `educational`. They live in the internal packages `internal/targets`, `internal/source`,
-> `internal/syntax`, `internal/annotate`, `internal/writeback`, `internal/preview`, `internal/workflow`,
-> `internal/analysis`, `internal/annotationplan`, and `internal/report`.
+> `expressions`, and `educational`, and the read-only complexity budget evaluator `check` uses. They live in the
+> internal packages `internal/targets`, `internal/source`, `internal/syntax`, `internal/annotate`, `internal/writeback`,
+> `internal/preview`, `internal/workflow`, `internal/analysis`, `internal/annotationplan`, `internal/complexityqa`,
+> and `internal/report`.
 >
-> Not implemented: the complexity QA `check` command. It remains a planned read-only budget evaluator; this milestone
-> does not add policy configuration, complexity regression checks, or any claim of algorithmic optimality.
+> Not implemented: complexity budgets other than the constant time budget, per-project policy configuration,
+> complexity regression detection across revisions, and the advisory self-check of GoBigO's own source. The
+> evaluator supports the over-budget verdict, but the analyzer reports constant-time bounds only, so no run over real
+> source can demonstrate a violation today; that verdict is exercised on synthetic growth facts in the evaluator's own
+> tests. No claim of algorithmic optimality is made anywhere.
 >
-> Preview a write command with `--dry-run` before changing source. `analyze` and `explain` are read-only; `annotate`
-> and `strip` write only selected, eligible, non-symlink regular files. The analysis examples under
-> [Public read-only analysis](#public-read-only-analysis) and the annotation output described under
+> Preview a write command with `--dry-run` before changing source. `analyze`, `explain`, and `check` are read-only;
+> `annotate` and `strip` write only selected, eligible, non-symlink regular files. The analysis examples under
+> [Public read-only analysis](#public-read-only-analysis), the budget output described under
+> [Public complexity budget checks](#public-complexity-budget-checks), and the annotation output described under
 > [Public annotation and strip commands](#public-annotation-and-strip-commands) are actual output the implemented code
 > produces; examples inside the other milestone sections use caller-supplied values or the fuller planned complexity
 > model. See [Building and running the CLI](#building-and-running-the-cli) for the exact command behavior.
@@ -152,37 +157,51 @@ guarantees no worst-case bound for map operations, so none is invented. The mode
 | Reference algorithms | Provide educational examples and regression tests for the analyzer. |
 | Complexity QA | Evaluate files and projects against explicit complexity budgets in CI. |
 
-### Planned complexity QA
+### Complexity QA
 
-A future `gobigo check` command will evaluate complexity read-only, for a single file, a package, or a whole project
-recursively, and report a deterministic result suitable for CI:
+`gobigo check` evaluates complexity read-only, for a single file, a package, or a whole project recursively, and
+reports a deterministic result suitable for CI:
 
-| Outcome | Meaning |
-| --- | --- |
-| Pass | Every evaluated declaration is within its declared complexity budget. |
-| Needs improvement | At least one declaration exceeds its budget. |
-| Inconclusive | The analyzer could not establish a bound for some declaration. |
+| Outcome | Exit status | Meaning |
+| --- | --- | --- |
+| Pass | 0 | A budget was selected, and every evaluated named declaration is within it. |
+| Needs improvement | 2 | At least one declaration is proven to exceed the budget. |
+| Inconclusive | 3 | Nothing was evaluated, some bound could not be compared with the budget, or some file could not be fully evaluated. |
 
-Findings will name the declaration and the budget it failed, so a report is actionable rather than a score. Exit
-statuses will distinguish these outcomes, and the command will be usable from the Makefile and from CI like the rest
-of the QA workflow.
+Invalid invocations, invalid targets, unreadable files, incomplete syntax, analysis failures, and output write
+failures exit 1 and outrank every outcome. A run with an operational failure states no outcome at all, so nothing
+contradicts the failure, and the findings the files that did load produced are still reported.
+
+Findings name the declaration, its physical position, the bound the analysis established, and — when the bound is not
+a fit — the specific reason it is not: the assumption a conditional bound rests on, or the unsupported construct behind
+an unknown one. A declaration within the budget carries no reason, because its bound already says what happened.
 
 Two limits are deliberate. A high complexity class is not by itself poor code: an algorithm may be genuinely
 necessary, and `check` reports a budget violation, not a quality judgement. And an unknown bound is never a pass —
 inconclusive is its own outcome, because treating "could not determine" as success would let the check certify
 nothing. GoBigO will not claim algorithmic optimality without evidence.
 
-The initial QA capability is scheduled after the first working analyzer. Explicit budgets, policy configuration, and
-complexity regression detection — comparing a revision against an earlier one — will follow incrementally. GoBigO
-will eventually evaluate its own source code the same way.
+This release evaluates one budget, the constant time budget of `O(1)` per invocation, selected explicitly with
+`--max-time=constant`. The value is the ASCII token `constant`, not a mathematical expression: `Θ(1)` is the measured
+tight bound the analysis reports and `O(1)` is the upper limit it is compared against, and neither is ever a flag
+value. Without the option, no policy was chosen: the command still inventories every named declaration with its bound
+and an accurate count, but nothing is evaluated against a policy and the run is inconclusive. No declaration is
+certified without a selected budget, and there is no project-level or source-level budget configuration.
 
-This is roadmap only: `check` is not implemented, and no command in this milestone provides it.
+The analyzer reports constant-time bounds only, so it cannot yet demonstrate a bound larger than a constant from
+real source. The evaluator's comparison contract supports the over-budget verdict, and that verdict is tested on
+synthetic growth facts rather than on invented analyzer output. Actual budget violations therefore await an analyzer
+that reports larger bounds; a loop, an opaque call, an arbitrary bound expression, or missing evidence is never read
+as a violation.
+
+Policy configuration, complexity regression detection — comparing a revision against an earlier one — and the advisory
+self-check of GoBigO's own source will follow incrementally.
 
 ## Command-line interface
 
-The implemented commands cover read-only analysis, previewable source annotation, and removal of GoBigO-owned
-annotations. The future `check` command remains the only planned command in this list. See [Building and running the
-CLI](#building-and-running-the-cli) for exact output streams and exit statuses.
+The implemented commands cover read-only analysis, read-only complexity budget checks, previewable source
+annotation, and removal of GoBigO-owned annotations. See [Building and running the CLI](#building-and-running-the-cli)
+for exact output streams and exit statuses.
 
 ```bash
 # Analyze individual files or packages without changing files.
@@ -191,6 +210,11 @@ gobigo analyze ./...
 
 # Explain a file in detail.
 gobigo explain allocator.go
+
+# Inventory the named declarations, then evaluate them against a budget.
+gobigo check allocator.go
+gobigo check --max-time=constant allocator.go
+gobigo check --max-time=constant ./...
 
 # Preview source annotations without changing files.
 gobigo annotate --dry-run allocator.go
@@ -205,11 +229,6 @@ gobigo annotate ./...
 gobigo strip --dry-run allocator.go
 gobigo strip allocator.go
 gobigo strip ./...
-
-# Evaluate complexity read-only against explicit budgets (planned; see
-# Planned complexity QA above).
-gobigo check allocator.go
-gobigo check ./...
 ```
 
 All source-oriented commands accept individual Go files, multiple explicit Go files, package directories, and
@@ -276,8 +295,8 @@ for the pipelines that run the same validation.
 
 Milestone M1.1 implements deterministic target selection (`internal/targets`), read-only source loading
 (`internal/source`), and the physical-path policy they share (`internal/paths`). `gobigo analyze` and `gobigo explain`
-were its first public callers; `gobigo annotate` and `gobigo strip` now use the same selection, and only the former two
-use it read-only.
+were its first public callers; `gobigo check`, `gobigo annotate`, and `gobigo strip` now use the same selection, and
+only the first three use it read-only.
 
 Selection accepts single Go files (relative or absolute), directories, recursive patterns (`./...`,
 `./internal/...`), and any mix of overlapping targets. Results are deduplicated by normalized absolute physical path
@@ -1032,6 +1051,134 @@ and the same lines from `explain`, which reports every diagnostic instead:
         classified
 ```
 
+### Public complexity budget checks
+
+Milestone M1.6 part 1 adds `gobigo check [--max-time=constant] TARGET...`. It reuses the read-only commands' target
+selection, source loading, syntax discovery, and single-file analysis, and evaluates the named declarations against one
+explicitly selected budget. The comparison lives in `internal/complexityqa`, which classifies nothing and reads nothing:
+it is a pure function of the budget and the declarations it is given, so the decision is separate from the rendering
+around it. `check` writes nothing, builds nothing, executes nothing, resolves no dependency, and reads no file outside
+the selected set.
+
+**A budget must be selected, and its value is a token.** `--max-time=constant` is the only accepted value in this
+release, and the flag is accepted before or after the targets. The value is the ASCII token `constant`, never a
+mathematical expression: `Θ(1)` is the measured tight bound the analysis reports for a constant-time declaration and
+`O(1)` is the upper limit that bound is compared against, so neither expression is ever a flag value and passing one
+is refused before any work. Without the option, no policy was chosen, so the command states `no budget selected`, names
+the option that enables one, evaluates nothing against a policy, and returns inconclusive. A declaration is never
+certified without a selected budget. There is no project-level policy file, no source-level budget directive, and no
+baseline: the budget is named on the command line and nowhere else.
+
+**Every finding names its declaration.** Each evaluated declaration is reported with its display path, its physical
+line, its name with its receiver type where it has one — so two methods that share a name are told apart — and the
+bound the analysis established. A declaration within the budget carries no reason, because its bound already says what
+happened; one that is not a fit carries the analysis's own specific cause, so `len(s)` names the shadowing assumption
+its bound rests on and an unsupported construct names itself. The run then states the budget it applied, the
+per-verdict counts with the split of the inconclusive declarations into established, conditional, and unknown, how many
+files could not be evaluated, and its outcome. Unknown and no-budget-selected are different statements, and both are
+reported on a bare check. Findings go to standard output and diagnostics to standard error; the single-file model is
+stated once per invocation rather than per declaration, and a file's evidence gap is stated once at that file.
+
+**Fail closed, and never read text as a decision.** A declaration passes only when its bound is exactly the closed
+typed constant case: the tight relation `Θ`, the expression exactly `"1"`, a certainty that is established, real
+evidence, and no assumption. A missing, unknown, conditional, inconsistent, or incomparable bound is inconclusive; a
+conditional or unknown bound is never counted as a pass, and a bound that claims to be established while still
+carrying the assumption its certainty would have rested on is inconsistent and yields no fact either. An expression is
+never parsed for an input-size symbol, and no reason or diagnostic prose is consulted for a decision.
+
+**A gap is not a pass, and never erases a finding.** A file that cannot be loaded, does not parse completely, or
+cannot be analyzed is reported on standard error, fails the run, and keeps the findings the files that did load
+produced. A file whose own code the type checker reported a problem in is a gap of a different kind: it was read,
+parsed, and analyzed, its independent declarations keep their findings, but no declaration in it is certified and the
+run cannot pass over it. That is reported at the file it concerns and keeps the run inconclusive rather than failing
+it, because operational failures are the load, parse, analyze, target, and stream errors and those alone exit 1. An
+empty selection and a file with no named declarations evaluate nothing and are inconclusive, because a run that
+evaluated nothing has certified nothing. Every limitation a file carries is stated in a block that names that file, so
+a run over several files never leaves a block without an owner. Unresolved imports stay a stated single-file
+limitation and never make a valid file ill typed, and the type checker establishes types in isolation — with no
+importer and no sibling declaration of the file's package loaded — so a problem it reports is a limit of that evidence
+and not a claim that a valid file is ill typed. A proven violation outranks a knowledge gap, and a runtime, usage, or
+stream failure outranks all outcomes.
+
+This release supports a constant time budget and the analyzer supports a constant time bound, so `check` cannot
+demonstrate a budget violation from real source today. The comparator's over-budget verdict is real and tested, on
+synthetic growth facts in `internal/complexityqa`'s tests, which are not analyzer output; a violation found in real
+source awaits an analyzer that reports larger bounds.
+
+#### An actual budget report
+
+This is the real output of `gobigo check --max-time=constant` over the same file `gobigo analyze` reported on above.
+The declaration is unknown because of the branch, and the report says exactly why rather than treating the missing
+bound as a violation:
+
+```text
+Note: check evaluates the named functions and methods against the budget you select and
+      reports the time bound per invocation of each. Files are checked in isolation, so
+      a declaration whose bound the analysis could not establish stays inconclusive.
+  width.go: func Width, line 5: unknown
+      Width is not a supported constant-time function: conditional execution is not
+      supported; how many times a branch runs depends on the condition's value, which
+      this analysis does not evaluate
+budget: constant time O(1) per invocation, selected with --max-time=constant
+evaluated 1 declaration: 0 within, 0 over, 1 inconclusive (0 established, 0 conditional, 1 unknown)
+0 files could not be evaluated, 0 with a type-checking gap
+outcome: inconclusive
+```
+
+The same command over a file whose only declaration is an established constant passes, and because the bound already
+says what happened no reason is repeated beneath it:
+
+```text
+  answer.go: func Answer, line 4: Θ(1)
+budget: constant time O(1) per invocation, selected with --max-time=constant
+evaluated 1 declaration: 1 within, 0 over, 0 inconclusive (1 established, 0 conditional, 0 unknown)
+0 files could not be evaluated, 0 with a type-checking gap
+outcome: pass
+```
+
+The bare command over the first file states that no policy was selected, and still distinguishes an unknown bound from
+the absence of a budget:
+
+```text
+  width.go: func Width, line 5: unknown
+budget: none selected
+no budget selected; this release evaluates a constant time budget only. Use
+--max-time=constant to evaluate against it.
+evaluated 1 declaration: 0 within, 0 over, 1 inconclusive (0 established, 0 conditional, 1 unknown)
+0 files could not be evaluated, 0 with a type-checking gap
+outcome: inconclusive
+```
+
+A file the type checker reported a problem in is not fully evaluated. Its independent declaration keeps its finding
+and its within-budget verdict, the diagnostic is stated once at the file with the position the checker reported, the
+file's limitations block names the file it belongs to, and the run is inconclusive rather than a pass:
+
+```text
+illtyped.go: analyzed with limitations:
+    1 type error reported: line 3, column 13: type error reported for this operation;
+    its cost is not classified
+    the checker establishes types in isolation, so it lacks the context of the rest of
+    the package and cannot establish every type here; a problem it reports is not by
+    itself evidence that this valid Go file is ill typed
+  illtyped.go: func Independent, line 6: Θ(1)
+budget: constant time O(1) per invocation, selected with --max-time=constant
+evaluated 1 declaration: 1 within, 0 over, 0 inconclusive (1 established, 0 conditional, 0 unknown)
+0 files could not be evaluated, 1 with a type-checking gap
+outcome: inconclusive
+```
+
+The diagnostic stream states the gap once, at the file it concerns, with the count the checker's own report carries
+and what the gap costs the run:
+
+```text
+gobigo: check: illtyped.go: 1 type error in this file's own code, so no declaration in it is certified and the run cannot pass
+```
+
+Standard output carries the file's limitations block, the diagnostic itself once with the position the checker
+reported, and the statement that the checker established types in isolation — it loaded no importer and no sibling
+declaration of the package, so it lacks the context to establish every type in one file, and what it reports is a
+limit of that evidence rather than a claim that a valid file is ill typed.
+
 ### Public annotation and strip commands
 
 Milestone M1.5 part 2 adds `gobigo annotate TARGET...` and `gobigo strip TARGET...`. They use the same target
@@ -1180,24 +1327,32 @@ Implemented commands:
 | `gobigo --version`, `gobigo -v`, `gobigo version` | Print the version to standard output; exit status 0. |
 | `gobigo analyze TARGET...` | Report the time complexity of the named functions and methods; read-only; exit status 0, or 1 on an invalid invocation or target, a load, parse, or analysis failure, or an output write failure. |
 | `gobigo explain TARGET...` | Report the same results statement by statement and expression by expression, with the evidence behind them; read-only; same exit statuses. |
+| `gobigo check [--max-time=constant] TARGET...` | Report the named declarations and evaluate them against an explicitly selected budget; read-only; exit 0 on a pass, 2 on a proven budget violation, 3 when inconclusive, or 1 on an invalid invocation or target, a load, parse, analysis, or output failure. |
 | `gobigo annotate [--dry-run] [--detail=LEVEL] TARGET...` | Insert or refresh supported GoBigO annotations at `summary`, `blocks`, `statements` (default), `expressions`, or `educational` detail; dry-run diffs go to stdout and all status, including the model note, to stderr. |
 | `gobigo strip [--dry-run] TARGET...` | Remove validated GoBigO-owned annotation units without analyzing; dry-run diffs go to stdout and all status to stderr. |
-| `gobigo analyze -h`, `gobigo explain --help`, `gobigo annotate -h`, `gobigo strip --help` | Print that command's help to standard output; exit status 0. |
+| `gobigo analyze -h`, `gobigo explain --help`, `gobigo check --help`, `gobigo annotate -h`, `gobigo strip --help` | Print that command's help to standard output; exit status 0. |
 
-All four source commands accept Go files, directories, recursive patterns such as `./...`, and any overlapping mix of
+All five source commands accept Go files, directories, recursive patterns such as `./...`, and any overlapping mix of
 them, resolved against the current directory; a standalone file needs no module or Git repository. `--` separates the
 flags from the targets, so a file whose name begins with `-` can be named and the targets named before it are kept,
-and an unknown flag is an error rather than a target. `annotate` and `strip` accept `--dry-run`, and only `annotate`
-accepts `--detail=LEVEL` or `--detail LEVEL`. A missing target is a usage error, never an implicit current directory.
-A symbolic link is never followed: naming one is a notice rather than a failure, and a run whose only target was such
-a link exits 0 with the notice and no report. Read-only reports go to standard output; `annotate` and `strip` send
+and an unknown flag is an error rather than a target. `annotate` and `strip` accept `--dry-run`, only `annotate`
+accepts `--detail=LEVEL` or `--detail LEVEL`, and only `check` accepts `--max-time=constant`, whose value is that ASCII
+token and not a mathematical expression. A missing target is a usage error, never an implicit current directory.
+A symbolic link is never followed: naming one is a notice rather than a failure. A run whose only target was such a
+link exits 0 with the notice and no report, except `check`, which evaluates nothing and reports inconclusive.
+Read-only reports go to standard output; `annotate` and `strip` send
 dry-run diffs to standard output and every summary, notice, diagnostic, warning, and skip to stderr. In a real write
 run, stdout is unused.
 
 Unknown commands, unknown flags, and extra arguments to `help` or `version` exit with status 1 and print an
 actionable error to standard error. A failure writing help, version, a report, or a diagnostic also exits with
 status 1. An analysis with limited evidence, an unchanged file, and an explained policy skip are successful outcomes.
-The `check` command described above remains planned; `gobigo check` currently reports an unknown command.
+`check` reports its own outcomes: 0 on a pass, 2 on a proven budget violation, and 3 when inconclusive. A failure —
+an invalid invocation or target, an unreadable file, incomplete syntax, an analysis failure, or an output write
+failure — exits 1 and outranks every check outcome.
+
+`check` is independent of the required QA workflow: `make qa` does not run it, and no pipeline gate depends on it.
+Its stability is measured before an advisory self-check of GoBigO's own source is wired into the build.
 
 ### Local quality assurance
 

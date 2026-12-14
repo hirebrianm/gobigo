@@ -3,8 +3,9 @@
 **Status:** Design document for the project's direction. The annotation format and lifecycle it points to are
 specified in [annotations.md](annotations.md) and are implemented in the internal packages, together with the first
 conservative constant-time analysis engine in `internal/analysis` and the mapping of its results onto annotation
-requests in `internal/annotationplan`. The public `analyze`, `explain`, `annotate`, and `strip` commands are
-implemented; the public `check` command remains planned. [README](../README.md) is the current status reference.
+requests in `internal/annotationplan`, and the read-only budget evaluation in `internal/complexityqa`. The public
+`analyze`, `explain`, `check`, `annotate`, and `strip` commands are implemented. [README](../README.md) is the current
+status reference.
 
 ## 1. Mission
 
@@ -60,23 +61,40 @@ substitution but does not close it.
 
 ## 2.1 Complexity QA
 
-A future `check` command will evaluate complexity read-only and report a result suitable for continuous integration,
-for a single file, a package, or a whole project recursively.
+`check` evaluates complexity read-only and reports a result suitable for continuous integration, for a single file, a
+package, or a whole project recursively. It reads each selected file once, analyzes it in isolation, and evaluates the
+named declarations against a budget the caller selected explicitly on the command line; there is no project-level
+policy file and no source-level budget directive.
 
-Each evaluation reaches one of three outcomes: **pass**, when every evaluated declaration is within its declared
-complexity budget; **needs improvement**, when at least one exceeds its budget; and **inconclusive**, when the
-analyzer could not establish a bound. Findings name the declaration and the budget it failed, so a report is
-actionable. Results are deterministic for identical source and configuration, and exit statuses distinguish the three
-outcomes so the command is usable from the Makefile and from CI.
+Each evaluation reaches one of three outcomes: **pass**, when a budget was selected and every evaluated named
+declaration is within it; **needs improvement**, when at least one is proven to exceed its budget; and
+**inconclusive**, when nothing was evaluated, a bound could not be compared with the budget, or a file could not be
+evaluated. Findings name the declaration, its physical position, the bound the analysis established, and the reason a
+bound is unknown or conditional, so a report is actionable. Results are deterministic for identical source and
+configuration, and exit statuses distinguish the outcomes so the command is usable from the Makefile and from CI. A
+usage, target, load, parse, analysis, or output failure is a fourth result that outranks the three.
+
+A pass requires evidence, not the absence of a complaint. A declaration is within budget only when its bound is an
+established inclusive constant with real evidence and no assumption; a missing, unknown, conditional, inconsistent, or
+incomparable bound is inconclusive, and a file that could not be evaluated keeps the run inconclusive without erasing
+the findings the files that did load produced.
 
 Two limits are deliberate. A high complexity class is not by itself poor code — an algorithm may be genuinely
 necessary — so `check` reports a budget violation, never a quality judgement. And an unknown bound is never a pass:
 inconclusive is its own outcome, because treating "could not determine" as success would let the check certify
 nothing. GoBigO must not claim algorithmic optimality without evidence.
 
-The initial QA capability is scheduled after the first working analyzer. Explicit budgets, policy configuration, and
-complexity regression detection across revisions follow incrementally. GoBigO will eventually evaluate its own source
-code the same way.
+Status: `check` is implemented with the constant time budget of `O(1)` per invocation, selected with
+`--max-time=constant`, which is the only budget this release supports. The flag's value is that ASCII token and never a
+mathematical expression: `Θ(1)` is the measured tight bound the analysis reports and `O(1)` is the upper limit it is
+compared against. Without the option no policy is selected, nothing is evaluated against one, and the run is
+inconclusive. A file the type checker reported a problem in is not fully evaluated, so it keeps the run inconclusive
+rather than failing it. The analyzer reports constant-time bounds only, so no run over real source can demonstrate a
+violation today; the evaluator's over-budget verdict is exercised on synthetic growth facts in its own tests.
+
+Explicit budgets beyond the constant one, policy configuration, complexity regression detection across revisions, and
+the advisory self-check of GoBigO's own source follow incrementally. `check` is independent of the required QA
+workflow: no build gate depends on it until its stability is measured.
 
 ## 3. Complexity model
 
@@ -172,7 +190,8 @@ including generated separator lines, the in-memory refresh lifecycle, placement 
 selection, worked examples, and the acceptance test matrix. Its format, ownership discovery, stripping,
 serialization, placement, insertion, and refresh lifecycle are implemented in the internal packages and exercised
 by tests, as is the complexity analysis they consume and its mapping onto annotation requests. The public `annotate`
-and `strip` commands now drive that lifecycle over selected files; `check` remains planned.
+and `strip` commands now drive that lifecycle over selected files, and the read-only `check` command evaluates
+selected declarations against an explicitly selected budget.
 
 ### Annotation contract
 
@@ -265,15 +284,16 @@ Suggestions are advisory. GoBigO will not rewrite executable code as part of the
 
 ## 7. Milestones
 
-Status: milestone M1.5, part 2 is delivered — `gobigo analyze`, `gobigo explain`, `gobigo annotate`, and
-`gobigo strip` are implemented, along with `help` and `version`. The complexity QA `check` command remains planned.
+Status: milestone M1.6, part 1 is delivered — `gobigo analyze`, `gobigo explain`, `gobigo check`, `gobigo annotate`,
+and `gobigo strip` are implemented, along with `help` and `version`. `check` evaluates the constant time budget only,
+and the analyzer reports constant-time bounds only.
 
 | Milestone | Deliverable and acceptance criteria |
 | --- | --- |
 | M0: Foundation | Establish repositories, project identity, license, Go module, basic CLI, local QA, and CI. Document the annotation ownership format. |
 | M1: Reversible source annotation | Discover Go functions and statements; emit previewable annotations for a small set of known constant-time operations; strip exactly those annotations; report unsupported constructs. Demonstrate byte-for-byte restoration and idempotency. |
 | M1.5: Public analysis and reversible annotation | Expose the analyzer as `gobigo analyze` and `gobigo explain` over the shared target selection: explicit files, directories, recursive patterns, overlapping mixes, and standalone files, reported deterministically with physical positions, explicit diagnostics, and exit statuses that separate an analysis with limited evidence from a failure. Both are read-only by construction: no source, module file, or build state is touched. Delivered in part 1; part 2 adds `gobigo annotate` and `gobigo strip`, which preview their change with `--dry-run` and write only selected, eligible, non-symlink regular files. |
-| M1.6: Complexity QA | Add the read-only `check` command: single-file, package, and recursive evaluation; pass, needs-improvement, and inconclusive outcomes; actionable findings with deterministic reports and meaningful exit statuses; Makefile and CI integration. Scheduled after the first working analyzer. |
+| M1.6: Complexity QA | Add the read-only `check` command: single-file, package, and recursive evaluation; pass, needs-improvement, and inconclusive outcomes; actionable findings with deterministic reports and meaningful exit statuses; Makefile and CI integration. Scheduled after the first working analyzer. Delivered in part 1 with the constant time budget of `O(1)` per invocation, selected explicitly with `--max-time=constant`, and independent of the required QA workflow; Makefile and CI integration and an advisory self-check follow. |
 | M2: Loop analysis | Analyze bounded linear, logarithmic, and selected nested loops. Distinguish local, inclusive, and cumulative costs, independent input dimensions, and conditional execution counts. Verify with reference fixtures. |
 | M3: Space analysis | Distinguish fixed storage, input-dependent allocations, output, auxiliary memory, and cumulative allocation. Model simple slices, maps, and allocation lifetimes conservatively. |
 | M4: Calls and composition | Resolve supported built-ins and standard-library operations; propagate supported function costs and expose uncertainty at opaque or unresolved calls. |

@@ -1,11 +1,11 @@
 // Command gobigo is the command-line interface for GoBigO, a Go-native
 // static analysis and educational tool for algorithmic complexity.
 //
-// analyze and explain are read-only: they select Go source, load it, discover its
-// syntax, and classify the operations it contains, and they never write to a
-// source file, invoke the Go command, resolve a dependency, or execute anything
-// analyzed. annotate and strip may write only the selected, eligible Go files.
-// The check command described in the project roadmap is not implemented.
+// analyze, explain, and check are read-only: they select Go source, load it,
+// discover its syntax, and classify the operations it contains, and they never
+// write to a source file, invoke the Go command, resolve a dependency, or execute
+// anything analyzed. annotate and strip may write only the selected, eligible Go
+// files.
 package main
 
 import (
@@ -28,16 +28,18 @@ const usage = `gobigo - understand algorithmic complexity in Go source code.
 
 GoBigO is a Go-native static analysis and educational tool that reveals and
 explains the time complexity of Go code, today as a constant-time bound for a
-limited subset of Go operations. analyze and explain are read-only. annotate and
-strip may write only selected, eligible Go files; use --dry-run to preview a
-write command without changing anything. No command builds or executes analyzed
-code.
+limited subset of Go operations. analyze, explain, and check are read-only.
+annotate and strip may write only selected, eligible Go files; use --dry-run to
+preview a write command without changing anything. No command builds or executes
+analyzed code.
 
 Implemented commands:
   analyze TARGET...   Report the time complexity of the named functions and
                       methods, each with its physical source position.
   explain TARGET...   Report the same results statement by statement and
                       expression by expression, with the evidence behind them.
+  check TARGET...     Report the same declarations and evaluate them against an
+                      explicitly selected complexity budget.
   annotate TARGET...  Insert or refresh GoBigO complexity annotations.
   strip TARGET...     Remove validated GoBigO-owned annotations.
   help                Show this help message.
@@ -50,6 +52,7 @@ Global flags:
 Usage:
   gobigo analyze TARGET...
   gobigo explain TARGET...
+  gobigo check [--max-time=constant] TARGET...
   gobigo annotate [--dry-run] [--detail=LEVEL] TARGET...
   gobigo strip [--dry-run] TARGET...
   gobigo --help
@@ -59,6 +62,8 @@ Examples:
   gobigo analyze main.go
   gobigo analyze ./internal/...
   gobigo explain main.go
+  gobigo check main.go
+  gobigo check --max-time=constant main.go
   gobigo annotate --dry-run main.go
   gobigo annotate --detail=statements main.go
   gobigo strip --dry-run main.go
@@ -70,8 +75,9 @@ Relative paths are resolved against the current directory, and standalone files
 work without a module or a Git repository. Each also accepts -h or --help for
 its own help, and -- so a file whose name begins with "-" can be named; the
 targets named before -- are kept. An unknown flag is an error, never a target.
-A symbolic link is never followed: naming one is a notice, not a failure, and a
-run that selects nothing else exits 0 with no report.
+A symbolic link is never followed: naming one is a notice, not a failure. A run
+that selects nothing else exits 0 with no report, except check, which evaluates
+nothing and reports inconclusive.
 
 What the analysis reports today:
   Time only. A supported tight bound is reported as Θ(1) for the constant-time
@@ -88,6 +94,21 @@ conditional, with the assumption it rests on. Checking one file on its own can
 also report type problems about code that is not available to it. The commands
 say so rather than resolve it from a build list or a network.
 
+check reports the named declarations and evaluates them against a budget you
+name with --max-time. Only the constant time budget is supported, so --max-time=
+constant is the only accepted value: the value is an ASCII token, not a
+mathematical expression. Θ(1) is the measured tight bound the analysis reports
+for a constant-time declaration and O(1) is the upper limit it is compared
+against; neither is ever a flag value. Without --max-time no budget is selected:
+the command still reports every named declaration with its bound and an accurate
+count, but nothing is evaluated against a policy and the run is inconclusive.
+Outcomes are pass, needs improvement, and inconclusive; an unknown, conditional,
+or unestablished bound is inconclusive and never a pass, and no declaration is
+certified without a selected budget. A file the type checker reported a problem
+in is not fully evaluated and keeps the run inconclusive. The analyzer reports
+constant-time bounds only today, so no run over real source can demonstrate a
+budget violation yet.
+
 Annotation detail levels are summary, blocks, statements (the default),
 expressions, and educational. A dry run prints only planned unified diffs on
 stdout and sends the model note, every summary, notice, diagnostic, warning, and
@@ -96,14 +117,20 @@ leaves stdout empty. Only selected, eligible, non-symlink regular files are
 written; malformed or protected regions are preserved and reported. An unknown
 result is annotated as unknown with its reason, never as a bound.
 
-Not yet implemented: the check command from the project roadmap. See README.md
-for the planned interface and the current status.
+Not yet implemented: complexity budgets other than the constant time budget,
+per-project policy configuration, and comparing a revision against an earlier
+one. See README.md for the planned interface and the current status.
 
 Exit status:
   0  success, including a full read-only analysis whose evidence is limited,
-     an unchanged file, or an explained policy skip
+     an unchanged file, an explained policy skip, or a check whose every
+     evaluated declaration is within its selected budget
   1  unknown command, invalid arguments, invalid target, or a load, parse,
      analysis, plan, provider, publication, or output write failure
+  2  check only: a declaration is proven to exceed the selected budget
+  3  check only: inconclusive, meaning nothing was evaluated, a bound could not
+     be compared with the budget, or a file could not be fully evaluated. A run
+     with an operational failure states no outcome.
 `
 
 // commandUsage renders the help of one analysis command. The two differ only in
@@ -181,6 +208,8 @@ func run(args []string, stdout, stderr io.Writer, ver string) int {
 		return printVersion(stdout, ver)
 	case "analyze", "explain":
 		return runAnalysis(args[0], args[1:], stdout, stderr)
+	case "check":
+		return runCheck(args[1:], stdout, stderr)
 	case "annotate", "strip":
 		return runMutation(args[0], args[1:], stdout, stderr)
 	default:

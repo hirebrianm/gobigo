@@ -1011,14 +1011,23 @@ func TestFailureDetailsAreEscaped(t *testing.T) {
 
 func TestUnimplementedCommandsStayUnknown(t *testing.T) {
 	workspace(t, map[string]string{"demo.go": mixed})
-	stdout, stderr, code := execute(t, "check", "demo.go")
-	if code != exitFailure {
-		t.Errorf("check: exit code = %d, want %d", code, exitFailure)
-	}
-	if stdout != "" {
-		t.Errorf("check: stdout = %q, want empty", stdout)
-	}
-	if !strings.Contains(stderr, "unknown command") {
-		t.Errorf("check: stderr = %q, want an unknown command", stderr)
+	// No command in this repository evaluates a budget other than the constant
+	// time one, and no command compares a revision against an earlier one, so
+	// neither is silently accepted as a target or a flag.
+	for _, args := range [][]string{
+		{"budget", "demo.go"},
+		{"regressions", "demo.go"},
+		{"check", "--max-time=Θ(n)", "demo.go"},
+	} {
+		stdout, stderr, code := execute(t, args...)
+		if code != exitFailure {
+			t.Errorf("%v: exit code = %d, want %d", args, code, exitFailure)
+		}
+		if stdout != "" {
+			t.Errorf("%v: stdout = %q, want empty", args, stdout)
+		}
+		if !strings.Contains(stderr, "unknown command") && !strings.Contains(stderr, "unsupported time budget") {
+			t.Errorf("%v: stderr = %q, want an unknown command or an unsupported budget", args, stderr)
+		}
 	}
 }

@@ -119,6 +119,10 @@ type runner struct {
 	stderr io.Writer
 	detail bool
 	failed bool
+	// targets holds the targets the invocation named, kept by the commands whose
+	// argument shape differs from analyze and explain's so they can share the
+	// selection, loading, and diagnostic flow below.
+	targets []string
 }
 
 // write reports whether text reached its stream.
@@ -139,8 +143,13 @@ func (r *runner) fail(lead string) {
 // note states the model once for the whole run, on the stream a command reports
 // on: stdout for the read-only commands, whose stdout carries the report itself,
 // and stderr for the write commands, whose stdout carries only planned diffs.
-func (r *runner) note(stream io.Writer) {
-	r.write(stream, block("", "Note", []string{model}))
+// The text defaults to the analysis model; check states the model of what it
+// evaluates rather than repeating one it does not use.
+func (r *runner) note(stream io.Writer, text ...string) {
+	if len(text) == 0 {
+		text = []string{model}
+	}
+	r.write(stream, block("", "Note", text))
 }
 
 // diagnostics reports every diagnostic selection produced. A failure fails the

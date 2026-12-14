@@ -322,7 +322,12 @@ unsupported result as `unknown` with its reason. `gobigo annotate` maps those re
 the selected detail level, and `gobigo strip` removes the resulting owned annotations. Both commands report no field
 the analysis did not produce: no space measure, no execution count, and no case qualifier. The terminal report is
 concise by construction: a run states its result counts and a bounded set of examples rather than repeating one
-message per line, and `gobigo explain` remains the command that lists every result.
+message per line, and `gobigo explain` remains the command that lists every result. `gobigo check` consumes the same
+model read-only and compares only the closed constant case — a tight bound whose expression is exactly `1`, with real
+evidence and no assumption — against the one budget a caller can select, `--max-time=constant`; every other shape of
+bound is inconclusive rather than a verdict, and no field's prose is read as a decision. The flag's value is that
+ASCII token: `Θ(1)` is the measured tight bound being compared and `O(1)` the upper limit, and neither expression is
+ever a flag value.
 
 ### 3.1 The annotation record
 
@@ -1018,6 +1023,10 @@ and must appear in `annotate` output for every file it modifies.
   non-symlink regular files. Inspecting a dependency, sibling, or imported file for analysis never authorizes
   writing it.
 
+Status: the read-only commands honour all three. `analyze`, `explain`, and `check` load each selected file once
+through the read-only loader, write nothing, and never route a file through a write workflow to analyze it; a
+symbolic link is a notice and is never followed, and a file outside the selected set is never read.
+
 ### 5.8 Scope limit
 
 GoBigO's source modification is limited to inserting and removing its own annotations. It is **not** a
@@ -1027,12 +1036,12 @@ reported skip.
 
 ## 6. Target selection
 
-Target selection is shared by `analyze`, `explain`, `annotate`, and `strip`, and preserves the requirements
+Target selection is shared by `analyze`, `explain`, `check`, `annotate`, and `strip`, and preserves the requirements
 established in the concept document.
 
-Status: `analyze`, `explain`, `annotate`, and `strip` are implemented and use it once per invocation over the current
-directory, reporting every diagnostic and notice selection produces. `analyze` and `explain` use the selection
-read-only; `annotate` and `strip` use it to limit writes to the selected, eligible files.
+Status: `analyze`, `explain`, `check`, `annotate`, and `strip` are implemented and use it once per invocation over the
+current directory, reporting every diagnostic and notice selection produces. `analyze`, `explain`, and `check` use the
+selection read-only; `annotate` and `strip` use it to limit writes to the selected, eligible files.
 
 ### 6.1 Target forms and deduplication
 
