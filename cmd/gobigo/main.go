@@ -109,6 +109,27 @@ in is not fully evaluated and keeps the run inconclusive. The analyzer reports
 constant-time bounds only today, so no run over real source can demonstrate a
 budget violation yet.
 
+Expensive but necessary work can be excluded from a check with a directive the
+developer writes in the source:
+
+  //gobigo:skip-check <reason>
+
+The token is exact and case sensitive, begins immediately after // with no
+space, and is followed by a space and a nonblank reason. In the doc group of a
+function or method it excludes the whole declaration; on a line of its own
+immediately above one direct statement of a body it excludes that one statement,
+a marked loop included with its body. No other placement is recognized and
+nothing is inherited from an enclosing scope. A declaration is excluded one way
+or the other, so a doc-group directive and a statement directive of the same
+declaration overlap and fail the run. An exclusion is not a bound: it
+removes the unit from evaluation and changes nothing the analysis reports about
+its cost, an excluded declaration is listed with its identity, location, and
+reason rather than marked passed or failed, a partially excluded declaration is
+reported as partial coverage with no whole-declaration certificate, and a
+selection every part of which is excluded is inconclusive. A directive-shaped
+comment that is not a valid directive fails the run at the physical path and
+line it was attempted at. See gobigo check --help for the full contract.
+
 Annotation detail levels are summary, blocks, statements (the default),
 expressions, and educational. A dry run prints only planned unified diffs on
 stdout and sends the model note, every summary, notice, diagnostic, warning, and
@@ -125,10 +146,12 @@ Exit status:
   0  success, including a full read-only analysis whose evidence is limited,
      an unchanged file, an explained policy skip, or a check whose every
      evaluated declaration is within its selected budget
-  1  unknown command, invalid arguments, invalid target, or a load, parse,
-     analysis, plan, provider, publication, or output write failure
+  1  unknown command, invalid arguments, invalid target, an attempted exclusion
+     that is not a valid directive, or a load, parse, analysis, plan, provider,
+     publication, or output write failure
   2  check only: a declaration is proven to exceed the selected budget
-  3  check only: inconclusive, meaning nothing was evaluated, a bound could not
+  3  check only: inconclusive, meaning nothing was evaluated — including a
+     selection every part of which is excluded by directive — a bound could not
      be compared with the budget, or a file could not be fully evaluated. A run
      with an operational failure states no outcome.
 `

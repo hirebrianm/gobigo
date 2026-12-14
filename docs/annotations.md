@@ -680,6 +680,18 @@ write comments beginning with `gobigo` by hand. The consequences are deliberate 
   reserved-prefix contract, not a defect.
 - **A hand-written comment that does not match the grammar is preserved.** It is a near-miss or malformed
   finding: reported, never removed.
+- **A valid `//gobigo:skip-check <reason>` directive is the developer's own text, not an annotation.** It
+  begins with the reserved token but states none of the section 2.2 forms, so it is never annotation-like,
+  never owned, and never removed. Reporting it as a near-miss would tell the developer their exclusion is
+  malformed when `check` accepts it, so ownership asks the directive grammar of `internal/exemption` what a
+  comment is before it asks whether the comment is an annotation. A directive-shaped comment that is *not*
+  a valid directive states no exclusion and stays a preserved near-miss, exactly as above. The directive is
+  spelled from the file's own bytes, which is what ownership reads too, so a comment whose parser text differs
+  from the bytes written is judged the same way by both.
+- **No generated line is ever placed between a directive and its target.** A directive binds to the syntax
+  on the line immediately below it, so an insertion there would separate the two and silently drop the
+  exclusion. The placement rule skips such a request with a reason rather than breaking the binding
+  (section 5.3).
 - **A comment inside a GoBigO block is preserved.** Because every content line carries a marker, an unmarked
   comment makes the block malformed, and the whole block is then reported and preserved. A developer who edits
   inside a block therefore protects it from stripping rather than risking its loss.
@@ -909,6 +921,14 @@ a comment.
   immediately above a declaration unless it is closed by `end:sep` and its generated separator is placed
   after it, and a compact annotation is never used at a declaration target. If the separator cannot be
   placed, the target is skipped.
+- **P13 — Never separate an exemption directive from its target.** A valid `//gobigo:skip-check <reason>`
+  directive binds to the syntax on the line immediately below it, so an insertion at that boundary would
+  break the binding and silently drop the developer's exclusion. No generated line is placed there; the
+  request is skipped and reported with the reason (P7). Only a standalone, valid directive counts: a
+  malformed attempt binds to nothing, and a directive-shaped comment sharing its line with other content is
+  not standalone. Directive positions come from the parser's comment map rather than a scan of the bytes, so
+  lookalikes inside strings and block comments guard nothing, and no generated line can be mistaken for a
+  directive because none of the section 2.2 forms states this token.
 
 ### 5.4 Go-specific cases
 

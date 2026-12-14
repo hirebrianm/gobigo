@@ -164,13 +164,14 @@ reports a deterministic result suitable for CI:
 
 | Outcome | Exit status | Meaning |
 | --- | --- | --- |
-| Pass | 0 | A budget was selected, and every evaluated named declaration is within it. |
+| Pass | 0 | A budget was selected, and every evaluated named declaration is within it. A pass over a partially checked declaration is reported as `pass (partial coverage)`. |
 | Needs improvement | 2 | At least one declaration is proven to exceed the budget. |
-| Inconclusive | 3 | Nothing was evaluated, some bound could not be compared with the budget, or some file could not be fully evaluated. |
+| Inconclusive | 3 | Nothing was evaluated — including a selection every part of which is excluded by directive — some bound could not be compared with the budget, or some file could not be fully evaluated. |
 
-Invalid invocations, invalid targets, unreadable files, incomplete syntax, analysis failures, and output write
-failures exit 1 and outrank every outcome. A run with an operational failure states no outcome at all, so nothing
-contradicts the failure, and the findings the files that did load produced are still reported.
+Invalid invocations, invalid targets, an attempted exclusion that is not a valid directive, unreadable files,
+incomplete syntax, analysis failures, and output write failures exit 1 and outrank every outcome. A run with an
+operational failure states no outcome at all, so nothing contradicts the failure, and the findings the files that did
+load produced are still reported.
 
 Findings name the declaration, its physical position, the bound the analysis established, and — when the bound is not
 a fit — the specific reason it is not: the assumption a conditional bound rests on, or the unsupported construct behind
@@ -187,6 +188,12 @@ tight bound the analysis reports and `O(1)` is the upper limit it is compared ag
 value. Without the option, no policy was chosen: the command still inventories every named declaration with its bound
 and an accurate count, but nothing is evaluated against a policy and the run is inconclusive. No declaration is
 certified without a selected budget, and there is no project-level or source-level budget configuration.
+
+Expensive but necessary work can be excluded from a check with the `//gobigo:skip-check <reason>` directive, which a
+developer writes in the source at the granularity of one declaration or one direct statement. An exclusion is not a
+budget: it removes the unit from evaluation, changes nothing the analysis reports about its cost, and never infers a
+bound from the exclusion. See
+[Excluding expensive but necessary work](#excluding-expensive-but-necessary-work).
 
 The analyzer reports constant-time bounds only, so it cannot yet demonstrate a bound larger than a constant from
 real source. The evaluator's comparison contract supports the over-budget verdict, and that verdict is tested on
@@ -1095,10 +1102,11 @@ it, because operational failures are the load, parse, analyze, target, and strea
 empty selection and a file with no named declarations evaluate nothing and are inconclusive, because a run that
 evaluated nothing has certified nothing. Every limitation a file carries is stated in a block that names that file, so
 a run over several files never leaves a block without an owner. Unresolved imports stay a stated single-file
-limitation and never make a valid file ill typed, and the type checker establishes types in isolation — with no
-importer and no sibling declaration of the file's package loaded — so a problem it reports is a limit of that evidence
-and not a claim that a valid file is ill typed. A proven violation outranks a knowledge gap, and a runtime, usage, or
-stream failure outranks all outcomes.
+limitation, and the type checker establishes types in isolation — with no importer and no sibling declaration of the
+file's package loaded — so a problem it reports is a limit of that evidence. Single-file checking alone cannot
+determine whether a package is valid: the file may be genuinely invalid, or the problem may be one this isolated
+evidence cannot resolve, and the report claims neither. A proven violation outranks a knowledge gap, and a runtime,
+usage, or stream failure outranks all outcomes.
 
 This release supports a constant time budget and the analyzer supports a constant time bound, so `check` cannot
 demonstrate a budget violation from real source today. The comparator's over-budget verdict is real and tested, on
@@ -1157,9 +1165,9 @@ file's limitations block names the file it belongs to, and the run is inconclusi
 illtyped.go: analyzed with limitations:
     1 type error reported: line 3, column 13: type error reported for this operation;
     its cost is not classified
-    the checker establishes types in isolation, so it lacks the context of the rest of
-    the package and cannot establish every type here; a problem it reports is not by
-    itself evidence that this valid Go file is ill typed
+    the checker establishes types in isolation and lacks the context of the rest of
+    the package, so it cannot establish every type here; single-file checking alone
+    cannot determine whether the package is valid
   illtyped.go: func Independent, line 6: Θ(1)
 budget: constant time O(1) per invocation, selected with --max-time=constant
 evaluated 1 declaration: 1 within, 0 over, 0 inconclusive (1 established, 0 conditional, 0 unknown)
@@ -1176,8 +1184,108 @@ gobigo: check: illtyped.go: 1 type error in this file's own code, so no declarat
 
 Standard output carries the file's limitations block, the diagnostic itself once with the position the checker
 reported, and the statement that the checker established types in isolation — it loaded no importer and no sibling
-declaration of the package, so it lacks the context to establish every type in one file, and what it reports is a
-limit of that evidence rather than a claim that a valid file is ill typed.
+declaration of the package, so it lacks the context to establish every type in one file. What it reports is a limit of
+that evidence, and single-file checking alone cannot determine whether the package is valid either way: the file may be
+genuinely invalid, or the problem may be one this isolated evidence cannot resolve. Neither is claimed, so nothing in
+the report reads the file as ill typed.
+
+#### Excluding expensive but necessary work
+
+A high cost is not always a defect. Some work is necessary because an external contract, a stable ordering, or a
+callee outside the repository requires it, and a developer who knows that can label it and exclude it from the budget
+check. One directive does that, at two granularities, and each declaration carries one directive of its own:
+
+```go
+// Audit writes the export file.
+//
+//gobigo:skip-check the export format is fixed by an external contract
+func Audit(rows []Row) int {
+    return len(rows)
+}
+
+// Save stores the rows in a stable order.
+func Save(rows []Row) int {
+    //gobigo:skip-check stable ordering is required by the export format
+    sortRows(rows)
+    return 1
+}
+```
+
+The token is exact and case-sensitive, begins immediately after `//` with no space, and is followed by a space and a
+nonblank reason. A reason is required because an exclusion with no stated reason cannot be reviewed, and it is the
+developer's own text: it is carried into the report and never consulted for a decision.
+
+In the doc group of a function or method the directive excludes the whole declaration. On a line of its own immediately
+above one direct statement of a function or method body it excludes that one statement — a marked loop is one statement,
+including its body, whatever its header holds. Those are the only two recognized placements. A directive above a nested
+statement, inside a closure body, above a bare block, or against a file, a range, or any other target excludes nothing,
+and nothing is inherited from an enclosing scope.
+
+**A declaration is excluded one way or the other.** A doc-group directive and a statement directive of the same
+declaration state two different exclusions of one declaration, so the pair is an overlap: it fails the run with the
+physical path and line of the statement directive, and the file is left unevaluated. The two declarations above are
+therefore separate, each with the one directive that applies to it.
+
+**An exclusion is not a bound.** It removes the unit from budget evaluation and changes nothing the analysis reports
+about its cost. A wholly excluded declaration is listed with its verified identity, its location, and the reason, and
+is counted apart from the evaluated declarations — never marked passed or failed:
+
+```text
+  dup.go: func (tally) Add, line 15: Θ(1)
+  dup.go: func (*counter) Add, line 8: excluded by directive, line 7: the counter is
+  write-only in this release
+budget: constant time O(1) per invocation, selected with --max-time=constant
+evaluated 1 declaration: 1 within, 0 over, 0 inconclusive (1 established, 0 conditional, 0 unknown)
+0 files could not be evaluated, 0 with a type-checking gap
+1 declaration excluded by directive, 0 declarations partially checked: 0 statements excluded, 0 statements assessed
+outcome: pass
+```
+
+A partially excluded declaration keeps the inclusive bound the analysis established for it as context, and its
+remaining direct statements are assessed individually by their own results. The report says the coverage is partial,
+names each excluded statement with its reason, and reports every assessed statement with the bound and the cause that
+bound carries. No whole-declaration certificate is produced, the cost of the exempt code is never inferred by
+subtraction, and an unknown or unsupported result among the remaining statements keeps the run unresolved:
+
+```text
+  mix.go: func Audit, line 4: partial coverage, 1 statement excluded by directive, 2
+  statements assessed, declaration bound unknown
+      excluded line 6 by directive: the first call is required by an external contract
+      line 7: unknown, call to other is not a supported operation; the cost of a call
+      belongs to its callee, which this analysis does not read
+      line 8: Θ(1)
+```
+
+When every statement the check assessed is within the budget, the run passes and says so: `outcome: pass (partial
+coverage)`. That labels what was certified — the statements assessed, not the declaration they sit in. A selection
+every part of which is excluded by directive has nothing to evaluate, so it is inconclusive and exits 3.
+
+A comment that is directive-shaped but is not a valid directive — no reason, a space after `//`, sharing its line with
+code, detached from its target, ambiguous above two statements on one line or above a statement that shares a line with
+another direct statement, overlapping the other exclusion of its declaration, nested, or stated twice for the same
+target — fails the run with the physical path and line it was attempted at, and the file it is in is left unevaluated:
+
+```text
+gobigo: check: bad.go: line 5: the directive states no reason: write //gobigo:skip-check <reason>
+gobigo: check: bad.go: line 7: the directive must begin immediately after // with no space: write //gobigo:skip-check <reason>
+run failed: a target or a file could not be evaluated, so no outcome is stated
+```
+
+Recognition reads the comments the parser retained and the snapshot's own bytes, never a pattern scan of source lines,
+so a lookalike inside a string, a raw string, a rune literal, ordinary prose, or a block comment is not a directive and
+produces no diagnostic. Generated annotation text is never read as an instruction: none of the six version-1
+annotation forms states this token.
+
+The snapshot's bytes are also the authority on how a directive is spelled. `go/parser` does not retain every byte it
+read — it drops the carriage return of a CRLF-terminated line comment, and any other carriage return a comment holds —
+so the parser's text alone would read a token split by a carriage return as valid and grant an exclusion no developer
+spelled. Only a carriage return that terminates the line is a terminator; one inside the token makes the comment an
+ordinary comment, and no exemption is synthesized by parser normalization.
+
+The directive survives the annotation lifecycle. Ownership never classifies it, so `strip` never removes it, and the
+placement planner refuses to insert a generated line between a directive and the statement it excludes, reporting the
+refusal rather than breaking the binding. `gofmt` re-indents a directive with the statement it excludes and never moves
+the two apart, so the association survives formatting as well.
 
 ### Public annotation and strip commands
 
@@ -1327,7 +1435,7 @@ Implemented commands:
 | `gobigo --version`, `gobigo -v`, `gobigo version` | Print the version to standard output; exit status 0. |
 | `gobigo analyze TARGET...` | Report the time complexity of the named functions and methods; read-only; exit status 0, or 1 on an invalid invocation or target, a load, parse, or analysis failure, or an output write failure. |
 | `gobigo explain TARGET...` | Report the same results statement by statement and expression by expression, with the evidence behind them; read-only; same exit statuses. |
-| `gobigo check [--max-time=constant] TARGET...` | Report the named declarations and evaluate them against an explicitly selected budget; read-only; exit 0 on a pass, 2 on a proven budget violation, 3 when inconclusive, or 1 on an invalid invocation or target, a load, parse, analysis, or output failure. |
+| `gobigo check [--max-time=constant] TARGET...` | Report the named declarations and evaluate them against an explicitly selected budget; read-only; exit 0 on a pass, 2 on a proven budget violation, 3 when inconclusive, or 1 on an invalid invocation or target, an attempted exclusion that is not a valid directive, a load, parse, analysis, or output failure. |
 | `gobigo annotate [--dry-run] [--detail=LEVEL] TARGET...` | Insert or refresh supported GoBigO annotations at `summary`, `blocks`, `statements` (default), `expressions`, or `educational` detail; dry-run diffs go to stdout and all status, including the model note, to stderr. |
 | `gobigo strip [--dry-run] TARGET...` | Remove validated GoBigO-owned annotation units without analyzing; dry-run diffs go to stdout and all status to stderr. |
 | `gobigo analyze -h`, `gobigo explain --help`, `gobigo check --help`, `gobigo annotate -h`, `gobigo strip --help` | Print that command's help to standard output; exit status 0. |
@@ -1348,8 +1456,8 @@ Unknown commands, unknown flags, and extra arguments to `help` or `version` exit
 actionable error to standard error. A failure writing help, version, a report, or a diagnostic also exits with
 status 1. An analysis with limited evidence, an unchanged file, and an explained policy skip are successful outcomes.
 `check` reports its own outcomes: 0 on a pass, 2 on a proven budget violation, and 3 when inconclusive. A failure —
-an invalid invocation or target, an unreadable file, incomplete syntax, an analysis failure, or an output write
-failure — exits 1 and outranks every check outcome.
+an invalid invocation or target, an unreadable file, incomplete syntax, an attempted exclusion that is not a valid
+directive, an analysis failure, or an output write failure — exits 1 and outranks every check outcome.
 
 `check` is independent of the required QA workflow: `make qa` does not run it, and no pipeline gate depends on it.
 Its stability is measured before an advisory self-check of GoBigO's own source is wired into the build.

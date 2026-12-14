@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/hirebrianm/gobigo/internal/exemption"
 	"github.com/hirebrianm/gobigo/internal/syntax"
 )
 
@@ -133,6 +134,10 @@ type commentFact struct {
 	// standalone reports whether only indentation precedes the comment on its
 	// physical line.
 	standalone bool
+	// directive reports whether the comment's own bytes state a valid exemption
+	// directive. Such a comment is the developer's text and not an annotation, so
+	// it is never annotation-like and never owned.
+	directive bool
 }
 
 // analysis is the per-snapshot state ownership analysis works over.
@@ -205,15 +210,20 @@ func lineStatements(data []byte, lines []line, file syntax.File) ([]statement, s
 				return nil, reasonPosition
 			}
 
-			fact := commentFact{
-				position:   position,
-				standalone: indentationOnly(data, lines, index, position.Offset),
-			}
 			// The snapshot's bytes are the authority for line contents. The
 			// parser's stored comment text is used only to say which comments
 			// exist and where they begin, because it need not retain every
 			// original byte.
-			if text := string(data[position.Offset:lines[index].end]); strings.HasPrefix(text, "//") {
+			text := string(data[position.Offset:lines[index].end])
+			standalone := indentationOnly(data, lines, index, position.Offset)
+			fact := commentFact{
+				position:   position,
+				standalone: standalone,
+				// A directive that shares its line with other content states no
+				// exclusion, so it stays annotation-like and is reported as one.
+				directive: standalone && exemption.Valid(text),
+			}
+			if strings.HasPrefix(text, "//") {
 				fact.lineComment = true
 				fact.body = strings.TrimLeft(text[2:], " \t")
 			}
@@ -224,12 +234,18 @@ func lineStatements(data []byte, lines []line, file syntax.File) ([]statement, s
 }
 
 // statementOf records what one resolved comment states about its line.
+//
+// A comment stating a valid exemption directive is the developer's own text and
+// not an annotation, so it is not annotation-like at all and produces no finding:
+// reporting it as a near-miss would tell the developer their directive is malformed
+// when check accepts it. The directive grammar is the one internal/exemption
+// states, so the two packages never disagree about what a directive is.
 func statementOf(fact commentFact) statement {
 	s := statement{
 		standalone: fact.standalone,
 		position:   fact.position,
 	}
-	if !fact.lineComment || !annotationLike(fact.body) {
+	if !fact.lineComment || fact.directive || !annotationLike(fact.body) {
 		return s
 	}
 	s.like = true

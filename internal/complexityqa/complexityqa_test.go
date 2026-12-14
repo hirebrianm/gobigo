@@ -273,7 +273,7 @@ func TestSyntheticAggregationWithAProvenViolation(t *testing.T) {
 			Fact: complexityqa.Fact{Growth: complexityqa.GrowthLinear, Established: true, Evidence: []string{"synthetic"}}},
 		{Declaration: complexityqa.Declaration{Name: "Opaque"}, Verdict: complexityqa.VerdictInconclusive},
 	}
-	summary := complexityqa.Aggregate(selected(), findings, 0, 0)
+	summary := complexityqa.Aggregate(selected(), complexityqa.Run{Findings: findings}, 0, 0)
 
 	if summary.Outcome != complexityqa.OutcomeNeedsImprovement {
 		t.Errorf("outcome = %v, want %v", summary.Outcome, complexityqa.OutcomeNeedsImprovement)
@@ -315,7 +315,8 @@ func TestAggregationPrecedence(t *testing.T) {
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
-			summary := complexityqa.Aggregate(testCase.budget, testCase.findings, testCase.gaps, testCase.typeGaps)
+			summary := complexityqa.Aggregate(testCase.budget,
+				complexityqa.Run{Findings: testCase.findings}, testCase.gaps, testCase.typeGaps)
 			if summary.Outcome != testCase.want {
 				t.Errorf("outcome = %v, want %v", summary.Outcome, testCase.want)
 			}
@@ -335,7 +336,7 @@ func TestBudgetedEvaluatesEveryDeclaration(t *testing.T) {
 	}
 
 	t.Run("with a budget selected", func(t *testing.T) {
-		findings := complexityqa.Budgeted(selected(), declarations)
+		findings := complexityqa.Budgeted(selected(), declarations).Findings
 		if len(findings) != len(declarations) {
 			t.Fatalf("%d findings, want one per declaration", len(findings))
 		}
@@ -384,7 +385,7 @@ func TestBudgetedEvaluatesEveryDeclaration(t *testing.T) {
 			{Name: "func Total", Bound: unknown(), Reason: "the body contains a loop over a slice"},
 			{Name: "func Silent", Bound: unknown()},
 		}
-		findings := complexityqa.Budgeted(selected(), declarations)
+		findings := complexityqa.Budgeted(selected(), declarations).Findings
 		// The conditional cause is named, and it is the specific assumption the
 		// bound carries: len(s) is conditional on the predeclared name not being
 		// shadowed, which is what a reader would have to check.
@@ -403,7 +404,7 @@ func TestBudgetedEvaluatesEveryDeclaration(t *testing.T) {
 	})
 
 	t.Run("with no budget selected", func(t *testing.T) {
-		findings := complexityqa.Budgeted(complexityqa.Budget{}, declarations)
+		findings := complexityqa.Budgeted(complexityqa.Budget{}, declarations).Findings
 		for _, finding := range findings {
 			if finding.Verdict != complexityqa.VerdictInconclusive {
 				t.Errorf("%s: verdict = %v, want %v", finding.Declaration.Name, finding.Verdict,
@@ -419,8 +420,9 @@ func TestBudgetedEvaluatesEveryDeclaration(t *testing.T) {
 	})
 
 	t.Run("with nothing to evaluate", func(t *testing.T) {
-		if findings := complexityqa.Budgeted(selected(), nil); len(findings) != 0 {
-			t.Errorf("%d findings, want none", len(findings))
+		run := complexityqa.Budgeted(selected(), nil)
+		if len(run.Findings) != 0 || len(run.Skipped) != 0 || len(run.Partial) != 0 {
+			t.Errorf("run = %+v, want nothing evaluated", run)
 		}
 	})
 }
@@ -513,7 +515,7 @@ func TestTheZeroValuesDecideNothing(t *testing.T) {
 	if (complexityqa.GrowthUnknown).String() != "unknown growth" {
 		t.Errorf("the zero growth renders %q, want %q", complexityqa.GrowthUnknown.String(), "unknown growth")
 	}
-	summary := complexityqa.Aggregate(complexityqa.Budget{}, nil, 0, 0)
+	summary := complexityqa.Aggregate(complexityqa.Budget{}, complexityqa.Run{}, 0, 0)
 	if summary.Outcome != complexityqa.OutcomeInconclusive || summary.Counts.Evaluated != 0 {
 		t.Errorf("an empty aggregate = %+v, want inconclusive with no evaluation", summary)
 	}
@@ -532,8 +534,8 @@ func TestCountsSeparateEstablishedConditionalAndUnknown(t *testing.T) {
 		{Name: "func Length", Bound: conditionalBound},
 		{Name: "func Total", Bound: unknown(), Reason: "the body contains a loop"},
 		{Name: "func Width", Bound: unknown(), Reason: "a call to an unresolved import"},
-	})
-	summary := complexityqa.Aggregate(selected(), findings, 0, 0)
+	}).Findings
+	summary := complexityqa.Aggregate(selected(), complexityqa.Run{Findings: findings}, 0, 0)
 
 	counts := summary.Counts
 	if counts.Evaluated != 4 || counts.Within != 1 || counts.Over != 0 || counts.Inconclusive != 3 {
@@ -561,8 +563,274 @@ func TestCountsSeparateEstablishedConditionalAndUnknown(t *testing.T) {
 	if summary.Outcome != complexityqa.OutcomeInconclusive {
 		t.Errorf("outcome = %v, want %v", summary.Outcome, complexityqa.OutcomeInconclusive)
 	}
-	unbudgeted := complexityqa.Aggregate(complexityqa.Budget{}, findings, 0, 0)
+	unbudgeted := complexityqa.Aggregate(complexityqa.Budget{}, complexityqa.Run{Findings: findings}, 0, 0)
 	if unbudgeted.Counts.Unknown != 2 || unbudgeted.Counts.Conditional != 1 {
 		t.Errorf("the bare check lost the split: %+v", unbudgeted.Counts)
+	}
+}
+
+// statement is one direct statement of a body the analysis reported a result for.
+func statement(line int, bound analysis.Bound, reason string) complexityqa.Statement {
+	return complexityqa.Statement{Line: line, Bound: bound, Reason: reason}
+}
+
+// marked is one such statement that a directive names, as the caller marks it by
+// identity rather than by the line it happens to be on.
+func marked(line int, bound analysis.Bound, reason string) complexityqa.Statement {
+	marked := statement(line, bound, reason)
+	marked.Excluded = true
+	return marked
+}
+
+// TestAWholeExclusionIsReportedNotDecided covers what an exclusion at declaration
+// granularity costs the run: the declaration is reported with its verified
+// identity, its location, and the reason, it is counted apart, and it reaches no
+// verdict of its own.
+func TestAWholeExclusionIsReportedNotDecided(t *testing.T) {
+	run := complexityqa.Budgeted(selected(), []complexityqa.Declaration{
+		{
+			File: "demo.go", Line: 4, Name: "func Audit", Bound: unknown(),
+			Skip: complexityqa.Skip{Whole: true, Line: 3, Reason: "the vendor API is opaque"},
+		},
+		{File: "demo.go", Line: 9, Name: "func Answer", Bound: constant()},
+	})
+	summary := complexityqa.Aggregate(selected(), run, 0, 0)
+
+	if len(run.Skipped) != 1 || len(run.Findings) != 1 {
+		t.Fatalf("skipped = %d, findings = %d, want one of each", len(run.Skipped), len(run.Findings))
+	}
+	skipped := summary.Skipped[0]
+	if skipped.Declaration.Name != "func Audit" || skipped.Declaration.Line != 4 {
+		t.Errorf("skipped declaration = %+v, want its verified identity and location", skipped.Declaration)
+	}
+	if skipped.Reason != "the vendor API is opaque" || skipped.Line != 3 {
+		t.Errorf("skipped = %+v, want the developer's reason and the directive's line", skipped)
+	}
+	// An excluded declaration is counted nowhere: it is neither evaluated nor a
+	// pass, and the sibling that was evaluated still passes on its own.
+	if summary.Counts.Evaluated != 1 || summary.Counts.Within != 1 {
+		t.Errorf("counts = %+v, want the sibling only", summary.Counts)
+	}
+	if summary.Outcome != complexityqa.OutcomePass {
+		t.Errorf("outcome = %v, want %v for the proven sibling", summary.Outcome, complexityqa.OutcomePass)
+	}
+}
+
+// TestAnEntirelyExemptSelectionEvaluatesNothing covers the case an exclusion must
+// never turn into a pass: every unit excluded leaves nothing assessed, so the run
+// is inconclusive whatever the budget says.
+func TestAnEntirelyExemptSelectionEvaluatesNothing(t *testing.T) {
+	declarations := []complexityqa.Declaration{
+		{File: "demo.go", Line: 4, Name: "func Audit", Skip: complexityqa.Skip{Whole: true, Reason: "a reason"}},
+		{
+			File: "demo.go", Line: 12, Name: "func Save",
+			Skip: complexityqa.Skip{
+				Reason:   "a reason",
+				Excluded: []complexityqa.Excluded{{Line: 14}},
+			},
+			// The declaration's one direct statement is the excluded one, so
+			// nothing in it is assessed.
+			Statements: []complexityqa.Statement{
+				{Line: 14, Bound: unknown(), Reason: "the call is unsupported"},
+			},
+		},
+	}
+	for _, budget := range []complexityqa.Budget{selected(), {}} {
+		summary := complexityqa.Aggregate(budget, complexityqa.Budgeted(budget, declarations), 0, 0)
+		if summary.Outcome != complexityqa.OutcomeInconclusive {
+			t.Errorf("budget %v: outcome = %v, want %v when nothing is assessed",
+				budget.Kind, summary.Outcome, complexityqa.OutcomeInconclusive)
+		}
+	}
+}
+
+// TestAReasonIsRetainedWithoutABudget covers the bare inventory: an exclusion
+// excludes budget evaluation only, so the reason and the location stay visible
+// when no budget was selected and nothing was compared.
+func TestAReasonIsRetainedWithoutABudget(t *testing.T) {
+	run := complexityqa.Budgeted(complexityqa.Budget{}, []complexityqa.Declaration{
+		{
+			File: "demo.go", Line: 4, Name: "func Audit", Bound: constant(),
+			Skip: complexityqa.Skip{Whole: true, Line: 3, Reason: "the vendor API is opaque"},
+		},
+	})
+	summary := complexityqa.Aggregate(complexityqa.Budget{}, run, 0, 0)
+
+	if len(summary.Skipped) != 1 {
+		t.Fatalf("skipped = %d, want the exclusion inventoried", len(summary.Skipped))
+	}
+	if summary.Skipped[0].Reason != "the vendor API is opaque" {
+		t.Errorf("reason = %q, want it retained without a budget", summary.Skipped[0].Reason)
+	}
+	if summary.Outcome != complexityqa.OutcomeInconclusive {
+		t.Errorf("outcome = %v, want %v without a budget", summary.Outcome, complexityqa.OutcomeInconclusive)
+	}
+}
+
+// TestAScopedCheckAssessesTheRemainingStatements covers statement granularity: the
+// excluded statement is not compared, the rest are assessed from their own
+// analysis results, the declaration's inclusive bound is kept as context, and a
+// supported remainder passes the checked scope without certifying the declaration.
+func TestAScopedCheckAssessesTheRemainingStatements(t *testing.T) {
+	declaration := complexityqa.Declaration{
+		File: "demo.go", Line: 3, Name: "func Save", Bound: unknown(),
+		Skip: complexityqa.Skip{
+			Line:     4,
+			Reason:   "stable ordering is required by the export format",
+			Excluded: []complexityqa.Excluded{{Line: 5}},
+		},
+		Statements: []complexityqa.Statement{
+			// The caller supplies the whole direct statement list and marks the one a
+			// directive names, so the narrowing rests on that marker and not on a
+			// line the two lists share.
+			marked(5, unknown(), "the call is unsupported"),
+			statement(6, constant(), "the body performs only supported constant-time operations"),
+		},
+	}
+	summary := complexityqa.Aggregate(selected(), complexityqa.Budgeted(selected(),
+		[]complexityqa.Declaration{declaration}), 0, 0)
+
+	if len(summary.Partial) != 1 || len(summary.Findings) != 0 {
+		t.Fatalf("partial = %d, findings = %d, want the declaration scoped and not decided whole",
+			len(summary.Partial), len(summary.Findings))
+	}
+	partial := summary.Partial[0]
+	if len(partial.Excluded) != 1 || partial.Excluded[0].Line != 5 {
+		t.Errorf("excluded = %+v, want the one marked statement", partial.Excluded)
+	}
+	if len(partial.Assessed) != 1 {
+		t.Fatalf("assessed = %d, want only the unmarked statement", len(partial.Assessed))
+	}
+	// The original inclusive bound is context, and the scoped verdict is not a
+	// statement about the declaration as a whole.
+	if partial.Declaration.Bound.Expression != "" {
+		t.Errorf("the declaration's own bound was replaced: %+v", partial.Declaration.Bound)
+	}
+	if partial.Assessed[0].Verdict != complexityqa.VerdictWithin {
+		t.Errorf("verdict = %v, want the remaining statement within budget", partial.Assessed[0].Verdict)
+	}
+	if summary.Statements.Excluded != 1 || summary.Statements.Total != 1 || summary.Statements.Within != 1 {
+		t.Errorf("statement counts = %+v, want one excluded and one assessed within", summary.Statements)
+	}
+	if summary.Counts.Evaluated != 0 {
+		t.Errorf("counts = %+v, want no whole-declaration evaluation", summary.Counts)
+	}
+	if summary.Outcome != complexityqa.OutcomePass {
+		t.Errorf("outcome = %v, want %v for the assessed scope", summary.Outcome, complexityqa.OutcomePass)
+	}
+}
+
+// TestAScopedCheckFailsClosed covers the ways a scoped check must not pass: a
+// second unsupported statement beside a supported one, a statement the analysis
+// reported no result for, and a conditional bound.
+func TestAScopedCheckFailsClosed(t *testing.T) {
+	narrowed := func(statements ...complexityqa.Statement) []complexityqa.Declaration {
+		return []complexityqa.Declaration{{
+			File: "demo.go", Line: 3, Name: "func Save",
+			Skip: complexityqa.Skip{
+				Reason:   "a reason",
+				Excluded: []complexityqa.Excluded{{Line: 5}},
+			},
+			Statements: statements,
+		}}
+	}
+	cases := []struct {
+		name       string
+		statements []complexityqa.Statement
+		want       complexityqa.Outcome
+	}{
+		{
+			name:       "a second unsupported statement",
+			statements: []complexityqa.Statement{statement(6, constant(), ""), statement(7, unknown(), "a loop")},
+			want:       complexityqa.OutcomeInconclusive,
+		},
+		{
+			name:       "a statement with no result",
+			statements: []complexityqa.Statement{statement(6, constant(), ""), {Line: 7, Missing: true}},
+			want:       complexityqa.OutcomeInconclusive,
+		},
+		{
+			name:       "a conditional bound",
+			statements: []complexityqa.Statement{statement(6, conditional(), "")},
+			want:       complexityqa.OutcomeInconclusive,
+		},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			summary := complexityqa.Aggregate(selected(),
+				complexityqa.Budgeted(selected(), narrowed(testCase.statements...)), 0, 0)
+			if summary.Outcome != testCase.want {
+				t.Errorf("outcome = %v, want %v", summary.Outcome, testCase.want)
+			}
+		})
+	}
+
+	// A scoped exceedance outranks everything else too. No run over real source can
+	// produce one today, because the analyzer reports a constant bound only, so it
+	// is exercised on a synthetic growth fact rather than an invented analyzer
+	// output, exactly as the whole-declaration comparator is.
+	summary := complexityqa.Aggregate(selected(), complexityqa.Run{
+		Partial: []complexityqa.Partial{{
+			Assessed: []complexityqa.Assessed{{
+				Line: 6, Verdict: complexityqa.VerdictOver,
+				Fact: complexityqa.Fact{Growth: complexityqa.GrowthLinear, Established: true,
+					Evidence: []string{"synthetic"}},
+			}},
+		}},
+	}, 0, 0)
+	if summary.Outcome != complexityqa.OutcomeNeedsImprovement {
+		t.Errorf("outcome = %v, want %v for a scoped exceedance", summary.Outcome,
+			complexityqa.OutcomeNeedsImprovement)
+	}
+	if summary.Statements.Over != 1 {
+		t.Errorf("statement counts = %+v, want the exceedance counted", summary.Statements)
+	}
+}
+
+// TestAScopedCheckNeedsABudget covers the scoped verdict's own precondition: with
+// no budget selected nothing is compared, so a supported remainder proves nothing
+// and the run stays inconclusive.
+func TestAScopedCheckNeedsABudget(t *testing.T) {
+	declarations := []complexityqa.Declaration{{
+		File: "demo.go", Line: 3, Name: "func Save",
+		Skip: complexityqa.Skip{Reason: "a reason", Excluded: []complexityqa.Excluded{{Line: 5}}},
+		Statements: []complexityqa.Statement{
+			statement(6, constant(), ""),
+		},
+	}}
+	summary := complexityqa.Aggregate(complexityqa.Budget{},
+		complexityqa.Budgeted(complexityqa.Budget{}, declarations), 0, 0)
+	if summary.Outcome != complexityqa.OutcomeInconclusive {
+		t.Errorf("outcome = %v, want %v without a budget", summary.Outcome, complexityqa.OutcomeInconclusive)
+	}
+	if summary.Statements.Total != 1 || summary.Statements.Within != 0 {
+		t.Errorf("statement counts = %+v, want the statement inventoried and not decided", summary.Statements)
+	}
+}
+
+// TestAnExclusionNeverGrantsWiderCoverage covers the guard against a missing or
+// malformed exclusion read as a broader one: a declaration whose Skip names no
+// statement is evaluated whole, and one whose excluded statement has no result of
+// its own is still assessed rather than dropped.
+func TestAnExclusionNeverGrantsWiderCoverage(t *testing.T) {
+	// A Skip that excludes nothing is not an exclusion, so the declaration is
+	// compared whole like any other.
+	run := complexityqa.Budgeted(selected(), []complexityqa.Declaration{
+		{File: "demo.go", Line: 4, Name: "func Answer", Bound: constant(), Skip: complexityqa.Skip{Reason: "x"}},
+	})
+	if len(run.Findings) != 1 || len(run.Skipped) != 0 || len(run.Partial) != 0 {
+		t.Fatalf("run = %+v, want the declaration evaluated whole", run)
+	}
+
+	// A narrowed declaration whose statements were never supplied assesses nothing,
+	// so its coverage is empty and the run cannot pass on it.
+	summary := complexityqa.Aggregate(selected(), complexityqa.Budgeted(selected(),
+		[]complexityqa.Declaration{{
+			File: "demo.go", Line: 3, Name: "func Save",
+			Skip: complexityqa.Skip{Reason: "a reason", Excluded: []complexityqa.Excluded{{Line: 5}}},
+		}}), 0, 0)
+	if summary.Outcome != complexityqa.OutcomeInconclusive {
+		t.Errorf("outcome = %v, want %v for a scoped declaration with nothing assessed",
+			summary.Outcome, complexityqa.OutcomeInconclusive)
 	}
 }

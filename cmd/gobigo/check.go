@@ -8,6 +8,7 @@ import (
 
 	"github.com/hirebrianm/gobigo/internal/analysis"
 	"github.com/hirebrianm/gobigo/internal/complexityqa"
+	"github.com/hirebrianm/gobigo/internal/exemption"
 	"github.com/hirebrianm/gobigo/internal/paths"
 	"github.com/hirebrianm/gobigo/internal/report"
 	"github.com/hirebrianm/gobigo/internal/source"
@@ -101,7 +102,7 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 	// actionable, and a failed target does not make the proven findings of the
 	// siblings untrue. They are stated before the run's ending either way, because
 	// the tally they belong to is only complete once every file is processed.
-	summary := complexityqa.Aggregate(budget, checked.findings, checked.gaps, checked.typeGaps)
+	summary := complexityqa.Aggregate(budget, checked.run, checked.gaps, checked.typeGaps)
 	if r.failed {
 		// A run with an operational failure states no outcome at all. Printing
 		// "outcome: pass" or "outcome: inconclusive" beneath a file that could not
@@ -195,7 +196,7 @@ func parseCheckArgs(args []string) (budget complexityqa.Budget, help bool, list 
 // a file that was analyzed but whose own code the checker reported a problem in
 // had its declarations evaluated and keeps their findings.
 type checked struct {
-	findings []complexityqa.Finding
+	run complexityqa.Run
 	// gaps counts the files whose declarations were not evaluated at all, which is
 	// an operational failure of the run.
 	gaps int
@@ -207,9 +208,9 @@ type checked struct {
 
 // evaluate loads, discovers, analyzes, and evaluates every selected file, and
 // returns what they produced. Every file is processed: a file that cannot be
-// loaded, does not parse completely, or cannot be analyzed is reported, and the
-// remaining files are still evaluated, so one bad file never hides the findings of
-// a good one.
+// loaded, does not parse completely, cannot be analyzed, or carries an attempted
+// exclusion that is not a valid directive is reported, and the remaining files are
+// still evaluated, so one bad file never hides the findings of a good one.
 func (r *runner) evaluate(budget complexityqa.Budget, files []string) checked {
 	var result checked
 	for _, path := range files {
@@ -220,7 +221,15 @@ func (r *runner) evaluate(budget complexityqa.Budget, files []string) checked {
 			continue
 		}
 		display := r.display(path)
-		result.findings = append(result.findings, complexityqa.Budgeted(budget, found.declarations)...)
+		if problem := r.directives(display, found.exemptions); problem {
+			// An attempted exclusion that is not a valid directive fails the run and
+			// leaves the file unevaluated. Honoring the valid directives of a file
+			// whose exclusions are partly malformed would grant coverage the
+			// developer has not established, so nothing in the file is compared.
+			result.gaps++
+			continue
+		}
+		result.run = merge(result.run, complexityqa.Budgeted(budget, found.declarations))
 		if typeGap(found.report) {
 			result.typeGaps++
 			r.fileTypeGap(display, found.report)
@@ -228,6 +237,32 @@ func (r *runner) evaluate(budget complexityqa.Budget, files []string) checked {
 		r.fileLimitations(display, found.file, found.report)
 	}
 	return result
+}
+
+// directives reports every attempted exclusion that is not a valid directive, each
+// with the physical path and line it was attempted at, and reports whether any
+// were found.
+//
+// Every one of them fails the run: a developer who wrote an exclusion needs to know
+// it did not take effect, and a check that dropped the attempt silently would
+// report coverage the developer was told they had.
+func (r *runner) directives(display string, recognized exemption.Result) bool {
+	found := false
+	for _, problem := range recognized.Problems {
+		found = true
+		text := display + ": " + lineText(problem.Line) + ": " + problem.Message
+		r.fail("gobigo: check: " + report.Escape(text))
+	}
+	return found
+}
+
+// merge appends one file's evaluated run to another's, keeping the declarations in
+// the order the files were selected.
+func merge(base, addition complexityqa.Run) complexityqa.Run {
+	base.Findings = append(base.Findings, addition.Findings...)
+	base.Skipped = append(base.Skipped, addition.Skipped...)
+	base.Partial = append(base.Partial, addition.Partial...)
+	return base
 }
 
 // fileTypeGap reports the type-checking gap of one analyzed file on the diagnostic
@@ -299,26 +334,30 @@ func (r *runner) fileLimitations(display string, file syntax.File, result analys
 		// The checker establishes the types of one file alone, with no importer and
 		// no sibling declaration of the file's package loaded, so it lacks the
 		// context to establish every type here. What it reports is a limit of that
-		// evidence and not a claim that the file is wrong.
+		// evidence, and single-file checking alone cannot decide whether the
+		// package is valid either way.
 		r.write(r.stdout, report.WrapUnder("    ",
-			"the checker establishes types in isolation, so it lacks the context of the rest of the package "+
-				"and cannot establish every type here; a problem it reports is not by itself evidence that this "+
-				"valid Go file is ill typed")+"\n")
+			"the checker establishes types in isolation and lacks the context of the rest of the package, so it "+
+				"cannot establish every type here; single-file checking alone cannot determine whether the "+
+				"package is valid")+"\n")
 	}
 }
 
 // evaluated is one selected file's analysis: the syntax it was discovered from,
-// the named declarations the check evaluates, and the report those declarations
-// came from, which is what the file's limitations are stated from.
+// the named declarations the check evaluates, the exclusions the file's directives
+// state, and the report those declarations came from, which is what the file's
+// limitations are stated from.
 type evaluated struct {
 	file         syntax.File
 	declarations []complexityqa.Declaration
+	exemptions   exemption.Result
 	report       analysis.Report
 }
 
 // declarations loads one selected file and returns the named declarations the
-// analysis bounded for it. The file is read once, through the same read-only
-// loading, discovery, and analysis the read-only commands use.
+// analysis bounded for it, with the exclusions its directives state attached. The
+// file is read once, through the same read-only loading, discovery, and analysis
+// the read-only commands use.
 func (r *runner) declarations(path string) (evaluated, error) {
 	snapshots, err := source.Load([]string{path})
 	if err != nil {
@@ -341,33 +380,127 @@ func (r *runner) declarations(path string) (evaluated, error) {
 	if err != nil {
 		return evaluated{}, fmt.Errorf("could not be analyzed: %s", report.Escape(err.Error()))
 	}
+	exemptions := exemption.Recognize(snapshots[0], file)
 	return evaluated{
 		file:         file,
-		declarations: named(result, r.display(path)),
+		declarations: named(result, exemptions, file, r.display(path)),
+		exemptions:   exemptions,
 		report:       result,
 	}, nil
 }
 
 // named reduces one file's analysis report to the named declarations a check
-// evaluates: the functions and methods, each with its own physical position and
-// the bound the analysis reported for it. Statements, expressions, and function
-// literals are not named declarations and are not evaluated; they are what
-// explain reports.
-func named(result analysis.Report, display string) []complexityqa.Declaration {
+// evaluates: the functions and methods, each with its own physical position, the
+// bound the analysis reported for it, and the exclusions the file's directives
+// state for it. Statements, expressions, and function literals are not named
+// declarations and are not evaluated whole; they are what explain reports, and a
+// statement enters a declaration's evaluation only through a directive that names
+// it.
+//
+// The declaration and its statements are matched to the analysis by syntax node
+// identity, never by position or name, so two methods that share a name and a
+// declaration that appears twice are told apart.
+func named(result analysis.Report, exemptions exemption.Result, file syntax.File, display string) []complexityqa.Declaration {
+	assessed := statementsOf(result)
 	var declarations []complexityqa.Declaration
 	for _, res := range result.Results {
 		if res.Kind != analysis.TargetFunction {
 			continue
 		}
-		declarations = append(declarations, complexityqa.Declaration{
+		decl, _ := res.Target.Node.(*ast.FuncDecl)
+		declaration := complexityqa.Declaration{
 			File:   display,
 			Line:   res.Target.Range.Start.Line,
 			Name:   declarationName(res),
 			Bound:  res.Time,
 			Reason: res.Reason,
-		})
+		}
+		if decl != nil {
+			declaration.Skip, declaration.Statements = skipOf(decl, exemptions, file, assessed)
+		}
+		// A declaration target this renderer does not know carries no exclusion,
+		// because a directive cannot bind to it, and is evaluated whole.
+		declarations = append(declarations, declaration)
 	}
 	return declarations
+}
+
+// skipOf states the exclusions the file's directives place on one declaration: a
+// whole-declaration exclusion, or the direct statements of its body a directive
+// names, each with the analysis result established for it.
+//
+// A declaration is narrowed only when a directive names at least one of its direct
+// statements. Every direct statement of the body is then supplied, in source order,
+// so the evaluator sees what the body holds and a list it had already trimmed could
+// only ever understate what was assessed.
+//
+// The association is made here, once, by syntax identity: a statement a directive
+// names is the very node the analysis reported a result for, so the statement is
+// marked excluded as it is collected and the report's list of excluded statements
+// and the evaluator's narrowing can never drift apart. No line is compared, so two
+// direct statements that open on one line are told apart exactly.
+func skipOf(decl *ast.FuncDecl, exemptions exemption.Result, file syntax.File,
+	assessed map[ast.Stmt]complexityqa.Statement) (complexityqa.Skip, []complexityqa.Statement) {
+	if found, ok := exemptions.Whole[decl]; ok {
+		return complexityqa.Skip{Whole: true, Reason: found.Reason, Line: found.Line}, nil
+	}
+	if decl.Body == nil {
+		return complexityqa.Skip{}, nil
+	}
+	var skip complexityqa.Skip
+	statements := make([]complexityqa.Statement, 0, len(decl.Body.List))
+	for _, stmt := range decl.Body.List {
+		// A direct statement the analysis reported no result for is reported Missing
+		// rather than left out: a bare block or an empty statement is structural and
+		// the analyzer records nothing for it, and a scoped check must not read the
+		// absence of a result as a statement that is fine.
+		statement, ok := assessed[stmt]
+		if !ok {
+			statement = complexityqa.Statement{Missing: true, Line: nodeLine(file, stmt)}
+		}
+		if excluded, marked := exemptions.Statements[stmt]; marked {
+			statement.Excluded = true
+			skip.Excluded = append(skip.Excluded, complexityqa.Excluded{
+				Line:   statement.Line,
+				Reason: excluded.Reason,
+			})
+		}
+		statements = append(statements, statement)
+	}
+	if len(skip.Excluded) == 0 {
+		return complexityqa.Skip{}, nil
+	}
+	return skip, statements
+}
+
+// nodeLine returns the physical line one syntax node begins on, or zero when the
+// syntax tree established none.
+func nodeLine(file syntax.File, node ast.Node) int {
+	if position := file.Physical(node.Pos()); position.Valid() {
+		return position.Line
+	}
+	return 0
+}
+
+// statementsOf indexes one file's statement results by the syntax node they were
+// reported for, so a declaration's own statements are found by identity.
+func statementsOf(result analysis.Report) map[ast.Stmt]complexityqa.Statement {
+	out := make(map[ast.Stmt]complexityqa.Statement)
+	for _, res := range result.Results {
+		if res.Kind != analysis.TargetStatement {
+			continue
+		}
+		stmt, ok := res.Target.Node.(ast.Stmt)
+		if !ok {
+			continue
+		}
+		out[stmt] = complexityqa.Statement{
+			Line:   res.Target.Range.Start.Line,
+			Bound:  res.Time,
+			Reason: res.Reason,
+		}
+	}
+	return out
 }
 
 // declarationName renders a declaration's name with its receiver type, so two
@@ -404,6 +537,65 @@ func (r *runner) findings(summary complexityqa.Summary) {
 		}
 		r.write(r.stdout, report.WrapUnder("      ", report.Escape(finding.Reason))+"\n")
 	}
+	r.partials(summary.Partial)
+	r.skipped(summary.Skipped)
+}
+
+// partials prints the declarations a directive narrowed to their remaining direct
+// statements. Each is stated as partial coverage and never as a certificate: the
+// declaration's own inclusive bound is kept as context, the excluded statements are
+// named with the reason their own directive states, and every remaining statement
+// is reported with the bound the analysis established for it and the outcome that
+// bound reached.
+func (r *runner) partials(partials []complexityqa.Partial) {
+	for _, partial := range partials {
+		declaration := partial.Declaration
+		// Both counts are printed as numbers beside the noun rather than folded
+		// into it: noun picks the spelling from a count, so a count other than one
+		// would otherwise lose its number and read "statements assessed".
+		text := fmt.Sprintf("%s: %s, %s: partial coverage, %d %s excluded by directive, %d %s assessed, "+
+			"declaration bound %s", declaration.File, declaration.Name, lineText(declaration.Line),
+			len(partial.Excluded), noun(len(partial.Excluded), "statement", "statements"),
+			len(partial.Assessed), noun(len(partial.Assessed), "statement", "statements"),
+			report.Bound(declaration.Bound))
+		r.write(r.stdout, report.WrapUnder("  ", report.Escape(text))+"\n")
+		for _, excluded := range partial.Excluded {
+			r.write(r.stdout, report.WrapUnder("      ", report.Escape(fmt.Sprintf(
+				"excluded %s by directive: %s", lineText(excluded.Line), excluded.Reason)))+"\n")
+		}
+		for _, assessed := range partial.Assessed {
+			r.write(r.stdout, report.WrapUnder("      ", report.Escape(assessedText(assessed)))+"\n")
+		}
+	}
+}
+
+// assessedText renders one assessed direct statement: its physical line, the bound
+// the analysis established for it, and the specific cause when that bound is not a
+// fit. A statement the analysis reported no result for is stated as missing rather
+// than as unknown or as fine, because nothing was established for it and the
+// coverage of its declaration is incomplete.
+func assessedText(assessed complexityqa.Assessed) string {
+	if assessed.Missing {
+		return fmt.Sprintf("%s: no result reported, so the coverage is incomplete",
+			lineText(assessed.Line))
+	}
+	text := fmt.Sprintf("%s: %s", lineText(assessed.Line), report.Bound(assessed.Bound))
+	if assessed.Reason != "" {
+		text += ", " + assessed.Reason
+	}
+	return text
+}
+
+// skipped prints the declarations a directive excluded from evaluation entirely.
+// Each is stated with its verified identity, its location, and the reason the
+// developer gave, and it is never stated as passed or failed.
+func (r *runner) skipped(skipped []complexityqa.Skipped) {
+	for _, entry := range skipped {
+		declaration := entry.Declaration
+		text := fmt.Sprintf("%s: %s, %s: excluded by directive, %s: %s", declaration.File, declaration.Name,
+			lineText(declaration.Line), lineText(entry.Line), entry.Reason)
+		r.write(r.stdout, report.WrapUnder("  ", report.Escape(text))+"\n")
+	}
 }
 
 // outcome prints the run's findings, the budget it applied, the counts, and its
@@ -435,7 +627,34 @@ func (r *runner) outcome(summary complexityqa.Summary) {
 	// file with a type-checking gap had them evaluated but not certified.
 	r.write(r.stdout, fmt.Sprintf("%d %s could not be evaluated, %d with a type-checking gap\n",
 		summary.Gaps, noun(summary.Gaps, "file", "files"), summary.TypeGaps))
-	r.write(r.stdout, report.WrapUnder("", "outcome: "+summary.Outcome.String())+"\n")
+	// The exempted work is counted apart from the evaluated declarations, because
+	// an exclusion removes a unit from evaluation rather than deciding it. Both
+	// counts stay zero on a file with no directives, so the tally of a run without
+	// any is exactly what it was before the directive existed.
+	if len(summary.Skipped) > 0 || summary.Statements.Excluded > 0 {
+		r.write(r.stdout, fmt.Sprintf("%d %s excluded by directive, %d %s partially checked: %d %s excluded, "+
+			"%d %s assessed\n",
+			len(summary.Skipped), noun(len(summary.Skipped), "declaration", "declarations"),
+			len(summary.Partial), noun(len(summary.Partial), "declaration", "declarations"),
+			summary.Statements.Excluded, noun(summary.Statements.Excluded, "statement", "statements"),
+			summary.Statements.Total, noun(summary.Statements.Total, "statement", "statements")))
+	}
+	r.write(r.stdout, report.WrapUnder("", "outcome: "+outcomeText(summary))+"\n")
+}
+
+// outcomeText names the run's outcome, qualified when part of what it assessed was
+// statement-scoped coverage.
+//
+// A pass is the outcome that has to be qualified: a run that passes over a
+// partially checked declaration passes for the statements it assessed and not for
+// the declaration as a whole, and an unqualified "pass" would read as a
+// whole-declaration certificate the run never produced. The other two outcomes
+// certify nothing, so there is nothing to distinguish.
+func outcomeText(summary complexityqa.Summary) string {
+	if summary.Outcome == complexityqa.OutcomePass && len(summary.Partial) > 0 {
+		return summary.Outcome.String() + " (partial coverage)"
+	}
+	return summary.Outcome.String()
 }
 
 // checkUsage is the help check prints for itself.
@@ -466,6 +685,58 @@ declaration with the bound the analysis established for it and an accurate count
 but no policy was chosen, so nothing is evaluated against one and the run is
 inconclusive. No declaration is ever certified without a selected budget.
 
+Exemptions:
+  A function, a method, or one direct statement of a body can be labeled as
+  expensive but necessary work and excluded from budget evaluation, with the
+  developer's own reason. Each declaration below carries one directive of its
+  own:
+
+      //gobigo:skip-check external system requires the full audit
+      func Audit(rows []Row) { ... }
+
+      func Save(rows []Row) int {
+          //gobigo:skip-check stable ordering is required by the export format
+          sortRows(rows)
+          return 1
+      }
+
+  The directive is exact and case sensitive, begins immediately after "//" with
+  no space, and is followed by a space and a nonblank reason. In the doc group
+  of a function or method it excludes the whole declaration; on a line of its own
+  immediately above one direct statement of a body it excludes that one
+  statement, a marked loop included with its body. A marked loop is one
+  statement whatever its header holds, so an initializer or a post statement in
+  the header does not change what the directive binds to.
+
+  A declaration is excluded one way or the other. A doc-group directive and a
+  statement directive of the same declaration state two different exclusions, so
+  the pair overlaps and fails the run.
+
+  An exclusion is not a bound. It removes the unit from evaluation and changes
+  nothing the analysis reports about its cost. A wholly excluded declaration is
+  listed with its identity, its location, and its reason, and is counted apart,
+  never marked passed or failed. A partially excluded declaration keeps the bound
+  the analysis established for it as context, its remaining direct statements are
+  evaluated individually by their own results, and the report says the coverage
+  is partial: no whole-declaration certificate is produced, an unknown or
+  unsupported result among them stays unresolved, and the cost of the exempt code
+  is never inferred by subtraction. A selection with nothing left to evaluate is
+  inconclusive.
+
+  Only those two placements are recognized. A directive above a nested statement,
+  inside a closure body, above a bare block, or against a file, a range, or any
+  other target excludes nothing, and nothing is inherited from an enclosing
+  scope. A directive-shaped comment that is malformed — no reason, a space after
+  "//", sharing its line with code, detached from its target, ambiguous above two
+  statements on one line or against a statement that shares a line with another
+  direct statement, overlapping the other exclusion of its declaration, nested,
+  or stated twice for the same target — fails the run with the physical path and
+  line it was attempted at, and the file it is in is left unevaluated. Lookalikes
+  inside strings, raw strings, rune literals, ordinary prose, and block comments
+  are not directives and are not reported, and the directive is spelled as the
+  file itself spells it: a token the parser only reads one way is not this
+  directive.
+
 Every evaluated declaration is reported with its file, its physical line, its
 name with its receiver type where it has one, and the bound the analysis
 established for it, with the analysis's own specific reason when that bound is
@@ -478,7 +749,10 @@ of files that could not be fully evaluated, and its outcome.
 
 Outcomes:
   pass              a budget was selected, every evaluated named declaration is
-                    within it, and no file left anything unresolved
+                    within it, and no file left anything unresolved. A pass over
+                    a partially checked declaration is reported as
+                    "pass (partial coverage)": it certifies the statements that
+                    were assessed and not the declaration they sit in.
   needs improvement at least one declaration is proven to exceed the budget
   inconclusive      nothing was evaluated, some bound could not be compared with
                     the budget, or some file could not be fully evaluated
@@ -516,11 +790,13 @@ Flags:
 
 Exit status:
   0  pass
-  1  invalid invocation or target, or a load, parse, analysis, or output
-     failure. A run with an operational failure states no outcome.
+  1  invalid invocation or target, an attempted exclusion that is not a valid
+     directive, or a load, parse, analysis, or output failure. A run with an
+     operational failure states no outcome.
   2  needs improvement: a declaration is proven to exceed the budget
-  3  inconclusive: nothing evaluated, an unevaluated declaration, or a file
-     that could not be fully evaluated
+  3  inconclusive: nothing evaluated — including a selection every part of which
+     is excluded by directive — an unevaluated declaration, or a file that could
+     not be fully evaluated
 
 Examples:
   gobigo check allocator.go

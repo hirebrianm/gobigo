@@ -64,15 +64,23 @@ substitution but does not close it.
 `check` evaluates complexity read-only and reports a result suitable for continuous integration, for a single file, a
 package, or a whole project recursively. It reads each selected file once, analyzes it in isolation, and evaluates the
 named declarations against a budget the caller selected explicitly on the command line; there is no project-level
-policy file and no source-level budget directive.
+policy file and no source-level budget directive. A developer may exclude expensive but necessary work from a check
+with the `//gobigo:skip-check <reason>` directive, which removes a unit from evaluation at the granularity of one
+declaration or one direct statement. A declaration is excluded one way or the other, so a doc-group directive and a
+statement directive of the same declaration overlap and fail the run. An exclusion is not a bound: it changes nothing
+the analysis reports about a unit's cost, and it never grants coverage the analysis did not establish.
 
 Each evaluation reaches one of three outcomes: **pass**, when a budget was selected and every evaluated named
 declaration is within it; **needs improvement**, when at least one is proven to exceed its budget; and
 **inconclusive**, when nothing was evaluated, a bound could not be compared with the budget, or a file could not be
-evaluated. Findings name the declaration, its physical position, the bound the analysis established, and the reason a
+evaluated. A pass over a partially checked declaration — one a directive narrowed to its remaining direct statements —
+is reported as partial coverage: it certifies the statements that were assessed and not the declaration they sit in.
+A selection every part of which is excluded by directive has nothing to evaluate and is inconclusive. Findings name the
+declaration, its physical position, the bound the analysis established, and the reason a
 bound is unknown or conditional, so a report is actionable. Results are deterministic for identical source and
 configuration, and exit statuses distinguish the outcomes so the command is usable from the Makefile and from CI. A
-usage, target, load, parse, analysis, or output failure is a fourth result that outranks the three.
+usage, target, load, parse, analysis, or output failure — including an attempted exclusion that is not a valid
+directive — is a fourth result that outranks the three.
 
 A pass requires evidence, not the absence of a complaint. A declaration is within budget only when its bound is an
 established inclusive constant with real evidence and no assumption; a missing, unknown, conditional, inconsistent, or
@@ -284,16 +292,16 @@ Suggestions are advisory. GoBigO will not rewrite executable code as part of the
 
 ## 7. Milestones
 
-Status: milestone M1.6, part 1 is delivered — `gobigo analyze`, `gobigo explain`, `gobigo check`, `gobigo annotate`,
+Status: milestone M1.6 is delivered in two parts — `gobigo analyze`, `gobigo explain`, `gobigo check`, `gobigo annotate`,
 and `gobigo strip` are implemented, along with `help` and `version`. `check` evaluates the constant time budget only,
-and the analyzer reports constant-time bounds only.
+and the analyzer reports constant-time bounds only. Part 2 adds the `//gobigo:skip-check <reason>` exemption directive.
 
 | Milestone | Deliverable and acceptance criteria |
 | --- | --- |
 | M0: Foundation | Establish repositories, project identity, license, Go module, basic CLI, local QA, and CI. Document the annotation ownership format. |
 | M1: Reversible source annotation | Discover Go functions and statements; emit previewable annotations for a small set of known constant-time operations; strip exactly those annotations; report unsupported constructs. Demonstrate byte-for-byte restoration and idempotency. |
 | M1.5: Public analysis and reversible annotation | Expose the analyzer as `gobigo analyze` and `gobigo explain` over the shared target selection: explicit files, directories, recursive patterns, overlapping mixes, and standalone files, reported deterministically with physical positions, explicit diagnostics, and exit statuses that separate an analysis with limited evidence from a failure. Both are read-only by construction: no source, module file, or build state is touched. Delivered in part 1; part 2 adds `gobigo annotate` and `gobigo strip`, which preview their change with `--dry-run` and write only selected, eligible, non-symlink regular files. |
-| M1.6: Complexity QA | Add the read-only `check` command: single-file, package, and recursive evaluation; pass, needs-improvement, and inconclusive outcomes; actionable findings with deterministic reports and meaningful exit statuses; Makefile and CI integration. Scheduled after the first working analyzer. Delivered in part 1 with the constant time budget of `O(1)` per invocation, selected explicitly with `--max-time=constant`, and independent of the required QA workflow; Makefile and CI integration and an advisory self-check follow. |
+| M1.6: Complexity QA | Add the read-only `check` command: single-file, package, and recursive evaluation; pass, needs-improvement, and inconclusive outcomes; actionable findings with deterministic reports and meaningful exit statuses; Makefile and CI integration. Scheduled after the first working analyzer. Delivered in part 1 with the constant time budget of `O(1)` per invocation, selected explicitly with `--max-time=constant`, and independent of the required QA workflow. Part 2 adds the `//gobigo:skip-check <reason>` exemption directive, which excludes expensive but necessary work from budget evaluation at the granularity of one declaration or one direct statement, with partial-coverage reporting and no inference of a bound from an exclusion. Makefile and CI integration and an advisory self-check follow. |
 | M2: Loop analysis | Analyze bounded linear, logarithmic, and selected nested loops. Distinguish local, inclusive, and cumulative costs, independent input dimensions, and conditional execution counts. Verify with reference fixtures. |
 | M3: Space analysis | Distinguish fixed storage, input-dependent allocations, output, auxiliary memory, and cumulative allocation. Model simple slices, maps, and allocation lifetimes conservatively. |
 | M4: Calls and composition | Resolve supported built-ins and standard-library operations; propagate supported function costs and expose uncertainty at opaque or unresolved calls. |

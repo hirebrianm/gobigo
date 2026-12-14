@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/hirebrianm/gobigo/internal/exemption"
 	"github.com/hirebrianm/gobigo/internal/source"
 	"github.com/hirebrianm/gobigo/internal/syntax"
 )
@@ -139,6 +140,7 @@ func PlanAnnotations(data []byte, file syntax.File, requests []Request) (Plan, e
 	directiveLines := lineDirectiveLines(file, lines)
 	occupancy := buildLineOccupancy(file, lines)
 	trailing := trailingCommentLines(data, file, lines)
+	exemptions := exemptionLines(data, file, lines)
 
 	seen := make(map[*syntax.Node]bool, len(requests))
 	used := make(map[int]bool, len(requests))
@@ -152,6 +154,7 @@ func PlanAnnotations(data []byte, file syntax.File, requests []Request) (Plan, e
 			directiveLines: directiveLines,
 			occupancy:      occupancy,
 			trailing:       trailing,
+			exemptions:     exemptions,
 			seen:           seen,
 			used:           used,
 		})
@@ -184,6 +187,7 @@ type planContext struct {
 	directiveLines []int
 	occupancy      lineOccupancy
 	trailing       map[int]bool
+	exemptions     map[int]bool
 	seen           map[*syntax.Node]bool
 	used           map[int]bool
 }
@@ -267,6 +271,14 @@ func resolveRequest(data []byte, file syntax.File, lines []line, req Request, ct
 	}
 	if isLabeledStatement(boundary) {
 		return 0, "", nil, false, "the target is the statement of a labeled statement; a label and its statement are one unit, so an annotation is never inserted between them (P10)"
+	}
+	// An exemption directive binds to the syntax on the line immediately below it,
+	// so an insertion here would separate the two and the developer's exclusion
+	// would stop applying. The request is skipped rather than placed: breaking a
+	// directive's binding is a change to the source's meaning that no annotation
+	// is permitted to make.
+	if index > 0 && ctx.exemptions[index-1] {
+		return 0, "", nil, false, "the line above the insertion point carries an exemption directive, which binds to the syntax on the line immediately below it, so no generated line may be placed between them"
 	}
 	if ctx.occupancy.sharesLine(boundary, lines) {
 		return 0, "", nil, false, "the target shares its physical line with another statement, so the line is never split to host per-statement annotations (P9)"
@@ -759,6 +771,44 @@ func lineDirectiveLines(file syntax.File, lines []line) []int {
 		}
 	}
 	return lineSet
+}
+
+// exemptionLines returns the physical line indices carrying a valid exemption
+// directive, as a set.
+//
+// A directive binds to the syntax on the line immediately below it, so the planner
+// must know where those lines are: an insertion immediately after one would
+// separate the directive from what it excludes and silently drop the developer's
+// exclusion. Only a standalone, valid directive counts. A malformed attempt binds to
+// nothing, and a directive-shaped comment sharing its line with other content is not
+// standalone, so neither is recorded.
+//
+// Comment positions come from the parser's comment map rather than a scan of the
+// bytes, so a directive-shaped text inside a string or a block comment is never
+// mistaken for one, and no generated annotation line can be mistaken for a
+// directive: the six version-1 forms none of them states this token.
+func exemptionLines(data []byte, file syntax.File, lines []line) map[int]bool {
+	var out map[int]bool
+	for _, group := range file.Comments {
+		for _, c := range group.List {
+			pos := file.Physical(c.Slash)
+			if !pos.Valid() {
+				continue
+			}
+			index := lineIndexOf(lines, pos.Offset)
+			if index < 0 || !indentationOnly(data, lines, index, pos.Offset) {
+				continue
+			}
+			if !exemption.Valid(string(data[pos.Offset:lines[index].end])) {
+				continue
+			}
+			if out == nil {
+				out = make(map[int]bool)
+			}
+			out[index] = true
+		}
+	}
+	return out
 }
 
 // isLineDirectiveComment reports whether a comment's text opens a line directive, in

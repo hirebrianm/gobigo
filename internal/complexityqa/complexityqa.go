@@ -47,6 +47,23 @@
 // that exceeds the budget, and saying "pass" would hide it. Gaps never erase the
 // findings already proven — a declaration proven over keeps its finding, and a
 // violation outranks a gap.
+//
+// # Exemptions exclude evaluation, not cost
+//
+// A developer may exclude expensive but necessary work with a directive the caller
+// resolved from the source. Excluding a unit excludes it from budget evaluation
+// and nothing else: an excluded declaration is reported as Skipped with its
+// verified identity, its location, and the reason the developer stated, and it is
+// never counted as passed or failed. A directive at statement granularity narrows
+// a declaration to its remaining direct statements, which are assessed
+// individually and reported as Partial: that is partial coverage, never a
+// certificate about the whole declaration, and the declaration's own inclusive
+// bound is carried through as context rather than discarded.
+//
+// Nothing in this package infers a bound from an exemption. The cost of excluded
+// work is not subtracted from anything, an excluded declaration keeps the bound
+// the analysis reported for it, and a run in which every unit was excluded has
+// evaluated nothing and stays Inconclusive.
 package complexityqa
 
 import (
@@ -263,6 +280,77 @@ type Declaration struct {
 	// rests on. It is the specific cause a reader needs, so it is what a finding
 	// carries; no decision depends on its wording.
 	Reason string
+	// Skip is the developer directive that excludes work in this declaration from
+	// budget evaluation, and reports no exclusion when the zero Skip is left in
+	// place. An exclusion changes what is evaluated and never what the analysis
+	// established: the declaration keeps its identity, its location, and the bound
+	// above whatever the directive says.
+	Skip Skip
+	// Statements holds the analysis's result for each direct statement of the
+	// declaration's body, in source order. It is filled in only for a declaration
+	// Skip narrows, because a declaration evaluated whole needs no statement-level
+	// result and a caller never synthesizes one. Every statement is supplied, and
+	// each excluded one is marked as such, so the narrowing rests on that marker and
+	// never on a line the two lists happen to share.
+	Statements []Statement
+}
+
+// Skip is the exclusions one file's recognized directives state for one
+// declaration.
+type Skip struct {
+	// Reason is the developer's stated reason for excluding the whole declaration,
+	// and is empty unless Whole is true. It is carried through to a report for a
+	// reader, is retained even when no budget was selected, and is never consulted
+	// for a decision.
+	Reason string
+	// Line is the physical line the whole-declaration directive is on, zero when
+	// the syntax tree established none.
+	Line int
+	// Whole reports that a directive excludes the whole declaration, so nothing in
+	// it is evaluated. When it is false the directive excludes only the direct
+	// statements Excluded names, and the declaration is assessed statement by
+	// statement instead.
+	Whole bool
+	// Excluded are the direct statements the directives exclude, in source order,
+	// each with the reason its own directive states. It is empty when Whole is
+	// true, and a declaration can carry more than one excluded statement, each
+	// excluded by its own directive and for its own reason. It is what the report
+	// states, never how the narrowing is decided: a statement is excluded because
+	// the caller matched a directive to that very statement and marked it.
+	Excluded []Excluded
+}
+
+// Excluded is one direct statement a directive excludes from assessment.
+type Excluded struct {
+	// Line is the physical line the statement begins on, zero when the syntax tree
+	// established none.
+	Line int
+	// Reason is the developer's stated reason for this statement's own exclusion.
+	Reason string
+}
+
+// Statement is one direct statement of a declaration's body with the result the
+// analysis reported for it, bound per execution of that statement.
+type Statement struct {
+	// Line is the physical line the statement begins on, zero when the syntax tree
+	// established none.
+	Line int
+	// Bound is the analysis's bound for the statement. The zero Bound asserts
+	// nothing.
+	Bound analysis.Bound
+	// Reason is the analysis's own explanation of that bound.
+	Reason string
+	// Missing reports that the analysis reported no result for the statement at
+	// all. A missing result is not an unsupported one: nothing was established, so
+	// the coverage is incomplete rather than unknown, and it must never be read as
+	// a statement that is fine.
+	Missing bool
+	// Excluded reports that a directive names this very statement, matched by the
+	// caller against the syntax the analysis reported. It is the only thing that
+	// narrows a partially checked declaration: no line is compared, so two direct
+	// statements that open on one line, or an excluded statement whose line matches
+	// another's, are told apart exactly.
+	Excluded bool
 }
 
 // Finding is one declaration's outcome against the selected budget.
@@ -288,27 +376,146 @@ type Finding struct {
 	Reason string
 }
 
-// Budgeted evaluates every declaration against one budget and returns one
-// finding per declaration, in the order they were given.
+// Assessed is one direct statement of a partially checked declaration and the
+// outcome the check reached for it against the budget.
+type Assessed struct {
+	// Line is the physical line the statement begins on, zero when the syntax tree
+	// established none.
+	Line int
+	// Bound is the analysis's bound for the statement per execution, carried
+	// through so a report renders what the analysis reported rather than a
+	// restatement of the verdict. The zero Bound asserts nothing.
+	Bound analysis.Bound
+	// Verdict is the outcome for the statement against the budget.
+	Verdict Verdict
+	// Fact is the bounded fact the comparison rested on. It asserts nothing when
+	// the bound was unsupported, so an assessment can never claim a bound that was
+	// not there.
+	Fact Fact
+	// Conditional reports that the analysis reported a supported bound resting on
+	// assumptions this file cannot settle.
+	Conditional bool
+	// Reason explains why the verdict is not the one a supported bound would
+	// reach, and is empty when the fact alone decides it.
+	Reason string
+	// Missing reports that the analysis reported no result for the statement, so
+	// the coverage of the declaration is incomplete.
+	Missing bool
+}
+
+// Partial is one declaration the check assessed statement by statement because a
+// directive excluded one or more of its direct statements.
+//
+// A Partial is a coverage statement, not a certificate. It says which direct
+// statements were excluded, which were assessed, and what each assessment reached;
+// it says nothing about the cost of the declaration as a whole, and nothing about
+// the excluded statements is inferred from the rest.
+type Partial struct {
+	// Declaration is the declaration, with the inclusive bound the analysis
+	// reported for it retained as context.
+	Declaration Declaration
+	// Excluded are the direct statements the directive excluded, in source order.
+	Excluded []Excluded
+	// Assessed holds one outcome per remaining direct statement, in source order.
+	Assessed []Assessed
+}
+
+// Skipped is one declaration a directive excluded from budget evaluation entirely.
+type Skipped struct {
+	// Declaration is the declaration, with its verified identity, its location, and
+	// the bound the analysis reported for it, so an exclusion stays visible instead
+	// of disappearing from the report.
+	Declaration Declaration
+	// Reason is the developer's stated reason.
+	Reason string
+	// Line is the physical line the directive is on, zero when the syntax tree
+	// established none.
+	Line int
+}
+
+// Run is what evaluating one set of declarations produced.
+type Run struct {
+	// Findings holds one finding per declaration evaluated whole, in the order the
+	// declarations were given.
+	Findings []Finding
+	// Skipped holds the declarations a directive excluded entirely, in the same
+	// order.
+	Skipped []Skipped
+	// Partial holds the declarations a directive narrowed to their remaining direct
+	// statements, in the same order.
+	Partial []Partial
+}
+
+// Budgeted evaluates every declaration against one budget, in the order they were
+// given.
 //
 // Each declaration is evaluated independently: a declaration that cannot be
-// compared is reported Inconclusive with its own reason, and no other
-// declaration's result is affected. The comparison itself is Compare, which
-// fails closed on anything but a selected budget and a supported fact.
-func Budgeted(budget Budget, declarations []Declaration) []Finding {
-	findings := make([]Finding, 0, len(declarations))
+// compared is reported Inconclusive with its own reason, and no other declaration's
+// result is affected. The comparison itself is Compare, which fails closed on
+// anything but a selected budget and a supported fact.
+//
+// A declaration a directive excludes wholly becomes a Skipped entry and reaches no
+// verdict. A declaration a directive narrows becomes a Partial entry, assessed from
+// the analysis results of its remaining direct statements, and likewise reaches no
+// whole-declaration verdict.
+func Budgeted(budget Budget, declarations []Declaration) Run {
+	var run Run
 	for _, declaration := range declarations {
-		fact := FactOf(declaration)
-		verdict := Compare(budget, fact)
-		findings = append(findings, Finding{
-			Declaration: declaration,
-			Verdict:     verdict,
-			Fact:        fact,
-			Conditional: declaration.Bound.Certainty == analysis.CertaintyConditional,
-			Reason:      reason(budget, declaration, verdict),
-		})
+		switch {
+		case declaration.Skip.Whole:
+			run.Skipped = append(run.Skipped, Skipped{
+				Declaration: declaration,
+				Reason:      declaration.Skip.Reason,
+				Line:        declaration.Skip.Line,
+			})
+		case len(declaration.Skip.Excluded) > 0:
+			run.Partial = append(run.Partial, assess(budget, declaration))
+		default:
+			fact := FactOf(declaration)
+			verdict := Compare(budget, fact)
+			run.Findings = append(run.Findings, Finding{
+				Declaration: declaration,
+				Verdict:     verdict,
+				Fact:        fact,
+				Conditional: declaration.Bound.Certainty == analysis.CertaintyConditional,
+				Reason:      reason(budget, declaration, verdict),
+			})
+		}
 	}
-	return findings
+	return run
+}
+
+// assess evaluates one declaration's remaining direct statements individually.
+//
+// The caller supplies every direct statement and marks the ones a directive names,
+// and this narrows by that marker alone, so a verdict can never rest on a line the
+// statements merely share. Every remaining statement is assessed from the analysis
+// result it carried. A statement with no result is reported Missing rather than
+// compared: nothing was established for it, so the coverage of the declaration is
+// incomplete and must not be read as a statement that is fine.
+func assess(budget Budget, declaration Declaration) Partial {
+	partial := Partial{Declaration: declaration, Excluded: declaration.Skip.Excluded}
+	for _, statement := range declaration.Statements {
+		if statement.Excluded {
+			continue
+		}
+		outcome := Assessed{
+			Line:    statement.Line,
+			Bound:   statement.Bound,
+			Missing: statement.Missing,
+			Reason:  statement.Reason,
+		}
+		if !statement.Missing {
+			fact := factOf(statement.Bound)
+			outcome.Verdict = Compare(budget, fact)
+			outcome.Fact = fact
+			outcome.Conditional = statement.Bound.Certainty == analysis.CertaintyConditional
+			outcome.Reason = reason(budget,
+				Declaration{Bound: statement.Bound, Reason: statement.Reason}, outcome.Verdict)
+		}
+		partial.Assessed = append(partial.Assessed, outcome)
+	}
+	return partial
 }
 
 // FactOf states the bounded fact one declaration carries, from the bound the
@@ -321,8 +528,10 @@ func Budgeted(budget Budget, declarations []Declaration) []Finding {
 // exist — this version classifies constant-time operations only — so no other
 // expression is interpreted, and an expression this function does not recognize
 // yields no growth class rather than a guess read out of its text.
-func FactOf(declaration Declaration) Fact {
-	bound := declaration.Bound
+func FactOf(declaration Declaration) Fact { return factOf(declaration.Bound) }
+
+// factOf states the bounded fact one bound carries.
+func factOf(bound analysis.Bound) Fact {
 	if !bound.Supported() || bound.Kind != analysis.Theta || bound.Expression != "1" {
 		return Fact{}
 	}
@@ -452,6 +661,15 @@ type Summary struct {
 	// the type checker reported a problem in. Their declarations were compared and
 	// keep their findings, but the file is not certified, so the run cannot pass.
 	TypeGaps int
+	// Skipped holds the declarations a directive excluded from evaluation entirely,
+	// in the order the declarations were given.
+	Skipped []Skipped
+	// Partial holds the declarations a directive narrowed to their remaining direct
+	// statements, in the same order.
+	Partial []Partial
+	// Statements holds the tally of the direct statements those declarations had
+	// assessed.
+	Statements StatementCounts
 }
 
 // Counts holds how many evaluated declarations reached each verdict, and the
@@ -460,8 +678,13 @@ type Summary struct {
 // The four classes are distinct and none of them is inferred from another: a
 // declaration can be assessed without being established, and an unknown bound is
 // a different thing from a budget that was never selected.
+//
+// A declaration a directive excluded is counted nowhere here. An exclusion removes
+// a unit from evaluation, so counting it as evaluated, within, or unknown would
+// state something the run did not establish; Summary.Skipped and Summary.Partial
+// carry it instead.
 type Counts struct {
-	// Evaluated is how many declarations were compared at all.
+	// Evaluated is how many declarations were compared whole.
 	Evaluated int
 	// Within is how many were proven within the budget.
 	Within int
@@ -484,6 +707,28 @@ type Counts struct {
 	Unknown int
 }
 
+// StatementCounts holds how many direct statements a run's partially checked
+// declarations had assessed, split by what each assessment reached.
+//
+// These are statements, not declarations: a partially checked declaration is never
+// counted in Counts, because it was not compared whole.
+type StatementCounts struct {
+	// Total is how many direct statements were assessed at all.
+	Total int
+	// Within is how many were proven within the budget.
+	Within int
+	// Over is how many were proven to exceed the budget.
+	Over int
+	// Inconclusive is how many could not be compared.
+	Inconclusive int
+	// Missing is how many had no analysis result at all, so the coverage of their
+	// declarations is incomplete.
+	Missing int
+	// Excluded is how many direct statements a directive excluded, and so were not
+	// assessed.
+	Excluded int
+}
+
 // Aggregate decides one run's outcome from what its files produced.
 //
 // gaps counts the files whose declarations were not evaluated at all, and
@@ -495,25 +740,34 @@ type Counts struct {
 //
 // The precedence is fixed and fails closed: a proven violation decides
 // OutcomeNeedsImprovement whatever else the run carries, because a known
-// exceedance outranks a knowledge gap; otherwise anything that could not be
-// evaluated — no budget, no declaration, an unevaluated declaration, a
-// conditional or unknown one, an unevaluated file, or a type-checking gap —
-// decides OutcomeInconclusive; and only a selected budget with every evaluated
-// declaration proven within it and nothing left unresolved decides OutcomePass.
+// exceedance outranks a knowledge gap — and an excluded statement's bound is never
+// consulted, so a violation can only come from what was actually assessed;
+// otherwise anything that could not be evaluated — no budget, nothing assessed at
+// all, an unevaluated declaration, a conditional or unknown one, a statement with
+// no result, an unevaluated file, or a type-checking gap — decides
+// OutcomeInconclusive; and only a selected budget with every assessed unit proven
+// within it and nothing left unresolved decides OutcomePass.
+//
+// An exclusion never licenses a pass on its own. A run in which every unit was
+// excluded assessed nothing and stays OutcomeInconclusive, and a run that passes
+// over a partially checked declaration passes for the statements it assessed and
+// not for the declaration as a whole.
 //
 // A gap never erases a proven finding: the violations are still in Summary
 // .Findings, and a file that could not be read does not turn a violation into a
 // pass or a pass into anything else than the truth about the files that were
 // read.
-func Aggregate(budget Budget, findings []Finding, gaps int, typeGaps int) Summary {
+func Aggregate(budget Budget, run Run, gaps int, typeGaps int) Summary {
 	summary := Summary{
 		Budget:   budget,
-		Findings: findings,
+		Findings: run.Findings,
+		Skipped:  run.Skipped,
+		Partial:  run.Partial,
 		Gaps:     gaps,
 		TypeGaps: typeGaps,
 		Outcome:  OutcomeInconclusive,
 	}
-	for _, finding := range findings {
+	for _, finding := range run.Findings {
 		summary.Counts.Evaluated++
 		switch finding.Verdict {
 		case VerdictWithin:
@@ -539,11 +793,27 @@ func Aggregate(budget Budget, findings []Finding, gaps int, typeGaps int) Summar
 			summary.Counts.Unknown++
 		}
 	}
+	for _, partial := range run.Partial {
+		summary.Statements.Excluded += len(partial.Excluded)
+		for _, assessed := range partial.Assessed {
+			summary.Statements.Total++
+			switch {
+			case assessed.Missing:
+				summary.Statements.Missing++
+			case assessed.Verdict == VerdictWithin:
+				summary.Statements.Within++
+			case assessed.Verdict == VerdictOver:
+				summary.Statements.Over++
+			default:
+				summary.Statements.Inconclusive++
+			}
+		}
+	}
 	switch {
-	case summary.Counts.Over > 0:
+	case summary.Counts.Over > 0, summary.Statements.Over > 0:
 		summary.Outcome = OutcomeNeedsImprovement
-	case !budget.Selected(), summary.Counts.Evaluated == 0, gaps > 0, typeGaps > 0,
-		summary.Counts.Inconclusive > 0:
+	case !budget.Selected(), summary.Counts.Evaluated+summary.Statements.Total == 0, gaps > 0, typeGaps > 0,
+		summary.Counts.Inconclusive > 0, summary.Statements.Inconclusive > 0, summary.Statements.Missing > 0:
 		summary.Outcome = OutcomeInconclusive
 	default:
 		summary.Outcome = OutcomePass
