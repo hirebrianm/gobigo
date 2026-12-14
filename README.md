@@ -25,8 +25,8 @@ declarations, expressions, function calls, branches, and loops contribute to tha
 
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
-> **Project status** — M2 loop analysis is in progress. Part 6 adds cumulative work for the comparison and
-> assignment in a proved integer-halving loop.
+> **Project status** — M2 loop analysis is in progress. Part 7 adds exact execution counts and cumulative time
+> to annotations on proved integer-halving assignments.
 >
 > The `gobigo` CLI implements `analyze`, `explain`, `check`, `annotate`, `strip`, `help`, and `version`. The analysis
 > is time-only and single-file: a supported tight bound is `Θ(1)`, and two growing bounds are proved. The first is
@@ -47,23 +47,14 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 > and control included, nothing is summed into either twice, and nothing is claimed about how many times the enclosing
 > invocation reaches the loop.
 >
-> `gobigo explain` also states two exact counts for one recognized integer-halving loop — `for n > 1 { n /= 2 }` or
-> `for n > 1 { n = n / 2 }`, over that declaration's own fixed-width integer parameter: `⌊log₂ N⌋` body executions and
-> `⌊log₂ N⌋ + 1` condition evaluations per entry into it, where n is the value that parameter held at loop entry and
-> `N = max(1, n)` is that value clamped from below at one. N equals the entry value when it is at least one. For zero
-> or negative inputs, N is one. Every input at or below one gives zero iterations and one guard evaluation. Those are
-> exact frequencies and not bounds, and no time claim follows from them on their own. The loop's time is proved
-> separately: where its guard comparison and its one halving step each carry an established unconditional `Θ(1)` bound
-> with real evidence, the loop reports `Θ(1 + log₂ N)` per execution, at unit cost for fixed-width integer operations,
-> so the growth is in the numeric value the parameter holds and not in the length of an encoding of it. The declaration
-> reports the same bound only in the narrow shape the lift is sound for: the loop is the body's first statement, so
-> nothing can change the input before the loop is reached, and the one statement that may follow it is an ordinary
-> return of the same parameter or an integer literal. Where the proof does not hold, the loop and the declaration stay
-> unknown, and a budget run over an unknown stays inconclusive; over a proved one it is a proven exceedance of the
-> constant time budget.
+> For `for n > 1 { n /= 2 }` and its `n = n / 2` equivalent, let `N = max(1, n)` at loop entry. A proved loop
+> performs `⌊log₂ N⌋` assignments and one more comparison. At eight, the assignment runs three times and the
+> comparison runs four times. At one or below, only the final comparison runs.
 >
-> For a proved halving loop, `gobigo explain` also shows cumulative work for the assignment and the comparison.
-> At an entry value of eight the assignment runs three times and the comparison runs four times.
+> The assignment's annotation shows `Θ(1)` per execution and `Θ(log₂ N)` over one entry into the loop.
+> The loop reports both counts. Use `gobigo explain` for the comparison's cumulative work and the proof.
+> The analyzer proves the loop's time from the costs of both operations. A function-wide proof additionally
+> requires the loop to come first, followed by at most a return of the parameter or an integer literal.
 >
 > Also implemented: the local QA workflow and continuous integration, the source annotation specification
 > ([docs/annotations.md](docs/annotations.md)), deterministic target selection with read-only source loading,
@@ -933,17 +924,16 @@ it are distinct targets, requested independently.
 placement rules decline is still requested and its skip is reported with the planner's own reason rather than
 suppressed here.
 
-**Nothing is invented.** Every bound, reason, and assumption in a request is the analysis's own, carried through
-unchanged. An unknown is an explicit unknown carrying the analysis's explanation, never a constant and never an
-omission; time is per entry into the target, so no request states an estimated cumulative figure, a space measure, or
-a case qualifier, and a count appears only where the analysis established one. Three places carry one: a proved linear
-range carries its `Input size` and its `Iterations` field; a direct statement of that loop's body carries the size
-taken at range entry, its own `Time`, and the `Cumulative time` and `Executions` the analysis established for it over
-one entry into the loop; and a recognized halving loop carries the size the value at loop entry is stated in, its own
-`Time`, and `Iterations` and `Evaluations` for its body and its condition, each scoped to one execution of it.
-Nothing else does. A proved halving loop's two cumulative records currently appear only in `gobigo explain`, because
-that loop already states both counts here. A failed analysis is an error with no requests, never an empty request set,
-because an empty set would ask the refresh lifecycle to remove the annotations a file already holds.
+**What annotations report.** Requests preserve the analysis's bounds, reasons and assumptions. Unknown costs
+carry an explanation. `Time` measures one execution of the target. Annotations include no space estimates or
+case qualifiers.
+
+A proved linear range reports `Iterations`. A recognized halving loop reports both `Iterations` and `Evaluations`.
+For a direct statement of either proved body, `Executions` gives the exact count and `Cumulative time` gives the
+total work over one entry into the enclosing loop. The size definition records when the input was measured.
+Only `gobigo explain` shows the comparison's cumulative work.
+
+A failed analysis returns an error. Returning an empty request set would tell refresh to remove existing annotations.
 
 #### An actual example
 
@@ -1060,7 +1050,7 @@ level, with the Go indentation shown as spaces and a blank context line shown wi
 ```diff
 --- a/halve.go
 +++ b/halve.go
-@@ -1,9 +1,23 @@
+@@ -1,9 +1,28 @@
  package demo
 
 +// gobigo:begin
@@ -1068,7 +1058,7 @@ level, with the Go indentation shown as spaces and a blank context line shown wi
 +// gobigo| Input size: N = max(1, n)
 +// gobigo| Time: Θ(1 + log₂ N)
 +// gobigo:end:sep
-
++
  // Halve divides n by two while n is greater than one.
  func Halve(n int) int {
 +        // gobigo:begin
@@ -1078,7 +1068,12 @@ level, with the Go indentation shown as spaces and a blank context line shown wi
 +        // gobigo| Evaluations: ⌊log₂ N⌋ + 1 (per execution)
 +        // gobigo:end
          for n > 1 {
-+                // gobigo Time: Θ(1)
++                // gobigo:begin
++                // gobigo| Input size: N = max(1, n) at loop entry
++                // gobigo| Time: Θ(1)
++                // gobigo| Cumulative time: Θ(log₂ N)
++                // gobigo| Executions: ⌊log₂ N⌋ (per execution)
++                // gobigo:end
                  n /= 2
          }
 +        // gobigo Time: Θ(1)
@@ -1088,8 +1083,10 @@ level, with the Go indentation shown as spaces and a blank context line shown wi
 
 The declaration block states the input size before the time, and the loop-only block adds both counts after the time,
 with the size as it stands at loop entry. The two counts are exact frequencies with the mandatory scope qualifier —
-never bounds — and no other statement in the file carries a logarithmic cost: the loop's children stay `Θ(1)`, and a
-declaration the lift refuses is annotated with whatever the ordinary composition established for it.
+never bounds. The halving assignment is a direct statement of that proved body, so it carries the same size, its own
+`Θ(1)`, and the cumulative work of one entry into the loop. The comparison carries none of it, because it is an
+expression and not a target, and the loop already reports its count as `Evaluations`. A declaration the lift refuses
+is annotated with whatever the ordinary composition established for it.
 
 ### Public read-only analysis
 
@@ -1205,7 +1202,8 @@ operation. Both cost `Θ(1)` each time they run. The figures cover one entry int
 | Assignment | `⌊log₂ N⌋` | `Θ(log₂ N)` |
 | Comparison | `⌊log₂ N⌋ + 1` | `Θ(1 + log₂ N)` |
 
-Only `explain` shows these two totals. They add no extra cost to the loop or its enclosing declaration.
+The assignment's annotation includes `Cumulative time` and `Executions`. The comparison's cumulative time
+appears only in `explain`. Neither total adds cost to the loop or its enclosing declaration.
 
 **The single-file model is stated once, and its consequences at the file.** Every report opens with the model that
 bounds it: bounds are inclusive, per invocation of a function or closure and per execution of a statement or
@@ -1844,9 +1842,10 @@ demo.go: would change
 and renders an unknown result as an explicit unknown rather than as a bound. It does not invent space measures,
 best/worst/expected cases, optimization advice, or bounds for opaque calls and unresolved imports. The counts it emits
 are the ones the analysis established for the target the annotation describes. A proved linear range states its
-`Iterations`, a recognized halving loop states its `Iterations` and `Evaluations`, and a direct statement of a proved
-range body states the `Executions` and `Cumulative time` of that one entry. A halving loop's two cumulative records stay
-in `explain` and never become fields. Use `gobigo explain` when the full statement and expression evidence matters.
+`Iterations`, a recognized halving loop states its `Iterations` and `Evaluations`, and a direct statement of either
+proved body states the `Executions` and `Cumulative time` of that one entry. A halving loop's comparison keeps its own
+cumulative record for `explain` and never becomes a field. Use `gobigo explain` when the full statement and expression
+evidence matters.
 
 ### Continuous integration
 

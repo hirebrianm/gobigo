@@ -66,11 +66,11 @@
 // per invocation of a declaration, as internal/analysis documents — so no request
 // here states an estimated count, a space measure, or a case qualifier. Every count the
 // analysis does establish is carried as its own field and never folded into a bound: a
-// proved linear range states its body count, a direct statement of such a body states
-// the executions and the cumulative time it performs over one entry into that loop, and
-// a recognized halving loop states its body count and its condition count, each scoped
-// to one execution of it. Nothing else is inferred that the analysis did not report: no
-// missing time case and no input-size symbol beyond the ones the analysis states.
+// proved linear range states its body count, a proved halving loop states its body
+// count and its condition count, and a direct statement of either proved body states
+// the executions and the cumulative time it performs over one entry into that loop.
+// Nothing else is inferred that the analysis did not report: no missing time case and
+// no input-size symbol beyond the ones the analysis states.
 package annotationplan
 
 import (

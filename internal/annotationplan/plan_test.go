@@ -686,12 +686,12 @@ func TestLinearAnnotationsCarrySizeAndCount(t *testing.T) {
 // `at loop entry` — because a statement before the loop may have changed the parameter
 // in a declaration the lift does not cover. `Iterations` and `Evaluations` carry the
 // body and guard counts with their mandatory scope qualifier, and neither is a bound:
-// the bound is in `Time`. The halving assignment stays the ordinary Θ(1) it always was,
-// and Counted — whose loop the rules refuse and whose declaration does not lift —
-// carries no count at all. Neither the loop's condition nor its halving step carries a
-// cumulative field either, because this increment leaves those two records
-// explain-only: the loop already states both exact counts here, and `explain` is where
-// each operation's cumulative work is reported.
+// the bound is in `Time`. The halving assignment is a direct statement of that proved
+// body, so it carries the same size, its own Θ(1), and the cumulative time and exact
+// count the analysis established for it over one entry into the loop. Counted — whose
+// loop the rules refuse — carries no count and no cumulative work. The loop's condition
+// carries none either, because it is an expression and never a target, and the loop
+// already reports that operation's count as `Evaluations`.
 func TestHalvingAnnotationsCarrySizeAndBothCounts(t *testing.T) {
 	const src = "package demo\n" +
 		"\n" +
@@ -729,8 +729,11 @@ func TestHalvingAnnotationsCarrySizeAndBothCounts(t *testing.T) {
 			{"Iterations", "⌊log₂ N⌋ (per execution)"},
 			{"Evaluations", "⌊log₂ N⌋ + 1 (per execution)"}},
 		},
-		{line: 6, block: false, separator: false, fields: [][2]string{
-			{"Time", "Θ(1)"}},
+		{line: 6, block: true, separator: false, fields: [][2]string{
+			{"Input size", "N = max(1, n) at loop entry"},
+			{"Time", "Θ(1)"},
+			{"Cumulative time", "Θ(log₂ N)"},
+			{"Executions", "⌊log₂ N⌋ (per execution)"}},
 		},
 		{line: 8, block: false, separator: false, fields: [][2]string{
 			{"Time", "Θ(1)"}},
@@ -779,6 +782,16 @@ func TestHalvingAnnotationsCarrySizeAndBothCounts(t *testing.T) {
 				"// gobigo| Time: Θ(1 + log₂ N)\n" +
 				"// gobigo| Iterations: ⌊log₂ N⌋ (per execution)\n" +
 				"// gobigo| Evaluations: ⌊log₂ N⌋ + 1 (per execution)\n" +
+				"// gobigo:end\n",
+		},
+		{
+			name: "the halving statement states its own bound and the work of one entry",
+			line: 6,
+			want: "// gobigo:begin\n" +
+				"// gobigo| Input size: N = max(1, n) at loop entry\n" +
+				"// gobigo| Time: Θ(1)\n" +
+				"// gobigo| Cumulative time: Θ(log₂ N)\n" +
+				"// gobigo| Executions: ⌊log₂ N⌋ (per execution)\n" +
 				"// gobigo:end\n",
 		},
 	} {
@@ -849,6 +862,110 @@ func TestBodyWorkAnnotationsStayScopedToOneLoop(t *testing.T) {
 				want.line)
 		}
 	}
+}
+
+// TestHalvingAssignmentKeepsTheLoopFactWithoutALift covers the assignment's record
+// where the composition around it is not the one the declaration lift accepts.
+//
+// Reasoning: a parameter already named N is stated in M, so the size and both counts
+// follow that symbol and never the parameter's own name. A preceding reassignment
+// leaves the loop proved and the declaration unlifted, which is a fact about the
+// composition and not about the loop: the assignment still carries the size, the exact
+// count, and the growth the loop established. The record belongs to a statement, so a
+// level that requests declarations and control structures alone carries none of it.
+func TestHalvingAssignmentKeepsTheLoopFactWithoutALift(t *testing.T) {
+	const src = "package demo\n" +
+		"\n" +
+		"// Halve halves N.\n" +
+		"func Halve(N int) int {\n" +
+		"\tfor N > 1 {\n" +
+		"\t\tN = N / 2\n" +
+		"\t}\n" +
+		"\treturn N\n" +
+		"}\n"
+
+	_, file := load(t, "renamed.go", src)
+	result := plan(t, file, annotationplan.Statements)
+
+	const size = "M = max(1, N) at loop entry"
+	for _, want := range []struct {
+		line int
+		want string
+	}{
+		{line: 5, want: "Input size: " + size + " | Time: Θ(1 + log₂ M) | " +
+			"Iterations: ⌊log₂ M⌋ (per execution) | Evaluations: ⌊log₂ M⌋ + 1 (per execution)"},
+		{line: 6, want: "Input size: " + size + " | Time: Θ(1) | Cumulative time: Θ(log₂ M) | " +
+			"Executions: ⌊log₂ M⌋ (per execution)"},
+	} {
+		request := targetAt(t, result.Requests, want.line)
+		if got := describeFields(request.Annotation.Fields); got != want.want {
+			t.Errorf("the annotation for line %d states %q, want %q", want.line, got, want.want)
+		}
+		if !request.Annotation.Block {
+			t.Errorf("the annotation for line %d is compact, want the block a size field requires",
+				want.line)
+		}
+	}
+
+	// The unlifted shape: a preceding reassignment keeps the loop proved and its body
+	// statement's record intact while the declaration states no size at all.
+	const unlifted = "package demo\n" +
+		"\n" +
+		"func Halve(n int) int {\n" +
+		"\tn = 4\n" +
+		"\tfor n > 1 {\n" +
+		"\t\tn /= 2\n" +
+		"\t}\n" +
+		"\treturn n\n" +
+		"}\n"
+
+	_, other := load(t, "unlifted.go", unlifted)
+	wider := plan(t, other, annotationplan.Statements)
+	if got := describeFields(targetAt(t, wider.Requests, 6).Annotation.Fields); got !=
+		"Input size: N = max(1, n) at loop entry | Time: Θ(1) | Cumulative time: Θ(log₂ N) | "+
+			"Executions: ⌊log₂ N⌋ (per execution)" {
+		t.Errorf("the unlifted body statement states %q", got)
+	}
+	if fields := targetAt(t, wider.Requests, 3).Annotation.Fields; hasLabel(fields, "Input size") {
+		t.Errorf("a declaration the lift refuses states a size: %s", describeFields(fields))
+	}
+	// The record is a statement's, so the level below statements carries no target for
+	// the assignment at all.
+	if narrower := plan(t, other, annotationplan.Blocks); targetsLine(narrower.Requests, 6) {
+		t.Error("the blocks level requests the halving assignment")
+	}
+
+	// The widest level folds every expression into its host and still folds none of the
+	// condition's cumulative work: it is not a field the mapping ever emits, and the
+	// loop already states that operation's count.
+	widest := plan(t, file, annotationplan.Educational)
+	if fields := targetAt(t, widest.Requests, 5).Annotation.Fields; hasLabel(fields, "Cumulative time") {
+		t.Errorf("the proved loop's own block states a cumulative time: %s", describeFields(fields))
+	}
+	if got := describeFields(targetAt(t, widest.Requests, 6).Annotation.Fields); !strings.Contains(got,
+		"Cumulative time: Θ(log₂ M)") {
+		t.Errorf("the assignment lost its cumulative time at the widest level: %q", got)
+	}
+}
+
+// hasLabel reports whether any field carries the given label.
+func hasLabel(fields []annotate.Field, label string) bool {
+	for _, field := range fields {
+		if field.Label == label {
+			return true
+		}
+	}
+	return false
+}
+
+// targetsLine reports whether any request's target starts on the given physical line.
+func targetsLine(requests []annotate.Request, line int) bool {
+	for _, request := range requests {
+		if request.Target.Range.Start.Line == line {
+			return true
+		}
+	}
+	return false
 }
 
 // targetAt returns the request whose target starts on the given physical line.

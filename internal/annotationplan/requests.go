@@ -169,13 +169,14 @@ func foldsExpressions(level Detail) bool { return level.width() >= widthExpressi
 //     the analysis established for it, `Iterations` for its body and `Evaluations` for
 //     its condition, both scoped `per execution`, beside the size the value at loop
 //     entry is stated in and its proved bound.
-//   - Cumulative work over one entry into an enclosing range. A direct statement of a
-//     proved body carries the size its loop is stated in, its own `Time`, and the
-//     `Cumulative time` and `Executions` the analysis established for it over that
-//     one entry. The size field is block-only and names the range-entry scope, and no
-//     physical line number appears in any of it. A proved halving loop's own two
-//     cumulative records are not carried here, because the loop already states both
-//     of their exact counts and this increment leaves them explain-only.
+//   - Cumulative work over one entry into an enclosing proved loop. A direct
+//     statement of a proved range body, and the halving assignment of a proved
+//     halving loop, carry the size their loop is stated in, their own `Time`, and the
+//     `Cumulative time` and `Executions` the analysis established for them over that
+//     one entry. The size field is block-only and names the entry the work is counted
+//     over, and no physical line number appears in any of it. A proved halving loop's
+//     condition carries none of it: that is an expression and not a target, and the
+//     loop already reports its `Evaluations`.
 //
 // An unknown bound states the analysis's explanation inside its value, which is how
 // specification section 2.3 renders it, rather than leaving a bare unknown that says
@@ -193,16 +194,10 @@ func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 	// halving is the pair of exact counts of the recognized loop this result reports,
 	// which is present only on that loop's own statement.
 	halving := result.Halving
-	// cumulative is the work a direct statement of a proved range body performs over
-	// one entry into that loop. Its own size is the enclosing loop's, not the
-	// statement's Θ(1) bound's, which carries none.
-	//
-	// Only a range record is rendered. A proved halving loop also establishes two
-	// cumulative records — its condition's and its halving step's — and this increment
-	// leaves them explain-only, because the loop already states both of their exact
-	// counts as `Iterations` and `Evaluations`. The distinction is the record's own
-	// typed kind and not its rendered figure.
-	cumulative := rangeCumulative(result)
+	// cumulative is the work one operation of a proved loop performs over a single
+	// entry into it. Its own size is the enclosing loop's, not the operation's Θ(1)
+	// bound's, which carries none.
+	cumulative := cumulativeWork(result)
 
 	annotation := annotate.Annotation{Block: kind == targetDecl || conditional || growing || cumulative != nil ||
 		halving != nil}
@@ -220,11 +215,8 @@ func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 		annotation.Fields = append(annotation.Fields,
 			annotate.Field{Label: "Input size", Value: bound.Dimension.Definition})
 	case cumulative != nil:
-		// The size is the one the enclosing loop's count and bound are stated in, so
-		// the field says which moment it was taken at: the length the slice held when
-		// that loop was entered, not when this target was.
 		annotation.Fields = append(annotation.Fields,
-			annotate.Field{Label: "Input size", Value: cumulative.Dimension.Definition + " at range entry"})
+			annotate.Field{Label: "Input size", Value: cumulativeSize(cumulative)})
 	}
 	annotation.Fields = append(annotation.Fields, annotate.Field{Label: "Time", Value: boundValue(result)})
 	if halving != nil {
@@ -246,16 +238,16 @@ func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 			annotate.Field{Label: "Iterations", Value: bound.Dimension.Symbol + " (per execution)"})
 	}
 	if cumulative != nil {
-		// The statement's own per-execution bound stays in `Time` above and is not
-		// restated here: what these two add is the count over one entry into the
-		// enclosing range and the total that count produces. `per execution` on
-		// `Executions` means per execution of that enclosing range, as section 3.7
+		// The operation's own per-execution bound stays in `Time` above and is not
+		// restated here: what these two add is the exact count over one entry into the
+		// enclosing loop and the total that count produces. `per execution` on
+		// `Executions` scopes it to one entry into that enclosing loop, as section 3.7
 		// defines it.
 		annotation.Fields = append(annotation.Fields,
 			annotate.Field{Label: "Cumulative time",
 				Value: cumulative.Kind.String() + "(" + cumulative.Expression + ")"},
 			annotate.Field{Label: "Executions",
-				Value: cumulative.Dimension.Symbol + " (per execution)"})
+				Value: cumulative.Count + " (per execution)"})
 	}
 	if conditional {
 		annotation.Fields = append(annotation.Fields,
@@ -271,24 +263,30 @@ func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 	return annotation
 }
 
-// rangeCumulative returns the cumulative work a target's annotation carries, and only
-// the cumulative work over one entry into a proved range loop.
-//
-// A proved halving loop establishes two cumulative records as well, on its condition and
-// on its halving step, and this increment leaves those out of the annotations, because
-// the loop's own annotation already states both of their exact counts. The question is
-// the record's own typed kind, so nothing here reads a rendered figure or a reason to
-// decide.
-func rangeCumulative(result analysis.Result) *analysis.Cumulative {
+// cumulativeWork selects the two kinds of proved body work that annotations
+// can display. targetKind has already excluded expression targets, including
+// the halving guard. Its count appears on the loop as Evaluations.
+func cumulativeWork(result analysis.Result) *analysis.Cumulative {
 	cumulative := result.Cumulative
-	if cumulative == nil || cumulative.Over != analysis.CumulativeRange {
+	if cumulative == nil {
 		return nil
 	}
-	return cumulative
+	switch cumulative.Over {
+	case analysis.CumulativeRange, analysis.CumulativeHalving:
+		return cumulative
+	}
+	return nil
 }
 
-// isRange reports whether a target is a range statement, which is the one target
-// whose annotation carries a body count.
+// cumulativeSize records when the enclosing loop measured its input.
+func cumulativeSize(cumulative *analysis.Cumulative) string {
+	if cumulative.Over == analysis.CumulativeHalving {
+		return cumulative.Dimension.Definition + " at loop entry"
+	}
+	return cumulative.Dimension.Definition + " at range entry"
+}
+
+// isRange identifies a range statement for its Iterations field.
 //
 // The question is asked of the syntax node the analysis reported, not of a label or a
 // rendered bound, so a statement that merely sits beside a loop is not counted with

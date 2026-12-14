@@ -322,10 +322,10 @@ section 3.5 — a supported tight bound as `Θ(1)`, or, for the two proved growi
 assumptions listed, and an unsupported result as `unknown` with its reason. `gobigo annotate` maps those results into
 the annotation record at the selected detail level, and `gobigo strip` removes the resulting owned annotations. No
 command reports a field the analysis did not produce: no space measure, no invented count, and no case qualifier. The
-counts any command renders are the ones the analysis established for a proved linear range — its body count, and the
-execution count and cumulative time of a direct statement of its body over one entry into that loop — plus the body
-and guard counts for one recognized integer-halving loop, which the annotation carries for that loop alone as
-`Iterations` and `Evaluations`, the exact floor formulas with their mandatory per-execution scope. The terminal report
+counts any command renders are the ones the analysis established for a proved loop — a proved linear range's body
+count, a recognized integer-halving loop's body and guard counts, which the annotation carries for that loop alone as
+`Iterations` and `Evaluations`, the exact floor formulas with their mandatory per-execution scope, and the execution
+count and cumulative time of a direct statement of either proved body over one entry into that loop. The terminal report
 is concise by construction: a run states its result counts and a bounded set of examples rather than repeating one
 message per line, and `gobigo explain`
 remains the command that lists every result. `gobigo check` consumes the same model read-only against the one budget a
@@ -552,16 +552,15 @@ Consequences the analyzer must respect:
   carried over the exactly known number of executions one entry into the loop performs — `Θ(n)` for the accumulator
   `total += v`, and zero where the size is zero, because a nil or empty slice executes the statement not at all.
   `Executions` carries the same count with its mandatory scope qualifier, and **for this field `per execution` means
-  per execution of the enclosing range**: the statement runs once per body entry, so its count over one entry into
+  per execution of the enclosing loop**: the statement runs once per body entry, so its count over one entry into
   the loop is the loop's own body count. `Input size` names the size the enclosing loop is stated in and says when it
-  was taken, `at range entry`, because the length a statement's figure rests on is the one the slice held when that
-  loop was entered. No physical line number appears in a generated annotation; the terminal report names the loop by
-  its own position. The statement's `Time` stays its own `Θ(1)`, the loop keeps `Θ(1 + n)` with its setup and range
-  control included, and the enclosing declaration keeps its own bound, so no cost is counted twice. A cumulative
-  total is scoped to one entry into that loop and says nothing about how many times the enclosing invocation reaches
-  it; nothing outside a proved body — no other statement, no expression, no declaration, no unproved loop — carries
-  any of these fields. A proved halving loop's guard is one expression that carries the analysis's own cumulative
-  figure with no annotation field, because section 3.7 reports it in the terminal report only.
+  was taken — `at range entry` for a range and `at loop entry` for a halving loop — because the size a statement's
+  figure rests on is the one that loop held when it was entered. No physical line number appears in a generated
+  annotation; the terminal report names the loop by its own position. The statement's `Time` stays its own `Θ(1)`,
+  the loop keeps its own bound with its setup and control included, and the enclosing declaration keeps its own bound,
+  so no cost is counted twice. A cumulative total is scoped to one entry into that loop and says nothing about how
+  many times the enclosing invocation reaches it; nothing outside a proved body — no other statement, no expression,
+  no declaration, no unproved loop — carries any of these fields.
 - **A halving loop's counts are exact too, and are still not a bound.** The fourth increment establishes two counts
   for the canonical integer-halving loop — `for n > 1 { n = n / 2 }` or `for n > 1 { n /= 2 }`, with no init or post
   clause and exactly one body statement: `⌊log₂ N⌋` body executions and `⌊log₂ N⌋ + 1` condition evaluations per entry
@@ -585,12 +584,13 @@ Consequences the analyzer must respect:
   own:** where the proof does not hold, the loop keeps its counts and stays `unknown`, the declaration keeps whatever
   the ordinary composition reports, no `Θ(log n)` is emitted from a frequency or an unproved shape, and no annotation
   field carries either count for any other loop.
-- **Cumulative work in a halving loop.** After the loop's time is proved, `explain` reports cumulative work at the
-  guard expression and the assignment statement. Both cost `Θ(1)` per execution. Over one entry the assignment
-  runs `⌊log₂ N⌋` times for `Θ(log₂ N)` work. The guard runs `⌊log₂ N⌋ + 1` times for `Θ(1 + log₂ N)` work.
-  When the parameter starts at one or below, only the final comparison runs. Neither total includes setup.
-  The reports identify the loop by physical line and use its input dimension. A local proof survives even if the
-  enclosing declaration has an unknown bound. These totals never enter a budget comparison or add to the
+- **Cumulative work in a halving loop.** After the loop's time is proved, both of its operations carry cumulative
+  work. Both cost `Θ(1)` per execution. Over one entry the assignment runs `⌊log₂ N⌋` times for `Θ(log₂ N)` work,
+  which is the annotation section 7.4 shows. The guard runs `⌊log₂ N⌋ + 1` times for `Θ(1 + log₂ N)` work, and stays
+  in `explain`, because it is one expression and never a target and the loop already reports that count as
+  `Evaluations`. When the parameter starts at one or below, only the final comparison runs. Neither total includes
+  setup. The reports identify the loop by physical line and use its input dimension. A local proof survives even if
+  the enclosing declaration has an unknown bound. These totals never enter a budget comparison or add to the
   loop's inclusive bound.
 - **Dependent bounds are not input-value dependent.** For the triangular pattern `for j := i + 1; j < n`, the
   inner iteration count is `n - i - 1` and the total is `n(n-1)/2 = Θ(n²)`. Both depend only on `n`, not on the
@@ -1322,10 +1322,9 @@ other.
 
 ### 7.4 Logarithmic iteration
 
-Delivered. The fifth increment proves the inclusive time of the canonical integer-halving loop and lifts it, in one
-narrow shape, to the declaration that holds it, and the sixth reports the cumulative work of that loop's own two
-operations in `explain`. This is what `annotate --detail=statements` emits for such a declaration — real output,
-rendered here with the four-space indentation this section uses:
+The loop reports exact counts for the assignment and comparison. The assignment reports its cost per execution
+and its total over one entry into the loop. The following example shows the output from
+`annotate --detail=statements` with four spaces per indentation level.
 
 ```go
 package demo
@@ -1345,7 +1344,12 @@ func Halve(n int) int {
     // gobigo| Evaluations: ⌊log₂ N⌋ + 1 (per execution)
     // gobigo:end
     for n > 1 {
-        // gobigo Time: Θ(1)
+        // gobigo:begin
+        // gobigo| Input size: N = max(1, n) at loop entry
+        // gobigo| Time: Θ(1)
+        // gobigo| Cumulative time: Θ(log₂ N)
+        // gobigo| Executions: ⌊log₂ N⌋ (per execution)
+        // gobigo:end
         n /= 2
     }
     // gobigo Time: Θ(1)
@@ -1367,8 +1371,10 @@ Reading the example:
   then one condition evaluation and one halving step per body entry, at unit cost for fixed-width integer operations.
   Unit cost is what makes the growth the numeric value the parameter holds and not the length of an encoding of it,
   and a particular fixed-width Go type's range is finite.
-- The loop's children stay their own `Θ(1)` per execution in the annotation, and each gains the cumulative work
-  described below in `gobigo explain`. Nothing else in the file gains a logarithmic cost: a loop the rules do not
+- The halving assignment is a direct statement of that proved body, so it states the size `at loop entry`, its own
+  `Θ(1)`, and the cumulative work of one entry into the loop: `Θ(log₂ N)` over exactly `⌊log₂ N⌋` executions. Its
+  `per execution` scopes `Executions` to one entry into the enclosing loop, as section 3.7 defines it.
+- Nothing else in the file gains a logarithmic cost: a loop the rules do not
   recognize, a loop whose body the rules cannot cost, or a declaration the lift refuses is annotated with whatever the
   ordinary composition established for it, `unknown` included.
 - The lift is narrow by design. The loop must be the body's first statement, so nothing can change the parameter
@@ -1383,7 +1389,8 @@ Reading the example:
 
 For `Halve(8)`, the assignment runs three times and the comparison runs four times. For `Halve(0)`, the assignment
 does no work and the comparison runs once. The analyzer records both totals in `Result.Cumulative` on the
-corresponding operations. They appear in `gobigo explain` only. Section 3.7 defines their scope and bounds.
+corresponding operations. The assignment's is the annotation above, and the comparison's stays in `gobigo explain`,
+where the loop already reports its count as `Evaluations`. Section 3.7 defines their scope and bounds.
 
 ### 7.5 Nested loops over independent input collections
 
