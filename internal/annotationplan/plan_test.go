@@ -957,10 +957,10 @@ func TestHalvingAssignmentKeepsTheLoopFactWithoutALift(t *testing.T) {
 // read at outer range entry, which is where both lengths hold, and the declaration's is
 // read over the whole invocation, which is the scope of that target's own bound. The
 // loop states only the outer symbol as its iteration count, since one execution of the
-// loop is one outer step and the inner range is a step inside it. Neither the inner
-// range nor the body statement gains a size or a cumulative time in this stage: the
-// inner range is not proved, and the body statement is an ordinary constant beside a
-// loop, not work counted over one entry into a pair.
+// loop is one outer step and the inner range is a step inside it. The inner range states
+// its own Θ(1 + m) and its count per outer iteration, and the body statement carries the
+// pair's cumulative work: both sizes at outer range entry, its own Θ(1), and the Θ(n·m)
+// total over one entry into the outer range.
 func TestNestedRangeAnnotationsCarryBothSizes(t *testing.T) {
 	const src = "package demo\n" +
 		"\n" +
@@ -998,8 +998,11 @@ func TestNestedRangeAnnotationsCarryBothSizes(t *testing.T) {
 			{"Time", "Θ(1 + m)"},
 			{"Iterations", "m (per outer iteration)"}},
 		},
-		{line: 8, block: false, separator: false, fields: [][2]string{
-			{"Time", "Θ(1)"}},
+		{line: 8, block: true, separator: false, fields: [][2]string{
+			{"Input size", loopSize + " at outer range entry"},
+			{"Time", "Θ(1)"},
+			{"Cumulative time", "Θ(n·m)"},
+			{"Executions", "n·m (total)"}},
 		},
 		{line: 11, block: false, separator: false, fields: [][2]string{
 			{"Time", "Θ(1)"}},
@@ -1028,6 +1031,16 @@ func TestNestedRangeAnnotationsCarryBothSizes(t *testing.T) {
 				"// gobigo| Input size: n = len(xs) and m = len(ys) at outer range entry\n" +
 				"// gobigo| Time: Θ(1 + n·(m + 1))\n" +
 				"// gobigo| Iterations: n (per execution)\n" +
+				"// gobigo:end\n",
+		},
+		{
+			name: "the body statement carries the pair's cumulative work in canonical order",
+			line: 8,
+			want: "// gobigo:begin\n" +
+				"// gobigo| Input size: n = len(xs) and m = len(ys) at outer range entry\n" +
+				"// gobigo| Time: Θ(1)\n" +
+				"// gobigo| Cumulative time: Θ(n·m)\n" +
+				"// gobigo| Executions: n·m (total)\n" +
 				"// gobigo:end\n",
 		},
 	} {

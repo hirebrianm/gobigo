@@ -239,14 +239,15 @@ func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 	if cumulative != nil {
 		// The operation's own per-execution bound stays in `Time` above and is not
 		// restated here: what these two add is the exact count over one entry into the
-		// enclosing loop and the total that count produces. `per execution` on
-		// `Executions` scopes it to one entry into that enclosing loop, as section 3.7
-		// defines it.
+		// enclosing loop and the total that count produces. The scope qualifier on
+		// `Executions` says which entry that is, as section 3.7 defines it: a single
+		// loop's body count is `per execution`, and a nested pair's product is `total`
+		// over one execution of the pair.
 		annotation.Fields = append(annotation.Fields,
 			annotate.Field{Label: "Cumulative time",
 				Value: cumulative.Kind.String() + "(" + cumulative.Expression + ")"},
 			annotate.Field{Label: "Executions",
-				Value: cumulative.Count + " (per execution)"})
+				Value: cumulative.Count + " (" + cumulativeCountScope(cumulative) + ")"})
 	}
 	if conditional {
 		annotation.Fields = append(annotation.Fields,
@@ -276,16 +277,17 @@ func innerScoped(result analysis.Result) bool {
 	return result.Trips != nil && result.Trips.Scope == analysis.NestedInnerScope
 }
 
-// cumulativeWork selects the two kinds of proved body work that annotations
-// can display. targetKind has already excluded expression targets, including
-// the halving guard. Its count appears on the loop as Evaluations.
+// cumulativeWork selects the kinds of proved body work that annotations can
+// display: a range body statement, a nested pair's inner body statement, and a
+// halving loop's two operations. targetKind has already excluded expression
+// targets, including the halving guard. Its count appears on the loop as Evaluations.
 func cumulativeWork(result analysis.Result) *analysis.Cumulative {
 	cumulative := result.Cumulative
 	if cumulative == nil {
 		return nil
 	}
 	switch cumulative.Over {
-	case analysis.CumulativeRange, analysis.CumulativeHalving:
+	case analysis.CumulativeRange, analysis.CumulativeHalving, analysis.CumulativeNested:
 		return cumulative
 	}
 	return nil
@@ -308,12 +310,29 @@ func growingSize(result analysis.Result, kind target) string {
 	return sizes + " at outer range entry"
 }
 
-// cumulativeSize records when the enclosing loop measured its input.
+// cumulativeSize records when the enclosing loop measured its input. A nested pair's
+// work is stated in both of its sizes, dated at outer range entry where both hold.
 func cumulativeSize(cumulative *analysis.Cumulative) string {
-	if cumulative.Over == analysis.CumulativeHalving {
+	switch cumulative.Over {
+	case analysis.CumulativeHalving:
 		return cumulative.Dimension.Definition + " at loop entry"
+	case analysis.CumulativeNested:
+		return cumulative.Dimension.Definition + " and " + cumulative.InnerDimension.Definition +
+			" at outer range entry"
+	default:
+		return cumulative.Dimension.Definition + " at range entry"
 	}
-	return cumulative.Dimension.Definition + " at range entry"
+}
+
+// cumulativeCountScope states the scope qualifier an Executions field carries. A
+// nested pair's count is the product over one entry into the outer range, so it is
+// scoped to the total for that one execution of the pair, while a single loop's body
+// count is scoped per execution of that loop.
+func cumulativeCountScope(cumulative *analysis.Cumulative) string {
+	if cumulative.Over == analysis.CumulativeNested {
+		return "total"
+	}
+	return "per execution"
 }
 
 // isRange identifies a range statement for its Iterations field.

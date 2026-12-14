@@ -175,13 +175,14 @@ func Both(values []int, other []int) int {
 //
 // Reasoning: the record rests on two proofs at once — the loop's exact count and the
 // Θ(1) bound of each of its statements — so it is refused wherever either is. A loop
-// inside a function literal, a conditional, or another loop is not a direct statement of
-// a declaration's own body; a loop whose body can end early has no proved count and no
-// proved time; a slice of strings has no fixed-width element to bound; a generic
-// declaration depends on type arguments this analysis does not see; and a declaration
-// the checker reported a problem in has evidence that is partly missing. Each fixture
-// below is one of those, and in every one of them no result in the whole file carries a
-// record.
+// inside a function literal or a conditional is not a direct statement of a declaration's
+// own body; a loop whose body can end early has no proved count and no proved time; a
+// slice of strings has no fixed-width element to bound; a generic declaration depends on
+// type arguments this analysis does not see; and a declaration the checker reported a
+// problem in has evidence that is partly missing. Each fixture below is one of those, and
+// in every one of them no result in the whole file carries a record. A proved pair of
+// nested ranges is not among them, because its inner body's records are covered by
+// TestNestedBodyWorkIsRecordedPerEntry.
 func TestBodyWorkIsRecordedNowhereElse(t *testing.T) {
 	cases := map[string]string{
 		"a loop inside a function literal": `package demo
@@ -240,18 +241,6 @@ func Generic[T any](values []T) int {
 	total := 0
 	for _, v := range values {
 		total++
-	}
-	return total
-}
-`,
-		"a loop inside another loop": `package demo
-
-func Nested(values []int, other []int) int {
-	total := 0
-	for _, v := range values {
-		for _, w := range other {
-			total += v + w
-		}
 	}
 	return total
 }

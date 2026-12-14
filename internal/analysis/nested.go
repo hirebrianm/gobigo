@@ -8,6 +8,12 @@ import (
 // nestedScope is what one pair of nested range loops' counts are measured against.
 const nestedScope = "per entry into this loop"
 
+// nestedCumulativeScope is what one inner body statement's cumulative work is measured
+// over. The statement sits in the inner loop, but the work is counted over one entry
+// into the outer range, which is one execution of the pair rather than one entry into
+// the inner loop the statement belongs to.
+const nestedCumulativeScope = "one entry into the outer range"
+
 // nestedShape checks the two headers and the outer body before resolving types.
 func nestedShape(outer *ast.RangeStmt) (*ast.RangeStmt, bool) {
 	if outer == nil || !declaresFreshVariables(outer) {
@@ -72,13 +78,17 @@ func (a *analyzer) nestedFacts(outer *ast.RangeStmt) (NestedRanges, *ast.RangeSt
 // An empty body still incurs range control on every iteration.
 //
 // The walker visits the outer range first. Store the inner result by AST
-// identity only after every statement passes the constant-work check.
-func (a *analyzer) nestedTime(fact NestedRanges, innerRange *ast.RangeStmt) (classification, bool) {
+// identity only after every statement passes the constant-work check. Once every
+// direct inner statement is proved constant, the same proof records each one's
+// cumulative work over one entry into the outer range, so no statement is asked a
+// second question.
+func (a *analyzer) nestedTime(outerLoop *ast.RangeStmt, fact NestedRanges, innerRange *ast.RangeStmt) (classification, bool) {
 	for _, statement := range innerRange.Body.List {
 		if !constantPerExecution(a.classifyStatement(statement)) {
 			return classification{}, false
 		}
 	}
+	a.recordNestedBodyWork(outerLoop, innerRange.Body.List, fact.Outer, fact.Inner)
 	outer, inner := fact.Outer, fact.Inner
 	innerClass := linear(nestedInnerEvidence(inner.Symbol), inner, nestedInnerReason(inner))
 	innerClass.cause = nestedInnerCause
@@ -93,6 +103,35 @@ func (a *analyzer) nestedTime(fact NestedRanges, innerRange *ast.RangeStmt) (cla
 		nestedTimeEvidence(outer.Symbol, inner.Symbol),
 		outer, inner, nestedTimeReason(outer, inner),
 	), true
+}
+
+// recordNestedBodyWork uses the proved inner statement costs. The product
+// counts executions over one outer traversal and excludes loop overhead.
+func (a *analyzer) recordNestedBodyWork(outerLoop *ast.RangeStmt, statements []ast.Stmt,
+	outerDim, innerDim Dimension) {
+	count := outerDim.Symbol + "·" + innerDim.Symbol
+	for _, statement := range statements {
+		a.cumulative[statement] = &Cumulative{
+			Loop:           a.nodes[outerLoop].Range.Start.Line,
+			Over:           CumulativeNested,
+			Scope:          nestedCumulativeScope,
+			Dimension:      outerDim,
+			InnerDimension: innerDim,
+			Kind:           Theta,
+			Expression:     count,
+			Count:          count,
+			Certainty:      CertaintyEstablished,
+			Evidence:       nestedCumulativeEvidence(outerDim.Symbol, innerDim.Symbol),
+		}
+	}
+}
+
+// nestedCumulativeEvidence explains the work attributed to a single statement.
+func nestedCumulativeEvidence(outerSymbol, innerSymbol string) []string {
+	return []string{
+		"each of the " + outerSymbol + " outer iterations runs the inner body " + innerSymbol + " times",
+		"the statement costs Θ(1) each time and runs zero times if either slice is empty",
+	}
 }
 
 // nestedInnerReason describes a single traversal using the length at outer entry.

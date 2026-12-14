@@ -692,23 +692,35 @@ func resultAt(t *testing.T, report analysis.Report, src, anchor string) analysis
 
 // checkNothingElseStatesCounts asserts the absences every positive case owes: the pair's
 // record belongs to the outer statement alone, the only body count in the file is the one
-// the inner range states over an outer iteration, and no halving or cumulative record
-// appears anywhere, so the outer loop states no body count of its own.
+// the inner range states over an outer iteration, no halving record appears anywhere, and
+// a cumulative record belongs only to a direct statement of the inner body.
 //
-// The inner target is matched by line and column, because another statement may share the
-// inner range's line, and every result owes every check rather than the inner one being
-// excused from the halving and cumulative absences.
+// The inner range's own span bounds the inner body, so a cumulative record is allowed
+// only inside it. That confines the record to the body and denies it to the two loops, the
+// declaration, and any sibling statement before or after the pair. The inner target is
+// matched by line and column, because another statement may share the inner range's line.
 func checkNothingElseStatesCounts(t *testing.T, src string, report analysis.Report, outerLine int,
 	inner string) {
 	t.Helper()
 	innerLine, innerColumn := positionOf(t, src, inner)
+	// The inner range's end line bounds its body. Find it before checking, because a
+	// cumulative result can come before the inner range in discovery order.
+	innerEnd := innerLine
+	for _, result := range report.Results {
+		if result.Target.Range.Start.Line == innerLine && result.Target.Range.Start.Column == innerColumn {
+			innerEnd = result.Target.Range.End.Line
+		}
+	}
 	for _, result := range report.Results {
 		line, column := result.Target.Range.Start.Line, result.Target.Range.Start.Column
 		if result.NestedRanges != nil && line != outerLine {
 			t.Errorf("a second result states nested counts at line %d", line)
 		}
-		if result.Halving != nil || result.Cumulative != nil {
-			t.Errorf("a result states a halving or cumulative count at line %d column %d", line, column)
+		if result.Halving != nil {
+			t.Errorf("a result states a halving count at line %d column %d", line, column)
+		}
+		if result.Cumulative != nil && (line < innerLine || line > innerEnd) {
+			t.Errorf("a result outside the inner body states a cumulative count at line %d column %d", line, column)
 		}
 		if result.Trips == nil {
 			continue
@@ -741,5 +753,272 @@ func (d dimensions) of(outer bool) analysis.Dimension {
 		Name:       name,
 		Symbol:     symbol,
 		Definition: symbol + " = len(" + name + ")",
+	}
+}
+
+// TestNestedBodyWorkIsRecordedPerEntry covers the cumulative record each direct statement
+// of a proved nested pair's inner body carries over one entry into the outer range.
+//
+// Reasoning: the pair's proof already established a Θ(1) bound for each inner statement
+// and the product count, so the record is that per-execution cost carried over the
+// product, stated in the pair's two dimensions, scoped to one entry into the outer range,
+// and keyed to the outer loop's own physical line. Every direct inner statement carries
+// its own record, and the record is absent everywhere else: the two loops, the
+// declaration, and any sibling statement carry none, while the statement keeps its own
+// Θ(1). A declaration the lift refuses keeps the local record, because the proof is the
+// pair's and not the declaration's.
+func TestNestedBodyWorkIsRecordedPerEntry(t *testing.T) {
+	const canonical = "for _, x := range xs {"
+	const inner = "for _, y := range ys {"
+	const body = "total += x + y"
+
+	cases := map[string]struct {
+		options    []nestedFixtureOption
+		outer      string
+		inner      string
+		bodies     []string
+		dimensions dimensions
+	}{
+		"the canonical pair": {
+			outer: canonical, inner: inner, bodies: []string{body},
+			dimensions: dimensions{"xs", "ys", "n", "m"},
+		},
+		"a pair whose parameters own the default symbols": {
+			options: []nestedFixtureOption{
+				replace("xs, ys []int", "n, m []int"), replace("xs", "n"), replace("ys", "m"),
+			},
+			outer: "for _, x := range n {", inner: "for _, y := range m {", bodies: []string{body},
+			dimensions: dimensions{"n", "m", "p", "q"},
+		},
+		"two inner statements each carry a record": {
+			options: []nestedFixtureOption{
+				replace(body, "seen += x + y\n\t\t\ttotal++"),
+				replace("total := 0", "total := 0\n\tseen := 0"),
+			},
+			outer: canonical, inner: inner, bodies: []string{"seen += x + y", "total++"},
+			dimensions: dimensions{"xs", "ys", "n", "m"},
+		},
+		"a declaration the lift refuses keeps the local record": {
+			options: []nestedFixtureOption{replace("\treturn total", "\treturn 1 % total")},
+			outer:   canonical, inner: inner, bodies: []string{body},
+			dimensions: dimensions{"xs", "ys", "n", "m"},
+		},
+	}
+	for name, testCase := range cases {
+		t.Run(name, func(t *testing.T) {
+			src := nestedFixture(testCase.options...)
+			report, _ := analyzeSource(t, src)
+			outerLine := resultAt(t, report, src, testCase.outer).Target.Range.Start.Line
+			for _, anchor := range testCase.bodies {
+				checkNestedBodyWork(t, resultAt(t, report, src, anchor), outerLine, testCase.dimensions)
+			}
+			checkNestedWorkStaysInBody(t, src, report, testCase.outer, testCase.inner)
+		})
+	}
+}
+
+// checkNestedBodyWork asserts one inner body statement's cumulative record against the
+// outer range that holds the pair.
+func checkNestedBodyWork(t *testing.T, body analysis.Result, outerLine int, want dimensions) {
+	t.Helper()
+	cumulative := body.Cumulative
+	if cumulative == nil {
+		t.Fatal("the inner body statement carries no cumulative record")
+	}
+	if cumulative.Over != analysis.CumulativeNested {
+		t.Errorf("over = %v, want the nested pair", cumulative.Over)
+	}
+	if cumulative.Kind != analysis.Theta {
+		t.Errorf("kind = %v, want the tight relation", cumulative.Kind)
+	}
+	product := want.outerSym + "·" + want.innerSym
+	if cumulative.Expression != product || cumulative.Count != product {
+		t.Errorf("expression = %q, count = %q, want %q", cumulative.Expression, cumulative.Count, product)
+	}
+	if cumulative.Scope != "one entry into the outer range" {
+		t.Errorf("scope = %q", cumulative.Scope)
+	}
+	if cumulative.Loop != outerLine {
+		t.Errorf("loop = line %d, want the outer loop at line %d", cumulative.Loop, outerLine)
+	}
+	if cumulative.Dimension != want.of(true) {
+		t.Errorf("outer dimension = %+v, want %+v", cumulative.Dimension, want.of(true))
+	}
+	if cumulative.InnerDimension != want.of(false) {
+		t.Errorf("inner dimension = %+v, want %+v", cumulative.InnerDimension, want.of(false))
+	}
+	if cumulative.Certainty != analysis.CertaintyEstablished || len(cumulative.Evidence) == 0 {
+		t.Fatalf("the record is not established with real evidence: %+v", *cumulative)
+	}
+	for _, clause := range cumulative.Evidence {
+		if strings.TrimSpace(clause) == "" {
+			t.Error("the record carries a blank evidence clause")
+		}
+	}
+	// The statement keeps its own per-execution bound and gains no size or count of its own.
+	if !body.Supported() || body.Time.Growth != analysis.GrowthConstant || body.Time.Expression != "1" {
+		t.Errorf("the statement's own bound changed: %s", describeBound(body))
+	}
+	if body.Time.Dimension != (analysis.Dimension{}) || body.Trips != nil {
+		t.Errorf("the statement carries a size or count of its own: %+v", body.Time)
+	}
+}
+
+// checkNestedWorkStaysInBody asserts a cumulative record belongs to a direct inner body
+// statement and to nothing else in the file.
+func checkNestedWorkStaysInBody(t *testing.T, src string, report analysis.Report, outer, inner string) {
+	t.Helper()
+	outerLine, outerColumn := positionOf(t, src, outer)
+	innerLine, innerColumn := positionOf(t, src, inner)
+	innerEnd := innerLine
+	for _, result := range report.Results {
+		if result.Target.Range.Start.Line == innerLine && result.Target.Range.Start.Column == innerColumn {
+			innerEnd = result.Target.Range.End.Line
+		}
+	}
+	for _, result := range report.Results {
+		if result.Cumulative == nil {
+			continue
+		}
+		line, column := result.Target.Range.Start.Line, result.Target.Range.Start.Column
+		if line < innerLine || line > innerEnd {
+			t.Errorf("a record outside the inner body at line %d column %d", line, column)
+		}
+		if line == outerLine && column == outerColumn {
+			t.Error("the outer range carries a record")
+		}
+	}
+	if declaration := resultAt(t, report, src, "func Pairs("); declaration.Cumulative != nil {
+		t.Error("the declaration carries a cumulative record")
+	}
+}
+
+// TestNestedBodyWorkNeedsTheProof covers the shapes that leave the pair's inclusive time
+// unproved, where no inner body statement carries a cumulative record.
+//
+// Reasoning: the record rides on the same proof that proves the pair's time, so a body
+// statement the rules cannot cost leaves the pair unproved, and an empty inner body has no
+// statement to record. In every case no result in the whole file carries a record.
+func TestNestedBodyWorkNeedsTheProof(t *testing.T) {
+	cases := map[string]string{
+		"an empty inner body": `package demo
+
+func Pairs(xs, ys []int) int {
+	total := 0
+	for range xs {
+		for range ys {
+		}
+	}
+	return total
+}
+`,
+		"an inner body the rules cannot cost": `package demo
+
+func Pairs(xs, ys []int) int {
+	total := 0
+	for _, x := range xs {
+		for _, y := range ys {
+			total += helper(x + y)
+		}
+	}
+	return total
+}
+
+func helper(x int) int { return x }
+`,
+	}
+	for name, src := range cases {
+		t.Run(name, func(t *testing.T) {
+			report, _ := analyzeSource(t, src)
+			for i, result := range report.Results {
+				if result.Cumulative != nil {
+					t.Errorf("result %d (%s line %d) carries a record: %+v", i, result.Kind,
+						result.Target.Range.Start.Line, *result.Cumulative)
+				}
+			}
+		})
+	}
+}
+
+// TestNestedBodyWorkNamesThePhysicalOuterLine covers the physical line the cumulative
+// record names.
+//
+// Reasoning: a //line directive tells the compiler the code lives elsewhere, and every
+// position this analyzer reports is the unadjusted one. The record names the outer loop's
+// physical line, so it names that line and not the logical one the directive asks for.
+func TestNestedBodyWorkNamesThePhysicalOuterLine(t *testing.T) {
+	const src = `package demo
+
+//line ghost.go:500:2
+func Pairs(xs, ys []int) int {
+	total := 0
+	for _, x := range xs {
+		for _, y := range ys {
+			total += x + y
+		}
+	}
+	return total
+}
+`
+	report, _ := analyzeSource(t, src)
+	outerLine := resultAt(t, report, src, "for _, x := range xs {").Target.Range.Start.Line
+	body := resultAt(t, report, src, "total += x + y")
+	if body.Cumulative == nil {
+		t.Fatal("the inner body statement carries no cumulative record")
+	}
+	if body.Cumulative.Loop != outerLine {
+		t.Errorf("loop = line %d, want the physical outer loop line %d", body.Cumulative.Loop, outerLine)
+	}
+}
+
+// TestNestedBodyWorkReferenceCounts relates the symbolic cumulative report to the number
+// of times a Go nested loop actually runs its body, over a small independently specified
+// reference table.
+//
+// Reasoning: the analyzer states the inner body's executions as the product n·m and its
+// cumulative work as Θ(n·m). This table runs a real nested loop over slices of the given
+// lengths, counts the body entries, and checks the count is the product for the full case
+// and zero whenever either slice is empty, which is exactly what the symbolic report
+// asserts. It evaluates no analyzed production input: the counts come from an independent
+// traversal and the symbolic report is read from the analyzer's own record.
+func TestNestedBodyWorkReferenceCounts(t *testing.T) {
+	const src = `package demo
+
+func Pairs(xs, ys []int) int {
+	total := 0
+	for _, x := range xs {
+		for _, y := range ys {
+			total += x + y
+		}
+	}
+	return total
+}
+`
+	report, _ := analyzeSource(t, src)
+	cumulative := resultAt(t, report, src, "total += x + y").Cumulative
+	if cumulative == nil {
+		t.Fatal("the inner body statement carries no cumulative record")
+	}
+	if cumulative.Count != "n·m" || cumulative.Expression != "n·m" {
+		t.Fatalf("the report states count %q and expression %q, want n·m", cumulative.Count, cumulative.Expression)
+	}
+	if cumulative.Dimension.Symbol != "n" || cumulative.InnerDimension.Symbol != "m" {
+		t.Fatalf("the report states symbols %q and %q, want n and m",
+			cumulative.Dimension.Symbol, cumulative.InnerDimension.Symbol)
+	}
+
+	for _, ref := range []struct{ n, m, want int }{
+		{3, 5, 15}, {3, 0, 0}, {0, 5, 0}, {0, 0, 0},
+	} {
+		got := 0
+		xs, ys := make([]int, ref.n), make([]int, ref.m)
+		for range xs {
+			for range ys {
+				got++
+			}
+		}
+		if got != ref.want || got != ref.n*ref.m {
+			t.Errorf("n=%d m=%d: traversal counted %d, want %d and n·m = %d", ref.n, ref.m, got, ref.want, ref.n*ref.m)
+		}
 	}
 }

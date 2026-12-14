@@ -593,7 +593,10 @@ Consequences the analyzer must respect:
   `Θ(1)` bound on each direct inner statement. The annotation names both lengths in one `Input size` field.
   The outer loop states `n` iterations per execution. For the inner range the same proof gives
   `Θ(1 + m)` and `m` iterations per outer iteration. Both use the inner symbol chosen for the pair.
-  If that proof fails, the inner range stays unknown. Section 7.5 shows the generated annotations.
+  A direct inner statement costs `Θ(1)` per execution and `Θ(n·m)` over one entry into the outer range.
+  Its annotation gives both sizes at outer entry and `Executions: n·m (total)`. This total is scoped to
+  one traversal of the pair. If either slice is empty, the statement performs no work. The outer range
+  still incurs setup. Section 7.5 shows the generated annotations.
 - **Dependent bounds are not input-value dependent.** For the triangular pattern `for j := i + 1; j < n`, the
   inner iteration count is `n - i - 1` and the total is `n(n-1)/2 = Θ(n²)`. Both depend only on `n`, not on the
   input values. What *is* input-value dependent is the execution count of a conditional statement inside the
@@ -1470,7 +1473,12 @@ func Pairs(xs, ys []int) int {
         // gobigo| Iterations: m (per outer iteration)
         // gobigo:end
         for _, y := range ys {
-            // gobigo Time: Θ(1)
+            // gobigo:begin
+            // gobigo| Input size: n = len(xs) and m = len(ys) at outer range entry
+            // gobigo| Time: Θ(1)
+            // gobigo| Cumulative time: Θ(n·m)
+            // gobigo| Executions: n·m (total)
+            // gobigo:end
             total += x + y
         }
     }

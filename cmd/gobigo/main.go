@@ -176,7 +176,9 @@ What the analysis reports today:
   outer slice costs Θ(1). An empty inner slice still costs Θ(1 + n) across
   the outer traversal. The function has the same bound if it reaches the pair
   once and all other work is straight-line, constant-time scalar work
-  touching neither slice.
+  touching neither slice. Each direct inner body statement also carries its
+  cumulative work, Θ(n·m) over one entry into the outer range, with the exact
+  count n·m and zero executions when either slice is empty.
 
 Evidence is single-file: each file is type-checked on its own with no importer
 installed, so no import is loaded. Work that depends on an import has no bound

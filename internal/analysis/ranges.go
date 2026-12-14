@@ -55,7 +55,7 @@ func (a *analyzer) classifyRange(loop *ast.RangeStmt) classification {
 	class := classification{reason: rangeLoopReason, cause: rangeLoopCause, trips: trips}
 	if fact, inner, nested := a.nestedFacts(loop); nested {
 		class.nested = &fact
-		if proved, ok := a.nestedTime(fact, inner); ok {
+		if proved, ok := a.nestedTime(loop, fact, inner); ok {
 			// The same proof already wrote the inner loop's own result into the memo.
 			return classification{
 				bound: proved.bound, reason: proved.reason, cause: nestedCause,

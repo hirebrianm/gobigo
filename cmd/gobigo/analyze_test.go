@@ -1590,8 +1590,13 @@ func TestExplainStatesTheThreeCountsOfANestedPair(t *testing.T) {
 	if strings.Contains(innerEntry, "nested counts:") {
 		t.Errorf("the inner range states the pair's counts as well:\n%s", innerEntry)
 	}
-	if strings.Contains(stdout, "Θ(n·m)") || strings.Contains(stdout, "Θ(n m)") {
-		t.Errorf("the bound was reduced to the body count:\n%s", stdout)
+	// The bound is never the body count alone. Θ(n·m) appears only as the inner body
+	// statement's cumulative work, so every occurrence is a cumulative work figure and
+	// no time bound or size was reduced to the product.
+	flat := flatten(stdout)
+	if got, want := strings.Count(flat, "Θ(n·m)"), strings.Count(flat, "cumulative work: Θ(n·m)"); got != want {
+		t.Errorf("Θ(n·m) appears %d times but only %d are cumulative work, so a bound was reduced:\n%s",
+			got, want, stdout)
 	}
 	// The declaration lifts the bound, and a budget run over it is a proven exceedance
 	// that names both sizes it grows in.
@@ -1622,6 +1627,54 @@ func TestExplainStatesTheThreeCountsOfANestedPair(t *testing.T) {
 		if !strings.Contains(flatten(checkOut), want) {
 			t.Errorf("check does not state %q:\n%s", want, checkOut)
 		}
+	}
+}
+
+// TestExplainStatesTheNestedBodyCumulativeWork covers the CLI presentation of the
+// cumulative work a proved nested pair records for each direct inner body statement.
+//
+// Reasoning: explain names both sizes at outer entry, the exact product count, and the
+// cumulative total over one entry into the outer range, and says the statement keeps its
+// own Θ(1). It scopes the total to one execution of the pair and not the lifetime of the
+// invocation, and it reports zero executions when either slice is empty even though the
+// loops still pay setup. It never collapses the two sizes into n² and never claims the
+// outer loop runs per invocation. The summary does not carry the figure.
+func TestExplainStatesTheNestedBodyCumulativeWork(t *testing.T) {
+	workspace(t, map[string]string{"demo.go": nestedFixture})
+	stdout, stderr, code := execute(t, "explain", "demo.go")
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	outerLine := lineOf(t, nestedFixture, "for _, x := range xs {")
+	bodyLine := lineOf(t, nestedFixture, "total += x + y")
+	heading := fmt.Sprintf("statement, line %d:4: Θ(1)", bodyLine)
+	entry := flatten(entryOf(t, stdout, heading))
+	if !strings.HasPrefix(entry, heading+" ") {
+		t.Fatalf("stdout reports no entry for the inner body statement:\n%s", stdout)
+	}
+	for _, want := range []string{
+		"cumulative work: Θ(n·m) over one entry into the outer range",
+		fmt.Sprintf("one entry into the outer range at line %d", outerLine),
+		"At outer entry n = len(xs) and m = len(ys).",
+		"This statement runs exactly n·m times at Θ(1) per execution.",
+		"If either slice is empty it runs zero times. Outer setup still applies.",
+	} {
+		if !strings.Contains(entry, want) {
+			t.Errorf("the inner body entry does not state %q:\n%s", want, entry)
+		}
+	}
+	if count := strings.Count(stdout, "cumulative work:"); count != 1 {
+		t.Errorf("the cumulative work is stated %d times, want once:\n%s", count, stdout)
+	}
+	if strings.Contains(entry, "n²") || strings.Contains(entry, "n·n") {
+		t.Errorf("the cumulative work collapses the two sizes:\n%s", entry)
+	}
+	summary, _, summaryCode := execute(t, "analyze", "demo.go")
+	if summaryCode != exitSuccess {
+		t.Fatalf("analyze exit code = %d, want %d", summaryCode, exitSuccess)
+	}
+	if strings.Contains(summary, "cumulative work:") {
+		t.Errorf("the summary reports a cumulative figure:\n%s", summary)
 	}
 }
 

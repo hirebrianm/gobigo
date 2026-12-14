@@ -25,8 +25,8 @@ declarations, expressions, function calls, branches, and loops contribute to tha
 
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
-> **Project status** — M2 loop analysis is in progress. Part 10 publishes the inner range's own time and
-> iteration count for a proved pair of nested slice ranges.
+> **Project status** — M2 loop analysis is in progress. Part 11 records the cumulative work each inner body
+> statement of a proved pair of nested slice ranges performs over one entry into the outer range.
 >
 > The `gobigo` CLI implements `analyze`, `explain`, `check`, `annotate`, `strip`, `help`, and `version`. Analysis
 > covers time in a single file. It reports `Θ(1)` for supported constant work and explains any unknowns.
@@ -43,7 +43,9 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 > scalar work that preserves the inputs and reaches the loop exactly once.
 >
 > In a single slice range, `total += v` costs `Θ(1)` each time and `Θ(n)` across the loop. An empty slice
-> means zero additions. For nested ranges, an empty inner slice still leaves `n` inner loop setups.
+> means zero additions. For nested ranges, each inner body statement costs `Θ(1)` each time and `Θ(n·m)`
+> across one entry into the outer range. That total is zero when either slice is empty, even though an
+> empty inner slice still leaves `n` inner loop setups.
 >
 > For `for n > 1 { n /= 2 }` or its `n = n / 2` equivalent, eight gives three assignments and four comparisons.
 > At one or below, only the last comparison runs. Annotations give the assignment's `Θ(1)` cost per execution
@@ -918,8 +920,8 @@ carry an explanation. `Time` measures one execution of the target. Annotations i
 case qualifiers.
 
 A proved linear range reports `Iterations`. A recognized halving loop reports both `Iterations` and `Evaluations`.
-For a direct statement of either proved body, `Executions` gives the exact count and `Cumulative time` gives the
-total work over one entry into the enclosing loop. The size definition records when the input was measured.
+For a direct statement of a proved body, `Executions` gives the exact count and `Cumulative time` gives the
+total work over one entry into the loop the proof counts. The size definition records when the input was measured.
 Only `gobigo explain` shows the comparison's cumulative work.
 
 A failed analysis returns an error. Returning an empty request set would tell refresh to remove existing annotations.
@@ -1085,7 +1087,7 @@ Here is the default `statements` preview for `pairs.go`, with tabs expanded and 
 ```diff
 --- a/pairs.go
 +++ b/pairs.go
-@@ -1,11 +1,30 @@
+@@ -1,11 +1,35 @@
  package demo
 
 +// gobigo:begin
@@ -1109,7 +1111,12 @@ Here is the default `statements` preview for `pairs.go`, with tabs expanded and 
 +               // gobigo| Iterations: m (per outer iteration)
 +               // gobigo:end
                 for _, y := range ys {
-+                       // gobigo Time: Θ(1)
++                       // gobigo:begin
++                       // gobigo| Input size: n = len(xs) and m = len(ys) at outer range entry
++                       // gobigo| Time: Θ(1)
++                       // gobigo| Cumulative time: Θ(n·m)
++                       // gobigo| Executions: n·m (total)
++                       // gobigo:end
                         total += x + y
                 }
         }
@@ -1118,7 +1125,8 @@ Here is the default `statements` preview for `pairs.go`, with tabs expanded and 
  }
 ```
 
-The addition has a per-execution bound only.
+The addition keeps its `Θ(1)` bound and carries the pair's cumulative work, naming both sizes at outer entry with
+`Θ(n·m)` cumulative time and `n·m` total executions.
 
 ### Public read-only analysis
 
@@ -1248,8 +1256,9 @@ setup and the `n` traversals gives `Θ(1 + n·(m + 1))`. The two sizes may diffe
 
 That same proof reports the inner range's own time and count, in the pair's symbol rather than the one a
 single range picks. The inner statement carries `Θ(1 + m)` and `Iterations: m (per outer iteration)`, with
-its size measured at outer range entry. A pair the proof refuses leaves the inner range unknown, and no
-cumulative record belongs to it.
+its size measured at outer range entry. The same proof records each direct inner body statement's cumulative
+work, `Θ(n·m)` over one entry into the outer range, with the exact count `n·m`. A pair the proof refuses
+leaves the inner range unknown, and no cumulative record belongs to it.
 
 The outer range must appear directly in a non-generic function or method. Its only body statement must be a
 range over a different slice parameter. Both slices must have fixed-width scalar elements. Iteration variables
@@ -1555,6 +1564,17 @@ The same proof gives the inner range its own entry.
       size: m = len(ys), measured over one execution of the target
       body entries: exactly m per outer iteration, where m = len(ys) is the length the
                     slice held at outer range entry, and a nil or empty slice gives zero
+```
+
+The body statement carries the pair's cumulative work over one entry into the outer range.
+
+```text
+    statement, line 7:4: Θ(1)
+      simple assignment of supported scalar values
+      cumulative work: Θ(n·m) over one entry into the outer range at line 5. At outer
+                       entry n = len(xs) and m = len(ys). This statement runs exactly
+                       n·m times at Θ(1) per execution. If either slice is empty it
+                       runs zero times. Outer setup still applies.
 ```
 
 For lengths 3 and 5, the inner range runs three times and its body runs fifteen times. If the second slice is
@@ -1948,7 +1968,7 @@ demo.go: would change
 and renders an unknown result as an explicit unknown rather than as a bound. It does not invent space measures,
 best/worst/expected cases, optimization advice, or bounds for opaque calls and unresolved imports. The counts it emits
 are the ones the analysis established for the target the annotation describes. A proved linear range states its
-`Iterations`, a recognized halving loop states its `Iterations` and `Evaluations`, and a direct statement of either
+`Iterations`, a recognized halving loop states its `Iterations` and `Evaluations`, and a direct statement of a
 proved body states the `Executions` and `Cumulative time` of that one entry. A halving loop's comparison keeps its own
 cumulative record for `explain` and never becomes a field. Use `gobigo explain` when the full statement and expression
 evidence matters.

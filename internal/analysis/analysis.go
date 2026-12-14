@@ -415,11 +415,11 @@ type Result struct {
 
 // CumulativeLoop is the kind of enclosing loop one Cumulative is counted over.
 //
-// The two loops whose bodies the rules count exactly are a proved range loop and a
-// proved integer-halving loop. The kind is a typed distinction and not a name or a
-// rendered bound, so every consumer reads what the count is over without comparing
-// text, and a third loop the rules ever came to count would need its own constant
-// rather than a new reading of an existing sentence.
+// The bodies the rules count exactly are a proved range loop, the inner body of a proved
+// pair of nested slice ranges, and a proved integer-halving loop. The kind is a typed
+// distinction and not a name or a rendered bound, so every consumer reads what the count
+// is over without comparing text, and a further loop the rules ever came to count would
+// need its own constant rather than a new reading of an existing sentence.
 type CumulativeLoop int
 
 const (
@@ -429,6 +429,9 @@ const (
 	// CumulativeHalving is an integer-halving loop whose inclusive time the rules
 	// proved logarithmic, whose body and guard counts the same proof established.
 	CumulativeHalving
+	// CumulativeNested is a direct statement of the inner body of a proved pair of
+	// nested slice ranges, counted over one entry into the outer range.
+	CumulativeNested
 )
 
 // String names the kind of loop the work is counted over, so a message can name it
@@ -439,22 +442,16 @@ func (k CumulativeLoop) String() string {
 		return "range"
 	case CumulativeHalving:
 		return "halving"
+	case CumulativeNested:
+		return "outer range"
 	default:
 		return "unknown"
 	}
 }
 
-// Cumulative is one established cumulative work of one operation of a loop whose
-// exact count the rules established: a direct statement of a proved range body, or
-// the halving assignment and the guard of a proved halving loop.
-//
-// It is the total cost the operation performs over one entry into that loop — its
-// own Θ(1) per execution, times the exactly known number of executions that entry
-// performs. It is a statement about one entry and about nothing else: it says nothing
-// about how many times the enclosing invocation reaches the loop, which is why it
-// neither adds to the loop's bound nor to the declaration's, and it is deliberately
-// not a Bound, because a cumulative total is not an inclusive time and must never
-// reach a comparison against a per-invocation budget.
+// Cumulative records work over one entry into a proved loop. For a nested
+// pair the scope is the outer range. The total excludes loop setup and never
+// adds to the inclusive bound or participates in a per-invocation budget.
 //
 // A nil Cumulative on a Result states no cumulative work, which is the case for
 // every operation the rules place in no proved loop body.
@@ -473,6 +470,11 @@ type Cumulative struct {
 	// the enclosing loop's count and bound carry, so one letter names one size
 	// everywhere it is rendered.
 	Dimension Dimension
+	// InnerDimension is the second size a nested pair's work is stated in. It is
+	// the zero Dimension for every other kind, which states its work in the one
+	// size Dimension carries, so a consumer that reads it fails closed to a single
+	// size rather than defaulting to a second one.
+	InnerDimension Dimension
 	// Kind is the asymptotic relation the cumulative work asserts, and it is Theta
 	// wherever a record exists.
 	Kind Kind

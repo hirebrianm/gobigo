@@ -463,14 +463,26 @@ func nestedCounts(nested *analysis.NestedRanges) string {
 // statement or its condition expression. No rendered figure is matched to decide
 // either.
 func cumulativeWork(cumulative *analysis.Cumulative, kind analysis.TargetKind) string {
-	if cumulative.Over == analysis.CumulativeHalving {
+	switch cumulative.Over {
+	case analysis.CumulativeHalving:
 		return halvingCumulativeWork(cumulative, kind)
+	case analysis.CumulativeNested:
+		return nestedCumulativeWork(cumulative)
 	}
 	return fmt.Sprintf("%s(%s) over %s, the range statement at line %d: this statement costs Θ(1) per execution "+
 		"and executes exactly %s times per entry into that loop, where %s is the length the slice held at range "+
 		"entry, so at a zero size it executes zero times and performs zero cumulative work",
 		cumulative.Kind, cumulative.Expression, cumulative.Scope, cumulative.Loop, cumulative.Count,
 		cumulative.Dimension.Definition)
+}
+
+// nestedCumulativeWork separates the statement total from loop overhead.
+func nestedCumulativeWork(cumulative *analysis.Cumulative) string {
+	return fmt.Sprintf("%s(%s) over %s at line %d. At outer entry %s and %s. "+
+		"This statement runs exactly %s times at Θ(1) per execution. "+
+		"If either slice is empty it runs zero times. Outer setup still applies.",
+		cumulative.Kind, cumulative.Expression, cumulative.Scope, cumulative.Loop,
+		cumulative.Dimension.Definition, cumulative.InnerDimension.Definition, cumulative.Count)
 }
 
 // halvingCumulativeWork states the cumulative work one of a proved halving loop's two
