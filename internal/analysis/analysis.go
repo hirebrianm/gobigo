@@ -94,6 +94,27 @@
 // anywhere sums a growing bound into a constant: a supported child that grows
 // makes its parent unknown rather than Θ(1), in every context.
 //
+// # Exact counts of a halving loop
+//
+// A recognized integer-halving loop — `for n > 1 { n = n / 2 }` or its `n /= 2`
+// spelling, with no init or post clause — carries Result.Halving: exactly
+// ⌊log₂ N⌋ body executions and exactly ⌊log₂ N⌋ + 1 condition evaluations per entry
+// into it, where n is the value the integer parameter held when that loop was entered
+// and N = max(1, n) is that value clamped from below at one. N is therefore not
+// literally the entry value for a nonpositive entry. The clamp is a definition and not
+// a computation: nothing here calls a floating-point logarithm, evaluates the loop, or
+// assumes the parameter still holds the value it had at invocation. A parameter at
+// zero, one, or below therefore enters the body zero times and evaluates its guard
+// once.
+//
+// The counts belong to the loop statement alone, over that declaration's own
+// fixed-width integer parameter matched by the checker's object identity on every
+// reference, in a non-generic function declaration or method whose body holds the
+// loop as a direct statement. Everything else keeps the ordinary unknown, and no
+// time claim follows from a count: the loop's inclusive time and the enclosing
+// declaration's bound stay unknown, and a budget comparison reads the bound and
+// never these counts.
+//
 // # Cost model
 //
 // The model is the Go runtime's own arithmetic and memory-access cost for the
@@ -349,6 +370,11 @@ type Result struct {
 	// execution bound: nothing here is summed into the enclosing loop's or
 	// declaration's bound, and nothing in a Cumulative is a budget input.
 	Cumulative *Cumulative
+	// Halving is the exact number of body executions and of condition
+	// evaluations one recognized halving loop performs per entry into it, or nil
+	// for every statement the rules do not recognize as one. It belongs to the
+	// loop statement alone and is nil everywhere else.
+	Halving *Halving
 }
 
 // Cumulative is one established cumulative work of one direct statement of the body
@@ -410,24 +436,66 @@ type Trips struct {
 	Evidence []string
 }
 
-// Dimension is one input size: the parameter its length is, the symbol it is stated
-// in, and the definition tying the two together.
+// Halving is the pair of exact counts one recognized integer-halving loop performs
+// per entry into it.
+//
+// The loop guards on a value above one and halves it in its one body statement, so
+// the number of body entries and the number of guard evaluations are both determined
+// by the value the integer parameter held when the loop was entered. They are two
+// counts and not one: the guard is evaluated once before every body entry and once
+// more when it fails, so the two differ by exactly one.
+//
+// A Halving is not a Bound and never becomes one. It says nothing about the cost of
+// a body entry, so no logarithmic time claim follows from it, and the loop's time
+// and the enclosing declaration's bound stay unknown beside it.
+//
+// A nil Halving on a Result states no counts, which is the case for every statement
+// the rules do not recognize as a halving loop.
+type Halving struct {
+	// Scope states what both counts are measured against: always one entry into
+	// the loop this result belongs to.
+	Scope string
+	// Dimension is the input size both counts are stated in: the value the
+	// integer parameter held at loop entry, clamped from below at one.
+	Dimension Dimension
+	// Body is the exact number of body executions per entry into the loop, written
+	// as a formula over the dimension's symbol.
+	Body string
+	// Guards is the exact number of condition evaluations per entry into the
+	// loop, written as a formula over the same symbol. It is one more than Body,
+	// for the evaluation that fails and ends the loop.
+	Guards string
+	// Certainty is how much evidence supports the counts. It is never conditional:
+	// a rule that leaves a precondition unsettled states no counts at all.
+	Certainty Certainty
+	// Evidence names the facts that establish the counts, one clause per fact.
+	Evidence []string
+}
+
+// Dimension is one input size: the parameter it is derived from, the symbol it is
+// stated in, and the definition tying the two together.
 //
 // A count and a growing bound are both stated in a size, and both carry this record
 // so every place either is rendered names the same quantity. The zero Dimension
 // names no size, which is what a bound that grows with no input size carries.
 type Dimension struct {
-	// Name is the parameter name in the analyzed source whose length the size is,
-	// which is what lets a reader find the size in the code.
+	// Name is the parameter name in the analyzed source the size is derived from,
+	// which is what lets a reader find the size in the code. For a range count it
+	// is the parameter whose length the size is; for a halving fact it is the
+	// integer parameter whose value at loop entry the size is defined over.
 	Name string
 	// Symbol is the size symbol the count and the bound are stated in, which is
 	// carried rather than re-derived so that every place either is rendered refers
-	// to the same letter. It is "n" unless the parameter itself is named n, in
-	// which case it is "m" and no letter names two quantities at once.
+	// to the same letter. Each rule picks it so that no letter names two
+	// quantities at once: the range rule uses "n" unless the parameter is itself
+	// named n, and the halving rule uses "N" unless the parameter is itself named
+	// N, each yielding to "m" and "M" respectively when it is.
 	Symbol string
-	// Definition states the size in the specification's notation, as
-	// "n = len(values)". The length it denotes is the one the slice held when the
-	// loop was entered, not a call the source makes. Its left-hand side is Symbol.
+	// Definition states the size in the specification's notation. Its left-hand
+	// side is Symbol. A range count writes it as "n = len(values)", where the
+	// length is the one the slice held when the loop was entered; a halving fact
+	// writes it over the parameter's own value rather than a length, clamped from
+	// below at one, as in "N = max(1, n)". Neither is a call the source makes.
 	Definition string
 }
 

@@ -124,6 +124,7 @@ func (a *analyzer) add(node *syntax.Node, kind TargetKind, name string, class cl
 		Reason:     class.reason,
 		Trips:      class.trips,
 		Cumulative: class.cumulative,
+		Halving:    class.halving,
 	})
 }
 

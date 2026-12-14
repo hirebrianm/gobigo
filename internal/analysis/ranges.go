@@ -249,7 +249,7 @@ func dimensionSymbolFor(parameterName string) string {
 // traversalOf gathers everything the trip-count rule needs for one loop, and refuses
 // the loop at the first fact the rules cannot establish.
 func (a *analyzer) traversalOf(loop *ast.RangeStmt) (traversal, bool) {
-	declaration, ok := a.rangeDeclaration(loop)
+	declaration, ok := a.directDeclaration(loop, loop.Body)
 	if !ok || !declaresFreshVariables(loop) {
 		return traversal{}, false
 	}
@@ -270,26 +270,28 @@ func (a *analyzer) traversalOf(loop *ast.RangeStmt) (traversal, bool) {
 	return state, true
 }
 
-// rangeDeclaration returns the function declaration whose own body holds a loop as a
-// direct statement, and whether that declaration states a trip count at all.
+// directDeclaration returns the function declaration whose own body holds one
+// statement as a direct statement, and whether that declaration states a count at
+// all.
 //
-// The loop belongs to the declaration when discovery's own record says both that the
-// innermost function enclosing the loop is a function declaration and that the node
-// immediately enclosing the loop is that declaration's own body. Those two identities
-// are what refuse everything else: a loop inside a function literal is enclosed by the
-// literal and not by the declaration, and a loop inside a conditional, a nested block,
-// or another loop is a statement of that inner block rather than of the body. No
-// enclosing file is rescanned to reach the answer.
+// The statement belongs to the declaration when discovery's own record says both
+// that the innermost function enclosing it is a function declaration and that the
+// node immediately enclosing it is that declaration's own body. Those two
+// identities are what refuse everything else: a statement inside a function literal
+// is enclosed by the literal and not by the declaration, and a statement inside a
+// conditional, a nested block, another loop, or a label is a statement of that inner
+// construct rather than of the body. No enclosing file is rescanned to reach the
+// answer.
 //
-// A generic declaration is refused for both of its forms. Its own type parameters make
-// its cost depend on type arguments this analysis does not see, and a receiver that
-// mentions a type parameter makes a method generic in the same way even when its
-// signature lists none.
-func (a *analyzer) rangeDeclaration(loop *ast.RangeStmt) (*ast.FuncDecl, bool) {
-	if loop.Body == nil {
+// A generic declaration is refused for both of its forms. Its own type parameters
+// make its cost depend on type arguments this analysis does not see, and a receiver
+// that mentions a type parameter makes a method generic in the same way even when
+// its signature lists none.
+func (a *analyzer) directDeclaration(statement ast.Node, body *ast.BlockStmt) (*ast.FuncDecl, bool) {
+	if body == nil {
 		return nil, false
 	}
-	discovered := a.nodes[loop]
+	discovered := a.nodes[statement]
 	if discovered == nil || discovered.Func == nil || discovered.Parent == nil {
 		return nil, false
 	}

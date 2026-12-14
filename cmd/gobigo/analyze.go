@@ -244,6 +244,9 @@ func (r *runner) result(res analysis.Result, depth int) {
 	if res.Trips != nil {
 		text += block(body, "body entries", []string{bodyEntries(res)})
 	}
+	if res.Halving != nil {
+		text += block(body, "halving counts", []string{halvingCounts(res.Halving)})
+	}
 	if res.Cumulative != nil {
 		text += block(body, "cumulative work", []string{cumulativeWork(res.Cumulative)})
 	}
@@ -380,6 +383,27 @@ func bodyEntries(res analysis.Result) string {
 	dimension := res.Trips.Dimension
 	return fmt.Sprintf("exactly %s %s, where %s is the length the slice held at range entry, and a nil or "+
 		"empty slice gives zero", dimension.Symbol, res.Trips.Scope, dimension.Definition)
+}
+
+// halvingCounts states one recognized halving loop's two exact counts.
+//
+// Both counts are stated in one breath, because they are two facts about the same
+// loop and the difference between them is the fact: the guard is evaluated once
+// before every body entry and once more when it fails. The size is defined beside
+// them and says when the value it is defined over was taken, because a statement
+// before the loop may already have changed the parameter, and the definition itself
+// clamps that entry value from below at one rather than restating it. N equals the
+// entry value when it is at least one; for zero or negative inputs, N is one; and
+// every input at or below one gives zero iterations and one guard evaluation.
+// Neither count is a bound, and the sentence says so,
+// because a frequency and a logarithmic time are different claims.
+func halvingCounts(halving *analysis.Halving) string {
+	dimension := halving.Dimension
+	return fmt.Sprintf("exactly %s body executions and exactly %s condition evaluations %s, where %s is the "+
+		"mathematical maximum of one and the value the integer parameter %s held at loop entry, which a "+
+		"statement before the loop may already have changed, so a value at or below one enters the body zero "+
+		"times and evaluates the condition once; neither count is a bound or a time claim",
+		halving.Body, halving.Guards, halving.Scope, dimension.Definition, dimension.Name)
 }
 
 // cumulativeWork states one body statement's cumulative work over one entry into the

@@ -10,8 +10,8 @@ declarations, expressions, function calls, branches, and loops contribute to tha
 
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
-> **Project status:** Milestone M2, part 3 — a body statement's cumulative work — delivered; milestone M2 is still in
-> progress. This section is the current status reference for the project.
+> **Project status:** Milestone M2, part 4 — exact counts for simple integer-halving loops — delivered; milestone M2
+> is still in progress. This section is the current status reference for the project.
 >
 > The `gobigo` CLI implements `analyze`, `explain`, `check`, `annotate`, `strip`, `help`, and `version`. The analysis
 > is time-only and single-file: a supported tight bound is `Θ(1)`, and one growing bound is proved — `Θ(1 + n)`, where
@@ -28,6 +28,14 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 > not a replacement for its bound: the statement stays `Θ(1)` per execution, the loop keeps `Θ(1 + n)` with its setup
 > and control included, nothing is summed into either twice, and nothing is claimed about how many times the enclosing
 > invocation reaches the loop.
+>
+> `gobigo explain` also states two exact counts for one recognized integer-halving loop — `for n > 1 { n /= 2 }`, over
+> that declaration's own fixed-width integer parameter: `⌊log₂ N⌋` body executions and `⌊log₂ N⌋ + 1` condition
+> evaluations per entry into it, where n is the value that parameter held at loop entry and `N = max(1, n)` is that
+> value clamped from below at one. N equals the entry value when it is at least one. For zero or negative inputs, N is
+> one. Every input at or below one gives zero iterations and one guard evaluation. Those are exact
+> frequencies and not bounds. No logarithmic time is claimed for such a loop or for the declaration that holds it, both
+> stay unknown, and a budget run over one stays inconclusive.
 >
 > Also implemented: the local QA workflow and continuous integration, the source annotation specification
 > ([docs/annotations.md](docs/annotations.md)), deterministic target selection with read-only source loading,
@@ -1075,6 +1083,34 @@ bound under a narrow composition; everywhere else the count stands alone, and th
 declaration's bound stay unknown. The analyzer's `Result.Trips` carries the count as a typed record — its scope, its
 input dimension, its certainty, and its evidence — so a consumer reads the fact without reparsing prose.
 
+**Two exact counts of an integer-halving loop are a third optional fact.** The canonical loop `for n > 1 { n /= 2 }`
+— or the same loop written `n = n / 2` — carries `Result.Halving`: exactly `⌊log₂ N⌋` body executions and exactly
+`⌊log₂ N⌋ + 1` condition evaluations per entry into it, which `explain` renders under `halving counts`. The guard is
+evaluated once before every body entry and once more when it fails, so the two differ by one and both are worth
+stating. n is the value that declaration's own fixed-width integer parameter held when the loop was entered — a
+statement before the loop may already have changed it — and `N = max(1, n)` is that value clamped from below at one,
+a mathematical definition and not a call, a floating-point logarithm, or anything this tool evaluates. N equals the
+entry value when it is at least one. For zero or negative inputs, N is one. Every input at or below one gives zero
+iterations and one guard evaluation, because `⌊log₂ 1⌋` is zero. The symbol is `N` unless the parameter is itself
+named `N`, in which case it is `M`.
+
+The rule is narrow. The loop must be a direct statement of one non-generic function declaration's or method's own
+body, with no init or post clause, exactly one body statement — the halving — and no other work or control transfer.
+Every reference to the parameter, in the guard and in the body, is matched through `go/types` object identity with a
+parameter that declaration declares, so a local, a field, a package-level variable, a receiver, a call result, a
+selector, a shadowed name, and a non-integer type are all refused. Ordinary signed and unsigned widths and a named
+integer type are admitted, and a normal pointer receiver is: `func (b *Box[T])` is refused as a generic receiver
+exactly as `func (b Box[T])` is, while `func (p *Plain)` is admitted. A generic declaration, a loop inside a function
+literal, another loop, a conditional, or a label, and a declaration the checker reported a problem anywhere in all
+state no counts. A short declaration `n := n / 2` is not a halving of the parameter the guard tests, and a shift, a
+different literal, or a reversed comparison is a different loop.
+
+No time claim follows from either count. The loop's inclusive time and the enclosing declaration's bound stay unknown,
+`analyze` and `annotate` report nothing new for it, and `check --max-time=constant` over a declaration holding nothing
+but such a loop is inconclusive rather than a verdict. The counts live in `Result.Halving` as a typed record — scope,
+dimension, both formulas, certainty, and evidence — so a future logarithmic time proof can compose them without
+parsing rendered output.
+
 **The single-file model is stated once, and its consequences at the file.** Every report opens with the model that
 bounds it: bounds are inclusive, per invocation of a function or closure and per execution of a statement or
 expression, and files are checked in isolation. What that could not establish for a particular file — the imports it
@@ -1227,6 +1263,50 @@ entry, so a zero-length slice executes it zero times and performs zero work, and
 nor a part of the loop's or the declaration's — nothing is summed into either twice. It says nothing about how many
 times the enclosing invocation reaches the loop, which is a question this analysis does not answer. No other result
 here carries one: not the declaration, not the loop, not the statements outside the body.
+
+And this is the real `gobigo explain` output for one halving loop, where no cost is proved and only the two exact
+counts are stated:
+
+```go
+// Halve divides n by two while n is greater than one.
+func Halve(n int) int {
+    for n > 1 {
+        n /= 2
+    }
+    return n
+}
+```
+
+```text
+  func Halve, line 4: unknown
+    Halve is not a supported constant-time function: the inclusive cost of a halving
+    loop is not composed
+    statement, line 5:2: unknown
+      the inclusive cost of a halving loop is not established; composing its exact
+      counts with the cost of its body is not performed here
+      halving counts: exactly ⌊log₂ N⌋ body executions and exactly ⌊log₂ N⌋
+                      + 1 condition evaluations per entry into this loop, where N =
+                      max(1, n) is the mathematical maximum of one and the value the
+                      integer parameter n held at loop entry, which a statement before
+                      the loop may already have changed, so a value at or below one
+                      enters the body zero times and evaluates the condition once;
+                      neither count is a bound or a time claim
+    expression, line 5:6: Θ(1)
+      comparison of fixed-width scalar values
+      because: comparison of two resolved fixed-width scalars
+    statement, line 6:3: Θ(1)
+      simple assignment of supported scalar values
+      because:
+          every right-hand side is a supported fixed-width scalar operation
+          every destination is storage of a fixed width
+    statement, line 8:2: Θ(1)
+      return of supported scalar values
+      because: every returned expression is a supported fixed-width scalar operation
+```
+
+The loop's line states the two counts and stays `unknown`, the declaration above it stays `unknown` with the root
+cause of that loop, and no `Θ(log n)` appears anywhere: a count says how often something runs and never what it costs.
+A `check --max-time=constant` run over this same file reports `1 inconclusive` and exits 3.
 
 A file the checker reports two problems in shows the two presentations at the file. This is the real end of the
 `analyze` report for one:
@@ -1676,7 +1756,7 @@ Implemented commands:
 | `gobigo --help`, `gobigo -h`, `gobigo help` | Print help to standard output; exit status 0. |
 | `gobigo --version`, `gobigo -v`, `gobigo version` | Print the version to standard output; exit status 0. |
 | `gobigo analyze TARGET...` | Report the time complexity of the named functions and methods; read-only; exit status 0, or 1 on an invalid invocation or target, a load, parse, or analysis failure, or an output write failure. |
-| `gobigo explain TARGET...` | Report the same results statement by statement and expression by expression, with the evidence behind them, a bounded range loop's exact body count, and the cumulative work of a direct statement of its body; read-only; same exit statuses. |
+| `gobigo explain TARGET...` | Report the same results statement by statement and expression by expression, with the evidence behind them, a bounded range loop's exact body count, an integer-halving loop's exact body and guard counts, and the cumulative work of a direct statement of a proved body; read-only; same exit statuses. |
 | `gobigo check [--max-time=constant] TARGET...` | Report the named declarations and evaluate them against an explicitly selected budget; read-only; exit 0 on a pass, 2 on a proven budget violation, 3 when inconclusive, or 1 on an invalid invocation or target, an attempted exclusion that is not a valid directive, a load, parse, analysis, or output failure. |
 | `gobigo annotate [--dry-run] [--detail=LEVEL] TARGET...` | Insert or refresh supported GoBigO annotations at `summary`, `blocks`, `statements` (default), `expressions`, or `educational` detail; dry-run diffs go to stdout and all status, including the model note, to stderr. |
 | `gobigo strip [--dry-run] TARGET...` | Remove validated GoBigO-owned annotation units without analyzing; dry-run diffs go to stdout and all status to stderr. |

@@ -43,6 +43,10 @@ type classification struct {
 	// not here, so this is filled in by the caller that holds the statement and
 	// its loop together.
 	cumulative *Cumulative
+	// halving is the pair of exact counts one recognized halving loop performs per
+	// entry into it, or nil for every loop the rules do not recognize. Like Trips
+	// it rides along with the classification and is never composed into a bound.
+	halving *Halving
 }
 
 // supported reports whether the classification carries a supported bound.
@@ -322,8 +326,7 @@ func (a *analyzer) classifyStatementOnce(stmt ast.Stmt) classification {
 	case *ast.RangeStmt:
 		return a.classifyRange(node)
 	case *ast.ForStmt:
-		return unknown("loops are not supported; the number of iterations depends on a bound this analysis " +
-			"does not evaluate")
+		return a.classifyFor(node)
 	case *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
 		return unknown("branching constructs are not supported; which branch runs depends on values this " +
 			"analysis does not evaluate")

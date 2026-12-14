@@ -39,8 +39,9 @@ Implemented commands:
                       methods, each with its physical source position.
   explain TARGET...   Report the same results statement by statement and
                       expression by expression, with the evidence behind them,
-                      a bounded range loop's exact body count, and the
-                      cumulative work of its body statements.
+                      a bounded range loop's exact body count, the exact body
+                      and guard counts of an integer-halving loop, and the
+                      cumulative work of a proved loop's body statements.
   check TARGET...     Report the same declarations and evaluate them against an
                       explicitly selected complexity budget.
   annotate TARGET...  Insert or refresh GoBigO complexity annotations.
@@ -109,6 +110,24 @@ What the analysis reports today:
   count, and neither does one inside a function literal, a conditional, or
   another loop, one over storage the declaration does not own, or one in a
   declaration the checker reported a problem in.
+
+  explain also states two exact counts for one recognized integer-halving loop,
+  written "for n > 1 { n /= 2 }" or "for n > 1 { n = n / 2 }" with no init or
+  post clause and no other statement, as "halving counts: exactly ⌊log₂ N⌋ body
+  executions and exactly ⌊log₂ N⌋ + 1 condition evaluations per entry into this
+  loop, where N = max(1, n) is the mathematical maximum of one and the value the
+  integer parameter n held at loop entry ...". N is that entry value clamped from
+  below at one, so it is not literally the entry value for a nonpositive entry. The
+  parameter must be one of that declaration's own fixed-width integer parameters,
+  matched by the checker's own object identity on every reference, and a normal
+  pointer receiver is admitted; a local, a field, a global, a receiver, a
+  non-integer parameter, a generic declaration, a loop inside a function literal or
+  another loop or a conditional, a labeled loop, and a declaration the checker
+  reported a problem in all state no counts. A value at or below one enters the body
+  zero times and evaluates the condition once, because the floor of log base two of
+  one is zero. Neither count is a bound: the loop's time and the enclosing
+  declaration's bound stay unknown, and a budget comparison reads the bound and
+  never these counts.
 
   explain also states the cumulative work of a direct statement of such a loop's
   body, as "cumulative work: Θ(n) over one entry into the enclosing range loop,

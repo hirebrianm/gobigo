@@ -1290,3 +1290,109 @@ func TestTripCountMutationIsLostWhenTheLoopChangesShape(t *testing.T) {
 		t.Errorf("the mutated declaration is not reported:\n%s", stdout)
 	}
 }
+
+// halvingFixture holds one recognized halving loop in each canonical spelling, one
+// loop in a symbol the parameter does not own, and two shapes the rule refuses.
+const halvingFixture = `package demo
+
+// Halve divides n by two while n is greater than one.
+func Halve(n int) int {
+	for n > 1 {
+		n /= 2
+	}
+	return n
+}
+
+// Divide spells the same loop the long way.
+func Divide(n int) int {
+	for n > 1 {
+		n = n / 2
+	}
+	return n
+}
+
+// Named shows the counts in the symbol the parameter does not own.
+func Named(N int) int {
+	for N > 1 {
+		N /= 2
+	}
+	return N
+}
+
+// Counted counts something else too, so no count is established.
+func Counted(n int) int {
+	step := 0
+	for n > 1 {
+		n /= 2
+		step++
+	}
+	return step + n
+}
+`
+
+// TestExplainStatesBothHalvingCounts covers the CLI presentation of a recognized
+// halving loop's two exact counts, on a disposable file in a temporary workspace.
+//
+// Reasoning: the two counts differ by exactly one, and that difference is the fact
+// worth stating — the guard runs once before every body entry and once more when it
+// fails — so both are rendered together under the loop statement they belong to.
+// The size is defined beside them and says when the value it is defined over was
+// taken, because a statement before the loop may already have changed the parameter.
+// Nothing in the report turns a frequency into a logarithmic time: the loop's own
+// line stays unknown, the declaration stays unknown, and a budget run stays
+// inconclusive.
+func TestExplainStatesBothHalvingCounts(t *testing.T) {
+	workspace(t, map[string]string{"demo.go": halvingFixture})
+	stdout, stderr, code := execute(t, "explain", "demo.go")
+
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	flat := flatten(stdout)
+	for symbol, name := range map[string]string{"N": "n", "M": "N"} {
+		stated := flatten(fmt.Sprintf("halving counts: exactly ⌊log₂ %s⌋ body executions and exactly "+
+			"⌊log₂ %s⌋ + 1 condition evaluations per entry into this loop, where %s = max(1, %s) is the "+
+			"mathematical maximum of one and the value the integer parameter %s held at loop entry, which a "+
+			"statement before the loop may already have changed, so a value at or below one enters the body "+
+			"zero times and evaluates the condition once; neither count is a bound or a time claim",
+			symbol, symbol, symbol, name, name))
+		if !strings.Contains(flat, stated) {
+			t.Errorf("stdout does not state the counts %q:\n%s", stated, stdout)
+		}
+	}
+	if count := strings.Count(stdout, "halving counts:"); count != 3 {
+		t.Errorf("the counts are stated %d times, want once per recognized loop:\n%s", count, stdout)
+	}
+	// The counts sit under the loop statements they were established for, and the
+	// refused loop's own line states none.
+	for _, anchor := range []string{"for n > 1 {", "for N > 1 {"} {
+		loop := fmt.Sprintf("statement, line %d:2: unknown", lineOf(t, halvingFixture, anchor))
+		if !strings.Contains(stdout, loop) {
+			t.Errorf("stdout does not report the loop at its physical position:\n%s", stdout)
+		}
+	}
+	refused := fmt.Sprintf("statement, line %d:2: unknown",
+		lineOf(t, halvingFixture, "\tfor n > 1 {\n\t\tn /= 2\n\t\tstep++"))
+	if index := strings.Index(stdout, refused); index >= 0 &&
+		strings.Contains(stdout[index:], "halving counts:") {
+		t.Errorf("a loop the rule refused states counts:\n%s", stdout)
+	}
+	// The counts are frequencies, so no logarithmic time appears anywhere in the
+	// report and the summary command states none of them either.
+	if strings.Contains(stdout, "Θ(log") {
+		t.Errorf("a frequency was rendered as a logarithmic time:\n%s", stdout)
+	}
+	summary, summaryErr, summaryCode := execute(t, "analyze", "demo.go")
+	if summaryCode != exitSuccess {
+		t.Fatalf("analyze exit code = %d, want %d (stderr %q)", summaryCode, exitSuccess, summaryErr)
+	}
+	if strings.Contains(summary, "halving counts:") {
+		t.Errorf("the summary reports halving counts:\n%s", summary)
+	}
+	// A frequency is never a budget verdict: the declaration that holds nothing but
+	// this loop is still inconclusive under the constant time budget.
+	_, checkErr, checkCode := execute(t, "check", "--max-time=constant", "demo.go")
+	if checkCode != checkInconclusive {
+		t.Errorf("check exit code = %d, want %d (stderr %q)", checkCode, checkInconclusive, checkErr)
+	}
+}
