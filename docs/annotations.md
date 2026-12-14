@@ -1670,6 +1670,10 @@ widened the canvas to 1613 px (about 10.4 px effective); sharing one preview nod
 placed outside the subgraphs for the same reason the shared front end is — brought the composition back
 inside the band without losing meaning.
 
+**Brand colors.** Use the [GoBigO artwork](assets/gobigo.png) as the color reference for new technical illustrations.
+Pair navy and white for contrast, with cyan and blue accents. Keep inline Mermaid diagrams theme-neutral and preserve
+their semantic classes. Use labels or shapes alongside color to distinguish roles.
+
 **Canonical source versus rendered assets.** The established convention distinguishes two rendering hosts for
 one canonical diagram source:
 

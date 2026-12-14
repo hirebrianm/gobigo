@@ -1,12 +1,27 @@
-# GoBigO
+<!-- markdownlint-disable MD033 MD041 -->
+<h1 align="center">
+  <img src="docs/assets/gobigo.png" alt="GoBigO — algorithmic complexity analysis for Go" width="480">
+</h1>
 
-**Understand complexity. One statement at a time.**
+<p align="center"><strong>Understand complexity. One statement at a time.</strong></p>
 
-[![CI](https://github.com/hirebrianm/gobigo/actions/workflows/ci.yml/badge.svg)](https://github.com/hirebrianm/gobigo/actions/workflows/ci.yml)
+<p align="center">
+  <a href="https://github.com/hirebrianm/gobigo/actions/workflows/ci.yml">
+    <img src="https://github.com/hirebrianm/gobigo/actions/workflows/ci.yml/badge.svg" alt="CI">
+  </a>
+</p>
+
+<p align="center">
+  <a href="#building-and-running-the-cli">Build</a> ·
+  <a href="#public-read-only-analysis">Analyze</a> ·
+  <a href="#public-complexity-budget-checks">Check</a> ·
+  <a href="#public-annotation-and-strip-commands">Annotate</a>
+</p>
 
 GoBigO is a Go-native static analysis and educational tool designed to reveal, explain, and annotate the algorithmic
 complexity of Go source code. It aims to show not only how an entire function scales, but how individual
 declarations, expressions, function calls, branches, and loops contribute to that result.
+<!-- markdownlint-enable MD033 MD041 -->
 
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
