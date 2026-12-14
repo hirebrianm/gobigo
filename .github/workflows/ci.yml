@@ -1,9 +1,11 @@
 # GitHub Actions — GoBigO CI
 #
 # GitHub is the public mirror of the authoritative GitLab repository. This
-# workflow mirrors the GitLab pipeline: `make qa` (formatting, go vet,
-# golangci-lint, Markdown lint, gosec, tests with race detection, whitespace
-# validation), then `make build` and executable smoke checks.
+# workflow mirrors the GitLab pipeline: one `ci` job runs `make qa` (formatting,
+# go vet, golangci-lint, Markdown lint, gosec, tests with race detection,
+# whitespace validation) followed by `make build` and executable smoke checks.
+# The advisory M1.6 self-check trial is a second job of its own that depends on
+# neither, so it runs alongside them and gates neither.
 #
 # QA tool versions are pinned solely in the Makefile and installed with
 # `make install-tools` — no version duplication in this file. The Go
@@ -17,9 +19,10 @@
 # the cached module store also spares re-downloading the QA tools'
 # dependencies on subsequent runs.
 #
-# A single job is used: the repository is small and `make qa` is already the
-# aggregate target, so splitting it would multiply setup cost without
-# reducing elapsed time (same rationale as the GitLab pipeline).
+# QA and build share one job: the repository is small and `make qa` is already
+# the aggregate target, so splitting them would multiply setup cost without
+# reducing elapsed time (same rationale as the GitLab pipeline). The advisory
+# self-check trial is a separate job that depends on neither of them.
 
 name: CI
 
@@ -106,3 +109,78 @@ jobs:
         run: |
           ./bin/gobigo --help
           ./bin/gobigo --version
+
+  # M1.6 advisory self-check trial, in its own job so it can never gate the QA
+  # and build job above, and with no `needs`, so it starts with that job rather
+  # than after it. continue-on-error marks it advisory, but the step below still
+  # exits with the target's real status: an operational breakage of the trial
+  # shows up as a visibly failing step, not as an empty summary.
+  advisory-self-check:
+    name: Advisory self-check (M1.6 trial)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - name: Checkout
+        # actions/checkout v7.0.1 (SHA-pinned; same pin as the job above)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        # actions/setup-go v7.1.0 (SHA-pinned; same pin as the job above)
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+          cache-dependency-path: |
+            go.mod
+            Makefile
+
+      - name: Show Go version
+        run: go version
+
+      - name: Run advisory self-check
+        # The full report names thousands of declarations and would bury the
+        # summary, so it goes to a log under mktemp that is removed on every exit
+        # path. No QA tools are installed and nothing is archived.
+        #
+        # GitHub runs a `run` block under `bash -e`, so a bare `status=$?` would
+        # never run when the target fails — the shell aborts first and no
+        # diagnostics would be printed. The status is therefore taken with an
+        # explicit `if`, before anything else, so the nonzero case is handled even
+        # when the log holds nothing the summary filter matches. Every filter
+        # below is guarded so the step also behaves under `pipefail`.
+        run: |
+          set -eu
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          status=0
+          if make complexity-check > "$work/report.log" 2>&1; then :; else status=$?; fi
+          echo "--- advisory self-check summary ---"
+          echo "make exit status: $status"
+          if [ "$status" -ne 0 ]; then
+            echo "the advisory trial failed; the target did not complete"
+            echo "last 40 lines of the trial log, each prefixed (untrusted bytes, non-printable shown as ?):"
+            # The byte filter replaces non-printable bytes but retains printable
+            # punctuation, so a report line could still begin with a CI runner
+            # command such as `::warning::`. The sed stage prepends a literal
+            # prefix to every diagnostic line so no untrusted line starts at
+            # column one.
+            tail -n 40 "$work/report.log" | LC_ALL=C tr -c '[:print:]\n' '?' | sed 's/^/trial log: /'
+            exit "$status"
+          fi
+          # Only the summary lines the target and the command define are kept,
+          # and each passes the byte filter, which replaces non-printable bytes
+          # but retains printable ones. LC_ALL=C keeps the filter byte-oriented:
+          # a UTF-8 locale makes `tr` reject an invalid byte instead of
+          # replacing it.
+          grep -E '^(Advisory status [0-3]:|evaluated [0-9]+ declarations|budget: none selected$|outcome: (pass|needs improvement|inconclusive)$)' "$work/report.log" \
+            | LC_ALL=C tr -c '[:print:]\n' '?' || true
+          echo "--- limitations ---"
+          echo "No budget is selected, so this inventories declarations and enforces no policy: no"
+          echo "declaration is certified, and the analyzer reports constant-time bounds only, so no"
+          echo "budget violation can be demonstrated on real source. Evidence is single-file, so most"
+          echo "declarations stay unknown. A bare check never certifies a declaration; only a selected"
+          echo "budget can. Reproduce the full report locally with 'make complexity-check'."
+          echo "Advisory trial completed; this job is advisory and gates nothing."

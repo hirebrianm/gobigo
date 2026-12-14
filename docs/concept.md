@@ -100,9 +100,34 @@ inconclusive. A file the type checker reported a problem in is not fully evaluat
 rather than failing it. The analyzer reports constant-time bounds only, so no run over real source can demonstrate a
 violation today; the evaluator's over-budget verdict is exercised on synthetic growth facts in its own tests.
 
-Explicit budgets beyond the constant one, policy configuration, complexity regression detection across revisions, and
-the advisory self-check of GoBigO's own source follow incrementally. `check` is independent of the required QA
-workflow: no build gate depends on it until its stability is measured.
+Explicit budgets beyond the constant one, policy configuration, and complexity regression detection across revisions
+follow incrementally. `check` is independent of the required QA workflow: no build gate depends on it.
+
+`make complexity-check` is the M1.6 advisory self-check trial, and it is deliberately narrow. It builds the current
+revision's CLI into a fresh private temporary directory, runs `gobigo check ./...` over GoBigO's own source with no
+budget selected, and removes that directory on every exit path. It selects no policy and certifies nothing: with no
+budget the run is a bare inventory of the declarations and the bounds the analysis established for them, and the
+report states that plainly. It writes nothing to the repository, uses neither `./bin` nor an installed `gobigo`,
+needs no QA tool, and reaches no network. Its build is isolated from the surrounding environment: the toolchain is
+pinned to the installed Go, no `go.work` may join the build, and the module store is read-only and offline.
+
+The target distinguishes the outcomes the command defines. Statuses 0, 2, and 3 — pass, proven violation, and
+inconclusive — are the advisory results of the trial, so the target prints the numeric status and its meaning and
+succeeds; status 3 says plainly that no budget was applied, so every inventoried declaration is inconclusive. Status
+1, and every other unexpected status, means the trial itself broke and the target fails. Both commands capture their
+status with an explicit conditional rather than a bare assignment after the command, so the target behaves the same
+whatever the recipe shell's errexit setting is, and make reports its own status for a failing recipe line rather than
+the command's, so callers read the labeled status line rather than make's exit status.
+
+The trial runs in CI as a separately named job that is allowed to fail on both platforms and depends on nothing, so it
+runs independently of the required QA and build jobs rather than after them, and blocks neither an advisory outcome
+nor a broken trial. The failing case still exits nonzero and prints its diagnostics, so operational breakage stays
+visible; nothing the tool prints reaches CI command syntax, since report lines pass a fixed label and a byte filter
+that renders every non-printable character as `?`. What the trial cannot do today is enforce anything. The analyzer
+establishes constant-time bounds for only a small fraction of GoBigO's own declarations and evidence is single-file,
+so the inventory is dominated by unknown bounds and no policy breach can be produced on this source. Promotion to a
+gate requires a meaningful share of established bounds first, then a measured inconclusive share, then repeated
+measurement; that measurement belongs to the architect, not to this trial.
 
 ## 3. Complexity model
 
@@ -295,19 +320,20 @@ Suggestions are advisory. GoBigO will not rewrite executable code as part of the
 Status: milestone M1.6 is delivered in two parts — `gobigo analyze`, `gobigo explain`, `gobigo check`, `gobigo annotate`,
 and `gobigo strip` are implemented, along with `help` and `version`. `check` evaluates the constant time budget only,
 and the analyzer reports constant-time bounds only. Part 2 adds the `//gobigo:skip-check <reason>` exemption directive.
+The milestone also ships the advisory self-check trial, `make complexity-check`, described under section 2.1.
 
 | Milestone | Deliverable and acceptance criteria |
 | --- | --- |
 | M0: Foundation | Establish repositories, project identity, license, Go module, basic CLI, local QA, and CI. Document the annotation ownership format. |
 | M1: Reversible source annotation | Discover Go functions and statements; emit previewable annotations for a small set of known constant-time operations; strip exactly those annotations; report unsupported constructs. Demonstrate byte-for-byte restoration and idempotency. |
 | M1.5: Public analysis and reversible annotation | Expose the analyzer as `gobigo analyze` and `gobigo explain` over the shared target selection: explicit files, directories, recursive patterns, overlapping mixes, and standalone files, reported deterministically with physical positions, explicit diagnostics, and exit statuses that separate an analysis with limited evidence from a failure. Both are read-only by construction: no source, module file, or build state is touched. Delivered in part 1; part 2 adds `gobigo annotate` and `gobigo strip`, which preview their change with `--dry-run` and write only selected, eligible, non-symlink regular files. |
-| M1.6: Complexity QA | Add the read-only `check` command: single-file, package, and recursive evaluation; pass, needs-improvement, and inconclusive outcomes; actionable findings with deterministic reports and meaningful exit statuses; Makefile and CI integration. Scheduled after the first working analyzer. Delivered in part 1 with the constant time budget of `O(1)` per invocation, selected explicitly with `--max-time=constant`, and independent of the required QA workflow. Part 2 adds the `//gobigo:skip-check <reason>` exemption directive, which excludes expensive but necessary work from budget evaluation at the granularity of one declaration or one direct statement, with partial-coverage reporting and no inference of a bound from an exclusion. Makefile and CI integration and an advisory self-check follow. |
+| M1.6: Complexity QA | Add the read-only `check` command: single-file, package, and recursive evaluation; pass, needs-improvement, and inconclusive outcomes; actionable findings with deterministic reports and meaningful exit statuses; Makefile and CI integration. Scheduled after the first working analyzer. Delivered in part 1 with the constant time budget of `O(1)` per invocation, selected explicitly with `--max-time=constant`, and independent of the required QA workflow. Part 2 adds the `//gobigo:skip-check <reason>` exemption directive, which excludes expensive but necessary work from budget evaluation at the granularity of one declaration or one direct statement, with partial-coverage reporting and no inference of a bound from an exclusion. The advisory self-check trial delivered with this milestone is `make complexity-check`: a bare, unbudgeted inventory of GoBigO's own declarations behind an opt-in target and an allowed-to-fail CI job on both platforms. It enforces no policy and gates nothing; broader cross-project adoption and enforcement are M7 work. |
 | M2: Loop analysis | Analyze bounded linear, logarithmic, and selected nested loops. Distinguish local, inclusive, and cumulative costs, independent input dimensions, and conditional execution counts. Verify with reference fixtures. |
 | M3: Space analysis | Distinguish fixed storage, input-dependent allocations, output, auxiliary memory, and cumulative allocation. Model simple slices, maps, and allocation lifetimes conservatively. |
 | M4: Calls and composition | Resolve supported built-ins and standard-library operations; propagate supported function costs and expose uncertainty at opaque or unresolved calls. |
 | M5: Recursion and richer bounds | Support selected recurrences, stack-depth analysis, dependent loop bounds, and justified best/worst/amortized results. |
 | M6: Educational guidance | Provide symbolic derivations, verified optimization suggestions, time-space trade-offs, and a curated educational algorithm catalog. |
-| M7: Integrations | Consider structured reports, complexity comparisons, complexity regression detection for `check`, editor support, and empirical scaling experiments as separate features. GoBigO evaluating its own source code with `check` belongs here. |
+| M7: Integrations | Consider structured reports, complexity comparisons, complexity regression detection for `check`, editor support, and empirical scaling experiments as separate features. Broader cross-project adoption of the `check` workflow — and turning GoBigO's own source evaluation into an enforced gate rather than the M1.6 advisory inventory — belongs here. |
 
 M1 acceptance criteria include single-file and multiple-file targeting, package targeting, and standalone files
 outside a Go module. Verify that analyze and explain are read-only, dry-run does not write, and annotation and strip

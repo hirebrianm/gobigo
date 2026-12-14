@@ -29,8 +29,14 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 > `internal/preview`, `internal/workflow`, `internal/analysis`, `internal/annotationplan`, `internal/complexityqa`,
 > and `internal/report`.
 >
+> Also delivered as an opt-in trial: `make complexity-check`, an advisory self-check that builds this revision's CLI
+> into a private temporary directory and runs a bare declaration inventory over GoBigO's own source. It is not part
+> of `make qa`, and both CI pipelines run it in a job of its own that is allowed to fail. See
+> [The advisory self-check trial](#the-advisory-self-check-trial).
+>
 > Not implemented: complexity budgets other than the constant time budget, per-project policy configuration,
-> complexity regression detection across revisions, and the advisory self-check of GoBigO's own source. The
+> complexity regression detection across revisions, and enforcement of GoBigO's own source against a selected budget.
+> The advisory self-check inventories declarations only — it selects no budget and enforces no policy. The
 > evaluator supports the over-budget verdict, but the analyzer reports constant-time bounds only, so no run over real
 > source can demonstrate a violation today; that verdict is exercised on synthetic growth facts in the evaluator's own
 > tests. No claim of algorithmic optimality is made anywhere.
@@ -201,8 +207,10 @@ synthetic growth facts rather than on invented analyzer output. Actual budget vi
 that reports larger bounds; a loop, an opaque call, an arbitrary bound expression, or missing evidence is never read
 as a violation.
 
-Policy configuration, complexity regression detection — comparing a revision against an earlier one — and the advisory
-self-check of GoBigO's own source will follow incrementally.
+Policy configuration and complexity regression detection — comparing a revision against an earlier one — will follow
+incrementally. GoBigO's own source is inventoried by the opt-in advisory trial `make complexity-check`
+(see [The advisory self-check trial](#the-advisory-self-check-trial)); enforcing a budget against it awaits an
+analyzer that establishes bounds for a meaningful share of real declarations.
 
 ## Command-line interface
 
@@ -1377,6 +1385,10 @@ on the events the trigger table below lists — every branch push, tag push, and
 2. `make build` — compiles `./bin/gobigo`.
 3. Smoke checks — the built executable's `--help` and `--version` commands must exit with status 0.
 
+Both pipelines also run the advisory self-check trial in a job of its own that depends on nothing, so it runs
+independently of the QA and build sequence above rather than after it, and it gates neither of them; see
+[The advisory self-check trial](#the-advisory-self-check-trial).
+
 CI installs the pinned QA tools with `make install-tools` before validating. `make qa` itself never installs tools or
 modifies files. QA tool versions are defined once, in the Makefile, and both pipelines use those exact versions.
 
@@ -1460,7 +1472,82 @@ an invalid invocation or target, an unreadable file, incomplete syntax, an attem
 directive, an analysis failure, or an output write failure — exits 1 and outranks every check outcome.
 
 `check` is independent of the required QA workflow: `make qa` does not run it, and no pipeline gate depends on it.
-Its stability is measured before an advisory self-check of GoBigO's own source is wired into the build.
+The advisory self-check trial below is likewise opt-in and non-blocking.
+
+### The advisory self-check trial
+
+`make complexity-check` is an opt-in M1.6 trial that measures GoBigO in its own QA. It builds this revision's
+`./cmd/gobigo` into a fresh private temporary directory, runs `gobigo check ./...` over the repository, and removes
+that directory on every exit path. It writes nothing to the repository, depends on neither `./bin/gobigo` nor an
+installed `gobigo`, needs no QA tool, and makes no network access. The build is isolated from the surrounding
+environment: `GOTOOLCHAIN=local` pins the toolchain to the installed Go, `GOWORK=off` keeps a `go.work` from joining
+the build, and `GOFLAGS=-mod=readonly` with `GOPROXY=off` keep the module store read-only and offline.
+
+No budget is selected, so the run is a bare declaration inventory: it reports every named declaration with the bound
+the analysis established for it, and it evaluates and enforces no policy. There is no fake `O(1)` budget standing in
+for a real one, and a bare `check` never certifies a declaration — only a selected budget can.
+
+The target prints the check's actual numeric status and what it means, then succeeds:
+
+| Status | Meaning | Target result |
+| --- | --- | --- |
+| 0 | every evaluated declaration is within its selected budget | success, with the status printed |
+| 2 | a declaration is proven to exceed its selected budget | success, with the status printed |
+| 3 | inconclusive — no budget was applied, so nothing was evaluated and every inventoried declaration is inconclusive, which is what this trial produces | success, with the status printed |
+| 1 | invalid invocation or target, an unreadable file, a parse or analysis failure, or a write failure | failure |
+| any other | unexpected | failure |
+
+Statuses 0, 2, and 3 are the outcomes `check` defines, so observing them is the point of the trial rather than a
+defect. Status 1 and every other status mean the trial itself broke, and the target fails. The status is captured
+from the command with an explicit `if` rather than a bare `cmd; status=$?`, so the target behaves the same whatever
+the recipe shell's errexit setting is, and the status is then read from that variable — never from a pipeline, whose
+status would be the last stage's.
+
+One make behavior is worth knowing: make does not pass a failing recipe line's exit status through, so `make` reports
+its own status 2 for any failure while printing `make: *** [complexity-check] Error 1`. A caller that must
+distinguish the cases reads the labeled line the target prints, not make's exit status. Both CI jobs capture make's
+status and print it.
+
+In CI the trial runs as a separately named job that is allowed to fail — `allow_failure: true` on GitLab and
+`continue-on-error: true` on GitHub — so an advisory outcome or a broken trial never blocks the required QA and build
+jobs. The job depends on nothing on either platform, so it is measured independently of them rather than after them.
+It is advisory, but its step still exits with a real status and prints the tail of its log on failure, so operational
+breakage stays visible instead of being suppressed. The full report names thousands of declarations, so the job
+redirects it to a temporary log, takes the exit status before anything else can abort the shell, and prints only the
+coverage counts, the numeric status, the limitations, and how to reproduce the full report locally. No report content
+reaches CI command syntax: the summary is filtered to the target's own summary lines, and both the summary and the
+failure excerpt pass through a byte filter that renders every non-printable character, carriage returns included, as
+`?` under a fixed plain-text label. No artifact is stored.
+
+Limitations of the trial as it stands:
+
+- It selects no budget, so nothing is enforced and no declaration is certified. It cannot report a policy breach.
+- The analyzer establishes constant-time bounds for only a small fraction of GoBigO's own declarations, so the
+  inventory is mostly unknown bounds rather than a usable enforcement baseline.
+- Evidence is single-file, so imports are not loaded and most bounds stay unknown.
+
+To promote this from a trial to an enforced gate, the analyzer must first establish bounds for a meaningful share of
+real declarations, the inconclusive share must fall to a level where a budget run is informative, and the outcome must
+be measured on this repository over repeated runs. Cross-project adoption and enforcement are M7 work, not this trial.
+
+Overhead is measured separately from the analysis output, which carries no clocks or per-run metadata. To measure the
+cold cost, point `GOCACHE` at a fresh empty directory and time the target; to measure the warm cost, time it again in
+the same subshell without clearing that directory:
+
+```bash
+(
+  cache=$(mktemp -d)
+  trap 'rm -rf "$cache"' EXIT
+  export GOCACHE="$cache"
+  time make complexity-check
+  time make complexity-check
+)
+```
+
+The first figure includes compiling the standard library and GoBigO into an empty cache; the second reuses them. Both
+are hardware- and cache-dependent, so they describe the cost of running the trial on a given machine, and neither is
+the target's own analysis cost alone. They are never a pass criterion: the target's exit status does not depend on
+elapsed time, and no threshold is applied to it.
 
 ### Local quality assurance
 
@@ -1486,6 +1573,7 @@ before QA. When preparing an approved commit, still run the final QA pass after 
 | `make whitespace-check` | Validate whitespace in staged, unstaged, and new nonignored files. |
 | `make build` | Build the executable into `./bin`. |
 | `make clean` | Remove generated build artifacts. |
+| `make complexity-check` | Advisory opt-in trial: inventory this revision's own declarations with `check`. Not part of `qa`. |
 
 `make qa` combines `fmt-check`, `vet`, `lint`, `security`, `test-race`, and `whitespace-check`; `lint` runs both
 `lint-go` and `docs-lint`. `make whitespace-check` validates staged changes, unstaged changes, and new nonignored
@@ -1494,7 +1582,7 @@ GIT_OBJECT_DIRECTORY, and GIT_ALTERNATE_OBJECT_DIRECTORIES), so it never modifie
 database, never persists untracked file contents as Git objects, and never requires staging new files first.
 QA is validation-only: it never formats, repairs, annotates, or otherwise modifies repository source files.
 Use `make fmt` to format Go sources and `make docs-fix-preview` to preview suggested Markdown corrections
-without editing files.
+without editing files. `make complexity-check` is not one of its dependencies and is never run by it.
 
 ## Limitations
 
