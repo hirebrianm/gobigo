@@ -23,10 +23,12 @@ type analyzer struct {
 	// expressions memoizes the classification of each expression, for the same
 	// reason.
 	expressions map[ast.Expr]classification
-	// cumulative records the per-entry work of each direct statement of a proved
-	// range body, keyed by that statement's own node. A statement belongs to at
-	// most one loop body, so one key holds one fact.
-	cumulative map[ast.Stmt]*Cumulative
+	// cumulative records the per-entry work each direct statement of a proved loop
+	// body performs, and the two operations of a proved halving loop, keyed by the
+	// node each belongs to — a statement node or, for one halving guard, the
+	// condition's own expression node. Every node belongs to at most one loop body,
+	// so one key holds one fact.
+	cumulative map[ast.Node]*Cumulative
 	// results accumulates the report's results in discovery order.
 	results []Result
 }
@@ -62,7 +64,7 @@ func Analyze(file syntax.File) (Report, error) {
 		nodes:       map[ast.Node]*syntax.Node{},
 		statements:  map[ast.Stmt]classification{},
 		expressions: map[ast.Expr]classification{},
-		cumulative:  map[ast.Stmt]*Cumulative{},
+		cumulative:  map[ast.Node]*Cumulative{},
 	}
 	a.index(file.Nodes)
 	a.evidence = collectEvidence(parsed, fset)

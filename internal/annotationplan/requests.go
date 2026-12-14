@@ -173,7 +173,9 @@ func foldsExpressions(level Detail) bool { return level.width() >= widthExpressi
 //     proved body carries the size its loop is stated in, its own `Time`, and the
 //     `Cumulative time` and `Executions` the analysis established for it over that
 //     one entry. The size field is block-only and names the range-entry scope, and no
-//     physical line number appears in any of it.
+//     physical line number appears in any of it. A proved halving loop's own two
+//     cumulative records are not carried here, because the loop already states both
+//     of their exact counts and this increment leaves them explain-only.
 //
 // An unknown bound states the analysis's explanation inside its value, which is how
 // specification section 2.3 renders it, rather than leaving a bare unknown that says
@@ -194,7 +196,13 @@ func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 	// cumulative is the work a direct statement of a proved range body performs over
 	// one entry into that loop. Its own size is the enclosing loop's, not the
 	// statement's Θ(1) bound's, which carries none.
-	cumulative := result.Cumulative
+	//
+	// Only a range record is rendered. A proved halving loop also establishes two
+	// cumulative records — its condition's and its halving step's — and this increment
+	// leaves them explain-only, because the loop already states both of their exact
+	// counts as `Iterations` and `Evaluations`. The distinction is the record's own
+	// typed kind and not its rendered figure.
+	cumulative := rangeCumulative(result)
 
 	annotation := annotate.Annotation{Block: kind == targetDecl || conditional || growing || cumulative != nil ||
 		halving != nil}
@@ -261,6 +269,22 @@ func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 	// separator (rule P12).
 	annotation.Separator = kind == targetDecl
 	return annotation
+}
+
+// rangeCumulative returns the cumulative work a target's annotation carries, and only
+// the cumulative work over one entry into a proved range loop.
+//
+// A proved halving loop establishes two cumulative records as well, on its condition and
+// on its halving step, and this increment leaves those out of the annotations, because
+// the loop's own annotation already states both of their exact counts. The question is
+// the record's own typed kind, so nothing here reads a rendered figure or a reason to
+// decide.
+func rangeCumulative(result analysis.Result) *analysis.Cumulative {
+	cumulative := result.Cumulative
+	if cumulative == nil || cumulative.Over != analysis.CumulativeRange {
+		return nil
+	}
+	return cumulative
 }
 
 // isRange reports whether a target is a range statement, which is the one target

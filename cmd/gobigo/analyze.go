@@ -248,7 +248,7 @@ func (r *runner) result(res analysis.Result, depth int) {
 		text += block(body, "halving counts", []string{halvingCounts(res.Halving)})
 	}
 	if res.Cumulative != nil {
-		text += block(body, "cumulative work", []string{cumulativeWork(res.Cumulative)})
+		text += block(body, "cumulative work", []string{cumulativeWork(res.Cumulative, res.Kind)})
 	}
 	if res.Supported() && r.detail {
 		text += block(body, "because", res.Time.Evidence)
@@ -406,24 +406,54 @@ func halvingCounts(halving *analysis.Halving) string {
 		halving.Body, halving.Guards, halving.Scope, dimension.Definition, dimension.Name)
 }
 
-// cumulativeWork states one body statement's cumulative work over one entry into the
-// range loop that holds it.
+// cumulativeWork states one operation's cumulative work over one entry into the loop
+// that holds it.
 //
-// Three facts are stated together and none of them stands for another: the cumulative
-// bound, the exact number of executions one entry into that loop performs, and what
-// happens at a zero size, where the statement executes not at all and performs no
-// work. The statement's own Θ(1) is named too, because the cumulative figure is not a
-// replacement for it — it is that cost taken over the count — and the loop is named by
-// its own physical line, so the entry the figure is measured over is one a reader can
-// find in the file. Nothing here says how often the enclosing declaration reaches the
-// loop, which is a different question this analysis does not answer.
-func cumulativeWork(cumulative *analysis.Cumulative) string {
-	dimension := cumulative.Dimension
+// Three facts are stated together and none of them stands for another: the growth the
+// work adds up to, the exact number of times the operation runs, and what happens when
+// the parameter starts at or below one. The operation's own Θ(1) is named too, because
+// the cumulative figure is not a replacement for it — it is that cost taken over the
+// count — and the loop is named by its own physical line, so the entry the figure is
+// measured over is one a reader can find in the file. Nothing here says how often the
+// enclosing declaration reaches the loop, which is a different question this analysis
+// does not answer.
+//
+// The kind the record's loop is over decides which shape of sentence renders it, and
+// for a halving record the target's own kind says whether the operation is the loop's
+// statement or its condition expression. No rendered figure is matched to decide
+// either.
+func cumulativeWork(cumulative *analysis.Cumulative, kind analysis.TargetKind) string {
+	if cumulative.Over == analysis.CumulativeHalving {
+		return halvingCumulativeWork(cumulative, kind)
+	}
 	return fmt.Sprintf("%s(%s) over %s, the range statement at line %d: this statement costs Θ(1) per execution "+
 		"and executes exactly %s times per entry into that loop, where %s is the length the slice held at range "+
 		"entry, so at a zero size it executes zero times and performs zero cumulative work",
-		cumulative.Kind, cumulative.Expression, cumulative.Scope, cumulative.Loop, dimension.Symbol,
-		dimension.Definition)
+		cumulative.Kind, cumulative.Expression, cumulative.Scope, cumulative.Loop, cumulative.Count,
+		cumulative.Dimension.Definition)
+}
+
+// halvingCumulativeWork states the cumulative work one of a proved halving loop's two
+// operations performs over one entry into that loop, in short and separate sentences.
+//
+// The two differ in more than their figure. The halving step runs once per body entry,
+// so it performs no work at all where the parameter starts at or below one, since the
+// size clamps at one there and the body is never entered. The comparison runs once
+// before every body entry and once more when it fails, so its count never falls to
+// zero. Both keep their own Θ(1) per execution, and neither says how often the
+// enclosing declaration reaches the loop.
+func halvingCumulativeWork(cumulative *analysis.Cumulative, kind analysis.TargetKind) string {
+	figure := cumulative.Kind.String() + "(" + cumulative.Expression + ")"
+	dimension := cumulative.Dimension
+	head := fmt.Sprintf("%s over %s at line %d, where %s at entry. ",
+		figure, cumulative.Scope, cumulative.Loop, dimension.Definition)
+	if kind == analysis.TargetExpression {
+		return head + fmt.Sprintf("This comparison costs Θ(1) per evaluation and runs exactly %s times including "+
+			"the final failed test. It runs once when %s starts at one or below.",
+			cumulative.Count, dimension.Name)
+	}
+	return head + fmt.Sprintf("This assignment costs Θ(1) per execution and runs exactly %s times. It does no work "+
+		"when %s starts at one or below.", cumulative.Count, dimension.Name)
 }
 
 // label names the construct a result describes. A declaration is named by its

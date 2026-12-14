@@ -76,8 +76,9 @@
 // as an inclusive time or compared with a per-invocation budget. It says nothing about
 // how many times the enclosing declaration reaches the loop.
 //
-// Nothing else carries one: not a statement outside a proved body, not an expression,
-// not a declaration or a closure, and not a loop the rules did not prove.
+// Nothing else carries one: not a statement outside a proved body, not an expression
+// the rules place in no proved loop, not a declaration or a closure, and not a loop
+// the rules did not prove.
 //
 // A loop keeps its count even when its time cannot be proved, and a loop whose
 // time is proved keeps its count too. A loop that the rules proved linear lifts
@@ -117,6 +118,21 @@
 // only in the narrow shape the lift rules state. Where that proof does not hold, the
 // loop's time and the enclosing declaration's bound stay unknown beside the counts,
 // and a budget comparison reads the bound and never these counts.
+//
+// Where that time is proved, the loop's two operations also carry Result.Cumulative,
+// each over one entry into the loop and in the same size the counts are stated in.
+// A record states two different facts, and neither stands for the other. Count is
+// the exact number of times the operation runs, ⌊log₂ N⌋ for the halving assignment
+// and ⌊log₂ N⌋ + 1 for the guard whose last evaluation fails and ends the loop, while
+// Expression is the growth those runs add up to, Θ(log₂ N) and Θ(1 + log₂ N)
+// respectively. The size is clamped at one, so a parameter value at or below one at
+// loop entry gives the assignment zero runs and no work at all, and gives the guard
+// the one comparison it always performs. Neither child carries the loop's setup,
+// both stay Θ(1) per execution, and neither is summed back into the loop or the
+// declaration. These records belong to the guard's own condition expression and to the
+// body's own assignment, and to nothing else: not the loop itself, not a statement
+// inside either, not a declaration, and not a sibling statement. A loop the declaration
+// lift refuses keeps both records exactly as a proved one does.
 //
 // # Cost model
 //
@@ -367,11 +383,12 @@ type Result struct {
 	// in this package is derived from it.
 	Trips *Trips
 	// Cumulative is the work this statement performs in total over one entry into
-	// the range loop that holds it, or nil for every statement the rules do not
-	// place inside such a loop. It is a second quantity about the same statement
-	// and never a replacement for Time, which stays the statement's own per
-	// execution bound: nothing here is summed into the enclosing loop's or
-	// declaration's bound, and nothing in a Cumulative is a budget input.
+	// the loop that holds it, or nil for every statement the rules do not place
+	// inside a loop whose exact count they established. It is a second quantity
+	// about the same statement and never a replacement for Time, which stays the
+	// statement's own per execution bound: nothing here is summed into the
+	// enclosing loop's or declaration's bound, and nothing in a Cumulative is a
+	// budget input.
 	Cumulative *Cumulative
 	// Halving is the exact number of body executions and of condition
 	// evaluations one recognized halving loop performs per entry into it, or nil
@@ -380,10 +397,42 @@ type Result struct {
 	Halving *Halving
 }
 
-// Cumulative is one established cumulative work of one direct statement of the body
-// of a range loop the rules proved linear.
+// CumulativeLoop is the kind of enclosing loop one Cumulative is counted over.
 //
-// It is the total cost the statement performs over one entry into that loop — its
+// The two loops whose bodies the rules count exactly are a proved range loop and a
+// proved integer-halving loop. The kind is a typed distinction and not a name or a
+// rendered bound, so every consumer reads what the count is over without comparing
+// text, and a third loop the rules ever came to count would need its own constant
+// rather than a new reading of an existing sentence.
+type CumulativeLoop int
+
+const (
+	// CumulativeRange is a range loop the rules proved linear, whose body count is
+	// the length the ranged slice held at range entry.
+	CumulativeRange CumulativeLoop = iota
+	// CumulativeHalving is an integer-halving loop whose inclusive time the rules
+	// proved logarithmic, whose body and guard counts the same proof established.
+	CumulativeHalving
+)
+
+// String names the kind of loop the work is counted over, so a message can name it
+// without restating its count.
+func (k CumulativeLoop) String() string {
+	switch k {
+	case CumulativeRange:
+		return "range"
+	case CumulativeHalving:
+		return "halving"
+	default:
+		return "unknown"
+	}
+}
+
+// Cumulative is one established cumulative work of one operation of a loop whose
+// exact count the rules established: a direct statement of a proved range body, or
+// the halving assignment and the guard of a proved halving loop.
+//
+// It is the total cost the operation performs over one entry into that loop — its
 // own Θ(1) per execution, times the exactly known number of executions that entry
 // performs. It is a statement about one entry and about nothing else: it says nothing
 // about how many times the enclosing invocation reaches the loop, which is why it
@@ -392,14 +441,17 @@ type Result struct {
 // reach a comparison against a per-invocation budget.
 //
 // A nil Cumulative on a Result states no cumulative work, which is the case for
-// every statement the rules do not place in a proved range body.
+// every operation the rules place in no proved loop body.
 type Cumulative struct {
-	// Loop is the physical line the enclosing range statement starts at, which is
+	// Loop is the physical line the enclosing loop statement starts at, which is
 	// how a report names the loop this work is counted over. It is the loop's own
 	// position, read from the syntax tree, and no source is rescanned to find it.
 	Loop int
+	// Over is the kind of loop that holds the statement, which is what decides the
+	// scope, the size, and the moment the size was taken.
+	Over CumulativeLoop
 	// Scope states what the cumulative work is measured over: always one entry
-	// into the enclosing range loop.
+	// into the enclosing loop.
 	Scope string
 	// Dimension is the input size the work is stated in, and it is the very record
 	// the enclosing loop's count and bound carry, so one letter names one size
@@ -408,10 +460,15 @@ type Cumulative struct {
 	// Kind is the asymptotic relation the cumulative work asserts, and it is Theta
 	// wherever a record exists.
 	Kind Kind
-	// Expression is the bounded function of the input size the cumulative work is
-	// stated in: the dimension's own symbol, with no setup term, because at a zero
-	// size the statement executes zero times and performs no work at all.
+	// Expression is the asymptotic growth the cumulative work adds up to, stated in
+	// the input size, with no setup term of the loop's own. It is not the count:
+	// the two are different facts and a record carries both.
 	Expression string
+	// Count is the exact number of times the operation runs over one entry into that
+	// loop, which is a proved frequency and not a growth. A range body statement runs
+	// the dimension's symbol times, a halving loop's assignment its body count, and
+	// its guard its evaluation count.
+	Count string
 	// Certainty is how much evidence supports the record. It is never conditional:
 	// a rule that leaves a precondition unsettled states nothing.
 	Certainty Certainty

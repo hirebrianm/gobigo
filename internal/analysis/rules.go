@@ -37,11 +37,12 @@ type classification struct {
 	// or nil for every target the rules do not count. It rides along with the
 	// classification and is never composed into a bound.
 	trips *Trips
-	// cumulative is the work one direct statement of a proved range body performs
-	// over one entry into that loop, or nil for every statement the rules do not
-	// place inside one. The rules that establish it run where the loop is proved,
-	// not here, so this is filled in by the caller that holds the statement and
-	// its loop together.
+	// cumulative is the work one operation of a proved loop performs over one entry
+	// into that loop, or nil for every operation the rules do not place inside one.
+	// The target is a direct statement of a proved range body, or, on the proved
+	// halving shape, the body's assignment or the loop's own condition expression.
+	// The rules that establish it run where the loop's time is proved, not here, so
+	// this is filled in by the caller that holds the node and its loop together.
 	cumulative *Cumulative
 	// halving is the pair of exact counts one recognized halving loop performs per
 	// entry into it, or nil for every loop the rules do not recognize. Like Trips

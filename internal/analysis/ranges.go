@@ -203,18 +203,27 @@ func (a *analyzer) recordBodyWork(loop *ast.RangeStmt, state traversal) {
 	for _, statement := range loop.Body.List {
 		a.cumulative[statement] = &Cumulative{
 			Loop:       a.nodes[loop].Range.Start.Line,
-			Scope:      cumulativeScope,
+			Over:       CumulativeRange,
+			Scope:      cumulativeScope(CumulativeRange),
 			Dimension:  dimension,
 			Kind:       Theta,
 			Expression: dimension.Symbol,
+			Count:      dimension.Symbol,
 			Certainty:  CertaintyEstablished,
 			Evidence:   cumulativeEvidence(dimension.Symbol),
 		}
 	}
 }
 
-// cumulativeScope is what one cumulative record's work is measured over.
-const cumulativeScope = "one entry into the enclosing range loop"
+// cumulativeScope states what the work of one cumulative record is measured over, in
+// the kind of loop that holds the statement.
+//
+// One sentence serves both loops whose bodies the rules count exactly, because what is
+// measured is the same in each — a single entry into the enclosing loop — and only the
+// kind of that loop differs, which the record's own Over field names.
+func cumulativeScope(over CumulativeLoop) string {
+	return "one entry into the enclosing " + over.String() + " loop"
+}
 
 // cumulativeEvidence names the facts that establish one statement's cumulative work
 // over one entry into its loop, one clause per fact.

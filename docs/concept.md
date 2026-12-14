@@ -167,9 +167,12 @@ composition between them is.
 Cumulative time is the measure that count makes available, and it is reported as its own quantity beside a statement's
 inclusive bound rather than folded into it. For a direct statement of a proved range body the two are the statement's
 own `Θ(1)` per execution and its total over one entry into that loop, which is the count times that cost: `Θ(n)` for
-an accumulator, and zero work over a zero-length input, where the statement executes not at all. The enclosing loop
-and declaration keep their own bounds, so no inclusive cost is counted twice, and a cumulative total is never an
-inclusive time or a budget input.
+an accumulator, and zero work over a zero-length input, where the statement executes not at all. A proved halving
+loop's two operations are counted the same way, and each report separates the exact count from the growth: the
+halving step runs `⌊log₂ N⌋` times and grows as `Θ(log₂ N)`, doing nothing where the parameter starts at one or below,
+and the comparison runs `⌊log₂ N⌋ + 1` times and grows as `Θ(1 + log₂ N)`, never zero, because the comparison that
+fails is evaluated even there. The enclosing loop and declaration keep their own bounds, so no inclusive cost is
+counted twice, and a cumulative total is never an inclusive time or a budget input.
 
 Best-case, worst-case, expected, and amortized bounds describe different mathematical claims. They should be
 reported only when the analysis supports the stated case. Average or expected behavior requires a specified
@@ -335,16 +338,11 @@ Suggestions are advisory. GoBigO will not rewrite executable code as part of the
 Status: milestone M1.6 is delivered in two parts — `gobigo analyze`, `gobigo explain`, `gobigo check`, `gobigo annotate`,
 and `gobigo strip` are implemented, along with `help` and `version`. `check` evaluates the constant time budget only.
 Part 2 adds the `//gobigo:skip-check <reason>` exemption directive. The milestone also ships the advisory self-check
-trial, `make complexity-check`, described under section 2.1. The analyzer proves constant-time bounds, two growing
-bounds — `Θ(1 + n)` and `Θ(1 + log₂ N)` — and one cumulative body cost, `Θ(n)` over a single entry into the linear
-loop, under milestone M2, whose first five increments are delivered. The fourth establishes two exact counts for a
-simple integer-halving loop — `⌊log₂ N⌋` body executions and `⌊log₂ N⌋ + 1` condition evaluations per entry into it,
-where n is the value that declaration's own integer parameter held when the loop was entered and `N = max(1, n)` is
-that value clamped from below at one, so N is not literally the entry value for a nonpositive entry. The fifth proves
-the loop's inclusive time separately, from the loop's own two operations: where its guard comparison and its one
-halving step each carry an established unconditional constant bound, the loop is `Θ(1 + log₂ N)` per entry at unit
-cost for fixed-width integer operations, and the declaration lifts the same bound in the one narrow shape the lift is
-sound for. No cost is claimed from a frequency alone.
+trial, `make complexity-check`, described under section 2.1.
+
+M2 has delivered six increments. For supported slice traversals and integer-halving loops the analyzer establishes
+exact counts, proves inclusive bounds from operation costs, and reports cumulative work over one loop entry.
+A declaration receives the loop's bound only when the proof covers the whole invocation.
 
 | Milestone | Deliverable and acceptance criteria |
 | --- | --- |
@@ -352,7 +350,7 @@ sound for. No cost is claimed from a frequency alone.
 | M1: Reversible source annotation | Discover Go functions and statements; emit previewable annotations for a small set of known constant-time operations; strip exactly those annotations; report unsupported constructs. Demonstrate byte-for-byte restoration and idempotency. |
 | M1.5: Public analysis and reversible annotation | Expose the analyzer as `gobigo analyze` and `gobigo explain` over the shared target selection: explicit files, directories, recursive patterns, overlapping mixes, and standalone files, reported deterministically with physical positions, explicit diagnostics, and exit statuses that separate an analysis with limited evidence from a failure. Both are read-only by construction: no source, module file, or build state is touched. Delivered in part 1; part 2 adds `gobigo annotate` and `gobigo strip`, which preview their change with `--dry-run` and write only selected, eligible, non-symlink regular files. |
 | M1.6: Complexity QA | Add the read-only `check` command: single-file, package, and recursive evaluation; pass, needs-improvement, and inconclusive outcomes; actionable findings with deterministic reports and meaningful exit statuses; Makefile and CI integration. Scheduled after the first working analyzer. Delivered in part 1 with the constant time budget of `O(1)` per invocation, selected explicitly with `--max-time=constant`, and independent of the required QA workflow. Part 2 adds the `//gobigo:skip-check <reason>` exemption directive, which excludes expensive but necessary work from budget evaluation at the granularity of one declaration or one direct statement, with partial-coverage reporting and no inference of a bound from an exclusion. The advisory self-check trial delivered with this milestone is `make complexity-check`: a bare, unbudgeted inventory of GoBigO's own declarations behind an opt-in target and an allowed-to-fail CI job on both platforms. It enforces no policy and gates nothing; broader cross-project adoption and enforcement are M7 work. |
-| M2: Loop analysis | Analyze bounded linear, logarithmic, and selected nested loops. Distinguish local, inclusive, and cumulative costs, independent input dimensions, and conditional execution counts. Verify with reference fixtures. Its first five increments are delivered: an exact body count for a bounded range statement, the `Θ(1 + n)` inclusive time of an eligible one and the narrow lift of that bound to the declaration holding it, the cumulative work of each direct statement of such a proved body over one entry into the loop, the exact body and guard counts of a simple integer-halving loop, and the `Θ(1 + log₂ N)` inclusive time of that loop where its guard and one halving step are both established constants, lifted to the declaration only when the loop is its first statement and at most a closing return of the same parameter or a literal follows it. The first four increments are typed facts reported by `gobigo explain`; the fifth's counts and bound are reported by `gobigo explain` and, for the proved shapes, by the annotations. No count is a bound, and no time is claimed from a frequency alone. The shape of each increment, its allowlist, its refusals, and its size symbol are specified in [the annotation specification](annotations.md), sections 3.7 and 7.4. Nested and conditional loops, other growth classes, a nested-loop *cost*, cumulative child measures for halving loops, and conditional execution counts remain the milestone's work. |
+| M2: Loop analysis | Delivered through part 6. Prove linear slice traversals and logarithmic integer-halving loops. Report exact counts separately from inclusive and cumulative time. See [the annotation specification](annotations.md), sections 3.7 and 7.4. Remaining work includes selected nested loops, independent input dimensions and conditional execution counts, verified with reference fixtures. |
 | M3: Space analysis | Distinguish fixed storage, input-dependent allocations, output, auxiliary memory, and cumulative allocation. Model simple slices, maps, and allocation lifetimes conservatively. |
 | M4: Calls and composition | Resolve supported built-ins and standard-library operations; propagate supported function costs and expose uncertainty at opaque or unresolved calls. |
 | M5: Recursion and richer bounds | Support selected recurrences, stack-depth analysis, dependent loop bounds, and justified best/worst/amortized results. |

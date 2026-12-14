@@ -560,7 +560,8 @@ Consequences the analyzer must respect:
   control included, and the enclosing declaration keeps its own bound, so no cost is counted twice. A cumulative
   total is scoped to one entry into that loop and says nothing about how many times the enclosing invocation reaches
   it; nothing outside a proved body — no other statement, no expression, no declaration, no unproved loop — carries
-  any of these fields.
+  any of these fields. A proved halving loop's guard is one expression that carries the analysis's own cumulative
+  figure with no annotation field, because section 3.7 reports it in the terminal report only.
 - **A halving loop's counts are exact too, and are still not a bound.** The fourth increment establishes two counts
   for the canonical integer-halving loop — `for n > 1 { n = n / 2 }` or `for n > 1 { n /= 2 }`, with no init or post
   clause and exactly one body statement: `⌊log₂ N⌋` body executions and `⌊log₂ N⌋ + 1` condition evaluations per entry
@@ -584,6 +585,13 @@ Consequences the analyzer must respect:
   own:** where the proof does not hold, the loop keeps its counts and stays `unknown`, the declaration keeps whatever
   the ordinary composition reports, no `Θ(log n)` is emitted from a frequency or an unproved shape, and no annotation
   field carries either count for any other loop.
+- **Cumulative work in a halving loop.** After the loop's time is proved, `explain` reports cumulative work at the
+  guard expression and the assignment statement. Both cost `Θ(1)` per execution. Over one entry the assignment
+  runs `⌊log₂ N⌋` times for `Θ(log₂ N)` work. The guard runs `⌊log₂ N⌋ + 1` times for `Θ(1 + log₂ N)` work.
+  When the parameter starts at one or below, only the final comparison runs. Neither total includes setup.
+  The reports identify the loop by physical line and use its input dimension. A local proof survives even if the
+  enclosing declaration has an unknown bound. These totals never enter a budget comparison or add to the
+  loop's inclusive bound.
 - **Dependent bounds are not input-value dependent.** For the triangular pattern `for j := i + 1; j < n`, the
   inner iteration count is `n - i - 1` and the total is `n(n-1)/2 = Θ(n²)`. Both depend only on `n`, not on the
   input values. What *is* input-value dependent is the execution count of a conditional statement inside the
@@ -1315,8 +1323,9 @@ other.
 ### 7.4 Logarithmic iteration
 
 Delivered. The fifth increment proves the inclusive time of the canonical integer-halving loop and lifts it, in one
-narrow shape, to the declaration that holds it. This is what `annotate --detail=statements` emits for such a
-declaration — real output, rendered here with the four-space indentation this section uses:
+narrow shape, to the declaration that holds it, and the sixth reports the cumulative work of that loop's own two
+operations in `explain`. This is what `annotate --detail=statements` emits for such a declaration — real output,
+rendered here with the four-space indentation this section uses:
 
 ```go
 package demo
@@ -1358,9 +1367,10 @@ Reading the example:
   then one condition evaluation and one halving step per body entry, at unit cost for fixed-width integer operations.
   Unit cost is what makes the growth the numeric value the parameter holds and not the length of an encoding of it,
   and a particular fixed-width Go type's range is finite.
-- The loop's children stay their own `Θ(1)` per execution. Nothing else in the file gains a logarithmic cost: a loop
-  the rules do not recognize, a loop whose body the rules cannot cost, or a declaration the lift refuses is annotated
-  with whatever the ordinary composition established for it, `unknown` included.
+- The loop's children stay their own `Θ(1)` per execution in the annotation, and each gains the cumulative work
+  described below in `gobigo explain`. Nothing else in the file gains a logarithmic cost: a loop the rules do not
+  recognize, a loop whose body the rules cannot cost, or a declaration the lift refuses is annotated with whatever the
+  ordinary composition established for it, `unknown` included.
 - The lift is narrow by design. The loop must be the body's first statement, so nothing can change the parameter
   before the loop is reached, and the one statement that may follow it is an ordinary return of the same parameter or
   an integer literal. A preceding reassignment, a return before the loop, a second loop beside it, a mixed body, a
@@ -1371,24 +1381,9 @@ Reading the example:
   is a proven exceedance of the constant budget, the run reports needs improvement, and the exit status is 2. A shape
   the proof does not cover stays inconclusive.
 
-The proposed cost model below is richer than what is delivered and remains *intended output*, not output captured
-from today's engine: it folds the setup into a bare `Θ(log n)`, states the trip count as a bound rather than as the
-exact floor formula, and adds a cumulative figure for the body statement.
-
-```go
-    // gobigo Time: Θ(log n) | Iterations: Θ(log n) (total)
-    for n > 1 {
-        // gobigo Time: Θ(1) | Cumulative time: Θ(log n)
-        n = n / 2
-    }
-```
-
-Halving the input each iteration yields `⌊log₂ n⌋` iterations. The `Θ(log n)` claim is conditional on the
-assumptions recorded in the summary: `n ≥ 1` initially and integer division terminates the loop (no overflow
-path). Local cost per iteration is `Θ(1)`; cumulative cost over the loop is `Θ(log n)`, tight here because the
-body always executes. The delivered annotation keeps the setup explicit in the bound, carries the exact counts
-rather than a bound for them, and emits no cumulative figure for a halving body — the cumulative child measures of
-a halving loop are left for a later increment.
+For `Halve(8)`, the assignment runs three times and the comparison runs four times. For `Halve(0)`, the assignment
+does no work and the comparison runs once. The analyzer records both totals in `Result.Cumulative` on the
+corresponding operations. They appear in `gobigo explain` only. Section 3.7 defines their scope and bounds.
 
 ### 7.5 Nested loops over independent input collections
 

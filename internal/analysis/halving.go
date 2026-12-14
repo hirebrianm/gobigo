@@ -71,6 +71,9 @@ func (a *analyzer) classifyFor(loop *ast.ForStmt) classification {
 	class.bound = bound.bound
 	class.reason = bound.reason
 	class.cause = logarithmicCause
+	// The two operations the bound was asked about each carry their own cumulative
+	// work, which is the loop's proof and nothing recomposed from it.
+	a.recordHalvingWork(facts)
 	return class
 }
 
@@ -103,6 +106,82 @@ func (a *analyzer) halvingFacts(loop *ast.ForStmt) (halvingState, bool) {
 		loop:        loop,
 		parameter:   parameter,
 	}, true
+}
+
+// recordHalvingWork records the cumulative work of the two operations that already
+// carry the loop's proved time: its condition expression and its one body assignment.
+//
+// Each record is that operation's own established Θ(1) per execution carried over the
+// count the same proof established — the body count for the assignment, the guard
+// count for the comparison — so nothing is recomposed and no operation here is asked a
+// second question. The loop's own bound keeps its setup, which is what makes the
+// assignment's growth Θ(log₂ symbol) and the comparison's Θ(1 + log₂ symbol), while
+// each Count stays the exact frequency the proof established. halvingTime has already
+// required both Θ(1) bounds. The statement keeps its per-execution Time, the loop keeps
+// its own bound, and the declaration keeps its own, so no cost is counted twice.
+//
+// Both nodes are the very ones the shape was matched on — loop.Cond and the body's only
+// statement — so the records land on those targets and on nothing else.
+func (a *analyzer) recordHalvingWork(state halvingState) {
+	fact := state.fact
+	symbol := fact.Dimension.Symbol
+	assign := state.loop.Body.List[0]
+	a.cumulative[assign] = &Cumulative{
+		Loop:       a.nodes[state.loop].Range.Start.Line,
+		Over:       CumulativeHalving,
+		Scope:      cumulativeScope(CumulativeHalving),
+		Dimension:  fact.Dimension,
+		Kind:       Theta,
+		Expression: "log₂ " + symbol,
+		Count:      fact.Body,
+		Certainty:  CertaintyEstablished,
+		Evidence:   halvingBodyEvidence(fact),
+	}
+	a.cumulative[state.loop.Cond] = &Cumulative{
+		Loop:       a.nodes[state.loop].Range.Start.Line,
+		Over:       CumulativeHalving,
+		Scope:      cumulativeScope(CumulativeHalving),
+		Dimension:  fact.Dimension,
+		Kind:       Theta,
+		Expression: "1 + log₂ " + symbol,
+		Count:      fact.Guards,
+		Certainty:  CertaintyEstablished,
+		Evidence:   halvingGuardEvidence(fact),
+	}
+}
+
+// halvingBodyEvidence names the facts that establish the halving assignment's cumulative
+// work over one entry into the loop, one clause per fact.
+func halvingBodyEvidence(fact Halving) []string {
+	return []string{
+		"the enclosing halving loop is proved, so the exact number of body entries one entry into it performs " +
+			"is established for that very loop",
+		"each entry executes this direct body statement once, for a total of " + fact.Body + " executions per " +
+			"entry into the loop",
+		"the statement's own inclusive time is an established unconditional Θ(1) bound with real evidence and " +
+			"no assumption, so one execution costs a fixed number of machine steps",
+		"the cumulative work is those per-execution costs taken over that count, so it grows as Θ(log₂ " +
+			fact.Dimension.Symbol + ") with no setup term, which is a different fact from the exact count",
+		"the size is the entry value clamped at one, so a parameter value at or below " + halvingGuard + " at loop " +
+			"entry gives that count zero and this statement performs no work at all",
+	}
+}
+
+// halvingGuardEvidence names the facts that establish the halving loop's condition
+// expression's cumulative work over one entry into that loop, one clause per fact.
+func halvingGuardEvidence(fact Halving) []string {
+	return []string{
+		"the enclosing halving loop is proved, so the exact number of condition evaluations one entry into it " +
+			"performs is established for that very loop",
+		"this comparison is evaluated once before every body entry and once more when it fails, for a total of " +
+			fact.Guards + " evaluations per entry into the loop",
+		"its own inclusive time is an established unconditional Θ(1) bound with real evidence and no assumption, " +
+			"so one evaluation costs a fixed number of machine steps",
+		"the cumulative work is those per-execution costs taken over that count, so it grows as Θ(1 + log₂ " +
+			fact.Dimension.Symbol + ") and is never zero, which is a different fact from the exact count",
+		"the size is the entry value clamped at one, so a parameter value at or below " + halvingGuard + " at loop " +
+			"entry still evaluates this comparison once and ends the loop",
+	}
 }
 
 // halvingState is what one recognized halving loop's rules are allowed to refer to.

@@ -915,6 +915,268 @@ func checkHalving(t *testing.T, loop analysis.Result, name, symbol string) {
 	}
 }
 
+// TestHalvingChildrenCarryTheirOwnWork covers the cumulative work of the two operations
+// the loop's proved bound was asked about: its condition and its one body assignment.
+//
+// Reasoning: the loop's proof established one exact count for each of those two
+// operations and an unconditional Θ(1) bound for each, so each carries the per-execution
+// cost taken over that count and in the very size the loop's counts are stated in. The
+// exact count and the growth are asserted separately, because they are different facts:
+// the halving step runs ⌊log₂ symbol⌋ times and grows as Θ(log₂ symbol), doing no work
+// where the parameter starts at or below one, while the comparison runs ⌊log₂ symbol⌋ + 1
+// times and grows as Θ(1 + log₂ symbol), never zero. Neither child carries the loop's
+// setup, so the loop's own Θ(1 + log₂ symbol) is not restated in a child, and each stays
+// Θ(1) per execution.
+//
+// The fixtures vary one thing at a time: both spellings of the halving, a method, a
+// parameter that already owns the symbol, and a body the declaration lift refuses — where
+// the local proof still stands.
+func TestHalvingChildrenCarryTheirOwnWork(t *testing.T) {
+	cases := map[string]struct {
+		src string
+		// guard is the source text of the condition expression.
+		guard string
+		// body is the source text of the loop's one body statement.
+		body string
+		// loop is the source text of the loop statement.
+		loop   string
+		name   string
+		symbol string
+	}{
+		"the divide-assign spelling": {
+			src: `package demo
+
+func Halve(n int) int {
+	for n > 1 {
+		n /= 2
+	}
+	return n
+}
+`,
+			guard: "n > 1", body: "n /= 2", loop: "for n > 1 {", name: "n", symbol: "N",
+		},
+		"the division spelling": {
+			src: `package demo
+
+func Halve(n int) int {
+	for n > 1 {
+		n = n / 2
+	}
+	return n
+}
+`,
+			guard: "n > 1", body: "n = n / 2", loop: "for n > 1 {", name: "n", symbol: "N",
+		},
+		"a method": {
+			src: `package demo
+
+type box struct{ limit int }
+
+func (b *box) Halve(n int) int {
+	for n > 1 {
+		n /= 2
+	}
+	return n
+}
+`,
+			guard: "n > 1", body: "n /= 2", loop: "for n > 1 {", name: "n", symbol: "N",
+		},
+		"a parameter that already owns the symbol": {
+			src: `package demo
+
+func Halve(N int) int {
+	for N > 1 {
+		N /= 2
+	}
+	return N
+}
+`,
+			guard: "N > 1", body: "N /= 2", loop: "for N > 1 {", name: "N", symbol: "M",
+		},
+		"a declaration the lift refuses": {
+			src: `package demo
+
+func Halve(n int) int {
+	n = 4
+	for n > 1 {
+		n /= 2
+	}
+	return n
+}
+`,
+			guard: "n > 1", body: "n /= 2", loop: "for n > 1 {", name: "n", symbol: "N",
+		},
+	}
+	for name, testCase := range cases {
+		t.Run(name, func(t *testing.T) {
+			report, _ := analyzeSource(t, testCase.src)
+			loop := findResult(t, report, testCase.src, analysis.TargetStatement, testCase.loop)
+			if loop == nil {
+				t.Fatalf("no statement result begins with %q", testCase.loop)
+			}
+			guard := findResult(t, report, testCase.src, analysis.TargetExpression, testCase.guard)
+			if guard == nil {
+				t.Fatalf("no expression result begins with %q", testCase.guard)
+			}
+			body := findResult(t, report, testCase.src, analysis.TargetStatement, testCase.body)
+			if body == nil {
+				t.Fatalf("no statement result begins with %q", testCase.body)
+			}
+			checkChildWork(t, guard, loop, "1 + log₂ "+testCase.symbol, "⌊log₂ "+testCase.symbol+"⌋ + 1")
+			checkChildWork(t, body, loop, "log₂ "+testCase.symbol, "⌊log₂ "+testCase.symbol+"⌋")
+
+			// Nothing else in the file carries a record: the loop keeps its own bound
+			// and its own two counts, the enclosing declaration carries nothing, and a
+			// subexpression of the guard is a different node from the guard itself.
+			if loop.Cumulative != nil {
+				t.Errorf("the loop carries a cumulative record: %+v", *loop.Cumulative)
+			}
+			for i, result := range report.Results {
+				if result.Cumulative != nil && &report.Results[i] != guard && &report.Results[i] != body {
+					t.Errorf("result %d (%s line %d) carries a cumulative record: %+v", i, result.Kind,
+						result.Target.Range.Start.Line, *result.Cumulative)
+				}
+			}
+		})
+	}
+}
+
+// TestHalvingChildrenCarryWorkNowhereElse covers the refusals: a loop whose time the
+// rules did not prove states no per-entry work for its guard or its body.
+//
+// Reasoning: a record rests on the loop's proved bound as much as on its counts, and the
+// bound is proved only where the guard comparison and the one halving step each carry an
+// established unconditional Θ(1) bound. Every fixture below is a loop the rule refuses,
+// exactly as TestHalvingCountsAreRefusedForUnsupportedShapes lists them, and in each of
+// them no result in the whole file carries a record.
+func TestHalvingChildrenCarryWorkNowhereElse(t *testing.T) {
+	cases := map[string]string{
+		"a body with a second statement": `package demo
+
+func Halve(n int) int {
+	step := 0
+	for n > 1 {
+		n /= 2
+		step++
+	}
+	return step + n
+}
+`,
+		"a loop inside a function literal": `package demo
+
+func Halve(n int) int {
+	run := func() int {
+		for n > 1 {
+			n /= 2
+		}
+		return n
+	}
+	return run()
+}
+`,
+		"a loop inside a conditional": `package demo
+
+func Halve(n int) int {
+	if n > 1 {
+		for n > 1 {
+			n /= 2
+		}
+	}
+	return n
+}
+`,
+		"a shift instead of a division": `package demo
+
+func Halve(n int) int {
+	for n > 1 {
+		n >>= 1
+	}
+	return n
+}
+`,
+		"a guard against a name": `package demo
+
+var limit = 1
+
+func Halve(n int) int {
+	for n > limit {
+		n /= 2
+	}
+	return n
+}
+`,
+	}
+	for name, src := range cases {
+		t.Run(name, func(t *testing.T) {
+			report, _ := analyzeSource(t, src)
+			for i, result := range report.Results {
+				if result.Cumulative != nil {
+					t.Errorf("result %d (%s line %d) carries a record: %+v", i, result.Kind,
+						result.Target.Range.Start.Line, *result.Cumulative)
+				}
+			}
+		})
+	}
+}
+
+// checkChildWork asserts one halving loop child's cumulative record against that loop,
+// in the growth it adds up to and the exact number of times it runs, which are two
+// different facts.
+func checkChildWork(t *testing.T, child *analysis.Result, loop *analysis.Result, growth, count string) {
+	t.Helper()
+	cumulative := child.Cumulative
+	if cumulative == nil {
+		t.Fatal("the loop's child carries no cumulative record")
+	}
+	if cumulative.Kind != analysis.Theta {
+		t.Errorf("kind = %v, want the tight relation", cumulative.Kind)
+	}
+	if cumulative.Expression != growth {
+		t.Errorf("expression = %q, want the growth %q", cumulative.Expression, growth)
+	}
+	if cumulative.Count != count {
+		t.Errorf("count = %q, want the exact count %q", cumulative.Count, count)
+	}
+	if cumulative.Count == cumulative.Expression {
+		t.Error("the record states the exact count as the growth")
+	}
+	if cumulative.Certainty != analysis.CertaintyEstablished {
+		t.Errorf("certainty = %v, want established", cumulative.Certainty)
+	}
+	if cumulative.Over != analysis.CumulativeHalving {
+		t.Errorf("over = %v, want the halving kind", cumulative.Over)
+	}
+	if cumulative.Scope != "one entry into the enclosing halving loop" {
+		t.Errorf("scope = %q", cumulative.Scope)
+	}
+	if want := loop.Target.Range.Start.Line; cumulative.Loop != want {
+		t.Errorf("the record names the loop at line %d, want the enclosing one at line %d",
+			cumulative.Loop, want)
+	}
+	if len(cumulative.Evidence) == 0 {
+		t.Error("the record carries no evidence")
+	}
+	for _, clause := range cumulative.Evidence {
+		if strings.TrimSpace(clause) == "" {
+			t.Error("the record carries a blank evidence clause")
+		}
+	}
+	if loop.Halving == nil {
+		t.Fatal("the loop carries no counts to state the size in")
+	}
+	if cumulative.Dimension != loop.Halving.Dimension {
+		t.Errorf("dimension %+v differs from the loop's %+v", cumulative.Dimension, loop.Halving.Dimension)
+	}
+	// The child keeps its own per-execution bound and carries no size of its own, so
+	// the cumulative figure is a second quantity and never a replacement for it.
+	if !child.Supported() || child.Time.Growth != analysis.GrowthConstant || child.Time.Expression != "1" {
+		t.Errorf("the child's own bound changed: %s", describeBound(*child))
+	}
+	if child.Time.Dimension != (analysis.Dimension{}) {
+		t.Errorf("the child's own bound carries a size: %+v", child.Time.Dimension)
+	}
+}
+
 // TestHalvingRefusalsKeepTheLoopFact states the boundary the refusals leave: a
 // declaration that does not lift still reports the loop's own proved bound, so a
 // refusal is a statement about the composition and never about the loop.

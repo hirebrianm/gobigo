@@ -119,6 +119,31 @@ func lineOf(t *testing.T, source, anchor string) int {
 	return 1 + strings.Count(source[:offset], "\n")
 }
 
+// entryOf returns one report entry, from the heading line that begins with heading up
+// to the next entry's heading, so a check about one entry cannot be satisfied by a
+// later entry of a different role. It fails when the report holds no such entry.
+func entryOf(t *testing.T, stdout, heading string) string {
+	t.Helper()
+	lines := strings.Split(stdout, "\n")
+	for index, line := range lines {
+		if !strings.HasPrefix(strings.TrimSpace(line), heading) {
+			continue
+		}
+		indent := len(line) - len(strings.TrimLeft(line, " "))
+		end := index + 1
+		for end < len(lines) {
+			next := lines[end]
+			if next == "" || len(next)-len(strings.TrimLeft(next, " ")) <= indent {
+				break
+			}
+			end++
+		}
+		return strings.Join(lines[index:end], "\n")
+	}
+	t.Fatalf("stdout reports no entry beginning with %q:\n%s", heading, stdout)
+	return ""
+}
+
 func TestAnalyzeSummarizesDeclarations(t *testing.T) {
 	workspace(t, map[string]string{
 		"demo.go":  mixed,
@@ -1153,7 +1178,7 @@ func TestExplainStatesABodyStatementsCumulativeWork(t *testing.T) {
 		t.Errorf("stdout does not state the cumulative work %q:\n%s", stated, stdout)
 	}
 	// The figure belongs to the statement it was established for and to no other:
-	// exactly one in the whole report, under the body statement's own entry.
+	// exactly one in this file's whole report, under the body statement's own entry.
 	if count := strings.Count(stdout, "cumulative work:"); count != 1 {
 		t.Errorf("the cumulative work is stated %d times, want once:\n%s", count, stdout)
 	}
@@ -1395,6 +1420,68 @@ func TestExplainStatesBothHalvingCounts(t *testing.T) {
 	if strings.Contains(summary, "halving counts:") {
 		t.Errorf("the summary reports halving counts:\n%s", summary)
 	}
+	// Each proved loop's two operations state the work they perform over one entry
+	// into that loop, under the entry that operation owns and nowhere else. The growth
+	// and the exact count are checked as separate facts, and each check is scoped to
+	// that one entry, so a later entry of the other role cannot satisfy it.
+	for _, want := range []struct {
+		anchor string
+		body   string
+		symbol string
+		name   string
+	}{
+		{"\tfor n > 1 {\n\t\tn /= 2", "n /= 2", "N", "n"},
+		{"\tfor n > 1 {\n\t\tn = n / 2", "n = n / 2", "N", "n"},
+		{"\tfor N > 1 {", "N /= 2", "M", "N"},
+	} {
+		loopLine := lineOf(t, halvingFixture, want.anchor)
+		size := fmt.Sprintf("%s = max(1, %s) at entry", want.symbol, want.name)
+		step := entryOf(t, stdout, fmt.Sprintf("statement, line %d:3:", lineOf(t, halvingFixture, want.body)))
+		checks := []struct {
+			entry string
+			role  string
+			facts []string
+		}{
+			{step, "the halving step", []string{
+				"cumulative work: Θ(log₂ " + want.symbol + ")",
+				fmt.Sprintf("at line %d", loopLine),
+				size,
+				"costs Θ(1) per execution",
+				"runs exactly ⌊log₂ " + want.symbol + "⌋ times",
+				"does no work when " + want.name + " starts at one or below",
+			}},
+			{entryOf(t, stdout, fmt.Sprintf("expression, line %d:6:", loopLine)), "the guard", []string{
+				"cumulative work: Θ(1 + log₂ " + want.symbol + ")",
+				fmt.Sprintf("at line %d", loopLine),
+				size,
+				"costs Θ(1) per evaluation",
+				"runs exactly ⌊log₂ " + want.symbol + "⌋ + 1 times including the final failed test",
+				"runs once when " + want.name + " starts at one or below",
+			}},
+		}
+		for _, check := range checks {
+			entry := flatten(check.entry)
+			for _, fact := range check.facts {
+				if !strings.Contains(entry, fact) {
+					t.Errorf("%s's entry does not state %q:\n%s", check.role, fact, check.entry)
+				}
+			}
+		}
+	}
+	if count := strings.Count(stdout, "cumulative work:"); count != 6 {
+		t.Errorf("the halving children's work is stated %d times, want six:\n%s", count, stdout)
+	}
+	// The loop the rule refused is not proved, so its own entry and its guard's state
+	// no cumulative work over one entry into it.
+	for _, heading := range []string{
+		fmt.Sprintf("statement, line %d:", lineOf(t, halvingFixture, "\tfor n > 1 {\n\t\tn /= 2\n\t\tstep++")),
+		fmt.Sprintf("expression, line %d:6:", lineOf(t, halvingFixture, "\tfor n > 1 {\n\t\tn /= 2\n\t\tstep++")),
+	} {
+		if entry := entryOf(t, stdout, heading); strings.Contains(entry, "cumulative work:") {
+			t.Errorf("a loop the rule refused states cumulative work for its children:\n%s", entry)
+		}
+	}
+
 	// The declarations that hold nothing but a proved halving loop lift that loop's
 	// bound, so a budget run over this file reports a proven exceedance and names the
 	// size and the budget it exceeds. The refused loop's declaration stays

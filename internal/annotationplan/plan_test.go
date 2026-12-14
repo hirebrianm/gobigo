@@ -688,7 +688,10 @@ func TestLinearAnnotationsCarrySizeAndCount(t *testing.T) {
 // body and guard counts with their mandatory scope qualifier, and neither is a bound:
 // the bound is in `Time`. The halving assignment stays the ordinary Θ(1) it always was,
 // and Counted — whose loop the rules refuse and whose declaration does not lift —
-// carries no count at all.
+// carries no count at all. Neither the loop's condition nor its halving step carries a
+// cumulative field either, because this increment leaves those two records
+// explain-only: the loop already states both exact counts here, and `explain` is where
+// each operation's cumulative work is reported.
 func TestHalvingAnnotationsCarrySizeAndBothCounts(t *testing.T) {
 	const src = "package demo\n" +
 		"\n" +

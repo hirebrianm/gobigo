@@ -25,8 +25,8 @@ declarations, expressions, function calls, branches, and loops contribute to tha
 
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
-> **Project status:** Milestone M2, part 5 — logarithmic time for simple integer-halving loops — delivered; milestone
-> M2 is still in progress. This section is the current status reference for the project.
+> **Project status** — M2 loop analysis is in progress. Part 6 adds cumulative work for the comparison and
+> assignment in a proved integer-halving loop.
 >
 > The `gobigo` CLI implements `analyze`, `explain`, `check`, `annotate`, `strip`, `help`, and `version`. The analysis
 > is time-only and single-file: a supported tight bound is `Θ(1)`, and two growing bounds are proved. The first is
@@ -61,6 +61,9 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 > return of the same parameter or an integer literal. Where the proof does not hold, the loop and the declaration stay
 > unknown, and a budget run over an unknown stays inconclusive; over a proved one it is a proven exceedance of the
 > constant time budget.
+>
+> For a proved halving loop, `gobigo explain` also shows cumulative work for the assignment and the comparison.
+> At an entry value of eight the assignment runs three times and the comparison runs four times.
 >
 > Also implemented: the local QA workflow and continuous integration, the source annotation specification
 > ([docs/annotations.md](docs/annotations.md)), deterministic target selection with read-only source loading,
@@ -938,8 +941,9 @@ range carries its `Input size` and its `Iterations` field; a direct statement of
 taken at range entry, its own `Time`, and the `Cumulative time` and `Executions` the analysis established for it over
 one entry into the loop; and a recognized halving loop carries the size the value at loop entry is stated in, its own
 `Time`, and `Iterations` and `Evaluations` for its body and its condition, each scoped to one execution of it.
-Nothing else does. A failed analysis is an error with no requests, never an empty request
-set, because an empty set would ask the refresh lifecycle to remove the annotations a file already holds.
+Nothing else does. A proved halving loop's two cumulative records currently appear only in `gobigo explain`, because
+that loop already states both counts here. A failed analysis is an error with no requests, never an empty request set,
+because an empty set would ask the refresh lifecycle to remove the annotations a file already holds.
 
 #### An actual example
 
@@ -1121,10 +1125,11 @@ entries`. A range statement is reported as the statement it is; the count is an 
 never a separate kind of target.
 
 **A body statement's cumulative work is a separate optional fact too.** Where a loop's time is proved, each direct
-statement of its body carries `Result.Cumulative` — the loop's physical line, the scope of one entry into it, the very
-dimension the loop's count and bound carry, the relation and expression `Θ(symbol)`, and the evidence — which
-`explain` renders under `cumulative work`. It is not a `Bound`: it is a total over one entry and never an inclusive
-time, so it cannot be read as one or compared with a per-invocation budget.
+statement of its body carries `Result.Cumulative` — the loop's physical line, the kind of loop that holds it, the
+scope of one entry into it, the very dimension the loop's count and bound carry, the relation and growth it adds up
+to, the exact number of runs, and the evidence — which `explain` renders under `cumulative work`. The growth and the
+count are separate facts and a record carries both. It is not a `Bound`: it is a total over one entry and never an
+inclusive time, so it cannot be read as one or compared with a per-invocation budget.
 
 The count is established only for a range statement that is a direct statement of the body of one non-generic
 function declaration or method, over that declaration's own slice parameter of fixed-width scalar elements, with a
@@ -1191,6 +1196,16 @@ is inconclusive rather than a verdict; over the proved shape it is a proven exce
 counts live in `Result.Halving` as a typed record — scope, dimension, both formulas, certainty, and evidence — and the
 time proof rests on the same established facts, the loop's own dimension and the cost of its two operations. Nothing
 parses rendered output.
+
+For a proved halving loop, `Result.Cumulative` records the exact count separately from the time bound for each
+operation. Both cost `Θ(1)` each time they run. The figures cover one entry into the loop and exclude setup.
+
+| Operation | Exact count | Cumulative time |
+| --- | --- | --- |
+| Assignment | `⌊log₂ N⌋` | `Θ(log₂ N)` |
+| Comparison | `⌊log₂ N⌋ + 1` | `Θ(1 + log₂ N)` |
+
+Only `explain` shows these two totals. They add no extra cost to the loop or its enclosing declaration.
 
 **The single-file model is stated once, and its consequences at the file.** Every report opens with the model that
 bounds it: bounds are inclusive, per invocation of a function or closure and per execution of a statement or
@@ -1347,8 +1362,8 @@ here carries one: not the declaration, not the loop, not the statements outside 
 
 And this is the real `gobigo explain` output for one halving loop, whose shape the proof and its narrow lift are
 stated for: the loop is the declaration's first statement and the closing return hands back the same parameter, so
-the declaration and the loop both report the proved logarithmic bound, and the loop's line carries the two exact
-counts beside it:
+the declaration and the loop both report the proved logarithmic bound, the loop's line carries the two exact counts
+beside it, and the loop's two operations each carry the work they perform over one entry into it:
 
 ```go
 // Halve divides n by two while n is greater than one.
@@ -1412,9 +1427,18 @@ func Halve(n int) int {
           and the width of the Go type limits the values that parameter can hold
     expression, line 5:6: Θ(1)
       comparison of fixed-width scalar values
+      cumulative work: Θ(1 + log₂ N) over one entry into the enclosing halving loop
+                       at line 5, where N = max(1, n) at entry. This comparison costs
+                       Θ(1) per evaluation and runs exactly ⌊log₂ N⌋ + 1 times
+                       including the final failed test. It runs once when n starts at
+                       one or below.
       because: comparison of two resolved fixed-width scalars
     statement, line 6:3: Θ(1)
       simple assignment of supported scalar values
+      cumulative work: Θ(log₂ N) over one entry into the enclosing halving loop at
+                       line 5, where N = max(1, n) at entry. This assignment costs Θ(1)
+                       per execution and runs exactly ⌊log₂ N⌋ times. It does no
+                       work when n starts at one or below.
       because:
           every right-hand side is a supported fixed-width scalar operation
           every destination is storage of a fixed width
@@ -1423,12 +1447,11 @@ func Halve(n int) int {
       because: every returned expression is a supported fixed-width scalar operation
 ```
 
-Every time claim here names its size and its scope: the declaration's bound is measured over one invocation of it and
-the loop's over one execution of it, and both state that N is `max(1, n)`, the entry value clamped from below at one.
-The `halving counts` line remains a frequency separate from the bound — it says exactly how many times the body runs
-and how many times the condition is evaluated per entry into the loop, and neither is a bound or a time claim. Where
-the proof does not hold — a loop beside a reassignment, a second loop, a mixed body, a shape the lift refuses — the
-loop keeps its counts and stays `unknown`, and no logarithmic cost is invented for it.
+Here the loop starts with the argument passed to `Halve`, so the loop and the function share one input size.
+A preceding reassignment or a second loop can prevent a function-wide proof while leaving the local proof intact.
+
+For `Halve(8)`, the assignment takes `n` from 8 to 4 to 2 to 1. The fourth comparison ends the loop. For
+`Halve(1)`, only that final comparison runs. This is why the two `cumulative work` lines differ.
 
 A file the checker reports two problems in shows the two presentations at the file. This is the real end of the
 `analyze` report for one:
@@ -1819,9 +1842,11 @@ demo.go: would change
 
 `annotate` currently emits only the supported time classifications the analysis engine can establish from one file,
 and renders an unknown result as an explicit unknown rather than as a bound. It does not invent space measures,
-best/worst/expected cases, optimization advice, or bounds for opaque calls and unresolved imports; the one count it
-emits is the body count the analysis established for a proved linear range. Use `gobigo explain` when the full
-statement and expression evidence matters.
+best/worst/expected cases, optimization advice, or bounds for opaque calls and unresolved imports. The counts it emits
+are the ones the analysis established for the target the annotation describes. A proved linear range states its
+`Iterations`, a recognized halving loop states its `Iterations` and `Evaluations`, and a direct statement of a proved
+range body states the `Executions` and `Cumulative time` of that one entry. A halving loop's two cumulative records stay
+in `explain` and never become fields. Use `gobigo explain` when the full statement and expression evidence matters.
 
 ### Continuous integration
 
@@ -1890,7 +1915,7 @@ Implemented commands:
 | `gobigo --help`, `gobigo -h`, `gobigo help` | Print help to standard output; exit status 0. |
 | `gobigo --version`, `gobigo -v`, `gobigo version` | Print the version to standard output; exit status 0. |
 | `gobigo analyze TARGET...` | Report the time complexity of the named functions and methods; read-only; exit status 0, or 1 on an invalid invocation or target, a load, parse, or analysis failure, or an output write failure. |
-| `gobigo explain TARGET...` | Report the same results statement by statement and expression by expression, with the evidence behind them, a bounded range loop's exact body count, an integer-halving loop's exact body and guard counts, and the cumulative work of a direct statement of a proved body; read-only; same exit statuses. |
+| `gobigo explain TARGET...` | Show the evidence for each result, exact loop counts, and cumulative work for supported operations. Read-only, with the same exit statuses as `analyze`. |
 | `gobigo check [--max-time=constant] TARGET...` | Report the named declarations and evaluate them against an explicitly selected budget; read-only; exit 0 on a pass, 2 on a proven budget violation, 3 when inconclusive, or 1 on an invalid invocation or target, an attempted exclusion that is not a valid directive, a load, parse, analysis, or output failure. |
 | `gobigo annotate [--dry-run] [--detail=LEVEL] TARGET...` | Insert or refresh supported GoBigO annotations at `summary`, `blocks`, `statements` (default), `expressions`, or `educational` detail; dry-run diffs go to stdout and all status, including the model note, to stderr. |
 | `gobigo strip [--dry-run] TARGET...` | Remove validated GoBigO-owned annotation units without analyzing; dry-run diffs go to stdout and all status to stderr. |

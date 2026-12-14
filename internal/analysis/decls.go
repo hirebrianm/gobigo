@@ -66,9 +66,18 @@ func (a *analyzer) recordFunction(decl ast.Node) {
 // recordExpression records the expression-level result of one call or binary
 // operation, through the same memo the statement enclosing it composes, so the
 // expression is evaluated once and reported once.
+//
+// One record can sit on an expression. A proved halving loop leaves the cumulative
+// work of its guard comparison there, beside the statement record its body assignment
+// carries, because a comparison is an expression and not a statement. The loop is
+// visited first, so the record is here already and it rides along beside the
+// classification and changes none of it. Only the very node the shape matched on
+// carries one, never a subexpression of that guard.
 func (a *analyzer) recordExpression(expr ast.Expr) {
 	if discovered := a.nodes[expr]; discovered != nil {
-		a.add(discovered, TargetExpression, "", a.classifyExpr(expr))
+		classified := a.classifyExpr(expr)
+		classified.cumulative = a.cumulative[expr]
+		a.add(discovered, TargetExpression, "", classified)
 	}
 }
 

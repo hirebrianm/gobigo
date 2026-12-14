@@ -158,7 +158,12 @@ What the analysis reports today:
   taken over the count of one entry into the loop, named by the loop's own
   physical line: it does not replace the statement's Θ(1), is not added to the
   loop's Θ(1 + n) or to the declaration's bound, and says nothing about how many
-  times the enclosing declaration reaches the loop. Nothing else gains one.
+  times the enclosing declaration reaches the loop.
+
+  For a proved halving loop, explain reports the cumulative work of the
+  assignment, Θ(log₂ N), and the comparison, Θ(1 + log₂ N), over one loop
+  entry. Both cost Θ(1) per execution. At n = 8 the assignment runs three
+  times and the comparison runs four times, including the final failed test.
 
 Evidence is single-file: each file is type-checked on its own with no importer
 installed, so no import is loaded. Work that depends on an import has no bound
