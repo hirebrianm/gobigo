@@ -29,17 +29,20 @@
 // # The supported verdict
 //
 // Over is the verdict that a declaration is proven to exceed its budget. It is
-// reachable only from a growth class that grows faster than a constant, and the
-// only one the analyzer reports today is linear: a declaration whose established
-// bound is Θ(1 + n), with the size it grows in carried on the bound's own typed
-// dimension, is proven over the constant budget. The class and the dimension are
-// read from the bound's fields and cross-checked against its expression and against
-// each other, so a fabricated expression, a contradictory pair, an absent dimension, a
-// dimension that names no parameter or defines a size by something other than that
-// parameter's length, a conditional or unknown bound, an opaque call, or missing
-// evidence is never a violation: it is unknown, and unknown is Inconclusive. The
-// comparator's other superconstant classes are exercised on synthetic growth facts in
-// the package tests, and those facts are not analyzer output.
+// reachable only from a growth class that grows faster than a constant, and two of
+// them are reachable from analyzer output today: a declaration whose established bound
+// is Θ(1 + n) — linear in the length the slice a range loop traverses — and one whose
+// established bound is Θ(1 + log₂ N) — logarithmic in the value the integer parameter
+// of a recognized halving loop held at loop entry — are both proven over the constant
+// budget. In each case the size it grows in is carried on the bound's own typed
+// dimension. The class and the dimension are read from the bound's fields and
+// cross-checked against its expression and against each other, so a fabricated
+// expression, a contradictory pair, an absent dimension, a dimension that names no
+// parameter or defines a size by something other than that parameter, a conditional or
+// unknown bound, an opaque call, or missing evidence is never a violation: it is
+// unknown, and unknown is Inconclusive. The comparator's other superconstant classes
+// are exercised on synthetic growth facts in the package tests, and those facts are not
+// analyzer output.
 //
 // # Coverage is not a pass
 //
@@ -124,11 +127,12 @@ func (b Budget) Selected() bool { return b.Kind == BudgetConstantTime }
 // Growth is an asymptotic growth class a bound asserts.
 //
 // The classes are the absence of a class, the class that does not grow, and the
-// classes a proven exceedance can rest on. Linear is the fastest a real bound grows
-// today, so it is the only superconstant class a run over real source reaches; the
-// ones above it are implemented because the comparator states a closed order over
-// growth rather than a list of the shapes the analyzer happens to produce, and the
-// package tests exercise them on synthetic facts that are not analyzer output.
+// classes a proven exceedance can rest on. Two of the growing ones are reachable from
+// real analyzer output today: Linear, for a proved range loop, and Logarithmic, for a
+// proved integer-halving loop. Linear is still the fastest of the two, and the ones
+// above it are implemented because the comparator states a closed order over growth
+// rather than a list of the shapes the analyzer happens to produce, so the package
+// tests exercise them on synthetic facts that are not analyzer output.
 type Growth int
 
 const (
@@ -594,6 +598,17 @@ func factOf(bound analysis.Bound) Fact {
 			Evidence:    bound.Evidence,
 			Dimension:   bound.Dimension,
 		}
+	case analysis.GrowthLogarithmic:
+		if !logarithmicDimensionConsistent(bound.Dimension) ||
+			bound.Expression != "1 + log₂ "+bound.Dimension.Symbol {
+			return Fact{}
+		}
+		return Fact{
+			Growth:      GrowthLogarithmic,
+			Established: established,
+			Evidence:    bound.Evidence,
+			Dimension:   bound.Dimension,
+		}
 	default:
 		return Fact{}
 	}
@@ -621,6 +636,38 @@ func linearDimensionConsistent(dimension analysis.Dimension) bool {
 		return false
 	}
 	return dimension.Definition == dimension.Symbol+" = len("+dimension.Name+")"
+}
+
+// logarithmicDimensionConsistent reports whether one bound's dimension states a size
+// a reader can resolve for a bound that grows with its logarithm.
+//
+// The consistency is the same three-field agreement linearDimensionConsistent asks of
+// a linear bound, with the one difference that the size here is a value and not a
+// length: the definition must be exactly the clamped entry value of the parameter the
+// dimension names, so a logarithmic bound can never state a size defined by something
+// other than that parameter. Nothing here is read out of prose.
+func logarithmicDimensionConsistent(dimension analysis.Dimension) bool {
+	if dimension.Name == "" || dimension.Name == "_" || !token.IsIdentifier(dimension.Name) {
+		return false
+	}
+	if dimension.Symbol != logarithmicSymbol(dimension.Name) {
+		return false
+	}
+	return dimension.Definition == dimension.Symbol+" = max(1, "+dimension.Name+")"
+}
+
+// logarithmicSymbol returns the one size symbol a logarithmic bound growing in a
+// parameter of the given name may carry.
+//
+// N is the symbol such a size is stated in, and it yields when the parameter owns that
+// name, so a parameter named N is stated in M. This is the same choice the analysis
+// makes for its own dimension, restated here as the closed set of symbols a consumer
+// accepts rather than as a rule read from the analysis's text.
+func logarithmicSymbol(parameterName string) string {
+	if parameterName == "N" {
+		return "M"
+	}
+	return "N"
 }
 
 // approvedSymbol returns the one size symbol a bound growing in a parameter of the

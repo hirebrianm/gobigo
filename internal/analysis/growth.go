@@ -30,4 +30,16 @@ const (
 	// setup visible by adding it to the size instead of simplifying to Θ(symbol),
 	// so it is also a true statement about a zero-length input.
 	GrowthLinear
+	// GrowthLogarithmic is a bound that grows with the logarithm of one input size:
+	// Θ(1 + log₂ symbol), where the symbol is the one the bound carries on its
+	// Dimension. It is growth in the numeric value of that size under unit-cost
+	// integer operations and not in the length of any encoding of it, so it says
+	// nothing about an arbitrary-precision value, and the setup keeps the bound true
+	// at a size of one.
+	GrowthLogarithmic
 )
+
+// logarithmicExpression renders the bounded function of a bound that grows with the
+// logarithm of one input size: the setup, then the base-two logarithm of the symbol
+// the size is written in.
+func logarithmicExpression(symbol string) string { return "1 + log₂ " + symbol }

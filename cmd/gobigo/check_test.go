@@ -588,6 +588,83 @@ func TestCheckReportsAProvenLinearExceedance(t *testing.T) {
 	requireTreeUnchanged(t, root, before)
 }
 
+// halveLogarithmic is the canonical halving loop: one recognized halving loop as the
+// declaration's first statement with a closing return of the same parameter, the exact
+// shape the logarithmic proof and its narrow lift are stated for.
+const halveLogarithmic = `package demo
+
+// Halve divides n by two while n is greater than one.
+func Halve(n int) int {
+	for n > 1 {
+		n /= 2
+	}
+	return n
+}
+`
+
+// TestCheckReportsAProvenLogarithmicExceedance covers the second finding a real
+// violation produces: the proved Θ(1 + log₂ N) bound grows with the logarithm of an
+// input size, so it exceeds the constant time budget, and the finding names the
+// declaration, its physical position, the bound, the size it grows in and the scope it
+// is measured over, the budget it is compared against, and the run states its outcome
+// and exits 2. The size and the definition come from the bound's own typed dimension,
+// so a reader is told N is the maximum of one and the value the parameter held.
+//
+// The same file under a bare check stays an inventory, and the same file with the loop
+// beside another growing part stays inconclusive: a composition the rules refuse is
+// unknown, and unknown is never a violation.
+func TestCheckReportsAProvenLogarithmicExceedance(t *testing.T) {
+	root := workspace(t, map[string]string{"demo.go": halveLogarithmic})
+	before := snapshotTree(t, root)
+
+	stdout, stderr, code := execute(t, "check", "--max-time="+budgetToken, "demo.go")
+	if code != checkNeedsImprovement {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, checkNeedsImprovement, stderr)
+	}
+	flat := flatten(stdout)
+	for _, want := range []string{
+		"demo.go: func Halve, line 4: Θ(1 + log₂ N)",
+		"N = max(1, n), measured over one invocation of the declaration",
+		"exceeds the O(1) per invocation budget selected with --max-time=constant",
+		"evaluated 1 declaration: 0 within, 1 over, 0 inconclusive (1 established, 0 conditional, 0 unknown)",
+		"outcome: needs improvement",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("stdout does not contain %q:\n%s", want, stdout)
+		}
+	}
+	requireTreeUnchanged(t, root, before)
+
+	stdout, stderr, code = execute(t, "check", "demo.go")
+	if code != checkInconclusive {
+		t.Fatalf("bare check: exit code = %d, want %d (stderr %q)", code, checkInconclusive, stderr)
+	}
+	if flat := flatten(stdout); !strings.Contains(flat, "budget: none selected") ||
+		!strings.Contains(flat, "outcome: inconclusive") {
+		t.Errorf("the bare check did not state that it applied no policy:\n%s", stdout)
+	}
+	requireTreeUnchanged(t, root, before)
+
+	// The same loop beside a proved linear one is a sum this analysis does not perform,
+	// so the declaration stays unknown and the run stays inconclusive: a composition the
+	// rules refuse is never a violation, however two proved parts sit beside each other.
+	mixed := strings.Replace(strings.Replace(halveLogarithmic,
+		"func Halve(n int) int {", "func Halve(n int, other []int) int {", 1),
+		"\t}\n\treturn n\n}",
+		"\t}\n\ttotal := 0\n\tfor _, v := range other {\n\t\ttotal += v\n\t}\n\treturn total\n}", 1)
+	workspace(t, map[string]string{"demo.go": mixed})
+	stdout, stderr, code = execute(t, "check", "--max-time="+budgetToken, "demo.go")
+	if code != checkInconclusive {
+		t.Fatalf("mixed body: exit code = %d, want %d (stderr %q)", code, checkInconclusive, stderr)
+	}
+	if !strings.Contains(stdout, "func Halve") {
+		t.Errorf("the mixed declaration is not reported:\n%s", stdout)
+	}
+	if strings.Contains(stdout, "outcome: needs improvement") {
+		t.Errorf("a body the rules refuse is a violation:\n%s", stdout)
+	}
+}
+
 // undecidedFile is the fixture the "never a pass" rule is reasoned against: one
 // established constant, one supported bound that rests on an assumption, and one
 // declaration the rules do not support. None of the three grows with an input size,

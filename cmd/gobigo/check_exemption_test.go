@@ -414,6 +414,97 @@ func TestAStatementSkipPassesTheRemainderOfALinearDeclaration(t *testing.T) {
 	requireTreeUnchanged(t, root, before)
 }
 
+// exemptLogarithmicWhole is a proved logarithmic declaration excluded whole, and
+// exemptLogarithmicLoop is the same declaration with the exclusion narrowed to the
+// loop itself. The loop is the body's only statement, so the narrowed check assesses
+// the closing return alone: a constant, so the run passes for what it assessed and
+// states no whole certificate.
+const (
+	exemptLogarithmicWhole = `package demo
+
+//gobigo:skip-check the halving schedule is fixed by an external contract
+// Halve divides n by two while n is greater than one.
+func Halve(n int) int {
+	for n > 1 {
+		n /= 2
+	}
+	return n
+}
+`
+	exemptLogarithmicLoop = `package demo
+
+// Halve divides n by two while n is greater than one, the loop excluded.
+func Halve(n int) int {
+	//gobigo:skip-check the halving schedule is fixed by an external contract
+	for n > 1 {
+		n /= 2
+	}
+	return n
+}
+`
+)
+
+// TestAWholeSkipIgnoresAProvedLogarithmicLoop covers the directive's precedence over
+// the logarithmic bound: the declaration is excluded as a unit with its identity, its
+// location, and its reason, its proved bound decides nothing while it is excluded, and
+// a selection with nothing else in it evaluates nothing and stays inconclusive.
+func TestAWholeSkipIgnoresAProvedLogarithmicLoop(t *testing.T) {
+	root := workspace(t, map[string]string{"demo.go": exemptLogarithmicWhole})
+	before := snapshotTree(t, root)
+	stdout, stderr, code := execute(t, "check", "--max-time="+budgetToken, "demo.go")
+
+	if code != checkInconclusive {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, checkInconclusive, stderr)
+	}
+	flat := flatten(stdout)
+	for _, want := range []string{
+		"demo.go: func Halve, line " + strconv.Itoa(lineOf(t, exemptLogarithmicWhole, "func Halve")) +
+			": excluded by directive, line " +
+			strconv.Itoa(lineOf(t, exemptLogarithmicWhole, "//gobigo:skip-check")) +
+			": the halving schedule is fixed by an external contract",
+		"evaluated 0 declarations: 0 within, 0 over, 0 inconclusive",
+		"outcome: inconclusive",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("stdout does not contain %q:\n%s", want, stdout)
+		}
+	}
+	if strings.Contains(flat, "Θ(1 + log₂") || strings.Contains(flat, "needs improvement") {
+		t.Errorf("an excluded logarithmic declaration was decided:\n%s", stdout)
+	}
+	requireTreeUnchanged(t, root, before)
+}
+
+// TestAStatementSkipPassesTheRemainderOfALogarithmicDeclaration covers the scoped pass
+// over the shape the logarithmic proof produces: the loop is excluded as one statement,
+// the closing return is an established constant, and the run passes for what it
+// assessed, labelled partial. The declaration's own bound is stated as context with its
+// size and its scope, and the exclusion decides nothing the analysis did not prove.
+func TestAStatementSkipPassesTheRemainderOfALogarithmicDeclaration(t *testing.T) {
+	root := workspace(t, map[string]string{"demo.go": exemptLogarithmicLoop})
+	before := snapshotTree(t, root)
+	stdout, stderr, code := execute(t, "check", "--max-time="+budgetToken, "demo.go")
+
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	flat := flatten(stdout)
+	for _, want := range []string{
+		"partial coverage, 1 statement excluded by directive, 1 statement assessed, " +
+			"declaration bound Θ(1 + log₂ N)",
+		"N = max(1, n), measured over one invocation of the declaration",
+		"excluded line " + strconv.Itoa(lineOf(t, exemptLogarithmicLoop, "for n > 1 {")) +
+			" by directive: the halving schedule is fixed by an external contract",
+		"line " + strconv.Itoa(lineOf(t, exemptLogarithmicLoop, "return n")) + ": Θ(1)",
+		"outcome: pass (partial coverage)",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("stdout does not contain %q:\n%s", want, stdout)
+		}
+	}
+	requireTreeUnchanged(t, root, before)
+}
+
 // TestAnUnmarkedRangeStatementIsStillAssessed covers the regression a distinct
 // statement kind would cause, and the exemption it doubles as a guard for.
 //
@@ -1049,6 +1140,68 @@ func TestAnnotateAndStripPreserveDirectives(t *testing.T) {
 	}
 	if !strings.Contains(flatten(stdout), "excluded by directive") {
 		t.Errorf("the exclusion was lost by the round trip:\n%s", stdout)
+	}
+}
+
+// TestAnnotateAndStripPreserveALogarithmicDeclaration covers the lifecycle over the
+// shape the logarithmic proof produces: annotate places the declaration block with
+// its input size before its time, the loop-only block with both exact counts scoped
+// per execution, and strip restores the original bytes exactly so the proof and the
+// check that reports it survive the round trip.
+func TestAnnotateAndStripPreserveALogarithmicDeclaration(t *testing.T) {
+	root := workspace(t, map[string]string{"demo.go": halveLogarithmic})
+	original := readFileString(t, filepath.Join(root, "demo.go"))
+
+	_, stderr, code := execute(t, "annotate", "demo.go")
+	if code != exitSuccess {
+		t.Fatalf("annotate: exit code = %d (stderr %q)", code, stderr)
+	}
+	if !strings.Contains(stderr, "demo.go: changed") {
+		t.Errorf("annotate did not report a change:\n%s", stderr)
+	}
+	annotated := readFileString(t, filepath.Join(root, "demo.go"))
+
+	// The declaration block states the size before the time, with the bound the
+	// proof established.
+	declBlock := "// gobigo| Input size: N = max(1, n)\n" +
+		"// gobigo| Time: Θ(1 + log₂ N)"
+	if !strings.Contains(annotated, declBlock) {
+		t.Errorf("annotate did not place the declaration block:\n%s", annotated)
+	}
+	// The loop-only block carries the exact counts, each scoped per execution, and
+	// the size as it stands at loop entry.
+	loopBlock := "\t// gobigo| Input size: N = max(1, n) at loop entry\n" +
+		"\t// gobigo| Time: Θ(1 + log₂ N)\n" +
+		"\t// gobigo| Iterations: ⌊log₂ N⌋ (per execution)\n" +
+		"\t// gobigo| Evaluations: ⌊log₂ N⌋ + 1 (per execution)"
+	if !strings.Contains(annotated, loopBlock) {
+		t.Errorf("annotate did not place the loop block:\n%s", annotated)
+	}
+	// The children of the loop are established constants, and nothing else in the
+	// file was given a logarithmic cost.
+	if got := strings.Count(annotated, "Θ(1 + log₂ N)"); got != 2 {
+		t.Errorf("Θ(1 + log₂ N) appears %d times, want 2:\n%s", got, annotated)
+	}
+
+	_, stderr, code = execute(t, "annotate", "demo.go")
+	if code != exitSuccess {
+		t.Fatalf("second annotate: exit code = %d (stderr %q)", code, stderr)
+	}
+	if !strings.Contains(stderr, "demo.go: unchanged") {
+		t.Errorf("a second annotate changed the file:\n%s", stderr)
+	}
+
+	if _, stderr, code := execute(t, "strip", "demo.go"); code != exitSuccess {
+		t.Fatalf("strip: exit code = %d (stderr %q)", code, stderr)
+	}
+	if got := readFileString(t, filepath.Join(root, "demo.go")); got != original {
+		t.Errorf("strip did not restore the original bytes:\n got %q\nwant %q", got, original)
+	}
+
+	// The proof and the violation it reports survive the round trip.
+	_, _, code = execute(t, "check", "--max-time="+budgetToken, "demo.go")
+	if code != checkNeedsImprovement {
+		t.Fatalf("check after strip: exit code = %d, want %d", code, checkNeedsImprovement)
 	}
 }
 

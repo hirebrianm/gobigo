@@ -2,6 +2,7 @@ package analysis_test
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -22,8 +23,9 @@ import (
 // each entry and once when it fails.
 //
 // What is asserted is as much about the loop's own result as about the counts: the
-// bound stays unknown, no range fact is invented for it, and the reason says which
-// construct the loop is.
+// inclusive time is now proved logarithmic in the same size the counts are stated in,
+// with established evidence and no assumption, no range fact is invented for it, and
+// the reason says which construct the loop is.
 func TestHalvingLoopCountsAreExact(t *testing.T) {
 	cases := map[string]struct {
 		src    string
@@ -128,11 +130,15 @@ func Halve(N int) int {
 				t.Fatalf("no statement result begins with %q", testCase.loop)
 			}
 			checkHalving(t, *loop, testCase.name, testCase.symbol)
-			if !strings.Contains(loop.Reason, "the inclusive cost of a halving loop is not established") {
+			if !strings.Contains(loop.Reason, "halving loop") {
 				t.Errorf("reason %q does not name the halving loop", loop.Reason)
 			}
-			if loop.Supported() {
-				t.Errorf("the loop carries a supported bound: %s", describeBound(*loop))
+			if loop.Time.Growth != analysis.GrowthLogarithmic {
+				t.Errorf("%s: growth = %d (%s), want the logarithmic class", name, loop.Time.Growth,
+					describeBound(*loop))
+			}
+			if want := "1 + log₂ " + testCase.symbol; loop.Time.Expression != want {
+				t.Errorf("%s: expression = %q, want %q", name, loop.Time.Expression, want)
 			}
 			if loop.Trips != nil || loop.Cumulative != nil {
 				t.Errorf("the loop carries a range fact: trips %+v cumulative %+v", loop.Trips, loop.Cumulative)
@@ -541,6 +547,333 @@ func TestTheCountsMatchTheLoopTheyDescribe(t *testing.T) {
 	}
 }
 
+// TestHalvingDeclarationIsLifted covers the narrow declaration lift: the shapes a
+// body may have for its one proved halving loop to lift the declaration's own bound.
+//
+// Reasoning: the loop is the body's first statement, so nothing before it can have
+// changed the parameter, and the value at function entry is the value the loop counts.
+// The size the loop is stated in is therefore also the invocation's dimension, and the
+// declaration states the same bound, the same dimension, and the same symbol as the
+// loop does. Each fixture holds exactly one proved halving loop and at most a closing
+// return over that same parameter or a literal; the loop's own counts are untouched.
+func TestHalvingDeclarationIsLifted(t *testing.T) {
+	cases := map[string]struct {
+		src    string
+		name   string
+		symbol string
+	}{
+		"the loop alone": {
+			src: `package demo
+
+func Halve(n int) int {
+	for n > 1 {
+		n /= 2
+	}
+	return n
+}
+`,
+			name: "n", symbol: "N",
+		},
+		"the division spelling": {
+			src: `package demo
+
+func Halve(n int) int {
+	for n > 1 {
+		n = n / 2
+	}
+	return n
+}
+`,
+			name: "n", symbol: "N",
+		},
+		"no return at all": {
+			src: `package demo
+
+func Halve(n int) {
+	for n > 1 {
+		n /= 2
+	}
+}
+`,
+			name: "n", symbol: "N",
+		},
+		"a return of an integer literal": {
+			src: `package demo
+
+func Halve(n int) int {
+	for n > 1 {
+		n /= 2
+	}
+	return 1
+}
+`,
+			name: "n", symbol: "N",
+		},
+		"an unsigned width": {
+			src: `package demo
+
+func Halve(n uint32) uint32 {
+	for n > 1 {
+		n /= 2
+	}
+	return n
+}
+`,
+			name: "n", symbol: "N",
+		},
+		"a named integer type": {
+			src: `package demo
+
+type count int
+
+func Halve(n count) count {
+	for n > 1 {
+		n /= 2
+	}
+	return n
+}
+`,
+			name: "n", symbol: "N",
+		},
+		"a pointer receiver": {
+			src: `package demo
+
+type box struct{ limit int }
+
+func (b *box) Halve(n int) int {
+	for n > 1 {
+		n /= 2
+	}
+	return n
+}
+`,
+			name: "n", symbol: "N",
+		},
+		"a parameter that already owns the symbol": {
+			src: `package demo
+
+func Halve(N int) int {
+	for N > 1 {
+		N /= 2
+	}
+	return N
+}
+`,
+			name: "N", symbol: "M",
+		},
+	}
+	for name, testCase := range cases {
+		t.Run(name, func(t *testing.T) {
+			report, _ := analyzeSource(t, testCase.src)
+			declaration := onlyFunction(t, report)
+			if declaration.Time.Growth != analysis.GrowthLogarithmic {
+				t.Fatalf("%s reports growth %d (%s), want the logarithmic class", name, declaration.Time.Growth,
+					describeBound(*declaration))
+			}
+			if want := "1 + log₂ " + testCase.symbol; declaration.Time.Expression != want {
+				t.Errorf("%s: expression = %q, want %q", name, declaration.Time.Expression, want)
+			}
+			if want := testCase.symbol + " = max(1, " + testCase.name + ")"; declaration.Time.Dimension.Definition !=
+				want {
+				t.Errorf("%s: dimension = %+v, want the definition %q", name, declaration.Time.Dimension, want)
+			}
+			if declaration.Time.Dimension.Name != testCase.name {
+				t.Errorf("%s: dimension names %q, want %q", name, declaration.Time.Dimension.Name, testCase.name)
+			}
+			if declaration.Time.Certainty != analysis.CertaintyEstablished ||
+				len(declaration.Time.Assumptions) != 0 || len(declaration.Time.Evidence) == 0 {
+				t.Errorf("%s: bound is not established with real evidence and no assumption: %+v", name,
+					declaration.Time)
+			}
+			if declaration.Trips != nil || declaration.Cumulative != nil || declaration.Halving != nil {
+				t.Errorf("%s: the declaration carries a per-statement fact: %+v", name, declaration)
+			}
+			// The loop keeps its own counts and its own bound: the lift adds a claim
+			// about the invocation and moves nothing off the statement it came from.
+			loop := findResult(t, report, testCase.src, analysis.TargetStatement,
+				"for "+testCase.name+" > 1 {")
+			if loop == nil {
+				t.Fatal("no statement result begins with the loop")
+			}
+			checkHalving(t, *loop, testCase.name, testCase.symbol)
+			if loop.Time.Growth != analysis.GrowthLogarithmic {
+				t.Errorf("%s: the loop reports growth %d (%s)", name, loop.Time.Growth, describeBound(*loop))
+			}
+		})
+	}
+}
+
+// TestHalvingDeclarationRefusals covers everything that keeps a declaration unknown
+// even where the loop itself has a proved logarithmic bound.
+//
+// Reasoning: the lift rests on one fact — nothing between the invocation and the loop
+// can change the parameter the size is the value of, and nothing else in the body
+// performs work the loop's bound does not cover. Each fixture breaks exactly one of
+// those, so a declaration bound would be a claim about a different quantity than the
+// loop counted. A body with two loops is the growing-child case: it stays unknown
+// rather than collapsing either bound into a constant.
+func TestHalvingDeclarationRefusals(t *testing.T) {
+	cases := map[string]string{
+		"a reassignment before the loop": `package demo
+
+func Halve(n int) int {
+	n = 4
+	for n > 1 {
+		n /= 2
+	}
+	return n
+}
+`,
+		"a local before the loop": `package demo
+
+func Halve(limit int) int {
+	n := limit
+	for n > 1 {
+		n /= 2
+	}
+	return n
+}
+`,
+		"a return before the loop": `package demo
+
+func Halve(n int) int {
+	if n < 1 {
+		return 0
+	}
+	for n > 1 {
+		n /= 2
+	}
+	return n
+}
+`,
+		"a second loop after the proved one": `package demo
+
+func Halve(n int, m int) int {
+	for n > 1 {
+		n /= 2
+	}
+	for m > 1 {
+		m /= 2
+	}
+	return n + m
+}
+`,
+		"a linear loop after the proved one": `package demo
+
+func Halve(n int, values []int) int {
+	for n > 1 {
+		n /= 2
+	}
+	total := 0
+	for _, v := range values {
+		total += v
+	}
+	return total
+}
+`,
+		"a statement after the loop that is not a return": `package demo
+
+func Halve(n int) int {
+	for n > 1 {
+		n /= 2
+	}
+	step := 1
+	return step
+}
+`,
+		"a closing return over an index": `package demo
+
+func Halve(n int, values []int) int {
+	for n > 1 {
+		n /= 2
+	}
+	return values[n]
+}
+`,
+		"a closing return over a division": `package demo
+
+func Halve(n int) int {
+	for n > 1 {
+		n /= 2
+	}
+	return n / 2
+}
+`,
+		"a closing return over another parameter": `package demo
+
+func Halve(n int, m int) int {
+	for n > 1 {
+		n /= 2
+	}
+	return m
+}
+`,
+		"a closing return over a call": `package demo
+
+func Halve(n int) int {
+	for n > 1 {
+		n /= 2
+	}
+	return abs(n)
+}
+`,
+		"a loop inside a function literal": `package demo
+
+func Halve(n int) int {
+	run := func() int {
+		for n > 1 {
+			n /= 2
+		}
+		return n
+	}
+	return run()
+}
+`,
+		"a generic declaration": `package demo
+
+func Halve[T ~int](n T) T {
+	for n > 1 {
+		n /= 2
+	}
+	return n
+}
+`,
+		"a loop the rules refuse": `package demo
+
+func Halve(n int) int {
+	step := 0
+	for n > 1 {
+		n /= 2
+		step++
+	}
+	return step + n
+}
+`,
+		"a declaration the checker reported a problem in": `package demo
+
+func Halve(n int) int {
+	for n > 1 {
+		n /= 2
+	}
+	return n + undefinedName
+}
+`,
+	}
+	for name, src := range cases {
+		t.Run(name, func(t *testing.T) {
+			report, _ := analyzeSource(t, src)
+			declaration := onlyFunction(t, report)
+			if declaration.Time.Growth == analysis.GrowthLogarithmic {
+				t.Errorf("%s lifts a logarithmic bound: %s", name, describeBound(*declaration))
+			}
+			if declaration.Time.Growth == analysis.GrowthConstant {
+				t.Errorf("%s reports a constant bound for a body holding a growing loop: %s", name,
+					describeBound(*declaration))
+			}
+		})
+	}
+}
+
 // checkHalving asserts one loop's counts against the size they are stated in.
 func checkHalving(t *testing.T, loop analysis.Result, name, symbol string) {
 	t.Helper()
@@ -579,5 +912,122 @@ func checkHalving(t *testing.T, loop analysis.Result, name, symbol string) {
 		if strings.TrimSpace(clause) == "" {
 			t.Error("the counts carry a blank evidence clause")
 		}
+	}
+}
+
+// TestHalvingRefusalsKeepTheLoopFact states the boundary the refusals leave: a
+// declaration that does not lift still reports the loop's own proved bound, so a
+// refusal is a statement about the composition and never about the loop.
+func TestHalvingRefusalsKeepTheLoopFact(t *testing.T) {
+	const src = `package demo
+
+func Halve(n int) int {
+	n = 4
+	for n > 1 {
+		n /= 2
+	}
+	return n
+}
+`
+	report, _ := analyzeSource(t, src)
+	declaration := onlyFunction(t, report)
+	if declaration.Time.Growth == analysis.GrowthLogarithmic {
+		t.Errorf("a body with a preceding reassignment lifts a logarithmic bound: %s",
+			describeBound(*declaration))
+	}
+	loop := findResult(t, report, src, analysis.TargetStatement, "for n > 1 {")
+	if loop == nil {
+		t.Fatal("no statement result begins with the loop")
+	}
+	if loop.Time.Growth != analysis.GrowthLogarithmic {
+		t.Errorf("the loop lost its proved bound: %s", describeBound(*loop))
+	}
+	if loop.Halving == nil {
+		t.Error("the loop lost its counts")
+	}
+}
+
+// TestHalvingTimeEvidenceStatesTheRealCounts covers the reasoning behind the loop's own
+// logarithmic bound: the counts it reasons from have to be the counts the loop really
+// performs.
+//
+// Reasoning: the bound is one unit per comparison and one per halving summed over those
+// counts, so the evidence has to state ⌊log₂ N⌋ halvings and ⌊log₂ N⌋ + 1 comparisons,
+// the last comparison failing. Restating the size itself as the count would describe a
+// linear loop and contradict the exact counts and the bound printed beside it, so with
+// the two floor formulas set aside no clause may carry the size symbol on its own. The
+// cost clause has to name the unit-cost model and to keep the growth in the numeric
+// value at entry rather than in machine time.
+func TestHalvingTimeEvidenceStatesTheRealCounts(t *testing.T) {
+	cases := map[string]struct {
+		src    string
+		name   string
+		symbol string
+	}{
+		"an ordinary parameter": {
+			src: `package demo
+
+func Halve(n int) int {
+	for n > 1 {
+		n /= 2
+	}
+	return n
+}
+`,
+			name: "n", symbol: "N",
+		},
+		"a parameter that already owns the symbol": {
+			src: `package demo
+
+func Halve(N int) int {
+	for N > 1 {
+		N /= 2
+	}
+	return N
+}
+`,
+			name: "N", symbol: "M",
+		},
+	}
+	for name, testCase := range cases {
+		t.Run(name, func(t *testing.T) {
+			report, _ := analyzeSource(t, testCase.src)
+			loop := findResult(t, report, testCase.src, analysis.TargetStatement,
+				"for "+testCase.name+" > 1 {")
+			if loop == nil {
+				t.Fatal("no statement result begins with the loop")
+			}
+			if loop.Time.Growth != analysis.GrowthLogarithmic {
+				t.Fatalf("the loop reports growth %d (%s)", loop.Time.Growth, describeBound(*loop))
+			}
+			if len(loop.Time.Evidence) == 0 {
+				t.Fatal("the loop's bound carries no evidence")
+			}
+			joined := strings.Join(loop.Time.Evidence, "\n")
+			for _, count := range []string{
+				"⌊log₂ " + testCase.symbol + "⌋ halvings",
+				"⌊log₂ " + testCase.symbol + "⌋ + 1 comparisons",
+			} {
+				if !strings.Contains(joined, count) {
+					t.Errorf("the time evidence does not state the real count %q: %s", count, joined)
+				}
+			}
+			// With the formulas set aside, the size symbol must appear nowhere: a bare
+			// symbol used as the count is the linear reading this evidence has to avoid.
+			bare := regexp.MustCompile(`\b` + testCase.symbol + `\b`)
+			setAside := strings.ReplaceAll(joined, "⌊log₂ "+testCase.symbol+"⌋", "")
+			if bare.MatchString(setAside) {
+				t.Errorf("the time evidence states the size %q as a count: %s", testCase.symbol, joined)
+			}
+			if !regexp.MustCompile(`(?i)fai[lm]`).MatchString(joined) {
+				t.Error("the time evidence does not say the final comparison fails")
+			}
+			if !strings.Contains(joined, "unit-cost") {
+				t.Error("the time evidence does not name the unit-cost model")
+			}
+			if !strings.Contains(joined, "numeric value") {
+				t.Error("the time evidence does not state that the growth is in the numeric value")
+			}
+		})
 	}
 }

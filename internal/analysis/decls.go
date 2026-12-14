@@ -162,10 +162,11 @@ func (a *analyzer) parentOf(n ast.Node) *syntax.Node {
 // call's unknown is what makes the declaration unknown rather than a silent
 // omission of the call.
 //
-// A body whose only growing part is one proved range loop is lifted first, under
-// the narrow composition composeLinear states, because the ordinary composition
-// sums every statement's per-execution bound and would either drop the loop's growth
-// or refuse the body outright.
+// A body whose only growing part is one proved loop is lifted first, under the narrow
+// composition that loop's own rule states, because the ordinary composition sums
+// every statement's per-execution bound and would either drop the loop's growth or
+// refuse the body outright. A range loop and a halving loop are the two, and a body
+// holding either is not composed the ordinary way.
 func (a *analyzer) classifyDeclaration(funcDecl *ast.FuncDecl) classification {
 	if funcDecl.Body == nil {
 		return unknown(fmt.Sprintf("%s is declared without a body; its cost is not established by this file",
@@ -175,8 +176,10 @@ func (a *analyzer) classifyDeclaration(funcDecl *ast.FuncDecl) classification {
 		return unknown(fmt.Sprintf("%s is generic; its cost depends on type arguments this analysis does not see",
 			funcDecl.Name.Name))
 	}
-	if lifted, ok := a.composeLinear(funcDecl); ok {
-		return lifted
+	for _, lift := range []func(*ast.FuncDecl) (classification, bool){a.composeLinear, a.composeHalving} {
+		if lifted, ok := lift(funcDecl); ok {
+			return lifted
+		}
 	}
 	composed := a.composeBody(funcDecl.Body.List)
 	if composed.supported() {

@@ -674,6 +674,120 @@ func TestLinearAnnotationsCarrySizeAndCount(t *testing.T) {
 	}
 }
 
+// TestHalvingAnnotationsCarrySizeAndBothCounts covers the mapping for a proved
+// halving loop: its own annotation and the declaration that holds it each name the
+// input size, the loop additionally states the two exact counts the analysis
+// established for it, and no other target gains either.
+//
+// Reasoning: Halve holds one proved halving loop as its first statement and a closing
+// return of that same parameter, so the loop is Θ(1 + log₂ N) per entry and the
+// declaration lifts that bound, stated in the same size. `Input size` is a block-only
+// field, so both render as blocks, and the loop's says when the value was taken —
+// `at loop entry` — because a statement before the loop may have changed the parameter
+// in a declaration the lift does not cover. `Iterations` and `Evaluations` carry the
+// body and guard counts with their mandatory scope qualifier, and neither is a bound:
+// the bound is in `Time`. The halving assignment stays the ordinary Θ(1) it always was,
+// and Counted — whose loop the rules refuse and whose declaration does not lift —
+// carries no count at all.
+func TestHalvingAnnotationsCarrySizeAndBothCounts(t *testing.T) {
+	const src = "package demo\n" +
+		"\n" +
+		"// Halve divides n by two while n is greater than one.\n" +
+		"func Halve(n int) int {\n" +
+		"\tfor n > 1 {\n" +
+		"\t\tn /= 2\n" +
+		"\t}\n" +
+		"\treturn n\n" +
+		"}\n" +
+		"\n" +
+		"// Counted counts something else too, so its loop is refused.\n" +
+		"func Counted(n int) int {\n" +
+		"\tstep := 0\n" +
+		"\tfor n > 1 {\n" +
+		"\t\tn /= 2\n" +
+		"\t\tstep++\n" +
+		"\t}\n" +
+		"\treturn step + n\n" +
+		"}\n"
+
+	_, file := load(t, "halve.go", src)
+	result := plan(t, file, annotationplan.Statements)
+
+	unknownLoop := "unknown (" + reasonFor + ")"
+	checkRequests(t, result.Requests, []wantRequest{
+		{line: 4, block: true, separator: true, fields: [][2]string{
+			{"Function", "Halve"},
+			{"Input size", "N = max(1, n)"},
+			{"Time", "Θ(1 + log₂ N)"}},
+		},
+		{line: 5, block: true, separator: false, fields: [][2]string{
+			{"Input size", "N = max(1, n) at loop entry"},
+			{"Time", "Θ(1 + log₂ N)"},
+			{"Iterations", "⌊log₂ N⌋ (per execution)"},
+			{"Evaluations", "⌊log₂ N⌋ + 1 (per execution)"}},
+		},
+		{line: 6, block: false, separator: false, fields: [][2]string{
+			{"Time", "Θ(1)"}},
+		},
+		{line: 8, block: false, separator: false, fields: [][2]string{
+			{"Time", "Θ(1)"}},
+		},
+		{line: 12, block: true, separator: true, fields: [][2]string{
+			{"Function", "Counted"},
+			{"Time", "unknown (Counted is not a supported constant-time function: " + reasonFor + ")"}},
+		},
+		{line: 13, block: false, separator: false, fields: [][2]string{
+			{"Time", "Θ(1)"}},
+		},
+		{line: 14, block: true, separator: false, fields: [][2]string{
+			{"Time", unknownLoop}},
+		},
+		{line: 15, block: false, separator: false, fields: [][2]string{
+			{"Time", "Θ(1)"}},
+		},
+		{line: 16, block: false, separator: false, fields: [][2]string{
+			{"Time", "Θ(1)"}},
+		},
+		{line: 18, block: false, separator: false, fields: [][2]string{
+			{"Time", "Θ(1)"}},
+		},
+	})
+	requireExactNodes(t, file, result.Requests)
+
+	for _, tc := range []struct {
+		name string
+		line int
+		want string
+	}{
+		{
+			name: "the declaration summary is a separated block carrying the size",
+			line: 4,
+			want: "// gobigo:begin\n" +
+				"// gobigo| Function: Halve\n" +
+				"// gobigo| Input size: N = max(1, n)\n" +
+				"// gobigo| Time: Θ(1 + log₂ N)\n" +
+				"// gobigo:end:sep\n",
+		},
+		{
+			name: "the loop is a block carrying the size, the bound, and both counts",
+			line: 5,
+			want: "// gobigo:begin\n" +
+				"// gobigo| Input size: N = max(1, n) at loop entry\n" +
+				"// gobigo| Time: Θ(1 + log₂ N)\n" +
+				"// gobigo| Iterations: ⌊log₂ N⌋ (per execution)\n" +
+				"// gobigo| Evaluations: ⌊log₂ N⌋ + 1 (per execution)\n" +
+				"// gobigo:end\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := targetAt(t, result.Requests, tc.line)
+			if got := strings.Join(render(t, request), "\n") + "\n"; got != tc.want {
+				t.Errorf("the annotation for line %d renders as:\n%s\nwant:\n%s", tc.line, got, tc.want)
+			}
+		})
+	}
+}
+
 // TestBodyWorkAnnotationsStayScopedToOneLoop covers two proved loops in one body and
 // one loop the rules did not prove.
 //

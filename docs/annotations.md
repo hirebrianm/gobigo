@@ -317,24 +317,25 @@ drives terminal reports and future integrations.
 
 Status: the terminal and annotation halves are implemented for the current conservative engine. `gobigo analyze` and
 `gobigo explain` render the analysis's own bounds, reasons, evidence, and assumptions using the certainty vocabulary of
-section 3.5 — a supported tight bound as `Θ(1)`, or, for the one proved growing bound, as `Θ(1 + n)` with the size it
-grows in and the scope it is measured over, a conditional bound tagged and its assumptions listed, and an unsupported
-result as `unknown` with its reason. `gobigo annotate` maps those results into the annotation record at the selected
-detail level, and `gobigo strip` removes the resulting owned annotations. No command reports a field the analysis did
-not produce: no space measure, no invented count — the only counts any command renders are the ones the analysis
-established for a proved linear range, its body count and the execution count and cumulative time of a direct
-statement of its body over one entry into that loop, plus the body and guard counts `gobigo explain` states for one
-recognized integer-halving loop, which reach no annotation at all — a halving loop's own annotations carry only its
-`unknown` time and its body statement's own `Θ(1)` — and no case qualifier. The terminal report is
-concise by construction: a run states its result counts and a bounded set of examples rather than repeating one
+section 3.5 — a supported tight bound as `Θ(1)`, or, for the two proved growing bounds, as `Θ(1 + n)` and
+`Θ(1 + log₂ N)`, each with the size it grows in and the scope it is measured over, a conditional bound tagged and its
+assumptions listed, and an unsupported result as `unknown` with its reason. `gobigo annotate` maps those results into
+the annotation record at the selected detail level, and `gobigo strip` removes the resulting owned annotations. No
+command reports a field the analysis did not produce: no space measure, no invented count, and no case qualifier. The
+counts any command renders are the ones the analysis established for a proved linear range — its body count, and the
+execution count and cumulative time of a direct statement of its body over one entry into that loop — plus the body
+and guard counts for one recognized integer-halving loop, which the annotation carries for that loop alone as
+`Iterations` and `Evaluations`, the exact floor formulas with their mandatory per-execution scope. The terminal report
+is concise by construction: a run states its result counts and a bounded set of examples rather than repeating one
 message per line, and `gobigo explain`
 remains the command that lists every result. `gobigo check` consumes the same model read-only against the one budget a
 caller can select, `--max-time=constant`: a declaration passes only in the closed constant case — a tight bound whose
-expression is exactly `1`, with real evidence and no assumption — and a bound proved to grow with an input size, in
-the typed linear growth class with its dimension and evidence — and that dimension itself consistent, naming a real
-parameter, the one approved symbol for it, and a definition of exactly that parameter's length — is a proven
-exceedance; every other shape of bound is inconclusive rather than a verdict, and no field's prose is read as a
-decision. The flag's value is that ASCII token:
+expression is exactly `1`, with real evidence and no assumption — and a bound proved to grow with an input size, in a
+typed growing class with its dimension and evidence — linear or logarithmic — and that dimension itself consistent,
+naming a real parameter, the one approved symbol for it, and the definition that class requires, exactly that
+parameter's length for a linear bound and that parameter's entry value clamped from below at one for a logarithmic
+one — is a proven exceedance; every other shape of bound is inconclusive rather than a verdict, and no field's prose
+is read as a decision. The flag's value is that ASCII token:
 `Θ(1)` is the measured tight bound being compared and `O(1)` the upper limit, and neither expression is ever a flag
 value.
 
@@ -571,9 +572,18 @@ Consequences the analyzer must respect:
   for a bounded loop. The counts are established only for a direct statement of one non-generic function declaration's
   or method's own body whose guard and whose one body statement operate on the same parameter, matched by the
   checker's own object
-  identity on every reference. Everything else states no counts. **Neither count is a bound and neither is a time
-  claim:** the loop's `Time` and the enclosing declaration's bound stay `unknown`, no `Θ(log n)` is emitted from a
-  frequency, and no annotation field carries either count.
+  identity on every reference. Everything else states no counts. The fifth increment proves the loop's time separately,
+  from the loop's own two operations: where the guard comparison and the one halving step each carry an established
+  unconditional `Θ(1)` bound with real evidence and no assumption, the loop's inclusive time is `Θ(1 + log₂ N)` per
+  entry into it — one fixed setup, then one condition evaluation and one halving step per body entry, at unit cost for
+  fixed-width integer operations — and the annotation carries `Input size`, `Time`, `Iterations`, and `Evaluations`
+  for that loop alone, both counts with their exact floor formulas and the mandatory `per execution` scope. The
+  enclosing declaration lifts the same bound only in the narrow shape the lift is sound for: the loop is the body's
+  first statement, so nothing before it can change the input, and the one statement that may follow it is an ordinary
+  return of the same parameter or an integer literal. **Neither count is a bound and neither becomes one on its
+  own:** where the proof does not hold, the loop keeps its counts and stays `unknown`, the declaration keeps whatever
+  the ordinary composition reports, no `Θ(log n)` is emitted from a frequency or an unproved shape, and no annotation
+  field carries either count for any other loop.
 - **Dependent bounds are not input-value dependent.** For the triangular pattern `for j := i + 1; j < n`, the
   inner iteration count is `n - i - 1` and the total is `n(n-1)/2 = Θ(n²)`. Both depend only on `n`, not on the
   input values. What *is* input-value dependent is the execution count of a conditional statement inside the
@@ -1160,7 +1170,8 @@ analysis proceeds on what is supported and reports the gap:
 The annotated forms in this section are the shapes the implemented serializer, placement rules, and byte model
 produce. The current analysis supplies only the supported time classifications described in section 3; examples that
 use input-size symbols, space measures, cases, execution counts, or optimization guidance show the fuller annotation
-model and are **intended output**, not output captured from today's engine. Complexity claims follow the cost model of
+model and are **intended output**, not output captured from today's engine — with one exception: the delivered
+logarithmic block in section 7.4 is output captured from today's engine. Complexity claims follow the cost model of
 the concept document: fixed-width scalars occupy constant storage; logical input sizes, not process memory, define
 `n`.
 
@@ -1303,8 +1314,66 @@ other.
 
 ### 7.4 Logarithmic iteration
 
-Proposed behavior; not implemented. The block below is the proposed *cost* annotation and is not what any command
-emits today.
+Delivered. The fifth increment proves the inclusive time of the canonical integer-halving loop and lifts it, in one
+narrow shape, to the declaration that holds it. This is what `annotate --detail=statements` emits for such a
+declaration — real output, rendered here with the four-space indentation this section uses:
+
+```go
+package demo
+
+// gobigo:begin
+// gobigo| Function: Halve
+// gobigo| Input size: N = max(1, n)
+// gobigo| Time: Θ(1 + log₂ N)
+// gobigo:end:sep
+
+// Halve divides n by two while n is greater than one.
+func Halve(n int) int {
+    // gobigo:begin
+    // gobigo| Input size: N = max(1, n) at loop entry
+    // gobigo| Time: Θ(1 + log₂ N)
+    // gobigo| Iterations: ⌊log₂ N⌋ (per execution)
+    // gobigo| Evaluations: ⌊log₂ N⌋ + 1 (per execution)
+    // gobigo:end
+    for n > 1 {
+        // gobigo Time: Θ(1)
+        n /= 2
+    }
+    // gobigo Time: Θ(1)
+    return n
+}
+```
+
+Reading the example:
+
+- `Input size` precedes `Time` in both blocks, in the canonical order of section 2.8. The declaration states the size
+  over one invocation of it, and the loop states it `at loop entry` — the moment the loop's own size was taken, the
+  way a range loop states its size `at range entry`. N is the value the declaration's own fixed-width integer
+  parameter held at that moment, clamped from below at one: a zero, one, or negative entry runs the body zero times
+  and evaluates the guard once, since `⌊log₂ 1⌋` is zero.
+- `Iterations` and `Evaluations` are emitted for the loop alone: exactly `⌊log₂ N⌋` body executions and exactly
+  `⌊log₂ N⌋ + 1` condition evaluations per entry into it, each with the mandatory scope qualifier `per execution`.
+  They are frequencies, not bounds, and they never become one.
+- The bound `Θ(1 + log₂ N)` is proved separately from the counts, from the loop's own two operations: one fixed setup,
+  then one condition evaluation and one halving step per body entry, at unit cost for fixed-width integer operations.
+  Unit cost is what makes the growth the numeric value the parameter holds and not the length of an encoding of it,
+  and a particular fixed-width Go type's range is finite.
+- The loop's children stay their own `Θ(1)` per execution. Nothing else in the file gains a logarithmic cost: a loop
+  the rules do not recognize, a loop whose body the rules cannot cost, or a declaration the lift refuses is annotated
+  with whatever the ordinary composition established for it, `unknown` included.
+- The lift is narrow by design. The loop must be the body's first statement, so nothing can change the parameter
+  before the loop is reached, and the one statement that may follow it is an ordinary return of the same parameter or
+  an integer literal. A preceding reassignment, a return before the loop, a second loop beside it, a mixed body, a
+  function literal, or a declaration the checker reported a problem in keeps the declaration at whatever the ordinary
+  composition reports.
+- `gobigo explain` states the same bound with the evidence behind it, and the two counts under `halving counts` at
+  the loop statement's own position. `gobigo check --max-time=constant` reads the proved bound: the declaration above
+  is a proven exceedance of the constant budget, the run reports needs improvement, and the exit status is 2. A shape
+  the proof does not cover stays inconclusive.
+
+The proposed cost model below is richer than what is delivered and remains *intended output*, not output captured
+from today's engine: it folds the setup into a bare `Θ(log n)`, states the trip count as a bound rather than as the
+exact floor formula, and adds a cumulative figure for the body statement.
 
 ```go
     // gobigo Time: Θ(log n) | Iterations: Θ(log n) (total)
@@ -1317,19 +1386,9 @@ emits today.
 Halving the input each iteration yields `⌊log₂ n⌋` iterations. The `Θ(log n)` claim is conditional on the
 assumptions recorded in the summary: `n ≥ 1` initially and integer division terminates the loop (no overflow
 path). Local cost per iteration is `Θ(1)`; cumulative cost over the loop is `Θ(log n)`, tight here because the
-body always executes.
-
-What is delivered is the counts and no cost at all. For this canonical shape over one declaration's own fixed-width
-integer parameter, the analyzer establishes exactly `⌊log₂ N⌋` body executions and exactly `⌊log₂ N⌋ + 1` condition
-evaluations per entry into the loop, where n is the value the parameter held when the loop was entered and
-`N = max(1, n)` is that value clamped from below at one — so a zero, one, or negative entry runs the body zero times
-and evaluates the guard once, since `⌊log₂ 1⌋` is zero. `gobigo explain` states both under `halving counts` at the
-loop statement's own position. What the annotations do carry for such a loop is an `unknown` time, not a cost: a
-`--detail=statements` run emits `Time: unknown` with the loop's reason on the declaration and on the loop itself, and
-`Time: Θ(1)` on the halving assignment, which is that statement's own per-execution bound and nothing about the loop.
-The line to hold is between those two states: no trip count, no `Iterations`, no `Cumulative time`, and no
-`Θ(log n)` is emitted in a generated comment yet, and the enclosing declaration's bound stays unknown, so the counts
-remain typed evidence a future cost proof can compose rather than prose a consumer would have to parse.
+body always executes. The delivered annotation keeps the setup explicit in the bound, carries the exact counts
+rather than a bound for them, and emits no cumulative figure for a halving body — the cumulative child measures of
+a halving loop are left for a later increment.
 
 ### 7.5 Nested loops over independent input collections
 

@@ -163,8 +163,12 @@ func foldsExpressions(level Detail) bool { return level.width() >= widthExpressi
 //     truncating the explanation or running past the width every other generated
 //     line respects.
 //   - A bound that grows with an input size. The `Input size` field names that size
-//     and is a block-only field, so a Θ(1 + n) target carries the definition beside
-//     its bound rather than a letter a reader has no way to resolve.
+//     and is a block-only field, so a Θ(1 + n) or a Θ(1 + log₂ N) target carries the
+//     definition beside its bound rather than a letter a reader has no way to resolve.
+//   - A recognized halving loop. The loop's own annotation carries the two exact counts
+//     the analysis established for it, `Iterations` for its body and `Evaluations` for
+//     its condition, both scoped `per execution`, beside the size the value at loop
+//     entry is stated in and its proved bound.
 //   - Cumulative work over one entry into an enclosing range. A direct statement of a
 //     proved body carries the size its loop is stated in, its own `Time`, and the
 //     `Cumulative time` and `Executions` the analysis established for it over that
@@ -182,18 +186,28 @@ func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 	// growing reports that the bound carries a typed input size the annotation must
 	// name. It is read from the bound's own fields and never from its expression, so
 	// a bound that merely renders like a growing one gains no size field.
-	growing := bound.Growth == analysis.GrowthLinear && bound.Dimension.Symbol != "" &&
-		bound.Dimension.Definition != ""
+	growing := (bound.Growth == analysis.GrowthLinear || bound.Growth == analysis.GrowthLogarithmic) &&
+		bound.Dimension.Symbol != "" && bound.Dimension.Definition != ""
+	// halving is the pair of exact counts of the recognized loop this result reports,
+	// which is present only on that loop's own statement.
+	halving := result.Halving
 	// cumulative is the work a direct statement of a proved range body performs over
 	// one entry into that loop. Its own size is the enclosing loop's, not the
 	// statement's Θ(1) bound's, which carries none.
 	cumulative := result.Cumulative
 
-	annotation := annotate.Annotation{Block: kind == targetDecl || conditional || growing || cumulative != nil}
+	annotation := annotate.Annotation{Block: kind == targetDecl || conditional || growing || cumulative != nil ||
+		halving != nil}
 	if label, name := symbolLabel(result); label != "" {
 		annotation.Fields = append(annotation.Fields, annotate.Field{Label: label, Value: name})
 	}
 	switch {
+	case halving != nil:
+		// The size a halving count is stated in is the value the loop's integer
+		// parameter held when it was entered, clamped from below at one, so the field
+		// says when it was taken: at loop entry, not at the invocation.
+		annotation.Fields = append(annotation.Fields,
+			annotate.Field{Label: "Input size", Value: halving.Dimension.Definition + " at loop entry"})
 	case growing:
 		annotation.Fields = append(annotation.Fields,
 			annotate.Field{Label: "Input size", Value: bound.Dimension.Definition})
@@ -205,7 +219,16 @@ func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 			annotate.Field{Label: "Input size", Value: cumulative.Dimension.Definition + " at range entry"})
 	}
 	annotation.Fields = append(annotation.Fields, annotate.Field{Label: "Time", Value: boundValue(result)})
-	if growing && isRange(result.Target.Node) {
+	if halving != nil {
+		// The two exact counts of this very loop, each scoped to one entry into it and
+		// each a frequency rather than a bound. Only the loop's own annotation carries
+		// them: an enclosing declaration's block states the target's own bound and no
+		// count of a statement inside it.
+		annotation.Fields = append(annotation.Fields,
+			annotate.Field{Label: "Iterations", Value: halving.Body + " (per execution)"},
+			annotate.Field{Label: "Evaluations", Value: halving.Guards + " (per execution)"})
+	}
+	if growing && bound.Growth == analysis.GrowthLinear && isRange(result.Target.Node) {
 		// The body count of the very loop this annotation is about, stated in the
 		// size the bound is stated in and scoped to one execution of the target. It
 		// is a frequency and not a bound, and only the loop's own annotation carries

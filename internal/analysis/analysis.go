@@ -110,10 +110,13 @@
 // The counts belong to the loop statement alone, over that declaration's own
 // fixed-width integer parameter matched by the checker's object identity on every
 // reference, in a non-generic function declaration or method whose body holds the
-// loop as a direct statement. Everything else keeps the ordinary unknown, and no
-// time claim follows from a count: the loop's inclusive time and the enclosing
-// declaration's bound stay unknown, and a budget comparison reads the bound and
-// never these counts.
+// loop as a direct statement. Everything else keeps the ordinary unknown. No time
+// claim follows from a count on its own: the loop's inclusive time is proved
+// separately, from the loop's own guard and halving step where each carries an
+// established unconditional constant bound, and the enclosing declaration is lifted
+// only in the narrow shape the lift rules state. Where that proof does not hold, the
+// loop's time and the enclosing declaration's bound stay unknown beside the counts,
+// and a budget comparison reads the bound and never these counts.
 //
 // # Cost model
 //
@@ -261,20 +264,20 @@ type Bound struct {
 	Kind Kind
 	// Expression is the bounded function of the input sizes, in the
 	// specification's notation: "1" for a bound that grows with no input size,
-	// "1 + n" for one that grows in the input size its Dimension names, and empty
-	// when Kind is Unknown. It is what a reader reads and never what a consumer
-	// decides on: Growth carries the class and Dimension carries the size, and
-	// Expression is cross-checked against them only to refuse a bound whose own
-	// halves disagree.
+	// "1 + n" or "1 + log₂ N" for one that grows in the input size its Dimension
+	// names, and empty when Kind is Unknown. It is what a reader reads and never
+	// what a consumer decides on: Growth carries the class and Dimension carries
+	// the size, and Expression is cross-checked against them only to refuse a
+	// bound whose own halves disagree.
 	Expression string
 	// Growth is the kind of growth the bound asserts in an input size. It is the
 	// typed class a consumer decides on, and its zero value asserts nothing, so a
 	// bound carrying no growth class carries no fact.
 	Growth Growth
 	// Dimension is the input size a growing bound is stated in: the parameter its
-	// length is, the symbol the bound is written in, and the definition tying the
+	// size is, the symbol the bound is written in, and the definition tying the
 	// two together. It is zero for a bound that grows with no input size, and a
-	// bound asserting GrowthLinear without one carries no fact, because a size
+	// bound asserting a growing class without one carries no fact, because a size
 	// named nowhere is a size no reader can find.
 	Dimension Dimension
 	// Certainty is how much evidence supports the bound.
@@ -446,8 +449,11 @@ type Trips struct {
 // more when it fails, so the two differ by exactly one.
 //
 // A Halving is not a Bound and never becomes one. It says nothing about the cost of
-// a body entry, so no logarithmic time claim follows from it, and the loop's time
-// and the enclosing declaration's bound stay unknown beside it.
+// a body entry, so no logarithmic time claim follows from it on its own: the loop's
+// time is proved separately from the loop's own guard and halving step, and the
+// enclosing declaration is lifted only in the narrow shape the lift rules state.
+// Where that proof does not hold, the loop's time and the enclosing declaration's
+// bound stay unknown beside it.
 //
 // A nil Halving on a Result states no counts, which is the case for every statement
 // the rules do not recognize as a halving loop.

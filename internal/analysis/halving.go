@@ -11,15 +11,13 @@ import (
 const forLoopReason = "loops are not supported; the number of iterations depends on a bound this analysis " +
 	"does not evaluate"
 
-// halvingLoopReason is the reason a recognized halving loop reports about its own
-// cost. It names the loop construct only, as a range loop's reason does: the exact
-// counts are reported separately on the result, and how many times a body runs is a
-// different fact from what the loop costs.
+// halvingLoopReason is the reason a halving loop reports about its own cost when the
+// rules established its counts but not their composition into a cost.
 const halvingLoopReason = "the inclusive cost of a halving loop is not established; composing its exact " +
 	"counts with the cost of its body is not performed here"
 
-// halvingLoopCause is the root cause an enclosing operation reports in place of a
-// halving loop's whole reason.
+// halvingLoopCause is the root cause an enclosing operation reports in place of such
+// a halving loop's whole reason.
 const halvingLoopCause = "the inclusive cost of a halving loop is not composed"
 
 // The literals the canonical shape is written with, matched as the source's own
@@ -46,44 +44,268 @@ const (
 // to obtain either count.
 func halvingFormula(symbol string) string { return "⌊log₂ " + symbol + "⌋" }
 
-// classifyFor classifies one loop as the construct it is, and reports the exact
-// number of body executions and condition evaluations one entry into it performs
-// when the rules recognize the shape.
+// classifyFor classifies one loop as the construct it is, reports the exact number of
+// body executions and condition evaluations one entry into it performs when the rules
+// recognize the shape, and — where that shape's own cost is proved too — the loop's
+// inclusive time.
 //
 // The counts and the bound are separate facts and neither is inferred from the other.
-// Nothing here composes a cost, so a recognized loop stays unknown exactly as an
-// unrecognized one is, and only its reason says which of the two it is.
+// The bound is established by asking what one body entry costs of the loop's own body,
+// so a recognized loop whose body the rules cannot cost keeps its counts and stays
+// unknown exactly as an unrecognized loop is, and only its reason says which of the
+// three it is.
 func (a *analyzer) classifyFor(loop *ast.ForStmt) classification {
-	halving, ok := a.halvingFacts(loop)
+	facts, ok := a.halvingFacts(loop)
 	if !ok {
 		return unknown(forLoopReason)
 	}
-	return classification{reason: halvingLoopReason, cause: halvingLoopCause, halving: halving}
+	class := classification{
+		reason:  halvingLoopReason,
+		cause:   halvingLoopCause,
+		halving: &facts.fact,
+	}
+	bound, ok := a.halvingTime(facts)
+	if !ok {
+		return class
+	}
+	class.bound = bound.bound
+	class.reason = bound.reason
+	class.cause = logarithmicCause
+	return class
 }
 
-// halvingFacts establishes the two exact counts of one recognized halving loop, and
-// refuses the loop at the first fact the rules cannot establish.
-func (a *analyzer) halvingFacts(loop *ast.ForStmt) (*Halving, bool) {
+// halvingFacts establishes the two exact counts of one recognized halving loop and the
+// state every rule about it rests on, and refuses the loop at the first fact the rules
+// cannot establish.
+func (a *analyzer) halvingFacts(loop *ast.ForStmt) (halvingState, bool) {
 	declaration, ok := a.directDeclaration(loop, loop.Body)
 	if !ok || loop.Init != nil || loop.Post != nil {
-		return nil, false
+		return halvingState{}, false
 	}
 	parameter, ok := a.halvingParameter(loop, declaration)
 	if !ok || !a.halvingBody(loop.Body, parameter, declaration) {
-		return nil, false
+		return halvingState{}, false
 	}
 	if a.declarationHasProblems(declaration) {
-		return nil, false
+		return halvingState{}, false
 	}
 	dimension := halvingDimension(parameter)
-	return &Halving{
-		Scope:     halvingScope,
-		Dimension: dimension,
-		Body:      halvingFormula(dimension.Symbol),
-		Guards:    halvingFormula(dimension.Symbol) + " + 1",
-		Certainty: CertaintyEstablished,
-		Evidence:  halvingEvidence(dimension.Symbol, parameter.Name()),
+	return halvingState{
+		fact: Halving{
+			Scope:     halvingScope,
+			Dimension: dimension,
+			Body:      halvingFormula(dimension.Symbol),
+			Guards:    halvingFormula(dimension.Symbol) + " + 1",
+			Certainty: CertaintyEstablished,
+			Evidence:  halvingEvidence(dimension.Symbol, parameter.Name()),
+		},
+		declaration: declaration,
+		loop:        loop,
+		parameter:   parameter,
 	}, true
+}
+
+// halvingState is what one recognized halving loop's rules are allowed to refer to.
+//
+// It is built once per loop from the checker's own objects, so the fact the counts are
+// stated in, the declaration a lift would be a claim about, and the parameter both are
+// about are one and the same evidence rather than three readings of it.
+type halvingState struct {
+	// fact is the pair of exact counts one entry into the loop performs.
+	fact Halving
+	// loop is the halving statement the facts belong to.
+	loop *ast.ForStmt
+	// declaration is the function declaration whose own body holds that loop as a
+	// direct statement.
+	declaration *ast.FuncDecl
+	// parameter is the fixed-width integer parameter the loop guards and halves.
+	parameter *types.Var
+}
+
+// halvingTime establishes the inclusive time of one recognized halving loop: one fixed
+// setup, then the guard and the halving step of every body entry, at unit cost per
+// fixed-width integer operation.
+//
+// The counts alone establish nothing here either. What the count says is how many times
+// the body ran, and the cost is asked of the loop's own two operations directly: the
+// guard comparison the loop evaluates once before every entry and once more when it
+// fails, and the one assignment that divides the parameter by two. Each must carry an
+// established, unconditional Θ(1) bound with real evidence and no assumption, so the
+// growth in the bound is the count and nothing else.
+//
+// Nothing is counted twice. The body's Θ(1) is per entry, the loop's bound is the sum
+// over its entries, and the loop's own result keeps its counts beside the bound.
+func (a *analyzer) halvingTime(state halvingState) (classification, bool) {
+	if !constantPerExecution(a.classifyExpr(state.loop.Cond)) {
+		return classification{}, false
+	}
+	if !constantPerExecution(a.classifyStatement(state.loop.Body.List[0])) {
+		return classification{}, false
+	}
+	dimension := state.fact.Dimension
+	return logarithmic(
+		halvingTimeEvidence(state.fact),
+		dimension,
+		halvingTimeReason(dimension),
+	), true
+}
+
+// halvingTimeReason states why one recognized halving loop's inclusive time grows with
+// the logarithm of the size its counts are stated in, and names the scope, the size,
+// and what one unit of the bound is measured against.
+func halvingTimeReason(dimension Dimension) string {
+	return "the inclusive cost of this halving loop is Θ(1 + log₂ " + dimension.Symbol +
+		"): one fixed setup, then one condition evaluation and one halving step per body entry, both at unit " +
+		"cost, where " + dimension.Definition
+}
+
+// halvingTimeEvidence names the facts that establish one recognized halving loop's
+// inclusive Θ(1 + log₂ symbol) bound, one clause per fact.
+//
+// The counts are quoted from the loop's own established fact and never restated from the
+// size, so the reasoning names how many halvings and how many comparisons the loop
+// really performs — the floor of the logarithm, and one comparison more than that for the
+// final test that fails — and never reads as the size itself. The cost clauses say what
+// one unit of the bound is measured against, and say nothing about machine time.
+func halvingTimeEvidence(fact Halving) []string {
+	return []string{
+		"the loop performs " + fact.Body + " halvings and " + fact.Guards +
+			" comparisons per entry into it, the last comparison failing and ending the loop",
+		"the condition is one comparison of that declaration's own fixed-width integer parameter against the " +
+			"integer literal " + halvingGuard + ", and the one body statement is the halving of that same " +
+			"parameter by the integer literal " + halvingDivisor + ", and each carries an established " +
+			"unconditional Θ(1) bound with real evidence and no assumption",
+		"each comparison and each division is constant time under the unit-cost integer model, so the bound is " +
+			"one unit per comparison and one unit per halving summed over those two counts, plus the loop's " +
+			"fixed setup",
+		"at a size of one the body is never entered, the single comparison is evaluated once and fails, and " +
+			"that one guard is what the 1 in the bound counts",
+		"growth is measured in the numeric value the parameter held at entry, not in the length of an encoding " +
+			"of it and not in the machine time of the operations, and the width of the Go type limits the " +
+			"values that parameter can hold",
+	}
+}
+
+// composeHalving lifts one recognized halving loop's logarithmic bound to the inclusive
+// bound of the named declaration that holds it, and reports whether the shape is narrow
+// enough for the lift to be sound.
+//
+// The loop's bound is per entry into that loop, and its size is the value the parameter
+// held when the loop was entered. Both become facts about one invocation only when the
+// loop is the body's FIRST statement and nothing before it can have changed that
+// parameter, so the size the loop is stated in is also the size the invocation is
+// measured in. No declaration-level claim is made anywhere else: a preceding statement
+// — an initial reassignment included — a return before the loop, a second loop of any
+// kind beside it, a mixed body, a function literal, or a declaration the checker
+// reported a problem in all keep the declaration at whatever the ordinary composition
+// reports.
+//
+// The one statement that may follow the loop is an ordinary return handing back the
+// same integer parameter or a literal. An index, a call, a division, a panic, and a
+// shift are refused: each performs work or reaches storage the lift's allowlist does
+// not cover, so a return beside the loop is held to that allowlist exactly as the loop
+// is.
+//
+// Only a named declaration is lifted. A function literal is composed by composeBody
+// alone, so a loop inside one never reaches here.
+func (a *analyzer) composeHalving(declaration *ast.FuncDecl) (classification, bool) {
+	if declaration.Body == nil || a.declarationHasProblems(declaration) {
+		return classification{}, false
+	}
+	body := declaration.Body.List
+	if len(body) == 0 {
+		return classification{}, false
+	}
+	first, ok := body[0].(*ast.ForStmt)
+	if !ok {
+		return classification{}, false
+	}
+	// The loop's own classification is what states both facts, so asking it here is
+	// what keeps the declaration from claiming a growth the loop itself does not have.
+	class := a.classifyStatement(first)
+	if !class.halvingSupported() {
+		return classification{}, false
+	}
+	state, ok := a.halvingFacts(first)
+	if !ok {
+		return classification{}, false
+	}
+	// The loop is the body's first statement, so nothing precedes it that could change
+	// the parameter. What may follow is nothing at all, or the one closing return.
+	rest := body[1:]
+	if last := len(rest) - 1; last >= 0 {
+		if closing, ok := rest[last].(*ast.ReturnStmt); ok {
+			if !a.halvingReturnIsAllowed(closing, state.parameter) ||
+				!constantPerExecution(a.classifyStatement(closing)) {
+				return classification{}, false
+			}
+			rest = rest[:last]
+		}
+	}
+	if len(rest) != 0 {
+		return classification{}, false
+	}
+	dimension := state.fact.Dimension
+	return logarithmic(
+		halvingDeclarationEvidence(),
+		dimension,
+		halvingDeclarationReason(dimension),
+	), true
+}
+
+// halvingReturnIsAllowed reports whether one closing return hands back the loop's own
+// integer parameter or an integer literal, and nothing else.
+//
+// The two admissible shapes are what the lift can account for: a read of the parameter
+// it counted and a constant. An index, a call, a division, a shift, a conversion, and a
+// panic all perform work or reach storage the loop's bound does not cover, and the
+// classification is asked separately, so a shape that is admissible here and not
+// constant is still refused.
+func (a *analyzer) halvingReturnIsAllowed(statement ast.Stmt, parameter *types.Var) bool {
+	returnStatement, ok := statement.(*ast.ReturnStmt)
+	if !ok {
+		return false
+	}
+	if len(returnStatement.Results) != 1 {
+		return false
+	}
+	switch node := returnStatement.Results[0].(type) {
+	case *ast.BasicLit:
+		return node.Kind == token.INT
+	case *ast.Ident:
+		variable, ok := a.evidence.object(node).(*types.Var)
+		return ok && variable == parameter
+	default:
+		return false
+	}
+}
+
+// halvingDeclarationEvidence names the facts that establish one declaration's inclusive
+// Θ(1 + log₂ symbol) bound, one clause per fact.
+func halvingDeclarationEvidence() []string {
+	return []string{
+		"the body holds exactly one loop and the rules proved that loop's inclusive cost logarithmic, so it " +
+			"accounts for the whole of the growth in the bound",
+		"the loop is the body's first statement, so nothing before it can have changed the parameter the " +
+			"size is the value of, and the value at function entry is the value at loop entry",
+		"every direct statement after the loop is the optional closing return over the same parameter or a " +
+			"literal, so no other statement performs work the loop's bound does not already cover and no " +
+			"invocation ends before the loop or enters it twice",
+		"the checker reported no problem anywhere in the declaration, so its evidence is complete rather " +
+			"than partly missing",
+		"unit cost is assumed for fixed-width integer operations, so the growth is in the numeric value " +
+			"the parameter holds and not in the length of an encoding of it, and a particular fixed-width " +
+			"Go type's range is finite",
+	}
+}
+
+// halvingDeclarationReason states why one declaration's inclusive time is logarithmic
+// in the size its one loop is stated in, naming both the size and the scope.
+func halvingDeclarationReason(dimension Dimension) string {
+	return "the body holds one halving loop, which is its first statement, whose inclusive cost is " +
+		"Θ(1 + log₂ " + dimension.Symbol + ") per entry into it; the optional closing return hands back the " +
+		"same parameter or an integer literal, nothing can change the input before the loop is reached, so " +
+		"the inclusive cost per invocation is Θ(1 + log₂ " + dimension.Symbol + ") where " + dimension.Definition
 }
 
 // halvingParameter returns the fixed-width integer parameter the loop's guard tests,

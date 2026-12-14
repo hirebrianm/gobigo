@@ -28,7 +28,7 @@ const usage = `gobigo - understand algorithmic complexity in Go source code.
 
 GoBigO is a Go-native static analysis and educational tool that reveals and
 explains the time complexity of Go code, today as proved constant-time bounds
-and one proved linear bound for a limited subset of Go operations. analyze,
+and two proved growing bounds for a limited subset of Go operations. analyze,
 explain, and check are read-only.
 annotate and strip may write only selected, eligible Go files; use --dry-run to
 preview a write command without changing anything. No command builds or executes
@@ -86,10 +86,16 @@ nothing and reports inconclusive.
 What the analysis reports today:
   Time only. A supported tight bound is reported as Θ(1) for the constant-time
   operations the rules cover, and anything else is reported unknown with its
-  specific reason. One growing bound is proved: Θ(1 + n), where n is the length
-  of the slice a range loop traverses, for such a loop whose body is straight-line
-  fixed-width scalar work, and for the declaration that holds exactly that loop
-  and nothing the loop's bound does not already cover. Branches, strings,
+  specific reason. Two growing bounds are proved. The first is Θ(1 + n), where n
+  is the length of the slice a range loop traverses, for such a loop whose body
+  is straight-line fixed-width scalar work, and for the declaration that holds
+  exactly that loop and nothing the loop's bound does not already cover. The
+  second is Θ(1 + log₂ N), where N is the value the integer parameter of a
+  canonical halving loop — written "for n > 1 { n /= 2 }" or "for n > 1 {
+  n = n / 2 }" — held at loop entry, clamped from below at one, for such a loop
+  whose guard and one halving step are both established constants, and for the
+  declaration that holds exactly that loop as its first statement and, at most,
+  a closing return of the same parameter or an integer literal. Branches, strings,
   conversions, generic functions, opaque calls, two proved loops in one body, and
   unresolved imports have no bound yet. No space measure, best/worst/expected
   case, or optimization advice is reported. Every reported time claim names the
@@ -125,9 +131,23 @@ What the analysis reports today:
   another loop or a conditional, a labeled loop, and a declaration the checker
   reported a problem in all state no counts. A value at or below one enters the body
   zero times and evaluates the condition once, because the floor of log base two of
-  one is zero. Neither count is a bound: the loop's time and the enclosing
-  declaration's bound stay unknown, and a budget comparison reads the bound and
-  never these counts.
+  one is zero.
+
+  Neither count is a bound and neither becomes one on its own. The loop's time is
+  proved separately: where the guard comparison and the one halving assignment
+  each carry an established unconditional Θ(1) bound with real evidence and no
+  assumption, the loop reports Θ(1 + log₂ N) per execution. Unit cost is assumed
+  for fixed-width integer operations, so the growth is in the numeric value the
+  parameter holds and not in the length of an encoding of it. A loop whose body
+  the rules cannot cost keeps its counts and stays unknown. The enclosing
+  declaration reports the same bound only in the narrow shape the lift is sound
+  for: the loop is the body's first statement, so nothing can change the input
+  before the loop is reached, and the one statement that may follow it is an
+  ordinary return over the same parameter or an integer literal. A preceding
+  reassignment, a return before the loop, a second loop beside it, a mixed body,
+  a closure, or a declaration the checker reported a problem in keeps the
+  declaration at whatever the ordinary composition reports. A budget comparison
+  reads the bound and never these counts.
 
   explain also states the cumulative work of a direct statement of such a loop's
   body, as "cumulative work: Θ(n) over one entry into the enclosing range loop,
@@ -225,10 +245,11 @@ func commandUsage(command string) string {
 Report %s.
 
 Every result is reported in discovery order with the physical source position it
-was found at. A supported tight bound is reported as Θ(1), and the one proved
-growing bound as Θ(1 + n) with the size it grows in and the scope it is measured
-over; anything the rules do not cover is reported unknown with its specific
-reason, and a conditional bound lists the assumption it rests on.
+was found at. A supported tight bound is reported as Θ(1), and the proved growing
+bounds as Θ(1 + n) and Θ(1 + log₂ N), each with the size it grows in and the
+scope it is measured over; anything the rules do not cover is reported unknown
+with its specific reason, and a conditional bound lists the assumption it rests
+on.
 
 Targets: Go files, directories, and recursive patterns such as ./..., in any mix
 and with overlapping targets, resolved against the current directory. Standalone

@@ -55,6 +55,14 @@ func (c classification) supported() bool { return c.bound.Supported() }
 // failed reports whether the classification is unsupported.
 func (c classification) failed() bool { return !c.supported() }
 
+// halvingSupported reports whether the classification is the proved logarithmic bound
+// of a recognized halving loop: the typed growth class and the counts the same proof
+// established, both present. A consumer deciding what a loop may be composed into
+// reads this and never its reason.
+func (c classification) halvingSupported() bool {
+	return c.supported() && c.bound.Growth == GrowthLogarithmic && c.halving != nil
+}
+
 // growing reports whether a classification carries a supported bound that grows
 // with an input size.
 //
@@ -271,6 +279,32 @@ func linear(evidence []string, dimension Dimension, reason string) classificatio
 // linearExpression renders the bounded function of a bound that grows in one input
 // size: the setup, then the symbol the size is written in.
 func linearExpression(symbol string) string { return "1 + " + symbol }
+
+// logarithmic builds the inclusive Θ(1 + log₂ symbol) bound of one target whose cost
+// is one fixed setup plus one Θ(1) unit for every body entry the size counts.
+//
+// The setup is kept in the expression for the reason linear's is, and it is also the
+// guard the loop evaluates when its size is one and so enters its body not at all.
+// Growth is the logarithmic class, which is the typed half a consumer decides on: the
+// expression is a rendering of it and never the decision.
+func logarithmic(evidence []string, dimension Dimension, reason string) classification {
+	return classification{
+		bound: Bound{
+			Kind:       Theta,
+			Expression: logarithmicExpression(dimension.Symbol),
+			Growth:     GrowthLogarithmic,
+			Dimension:  dimension,
+			Certainty:  CertaintyEstablished,
+			Evidence:   evidence,
+		},
+		reason: reason,
+	}
+}
+
+// logarithmicCause is the root cause an enclosing operation reports in place of a
+// halving loop's whole reason, once its inclusive cost is proved.
+const logarithmicCause = "the inclusive cost of a halving loop grows logarithmically with the integer " +
+	"parameter it halves"
 
 // unknown builds an unsupported classification whose reason is also its root
 // cause: this is the shape of a rule that stopped at something it could not

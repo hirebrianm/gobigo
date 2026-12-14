@@ -41,6 +41,26 @@ func linear() analysis.Bound {
 	}
 }
 
+// logarithmic is the bound the analyzer reports for a declaration whose one proved
+// halving loop makes its inclusive cost logarithmic: a tight bound of the logarithmic
+// growth class, an expression of "1 + log₂ N", the value that size is clamped to
+// carried on the bound's own dimension, established, with the rules that produced it
+// named.
+func logarithmic() analysis.Bound {
+	return analysis.Bound{
+		Kind:       analysis.Theta,
+		Expression: "1 + log₂ N",
+		Growth:     analysis.GrowthLogarithmic,
+		Dimension: analysis.Dimension{
+			Name:       "n",
+			Symbol:     "N",
+			Definition: "N = max(1, n)",
+		},
+		Certainty: analysis.CertaintyEstablished,
+		Evidence:  []string{"the body holds exactly one loop and the rules proved that loop's inclusive cost logarithmic"},
+	}
+}
+
 // conditional is the same bound resting on an assumption the file cannot settle.
 func conditional() analysis.Bound {
 	bound := constant()
@@ -100,6 +120,98 @@ func TestLinearBudgetIsAProvenExceedance(t *testing.T) {
 	}
 	if verdict := complexityqa.Compare(selected(), fact); verdict != complexityqa.VerdictOver {
 		t.Errorf("verdict = %v, want %v", verdict, complexityqa.VerdictOver)
+	}
+}
+
+// TestLogarithmicBudgetIsAProvenExceedance covers the second bound the analyzer
+// reports that grows: an established Θ(1 + log₂ N) with the value that size is the
+// logarithm of carried on the bound's own dimension. It is proven over the constant
+// budget, the fact carries that size so a report can name it, and the symbol that
+// yields when the parameter owns N is admitted exactly as n is.
+func TestLogarithmicBudgetIsAProvenExceedance(t *testing.T) {
+	renamed := logarithmic()
+	renamed.Dimension = analysis.Dimension{
+		Name: "N", Symbol: "M", Definition: "M = max(1, N)",
+	}
+	renamed.Expression = "1 + log₂ M"
+
+	for name, bound := range map[string]analysis.Bound{"a size stated in N": logarithmic(), "a size stated in M": renamed} {
+		fact := complexityqa.FactOf(complexityqa.Declaration{Name: "Halve", Bound: bound})
+		if !fact.Supported() || fact.Growth != complexityqa.GrowthLogarithmic {
+			t.Errorf("%s: bound %+v yielded %+v, want the logarithmic class", name, bound, fact)
+		}
+		if !fact.Established {
+			t.Errorf("%s: an established logarithmic bound was not read as established: %+v", name, fact)
+		}
+		if fact.Dimension != bound.Dimension {
+			t.Errorf("%s: the fact carried %+v, want %+v", name, fact.Dimension, bound.Dimension)
+		}
+		if verdict := complexityqa.Compare(selected(), fact); verdict != complexityqa.VerdictOver {
+			t.Errorf("%s: verdict = %v, want %v", name, verdict, complexityqa.VerdictOver)
+		}
+	}
+}
+
+// TestLogarithmicFactsFailClosed covers every way a logarithmic bound can fail to be a
+// fact. Each yields no growth class at all, so none is ever an exceedance: a
+// fabricated expression, a class that disagrees with the expression or the dimension
+// beside it, a dimension defined by anything other than the parameter's clamped entry
+// value, a missing rule, a conditional bound, and an assumption are each a claim
+// nobody can check.
+func TestLogarithmicFactsFailClosed(t *testing.T) {
+	noDimension := logarithmic()
+	noDimension.Dimension = analysis.Dimension{}
+	linearDimension := logarithmic()
+	linearDimension.Dimension = linear().Dimension
+	linearDimension.Expression = "1 + log₂ n"
+	lengthDefinition := logarithmic()
+	lengthDefinition.Dimension.Definition = "N = len(n)"
+	ownNameIsSymbol := logarithmic()
+	ownNameIsSymbol.Dimension.Name = "N"
+	ownNameIsSymbol.Dimension.Definition = "N = max(1, N)"
+	numericSymbol := logarithmic()
+	numericSymbol.Dimension.Symbol = "0"
+	numericSymbol.Expression = "1 + log₂ 0"
+	definesANumber := logarithmic()
+	definesANumber.Dimension.Definition = "0 = max(1, n)"
+	blankIdentifier := logarithmic()
+	blankIdentifier.Dimension.Name = "_"
+	contradictory := logarithmic()
+	contradictory.Expression = "1"
+	unproved := logarithmic()
+	unproved.Certainty = analysis.CertaintyUnknown
+	conditional := logarithmic()
+	conditional.Certainty = analysis.CertaintyConditional
+	conditional.Assumptions = []string{"the predeclared name is not shadowed"}
+	unevidenced := logarithmic()
+	unevidenced.Evidence = nil
+	fabricated := logarithmic()
+	fabricated.Growth = analysis.GrowthNone
+
+	cases := map[string]analysis.Bound{
+		"a logarithmic class with no dimension":           noDimension,
+		"a logarithmic class carrying a length dimension": linearDimension,
+		"a logarithmic definition over a slice length":    lengthDefinition,
+		"a parameter that owns the symbol, stated in it":  ownNameIsSymbol,
+		"a symbol that is not an identifier":              numericSymbol,
+		"a definition that defines a number":              definesANumber,
+		"a class whose parameter is the blank identifier": blankIdentifier,
+		"a logarithmic class stating the constant":        contradictory,
+		"a logarithmic bound of unknown certainty":        unproved,
+		"a conditional logarithmic bound":                 conditional,
+		"a logarithmic bound with no evidence":            unevidenced,
+		"a logarithmic expression with no growth class":   fabricated,
+	}
+	for name, bound := range cases {
+		t.Run(name, func(t *testing.T) {
+			fact := complexityqa.FactOf(complexityqa.Declaration{Name: "Halve", Bound: bound})
+			if fact.Supported() {
+				t.Errorf("bound %+v yielded a supported fact %+v", bound, fact)
+			}
+			if verdict := complexityqa.Compare(selected(), fact); verdict != complexityqa.VerdictInconclusive {
+				t.Errorf("verdict = %v, want %v", verdict, complexityqa.VerdictInconclusive)
+			}
+		})
 	}
 }
 
@@ -399,14 +511,15 @@ func TestExpressionIsNotParsed(t *testing.T) {
 }
 
 // TestSyntheticOverBudgetVerdict exercises the comparator's over-budget verdict
-// across the full closed set of growth classes. The analyzer proves constant and
-// linear bounds today — TestLinearBudgetIsAProvenExceedance covers the linear one
-// on a real fact — so the superlinear classes here stand in for the growth
-// classes a future analyzer will report, and are not analyzer output.
+// across the full closed set of growth classes. The analyzer proves constant,
+// linear, and logarithmic bounds today — TestLinearBudgetIsAProvenExceedance and
+// TestLogarithmicBudgetIsAProvenExceedance cover the latter two on real facts — so
+// the classes above logarithmic here stand in for the growth classes a future
+// analyzer will report, and are not analyzer output.
 //
-// Only three classes exist, and the two superconstant ones are here to prove the
-// comparator: a class that grows faster than a constant is Over, and the absence
-// of a class is Inconclusive rather than being read as a fit.
+// A class that grows faster than a constant is Over, and the absence of a class
+// is Inconclusive rather than being read as a fit; the synthetic cases prove the
+// comparator states that closed order over every class.
 func TestSyntheticOverBudgetVerdict(t *testing.T) {
 	cases := []struct {
 		growth  complexityqa.Growth

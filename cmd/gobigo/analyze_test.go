@@ -1338,9 +1338,10 @@ func Counted(n int) int {
 // fails — so both are rendered together under the loop statement they belong to.
 // The size is defined beside them and says when the value it is defined over was
 // taken, because a statement before the loop may already have changed the parameter.
-// Nothing in the report turns a frequency into a logarithmic time: the loop's own
-// line stays unknown, the declaration stays unknown, and a budget run stays
-// inconclusive.
+// The counts are stated for every recognized loop, proved or not: the loop the rule
+// refused states none, the three it recognized state the same two figures, and a
+// logarithmic bound — where one is proved — sits on the entry line and not inside
+// the counts.
 func TestExplainStatesBothHalvingCounts(t *testing.T) {
 	workspace(t, map[string]string{"demo.go": halvingFixture})
 	stdout, stderr, code := execute(t, "explain", "demo.go")
@@ -1363,12 +1364,22 @@ func TestExplainStatesBothHalvingCounts(t *testing.T) {
 	if count := strings.Count(stdout, "halving counts:"); count != 3 {
 		t.Errorf("the counts are stated %d times, want once per recognized loop:\n%s", count, stdout)
 	}
-	// The counts sit under the loop statements they were established for, and the
-	// refused loop's own line states none.
+	// Each recognized loop carries its proved logarithmic bound on its own entry, with
+	// the size and the scope it is measured over beside it, and the refused loop's own
+	// line stays unknown and states none of either.
 	for _, anchor := range []string{"for n > 1 {", "for N > 1 {"} {
-		loop := fmt.Sprintf("statement, line %d:2: unknown", lineOf(t, halvingFixture, anchor))
+		line := lineOf(t, halvingFixture, anchor)
+		loop := fmt.Sprintf("statement, line %d:2: Θ(1 + log₂ ", line)
 		if !strings.Contains(stdout, loop) {
-			t.Errorf("stdout does not report the loop at its physical position:\n%s", stdout)
+			t.Errorf("stdout does not report the loop at its physical position with a logarithmic bound:\n%s",
+				stdout)
+		}
+		size := "N = max(1, n)"
+		if anchor == "for N > 1 {" {
+			size = "M = max(1, N)"
+		}
+		if !strings.Contains(flat, flatten(size+", measured over one execution of the target")) {
+			t.Errorf("stdout does not state the loop's size and scope:\n%s", stdout)
 		}
 	}
 	refused := fmt.Sprintf("statement, line %d:2: unknown",
@@ -1377,11 +1388,6 @@ func TestExplainStatesBothHalvingCounts(t *testing.T) {
 		strings.Contains(stdout[index:], "halving counts:") {
 		t.Errorf("a loop the rule refused states counts:\n%s", stdout)
 	}
-	// The counts are frequencies, so no logarithmic time appears anywhere in the
-	// report and the summary command states none of them either.
-	if strings.Contains(stdout, "Θ(log") {
-		t.Errorf("a frequency was rendered as a logarithmic time:\n%s", stdout)
-	}
 	summary, summaryErr, summaryCode := execute(t, "analyze", "demo.go")
 	if summaryCode != exitSuccess {
 		t.Fatalf("analyze exit code = %d, want %d (stderr %q)", summaryCode, exitSuccess, summaryErr)
@@ -1389,10 +1395,24 @@ func TestExplainStatesBothHalvingCounts(t *testing.T) {
 	if strings.Contains(summary, "halving counts:") {
 		t.Errorf("the summary reports halving counts:\n%s", summary)
 	}
-	// A frequency is never a budget verdict: the declaration that holds nothing but
-	// this loop is still inconclusive under the constant time budget.
-	_, checkErr, checkCode := execute(t, "check", "--max-time=constant", "demo.go")
-	if checkCode != checkInconclusive {
-		t.Errorf("check exit code = %d, want %d (stderr %q)", checkCode, checkInconclusive, checkErr)
+	// The declarations that hold nothing but a proved halving loop lift that loop's
+	// bound, so a budget run over this file reports a proven exceedance and names the
+	// size and the budget it exceeds. The refused loop's declaration stays
+	// inconclusive, and the run is not a pass over it.
+	checkOut, checkErr, checkCode := execute(t, "check", "--max-time=constant", "demo.go")
+	if checkCode != checkNeedsImprovement {
+		t.Errorf("check exit code = %d, want %d (stderr %q)", checkCode, checkNeedsImprovement, checkErr)
+	}
+	flatCheck := flatten(checkOut)
+	for _, want := range []string{
+		"outcome: needs improvement",
+		"func Halve, line 4: Θ(1 + log₂ N)",
+		"N = max(1, n), measured over one invocation of the declaration",
+		"exceeds the O(1) per invocation budget selected with --max-time=constant",
+		"func Counted, line 28: unknown",
+	} {
+		if !strings.Contains(flatCheck, flatten(want)) {
+			t.Errorf("check does not state %q:\n%s", want, checkOut)
+		}
 	}
 }

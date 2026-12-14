@@ -10,17 +10,20 @@ declarations, expressions, function calls, branches, and loops contribute to tha
 
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
-> **Project status:** Milestone M2, part 4 — exact counts for simple integer-halving loops — delivered; milestone M2
-> is still in progress. This section is the current status reference for the project.
+> **Project status:** Milestone M2, part 5 — logarithmic time for simple integer-halving loops — delivered; milestone
+> M2 is still in progress. This section is the current status reference for the project.
 >
 > The `gobigo` CLI implements `analyze`, `explain`, `check`, `annotate`, `strip`, `help`, and `version`. The analysis
-> is time-only and single-file: a supported tight bound is `Θ(1)`, and one growing bound is proved — `Θ(1 + n)`, where
-> n is the length of the slice a range loop traverses, for such a loop whose body is straight-line fixed-width scalar
-> work, and for the declaration that holds exactly that loop and nothing the loop's bound does not already cover.
-> Anything else is reported unknown with its reason, and no space measure, case distinction, or optimization advice is
-> reported. `gobigo explain` also states exactly how many times the body of a bounded range loop is entered per entry
-> into that loop, over that declaration's own slice parameter. The count is a separate fact from the bound and never
-> becomes one on its own.
+> is time-only and single-file: a supported tight bound is `Θ(1)`, and two growing bounds are proved. The first is
+> `Θ(1 + n)`, where n is the length of the slice a range loop traverses, for such a loop whose body is straight-line
+> fixed-width scalar work, and for the declaration that holds exactly that loop and nothing the loop's bound does not
+> already cover. The second is `Θ(1 + log₂ N)`, where N is the value the integer parameter of a canonical halving loop
+> held at loop entry, clamped from below at one, for such a loop whose guard and one halving step are both established
+> constants, and for the declaration that holds exactly that loop as its first statement and, at most, a closing return
+> of the same parameter or an integer literal. Anything else is reported unknown with its reason, and no space measure,
+> case distinction, or optimization advice is reported. `gobigo explain` also states exactly how many times the body
+> of a bounded range loop is entered per entry into that loop, over that declaration's own slice parameter. The count
+> is a separate fact from the bound and never becomes one on its own.
 >
 > Each direct statement of such a proved body additionally carries the cumulative work it performs over **one** entry
 > into that loop: its own `Θ(1)` per execution taken over the exactly known number of executions that entry performs,
@@ -29,13 +32,20 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 > and control included, nothing is summed into either twice, and nothing is claimed about how many times the enclosing
 > invocation reaches the loop.
 >
-> `gobigo explain` also states two exact counts for one recognized integer-halving loop — `for n > 1 { n /= 2 }`, over
-> that declaration's own fixed-width integer parameter: `⌊log₂ N⌋` body executions and `⌊log₂ N⌋ + 1` condition
-> evaluations per entry into it, where n is the value that parameter held at loop entry and `N = max(1, n)` is that
-> value clamped from below at one. N equals the entry value when it is at least one. For zero or negative inputs, N is
-> one. Every input at or below one gives zero iterations and one guard evaluation. Those are exact
-> frequencies and not bounds. No logarithmic time is claimed for such a loop or for the declaration that holds it, both
-> stay unknown, and a budget run over one stays inconclusive.
+> `gobigo explain` also states two exact counts for one recognized integer-halving loop — `for n > 1 { n /= 2 }` or
+> `for n > 1 { n = n / 2 }`, over that declaration's own fixed-width integer parameter: `⌊log₂ N⌋` body executions and
+> `⌊log₂ N⌋ + 1` condition evaluations per entry into it, where n is the value that parameter held at loop entry and
+> `N = max(1, n)` is that value clamped from below at one. N equals the entry value when it is at least one. For zero
+> or negative inputs, N is one. Every input at or below one gives zero iterations and one guard evaluation. Those are
+> exact frequencies and not bounds, and no time claim follows from them on their own. The loop's time is proved
+> separately: where its guard comparison and its one halving step each carry an established unconditional `Θ(1)` bound
+> with real evidence, the loop reports `Θ(1 + log₂ N)` per execution, at unit cost for fixed-width integer operations,
+> so the growth is in the numeric value the parameter holds and not in the length of an encoding of it. The declaration
+> reports the same bound only in the narrow shape the lift is sound for: the loop is the body's first statement, so
+> nothing can change the input before the loop is reached, and the one statement that may follow it is an ordinary
+> return of the same parameter or an integer literal. Where the proof does not hold, the loop and the declaration stay
+> unknown, and a budget run over an unknown stays inconclusive; over a proved one it is a proven exceedance of the
+> constant time budget.
 >
 > Also implemented: the local QA workflow and continuous integration, the source annotation specification
 > ([docs/annotations.md](docs/annotations.md)), deterministic target selection with read-only source loading,
@@ -223,11 +233,15 @@ budget: it removes the unit from evaluation, changes nothing the analysis report
 bound from the exclusion. See
 [Excluding expensive but necessary work](#excluding-expensive-but-necessary-work).
 
-One growing bound is proved today: `Θ(1 + n)`, where n is the length of the slice a range loop traverses, for such a
-loop whose body is straight-line fixed-width scalar work, and for the declaration that holds exactly that loop and
-nothing the loop's bound does not already cover. Under the constant time budget a declaration whose bound is proved
-to grow with an input size is a proven exceedance and the run reports needs improvement. A loop, an opaque call, an
-arbitrary bound expression, or missing evidence is never read as a violation — only a proved bound can be.
+Two growing bounds are proved today. The first is `Θ(1 + n)`, where n is the length of the slice a range loop
+traverses, for such a loop whose body is straight-line fixed-width scalar work, and for the declaration that holds
+exactly that loop and nothing the loop's bound does not already cover. The second is `Θ(1 + log₂ N)`, where N is the
+value the integer parameter of a canonical halving loop held at loop entry, clamped from below at one, for such a
+loop whose guard and one halving step are both established constants, and for the declaration that holds exactly
+that loop as its first statement and, at most, a closing return of the same parameter or an integer literal. Under
+the constant time budget a declaration whose bound is proved to grow with an input size is a proven exceedance and
+the run reports needs improvement. A loop, an opaque call, an arbitrary bound expression, or missing evidence is
+never read as a violation — only a proved bound can be.
 
 Policy configuration and complexity regression detection — comparing a revision against an earlier one — will follow
 incrementally. GoBigO's own source is inventoried by the opt-in advisory trial `make complexity-check`
@@ -904,10 +918,12 @@ suppressed here.
 **Nothing is invented.** Every bound, reason, and assumption in a request is the analysis's own, carried through
 unchanged. An unknown is an explicit unknown carrying the analysis's explanation, never a constant and never an
 omission; time is per entry into the target, so no request states an estimated cumulative figure, a space measure, or
-a case qualifier, and a count appears only where the analysis established one. Two places carry one: a proved linear
-range carries its `Input size` and its `Iterations` field, and a direct statement of that loop's body carries the size
+a case qualifier, and a count appears only where the analysis established one. Three places carry one: a proved linear
+range carries its `Input size` and its `Iterations` field; a direct statement of that loop's body carries the size
 taken at range entry, its own `Time`, and the `Cumulative time` and `Executions` the analysis established for it over
-one entry into the loop. Nothing else does. A failed analysis is an error with no requests, never an empty request
+one entry into the loop; and a recognized halving loop carries the size the value at loop entry is stated in, its own
+`Time`, and `Iterations` and `Evaluations` for its body and its condition, each scoped to one execution of it.
+Nothing else does. A failed analysis is an error with no requests, never an empty request
 set, because an empty set would ask the refresh lifecycle to remove the annotations a file already holds.
 
 #### An actual example
@@ -1017,6 +1033,45 @@ the mandatory scope qualifier `per execution`, which for this field means per ex
 never restated as the cumulative figure. No physical line number appears in a generated annotation, and a statement
 outside a proved body carries none of these fields.
 
+For a proved logarithmic bound the mapping emits the same size field and, on the loop alone, two count fields:
+`Iterations` and `Evaluations` are the exact floor formulas, each carrying the mandatory scope qualifier
+`per execution`. This is the real `--dry-run` diff for the canonical halving declaration at the default `statements`
+level, with the Go indentation shown as spaces and a blank context line shown without the diff's leading space:
+
+```diff
+--- a/halve.go
++++ b/halve.go
+@@ -1,9 +1,23 @@
+ package demo
+
++// gobigo:begin
++// gobigo| Function: Halve
++// gobigo| Input size: N = max(1, n)
++// gobigo| Time: Θ(1 + log₂ N)
++// gobigo:end:sep
+
+ // Halve divides n by two while n is greater than one.
+ func Halve(n int) int {
++        // gobigo:begin
++        // gobigo| Input size: N = max(1, n) at loop entry
++        // gobigo| Time: Θ(1 + log₂ N)
++        // gobigo| Iterations: ⌊log₂ N⌋ (per execution)
++        // gobigo| Evaluations: ⌊log₂ N⌋ + 1 (per execution)
++        // gobigo:end
+         for n > 1 {
++                // gobigo Time: Θ(1)
+                 n /= 2
+         }
++        // gobigo Time: Θ(1)
+         return n
+ }
+```
+
+The declaration block states the input size before the time, and the loop-only block adds both counts after the time,
+with the size as it stands at loop entry. The two counts are exact frequencies with the mandatory scope qualifier —
+never bounds — and no other statement in the file carries a logarithmic cost: the loop's children stay `Θ(1)`, and a
+declaration the lift refuses is annotated with whatever the ordinary composition established for it.
+
 ### Public read-only analysis
 
 Milestone M1.5 part 1 delivered the read-only half of the user-facing tool with `gobigo analyze TARGET...` and
@@ -1038,8 +1093,9 @@ nothing is swallowed.
 **Analyze summarizes, explain explains.** `analyze` reports the named functions and methods in discovery order, each
 with its physical source position, its inclusive time per invocation, and — for a result the rules do not support —
 the specific reason, or for a supported bound, the condition it rests on. A supported tight bound is rendered `Θ(1)`,
-and the one proved growing bound is rendered `Θ(1 + n)` with the size it grows in and the scope it is measured over;
-nothing else is rendered as a bound, and no space, probabilistic, or case claim is invented.
+and the proved growing bounds are rendered `Θ(1 + n)` and `Θ(1 + log₂ N)`, each with the size it grows in and the
+scope it is measured over; nothing else is rendered as a bound, and no space, probabilistic, or case claim is
+invented.
 `explain` adds the per-execution result of every statement and expression, reports known children inside constructs
 the rules do not support, gives each function literal its own scope rather than folding it into the enclosing
 declaration, and shows the evidence and assumptions behind each result.
@@ -1105,11 +1161,21 @@ literal, another loop, a conditional, or a label, and a declaration the checker 
 state no counts. A short declaration `n := n / 2` is not a halving of the parameter the guard tests, and a shift, a
 different literal, or a reversed comparison is a different loop.
 
-No time claim follows from either count. The loop's inclusive time and the enclosing declaration's bound stay unknown,
-`analyze` and `annotate` report nothing new for it, and `check --max-time=constant` over a declaration holding nothing
-but such a loop is inconclusive rather than a verdict. The counts live in `Result.Halving` as a typed record — scope,
-dimension, both formulas, certainty, and evidence — so a future logarithmic time proof can compose them without
-parsing rendered output.
+Time is proved separately from the counts, and no time claim follows from either count on its own. Where the guard
+comparison and the one halving step each carry an established unconditional `Θ(1)` bound with real evidence and no
+assumption, the loop's inclusive time is proved `Θ(1 + log₂ N)` per execution: one fixed setup, then one condition
+evaluation and one halving step per body entry, at unit cost for fixed-width integer operations, so the growth is in
+the numeric value the parameter holds and not in the length of an encoding of it. A loop whose body the rules cannot
+cost keeps its counts and stays unknown. The enclosing declaration lifts the same bound only in the narrow shape the
+lift is sound for: the loop is the body's first statement, so nothing before it can have changed the parameter the
+size is the value of, and the one statement that may follow it is an ordinary return of the same parameter or an
+integer literal. A preceding reassignment, a return before the loop, a second loop beside it, a mixed body, a function
+literal, or a declaration the checker reported a problem in keeps the declaration at whatever the ordinary composition
+reports, and `check --max-time=constant` over a declaration holding nothing but such a loop whose proof does not hold
+is inconclusive rather than a verdict; over the proved shape it is a proven exceedance of the constant budget. The
+counts live in `Result.Halving` as a typed record — scope, dimension, both formulas, certainty, and evidence — and the
+time proof rests on the same established facts, the loop's own dimension and the cost of its two operations. Nothing
+parses rendered output.
 
 **The single-file model is stated once, and its consequences at the file.** Every report opens with the model that
 bounds it: bounds are inclusive, per invocation of a function or closure and per execution of a statement or
@@ -1264,8 +1330,10 @@ nor a part of the loop's or the declaration's — nothing is summed into either 
 times the enclosing invocation reaches the loop, which is a question this analysis does not answer. No other result
 here carries one: not the declaration, not the loop, not the statements outside the body.
 
-And this is the real `gobigo explain` output for one halving loop, where no cost is proved and only the two exact
-counts are stated:
+And this is the real `gobigo explain` output for one halving loop, whose shape the proof and its narrow lift are
+stated for: the loop is the declaration's first statement and the closing return hands back the same parameter, so
+the declaration and the loop both report the proved logarithmic bound, and the loop's line carries the two exact
+counts beside it:
 
 ```go
 // Halve divides n by two while n is greater than one.
@@ -1278,12 +1346,33 @@ func Halve(n int) int {
 ```
 
 ```text
-  func Halve, line 4: unknown
-    Halve is not a supported constant-time function: the inclusive cost of a halving
-    loop is not composed
-    statement, line 5:2: unknown
-      the inclusive cost of a halving loop is not established; composing its exact
-      counts with the cost of its body is not performed here
+  func Halve, line 4: Θ(1 + log₂ N)
+    the body holds one halving loop, which is its first statement, whose inclusive cost
+    is Θ(1 + log₂ N) per entry into it; the optional closing return hands back the
+    same parameter or an integer literal, nothing can change the input before the loop
+    is reached, so the inclusive cost per invocation is Θ(1 + log₂ N) where N =
+    max(1, n)
+    size: N = max(1, n), measured over one invocation of the declaration
+    because:
+        the body holds exactly one loop and the rules proved that loop's inclusive cost
+        logarithmic, so it accounts for the whole of the growth in the bound
+        the loop is the body's first statement, so nothing before it can have changed
+        the parameter the size is the value of, and the value at function entry is the
+        value at loop entry
+        every direct statement after the loop is the optional closing return over the
+        same parameter or a literal, so no other statement performs work the loop's
+        bound does not already cover and no invocation ends before the loop or enters it
+        twice
+        the checker reported no problem anywhere in the declaration, so its evidence is
+        complete rather than partly missing
+        unit cost is assumed for fixed-width integer operations, so the growth is in the
+        numeric value the parameter holds and not in the length of an encoding of it,
+        and a particular fixed-width Go type's range is finite
+    statement, line 5:2: Θ(1 + log₂ N)
+      the inclusive cost of this halving loop is Θ(1 + log₂ N): one fixed setup, then
+      one condition evaluation and one halving step per body entry, both at unit cost,
+      where N = max(1, n)
+      size: N = max(1, n), measured over one execution of the target
       halving counts: exactly ⌊log₂ N⌋ body executions and exactly ⌊log₂ N⌋
                       + 1 condition evaluations per entry into this loop, where N =
                       max(1, n) is the mathematical maximum of one and the value the
@@ -1291,6 +1380,21 @@ func Halve(n int) int {
                       the loop may already have changed, so a value at or below one
                       enters the body zero times and evaluates the condition once;
                       neither count is a bound or a time claim
+      because:
+          the loop performs ⌊log₂ N⌋ halvings and ⌊log₂ N⌋ + 1 comparisons
+          per entry into it, the last comparison failing and ending the loop
+          the condition is one comparison of that declaration's own fixed-width integer
+          parameter against the integer literal 1, and the one body statement is the
+          halving of that same parameter by the integer literal 2, and each carries an
+          established unconditional Θ(1) bound with real evidence and no assumption
+          each comparison and each division is constant time under the unit-cost integer
+          model, so the bound is one unit per comparison and one unit per halving summed
+          over those two counts, plus the loop's fixed setup
+          at a size of one the body is never entered, the single comparison is evaluated
+          once and fails, and that one guard is what the 1 in the bound counts
+          growth is measured in the numeric value the parameter held at entry, not in
+          the length of an encoding of it and not in the machine time of the operations,
+          and the width of the Go type limits the values that parameter can hold
     expression, line 5:6: Θ(1)
       comparison of fixed-width scalar values
       because: comparison of two resolved fixed-width scalars
@@ -1304,9 +1408,12 @@ func Halve(n int) int {
       because: every returned expression is a supported fixed-width scalar operation
 ```
 
-The loop's line states the two counts and stays `unknown`, the declaration above it stays `unknown` with the root
-cause of that loop, and no `Θ(log n)` appears anywhere: a count says how often something runs and never what it costs.
-A `check --max-time=constant` run over this same file reports `1 inconclusive` and exits 3.
+Every time claim here names its size and its scope: the declaration's bound is measured over one invocation of it and
+the loop's over one execution of it, and both state that N is `max(1, n)`, the entry value clamped from below at one.
+The `halving counts` line remains a frequency separate from the bound — it says exactly how many times the body runs
+and how many times the condition is evaluated per entry into the loop, and neither is a bound or a time claim. Where
+the proof does not hold — a loop beside a reassignment, a second loop, a mixed body, a shape the lift refuses — the
+loop keeps its counts and stays `unknown`, and no logarithmic cost is invented for it.
 
 A file the checker reports two problems in shows the two presentations at the file. This is the real end of the
 `analyze` report for one:
@@ -1365,8 +1472,9 @@ evidence, and no assumption. A missing, unknown, conditional, inconsistent, or i
 conditional or unknown bound is never counted as a pass, and a bound that claims to be established while still
 carrying the assumption its certainty would have rested on is inconsistent and yields no fact either. A growing bound
 passes the same test on its own fields: its dimension must name a real parameter, carry the one approved symbol for
-that name, and define that size as exactly that parameter's length, and its expression must state that same symbol —
-so a contradictory dimension, a size defined by something other than the parameter it names, or a dimension beside a
+that name, and define that size the way its growth class states it — the length that parameter held for a linear bound,
+the value it held clamped from below at one for a logarithmic one — and its expression must state that same symbol, so
+a contradictory dimension, a size defined by something other than the parameter it names, or a dimension beside a
 constant bound yields no fact. An expression is never parsed for an input-size symbol, and no reason or diagnostic
 prose is consulted for a decision.
 
@@ -1385,12 +1493,14 @@ determine whether a package is valid: the file may be genuinely invalid, or the 
 evidence cannot resolve, and the report claims neither. A proven violation outranks a knowledge gap, and a runtime,
 usage, or stream failure outranks all outcomes.
 
-One growing bound is proved today: `Θ(1 + n)`, for an eligible range loop over the declaration's own fixed-width
+Two growing bounds are proved today: `Θ(1 + n)`, for an eligible range loop over the declaration's own fixed-width
 scalar slice parameter and for the declaration that holds exactly that loop and nothing the loop's bound does not
-already cover. Under this budget a declaration whose bound is proved to grow with an input size is a proven
-exceedance, and the run reports needs improvement. The comparator's over-budget verdict is unchanged and still never
-fires on a fabricated or missing bound: a loop, an opaque call, an arbitrary bound expression, or missing evidence is
-not read as a violation — only a proved bound is.
+already cover; and `Θ(1 + log₂ N)`, for a recognized halving loop whose guard and one halving step are both
+established constants and for the declaration that holds exactly that loop as its first statement and, at most, a
+closing return of the same parameter or an integer literal. Under this budget a declaration whose bound is proved to
+grow with an input size is a proven exceedance, and the run reports needs improvement. The comparator's over-budget
+verdict is unchanged and still never fires on a fabricated or missing bound: a loop, an opaque call, an arbitrary
+bound expression, or missing evidence is not read as a violation — only a proved bound is.
 
 #### An actual budget report
 
@@ -1418,6 +1528,20 @@ physical position, the bound, the size it grows in and the scope it is measured 
 ```text
   sum.go: func Sum, line 4: Θ(1 + n)
       n = len(values), measured over one invocation of the declaration
+      exceeds the O(1) per invocation budget selected with --max-time=constant
+budget: constant time O(1) per invocation, selected with --max-time=constant
+evaluated 1 declaration: 0 within, 1 over, 0 inconclusive (1 established, 0 conditional, 0 unknown)
+0 files could not be evaluated, 0 with a type-checking gap
+outcome: needs improvement
+```
+
+The proved logarithmic bound reaches the same verdict in the same way: over the halving declaration `explain`
+reported on above, the finding names the declaration, the bound `Θ(1 + log₂ N)`, the size N and the definition that
+states it, and the run exits 2:
+
+```text
+  halve.go: func Halve, line 4: Θ(1 + log₂ N)
+      N = max(1, n), measured over one invocation of the declaration
       exceeds the O(1) per invocation budget selected with --max-time=constant
 budget: constant time O(1) per invocation, selected with --max-time=constant
 evaluated 1 declaration: 0 within, 1 over, 0 inconclusive (1 established, 0 conditional, 0 unknown)
