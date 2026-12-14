@@ -10,35 +10,33 @@ declarations, expressions, function calls, branches, and loops contribute to tha
 
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
-> **Project status:** Milestone M1.5, part 1 complete. This section is the current status reference for the project.
+> **Project status:** Milestone M1.5, part 2 complete. This section is the current status reference for the project.
 >
-> Implemented: the Go module, a CLI skeleton (`help` and `version`), the local QA workflow, continuous integration,
-> the source annotation specification ([docs/annotations.md](docs/annotations.md)), deterministic target selection
-> with read-only source loading, syntactic discovery of Go source with physical source positions, annotation
-> ownership discovery with in-memory stripping, annotation serialization with conservative placement and in-memory
-> insertion, the in-memory annotation refresh lifecycle, the shared atomic write path with conflict detection, the
-> deterministic unified diff both dry-run previews print, the per-file orchestration that drives selection through to
-> preview or publication, the first conservative constant-time analysis engine that classifies evidence-backed time
-> bounds for the operations one file contains, the mapping that turns those classifications into the annotation
+> The `gobigo` CLI implements `analyze`, `explain`, `annotate`, `strip`, `help`, and `version`. The analysis is
+> time-only and single-file: a supported bound is `Θ(1)`, anything else is reported unknown with its reason, and no
+> space measure, iteration count, case distinction, or optimization advice is reported.
+>
+> Also implemented: the local QA workflow and continuous integration, the source annotation specification
+> ([docs/annotations.md](docs/annotations.md)), deterministic target selection with read-only source loading,
+> syntactic discovery of Go source with physical source positions, annotation ownership discovery with in-memory
+> stripping, annotation serialization with conservative placement and in-memory insertion, the in-memory annotation
+> refresh lifecycle, the shared atomic write path with conflict detection, the deterministic unified diff both dry-run
+> previews print, the per-file orchestration that drives selection through to preview or publication, the first
+> conservative constant-time analysis engine, and the mapping that turns its classifications into the annotation
 > requests the refresh lifecycle places, at all five specification detail levels: `summary`, `blocks`, `statements`,
-> `expressions`, and `educational`, and the two public read-only commands `gobigo analyze` and `gobigo explain` that
-> drive selection, loading, discovery, and the analysis engine to a terminal report. They live in the internal
-> packages `internal/targets`, `internal/source`, `internal/syntax`, `internal/annotate`, `internal/writeback`,
-> `internal/preview`, `internal/workflow`, `internal/analysis`, `internal/annotationplan`, and `internal/report`.
+> `expressions`, and `educational`. They live in the internal packages `internal/targets`, `internal/source`,
+> `internal/syntax`, `internal/annotate`, `internal/writeback`, `internal/preview`, `internal/workflow`,
+> `internal/analysis`, `internal/annotationplan`, and `internal/report`.
 >
-> Not implemented: the commands that write. `annotate` and `strip` still have no public command, so the annotation and
-> preview pipeline still takes complexity values from the caller rather than from the engine — `annotationplan.Provider`
-> supplies the requests and fits `workflow.Annotate` directly, but nothing drives it yet — and the `--dry-run`
-> presentation that would call the diff and print the report does not exist either. The complexity QA `check` command
-> is likewise still planned. `analyze` and `explain` are the first public callers of the internal packages, and they
-> are read-only: no user-facing command writes to a source file yet.
+> Not implemented: the complexity QA `check` command. It remains a planned read-only budget evaluator; this milestone
+> does not add policy configuration, complexity regression checks, or any claim of algorithmic optimality.
 >
-> The planned command-line interface below describes intended behavior for what is not implemented yet. The analysis
-> examples under [Public read-only analysis](#public-read-only-analysis) and the annotation example under
-> [Mapping time results to annotation
-> requests](#mapping-time-results-to-annotation-requests) are actual output the implemented code produces; the
-> annotation examples inside the other milestone sections are for caller-supplied values. See [Building and running
-> the CLI](#building-and-running-the-cli) for what works today.
+> Preview a write command with `--dry-run` before changing source. `analyze` and `explain` are read-only; `annotate`
+> and `strip` write only selected, eligible, non-symlink regular files. The analysis examples under
+> [Public read-only analysis](#public-read-only-analysis) and the annotation output described under
+> [Public annotation and strip commands](#public-annotation-and-strip-commands) are actual output the implemented code
+> produces; examples inside the other milestone sections use caller-supplied values or the fuller planned complexity
+> model. See [Building and running the CLI](#building-and-running-the-cli) for the exact command behavior.
 
 ## Motivation
 
@@ -56,10 +54,11 @@ GoBigO is intended to help developers:
 
 ## Example
 
-Consider the following function, which counts pairs of equal integers. The proposed annotation mode makes the
+Consider the following function, which counts pairs of equal integers. The annotation format makes the intended
 analysis visible alongside the original implementation. Every generated line carries its own `gobigo` ownership
 marker, so a comment a human adds inside a block is detectable rather than silently absorbed; the format is
-specified in [docs/annotations.md](docs/annotations.md).
+specified in [docs/annotations.md](docs/annotations.md). This example uses the fuller planned complexity model; the
+current `annotate` command emits only the supported time classifications described below.
 
 ```go
 // gobigo:begin
@@ -179,18 +178,18 @@ will eventually evaluate its own source code the same way.
 
 This is roadmap only: `check` is not implemented, and no command in this milestone provides it.
 
-## Proposed command-line interface
+## Command-line interface
 
-The following commands illustrate the planned interface. `analyze` and `explain` are implemented and read-only; the
-rest are not executable until the corresponding features are implemented. See [Building and running the
-CLI](#building-and-running-the-cli).
+The implemented commands cover read-only analysis, previewable source annotation, and removal of GoBigO-owned
+annotations. The future `check` command remains the only planned command in this list. See [Building and running the
+CLI](#building-and-running-the-cli) for exact output streams and exit statuses.
 
 ```bash
-# Analyze individual files or packages without changing files. (implemented)
+# Analyze individual files or packages without changing files.
 gobigo analyze allocator.go
 gobigo analyze ./...
 
-# Explain a file in detail. (implemented)
+# Explain a file in detail.
 gobigo explain allocator.go
 
 # Preview source annotations without changing files.
@@ -202,7 +201,8 @@ gobigo annotate allocator.go scheduler.go
 gobigo annotate ./internal/allocator
 gobigo annotate ./...
 
-# Remove only annotations generated by GoBigO.
+# Preview removal, then remove only annotations generated by GoBigO.
+gobigo strip --dry-run allocator.go
 gobigo strip allocator.go
 gobigo strip ./...
 
@@ -212,12 +212,12 @@ gobigo check allocator.go
 gobigo check ./...
 ```
 
-All source-oriented commands should accept individual Go files, multiple explicit Go files, package directories,
-and recursive package patterns. Standalone Go files must be supported without requiring a module or Git repository.
-Related source may be loaded for analysis, but annotation and strip operations must only modify selected files.
-If full type information cannot be resolved, the analyzer should report supported results and explicit uncertainty.
+All source-oriented commands accept individual Go files, multiple explicit Go files, package directories, and
+recursive package patterns. Standalone Go files work without a module or Git repository. `annotate` and `strip` modify
+only selected files, never related source. If full type information cannot be resolved, the analyzer reports supported
+results and explicit uncertainty.
 
-Planned annotation detail levels:
+Annotation detail levels:
 
 | Level | Declaration targets | Statement targets |
 | --- | --- | --- |
@@ -275,8 +275,9 @@ for the pipelines that run the same validation.
 ### Source selection and loading
 
 Milestone M1.1 implements deterministic target selection (`internal/targets`), read-only source loading
-(`internal/source`), and the physical-path policy they share (`internal/paths`). `gobigo analyze` and `gobigo
-explain` are their first public callers, and both use them read-only; the writing commands do not exist yet.
+(`internal/source`), and the physical-path policy they share (`internal/paths`). `gobigo analyze` and `gobigo explain`
+were its first public callers; `gobigo annotate` and `gobigo strip` now use the same selection, and only the former two
+use it read-only.
 
 Selection accepts single Go files (relative or absolute), directories, recursive patterns (`./...`,
 `./internal/...`), and any mix of overlapping targets. Results are deduplicated by normalized absolute physical path
@@ -312,8 +313,8 @@ selecting `main.go`), and a relative target never denotes the base itself.
 
 This policy is static. It describes the file system as it appears at resolution time, and it is not a defense against
 a path being replaced between resolution and use. `internal/writeback` re-validates the caller's whole path and holds
-the target open before it renames, which reduces the window for a substitution but does not close it. No command writes
-to a source file yet.
+the target open before it renames, which reduces the window for a substitution but does not close it. Only the explicit
+`annotate` and `strip` commands write source files, and only selected, eligible, non-symlink regular files.
 
 Loading accepts the absolute physical paths selection produces and never establishes a resolution base from an
 unvalidated target: a relative, non-canonical, or symbolic-link-traversing path is reported rather than resolved
@@ -365,9 +366,8 @@ map iteration order.
 
 Discovery is a foundation, not an analysis. Complexity classification exists as a separate engine
 (`internal/analysis`, described under milestone M1.4), and the mapping from its results onto annotation requests
-exists too (`internal/annotationplan`, described under the same milestone). The public commands that expose
-discovery today are the read-only `gobigo analyze` and `gobigo explain` described under milestone M1.5; the writing
-commands remain unimplemented.
+exists too (`internal/annotationplan`, described under the same milestone). The public commands that expose discovery
+today are `gobigo analyze`, `gobigo explain`, `gobigo annotate`, and `gobigo strip`; only the first two are read-only.
 
 ### Annotation ownership and in-memory stripping
 
@@ -434,7 +434,8 @@ deterministic: snapshots are processed independently and reported in input order
 from a single pass over the snapshot's physical lines, and the package keeps no state between calls.
 
 Serialization, placement, and in-memory insertion are the subject of the next section; refresh and the write path
-follow them. No public command exposes ownership discovery, stripping, or insertion today.
+follow them. The public `gobigo strip` command exposes ownership-based removal, and `gobigo annotate` uses the same
+ownership rules before inserting or refreshing generated comments.
 
 ### Annotation serialization and in-memory insertion
 
@@ -530,9 +531,9 @@ restores the original source shown above byte-for-byte.
 **What this milestone does not do.** Insertion requires an annotation-free snapshot apart from preserved near-miss
 comments: a snapshot already holding owned annotations is refused rather than duplicated, so repeated insertion never
 accumulates annotations, and a malformed region keeps the whole-file refusal behavior. Refreshing an annotated file is
-the next milestone's subject, described below. The public `annotate` and `strip` commands are not operational yet, no
-dry-run diff is presented, and this package writes nothing to disk; the write path is a separate package, described
-below.
+the next milestone's subject, described below. This package writes nothing to disk: the refresh it produces is
+in-memory, and the write path, the preview, and the public `annotate` and `strip` commands that drive all three are
+separate, described below.
 
 ### In-memory annotation refresh
 
@@ -622,18 +623,19 @@ keeps the plan's skips, so a skipped request still reports its target and its ex
 reports no placements, because it applied none. An explicitly empty request set is distinguished from a failed request —
 it produces clean source, while a set nothing could be placed into leaves the source untouched.
 
-**What this milestone does not do.** Refresh is entirely in memory. There is no public refresh command, no filesystem
-modification capability, and no dry-run presentation. Filling the annotation information in from an analysis result is
-not part of it either: the caller supplies the requests. That mapping is implemented separately in
-`internal/annotationplan`, and the public `annotate` and `strip` commands remain unimplemented.
+**What this milestone does not do.** Refresh itself is entirely in memory: it has no public command of its own, no
+filesystem modification capability, and no dry-run presentation. Filling the annotation information in from an analysis
+result is also outside it: the caller supplies the requests. That mapping is implemented separately in
+`internal/annotationplan`; the public `annotate` and `strip` commands supply the file orchestration around these
+operations.
 
 ### Unified previews
 
-Milestone M1.3C.3 is implementing the diff the dry-run previews print (`internal/preview`); this is the diff itself,
+Milestone M1.3C.3 implements the diff the dry-run previews print (`internal/preview`); this is the diff itself,
 without the file orchestration around it. `preview.Unified` compares one file's current bytes with its planned bytes
-and returns one standard unified diff, so `annotate` and `strip` will share a single presentation rather than each
-describing its own. The package is internal; the dry-run commands that would call it are not implemented, so no
-command calls it yet.
+and returns one standard unified diff, so `annotate` and `strip` share a single presentation rather than each
+describing its own. The package is internal; the public `annotate` and `strip` commands call it through
+`internal/workflow` when `--dry-run` is present.
 
 **One function, in memory.** `Unified(path string, before, after []byte) []byte` reads nothing, writes nothing, runs
 no external tool, and never modifies its inputs. Identical bytes return no output, which is the same condition as
@@ -677,9 +679,9 @@ The following is real output for one inserted statement annotation, with the Go 
         }
 ```
 
-**What this milestone does not do.** There is no command and no reporting layer: the package compares the two byte
+**What this milestone does not do.** There is no command or reporting layer in this package: it compares the two byte
 slices it is given. The orchestration that decides which bytes to hand it is [below](#annotation-and-strip-orchestration),
-and the `--dry-run` presentation that would print the diff remains unimplemented.
+and the public `--dry-run` presentation is implemented in the command layer.
 
 ### Atomic writeback and conflict detection
 
@@ -711,10 +713,9 @@ temporary file.
 old target's other names retain the original contents (specification section 4.9, test FAIL-4).
 
 **Limits.** No cross-process locking, and no durability claim beyond the atomicity of the rename. Cleanup is best
-effort. The code checks the temporary entry's identity before attempting removal. There are no public `annotate` or
-`strip` commands and no dry-run command, so nothing drives a write-back from an analysis result on its own yet: the
-bytes to write are the caller's, though `annotationplan.Provider` now supplies the requests that produce them.
-Platform support is macOS and Linux; `Replace` refuses elsewhere.
+effort. The code checks the temporary entry's identity before attempting removal. The public `annotate` and `strip`
+commands now drive this path through `internal/workflow`, but the bytes to write remain the caller's responsibility at
+this layer. Platform support is macOS and Linux; `Replace` refuses elsewhere.
 
 ### Annotation and strip orchestration
 
@@ -752,17 +753,17 @@ no whole-file content across the batch. A preview's diff is the one exception, a
 change rather than the file.
 
 **What this milestone does not do.** There is no command and no analysis of its own: the workflow is a library the
-future `annotate` and `strip` commands will call — `gobigo analyze` and `gobigo explain` do not use it, because they
-write nothing — and it performs no type checking and no dependency resolution. Complexity comes from the request
-provider it is handed, which `internal/annotationplan` now supplies.
+public `annotate` and `strip` commands call — `gobigo analyze` and `gobigo explain` do not use it, because they write
+nothing — and it performs no type checking and no dependency resolution. Complexity comes from the request provider it
+is handed, which `internal/annotationplan` supplies.
 
 ### Conservative constant-time analysis
 
 Milestone M1.4 begins the analyzer with `internal/analysis`, the first small, independent analysis engine. What it
 delivers is evidence-backed time classification, which the next section maps onto annotation requests. `gobigo
-analyze` and `gobigo explain` are its first public consumers; nothing turns a classification into a source change
-yet. The engine never writes to disk, never reopens a source file, never executes
-analyzed code, and retains no state between calls.
+analyze` and `gobigo explain` were its first public consumers; `gobigo annotate` now turns selected classifications into
+a previewable or published source change through the annotation plan. The engine never writes to disk, never reopens a
+source file, never executes analyzed code, and retains no state between calls.
 
 **One entry point, exact nodes.** `Analyze(file syntax.File) (Report, error)` classifies the operations one discovered
 file contains. `Report.Results` is deterministic in discovery order, and each `Result.Target` is the exact
@@ -910,14 +911,16 @@ behind the target's own.
 
 ### Public read-only analysis
 
-Milestone M1.5 begins the user-facing half of the tool with `gobigo analyze TARGET...` and `gobigo explain
-TARGET...`, in `cmd/gobigo`, and the shared terminal rendering in `internal/report`. Both commands select once over
-the current directory, load each selected file read-only, discover its syntax, analyze it, and print a report. They
-write nothing, build nothing, resolve no dependency, load no module, and execute nothing analyzed, and they use the
-standard library alone.
+Milestone M1.5 part 1 delivered the read-only half of the user-facing tool with `gobigo analyze TARGET...` and
+`gobigo explain TARGET...`, in `cmd/gobigo`, and the shared terminal rendering in `internal/report`; part 2 adds the
+writing commands described under [Public annotation and strip commands](#public-annotation-and-strip-commands). Both
+read-only commands select once over the current directory, load each selected file read-only, discover its syntax,
+analyze it, and print a report. They write nothing, build nothing, resolve no dependency, load no module, and execute
+nothing analyzed, and they use the standard library alone.
 
-**Selection is the reviewed one, used once.** A single `targets.Select` call resolves every target form — explicit
-`.go` files, directories, recursive patterns, and any overlapping mix — against the physical current directory, and
+**Selection is shared with the writing commands, and used once.** A single `targets.Select` call resolves every
+target form — explicit `.go` files, directories, recursive patterns, and any overlapping mix — against the physical
+current directory, and
 each selected file is then loaded, discovered, and analyzed independently. A file that cannot be loaded, does not
 parse completely, or cannot be analyzed is reported and the remaining files are still processed; a partial parse
 never presents a confident result, because the parser's recovered tree is not proof of anything. Reports go to
@@ -1029,6 +1032,85 @@ and the same lines from `explain`, which reports every diagnostic instead:
         classified
 ```
 
+### Public annotation and strip commands
+
+Milestone M1.5 part 2 adds `gobigo annotate TARGET...` and `gobigo strip TARGET...`. They use the same target
+selection, source loading, ownership rules, placement planner, preview renderer, and atomic writeback as the internal
+workflow. `annotate` calls `annotationplan.Plan` on each clean snapshot and passes the resulting requests to
+`workflow.Annotate`; `strip` calls `workflow.Strip` and performs no analysis.
+
+Preview first. `--dry-run` prints only the concatenated unified diffs produced by `internal/preview` to standard
+output, in the same deterministic order used for per-file status on standard error. A dry run calls no writeback,
+creates no file, and prints nothing for an unchanged file. Without `--dry-run`, standard output is unused and the
+human-readable report remains on standard error. Both modes report the same status; only the wording of the outcome
+differs.
+
+Each file gets one outcome: `would change` or `changed`, `unchanged`, `skipped`, `conflict`, or `failed`. The report
+includes ownership classes and positions, physical parse errors, placement skips, expression omissions, and the
+analysis summary: the exact per-certainty counts, up to two distinct unknown reasons as examples with their lines and
+the count of the rest with a pointer to `gobigo explain`, every distinct conditional assumption, the import
+limitation, and the checker's type-error count with its first diagnostic. The single-file model note is stated once
+per invocation rather than per file, and the generic analyzer limitation text is not repeated for every file. Unknown
+results are rendered as unknown, never as a bound. Intentional policy skips and limited analysis are successful
+outcomes; load, parse, plan, provider, publication, conflict, and output write failures are not. A failed file does
+not roll back files published earlier in the same invocation.
+
+Only the unknown reasons are bounded. Nothing else is capped or hidden: placement skips, malformed and near-miss
+findings, expression omissions, file failures, conflicts, and the hard-link and position warnings are each reported
+with their positions, including a position warning for a net-zero line-count change, and messages that repeat are
+grouped into one entry carrying every line it applies to.
+
+The write safety model is unchanged: only selected, eligible, non-symlink regular files are written; malformed or
+protected regions are preserved; unchanged files keep their identity and modification time; and publication uses one
+atomic rename with conflict detection. There is still no cross-process lock, so the conflict check narrows but does
+not close the replacement window. Annotation changes can shift source positions even when the net line-count change is
+zero, so the command warns on every `annotate` change. A file published over a hard-linked target also receives a
+warning, because the rename replaces only the named directory entry and the target's other names still hold the
+previous contents.
+
+#### An actual annotation report
+
+This is the real stderr of `gobigo annotate --dry-run` over one file holding an import, a branch, a `len` of a slice,
+and a `len` of a string; stdout carried only the unified diff.
+
+```go
+package demo
+
+import "strings"
+
+func A(xs []string) int {
+    if len(xs) > 0 {
+        return len(strings.TrimSpace(strings.Join(xs, "")))
+    }
+    return 0
+}
+```
+
+```text
+Note: Bounds are inclusive: per invocation of a function or closure, and per execution
+      of a statement or expression. Files are checked in isolation, so uncovered work
+      stays unknown.
+demo.go: would change
+  analysis: 1 established, 2 conditional, 7 unknown
+  unknown result at line 3: an import declaration is resolved by the compiler; no
+  run-time execution is reported for it
+  unknown result at line 5: A is not a supported constant-time function: conditional
+  execution is not supported; how many times a branch runs depends on the condition's
+  value, which this analysis does not evaluate
+  5 more unknown results not listed; use gobigo explain for the full list
+  conditional assumptions: assumptions at line 6: the predeclared name is not shadowed
+  by a declaration in another file of the same package, which this analysis cannot read
+  imports were not loaded: 1 import; every operation that depends on one is unknown
+  warning: annotation can shift source positions; debugger breakpoints, runtime.Caller,
+  panic traces, profiler attribution, and coverage line numbers may move (net line-count
+  change: +16 lines)
+```
+
+`annotate` currently emits only the supported time classifications the analysis engine can establish from one file,
+and renders an unknown result as an explicit unknown rather than as a bound. It does not invent space measures,
+iteration counts, best/worst/expected cases, optimization advice, or bounds for opaque calls and unresolved imports.
+Use `gobigo explain` when the full statement and expression evidence matters.
+
 ### Continuous integration
 
 GitLab is the authoritative repository; GitHub is its public mirror. Both run the same validation and build sequence
@@ -1098,21 +1180,24 @@ Implemented commands:
 | `gobigo --version`, `gobigo -v`, `gobigo version` | Print the version to standard output; exit status 0. |
 | `gobigo analyze TARGET...` | Report the time complexity of the named functions and methods; read-only; exit status 0, or 1 on an invalid invocation or target, a load, parse, or analysis failure, or an output write failure. |
 | `gobigo explain TARGET...` | Report the same results statement by statement and expression by expression, with the evidence behind them; read-only; same exit statuses. |
-| `gobigo analyze -h`, `gobigo explain --help` | Print that command's help to standard output; exit status 0. |
+| `gobigo annotate [--dry-run] [--detail=LEVEL] TARGET...` | Insert or refresh supported GoBigO annotations at `summary`, `blocks`, `statements` (default), `expressions`, or `educational` detail; dry-run diffs go to stdout and all status, including the model note, to stderr. |
+| `gobigo strip [--dry-run] TARGET...` | Remove validated GoBigO-owned annotation units without analyzing; dry-run diffs go to stdout and all status to stderr. |
+| `gobigo analyze -h`, `gobigo explain --help`, `gobigo annotate -h`, `gobigo strip --help` | Print that command's help to standard output; exit status 0. |
 
-Both analysis commands accept Go files, directories, recursive patterns such as `./...`, and any overlapping mix of
+All four source commands accept Go files, directories, recursive patterns such as `./...`, and any overlapping mix of
 them, resolved against the current directory; a standalone file needs no module or Git repository. `--` separates the
 flags from the targets, so a file whose name begins with `-` can be named and the targets named before it are kept,
-and an unknown flag is an error rather than a target. A missing target is a usage error, never an implicit current
-directory. A symbolic link is never followed: naming one is a notice rather than a failure, and a run whose only
-target was such a link exits 0 with the notice and no report. Reports go to standard output and diagnostics —
-including the notices selection produces — to standard error.
+and an unknown flag is an error rather than a target. `annotate` and `strip` accept `--dry-run`, and only `annotate`
+accepts `--detail=LEVEL` or `--detail LEVEL`. A missing target is a usage error, never an implicit current directory.
+A symbolic link is never followed: naming one is a notice rather than a failure, and a run whose only target was such
+a link exits 0 with the notice and no report. Read-only reports go to standard output; `annotate` and `strip` send
+dry-run diffs to standard output and every summary, notice, diagnostic, warning, and skip to stderr. In a real write
+run, stdout is unused.
 
 Unknown commands, unknown flags, and extra arguments to `help` or `version` exit with status 1 and print an
 actionable error to standard error. A failure writing help, version, a report, or a diagnostic also exits with
-status 1. An analysis whose evidence is limited is a successful run: the report says what could not be established,
-and the exit status is 0. The `annotate`, `strip`, and `check` commands described above are planned and are not yet
-implemented; `gobigo annotate` today reports an unknown command.
+status 1. An analysis with limited evidence, an unchanged file, and an explained policy skip are successful outcomes.
+The `check` command described above remains planned; `gobigo check` currently reports an unknown command.
 
 ### Local quality assurance
 

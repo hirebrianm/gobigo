@@ -1,11 +1,11 @@
 // Command gobigo is the command-line interface for GoBigO, a Go-native
 // static analysis and educational tool for algorithmic complexity.
 //
-// The analysis commands are read-only: they select Go source, load it, discover
-// its syntax, and classify the operations it contains, and they never write to a
+// analyze and explain are read-only: they select Go source, load it, discover its
+// syntax, and classify the operations it contains, and they never write to a
 // source file, invoke the Go command, resolve a dependency, or execute anything
-// analyzed. The annotate, strip, and check commands described in the project
-// roadmap are not implemented.
+// analyzed. annotate and strip may write only the selected, eligible Go files.
+// The check command described in the project roadmap is not implemented.
 package main
 
 import (
@@ -27,14 +27,19 @@ const (
 const usage = `gobigo - understand algorithmic complexity in Go source code.
 
 GoBigO is a Go-native static analysis and educational tool that reveals and
-explains the time and space complexity of Go code. Analysis is read-only: no
-source file is written, built, or executed.
+explains the time complexity of Go code, today as a constant-time bound for a
+limited subset of Go operations. analyze and explain are read-only. annotate and
+strip may write only selected, eligible Go files; use --dry-run to preview a
+write command without changing anything. No command builds or executes analyzed
+code.
 
 Implemented commands:
   analyze TARGET...   Report the time complexity of the named functions and
                       methods, each with its physical source position.
   explain TARGET...   Report the same results statement by statement and
                       expression by expression, with the evidence behind them.
+  annotate TARGET...  Insert or refresh GoBigO complexity annotations.
+  strip TARGET...     Remove validated GoBigO-owned annotations.
   help                Show this help message.
   version             Print the gobigo version.
 
@@ -45,6 +50,8 @@ Global flags:
 Usage:
   gobigo analyze TARGET...
   gobigo explain TARGET...
+  gobigo annotate [--dry-run] [--detail=LEVEL] TARGET...
+  gobigo strip [--dry-run] TARGET...
   gobigo --help
   gobigo --version
 
@@ -52,9 +59,12 @@ Examples:
   gobigo analyze main.go
   gobigo analyze ./internal/...
   gobigo explain main.go
+  gobigo annotate --dry-run main.go
+  gobigo annotate --detail=statements main.go
+  gobigo strip --dry-run main.go
   gobigo analyze -- -weird-name.go
 
-Both analysis commands accept Go files, directories, and recursive patterns, in
+All commands accept Go files, directories, and recursive patterns, in
 any mix and with overlapping targets, and accept several in one invocation.
 Relative paths are resolved against the current directory, and standalone files
 work without a module or a Git repository. Each also accepts -h or --help for
@@ -78,13 +88,22 @@ conditional, with the assumption it rests on. Checking one file on its own can
 also report type problems about code that is not available to it. The commands
 say so rather than resolve it from a build list or a network.
 
-Not yet implemented: the annotate, strip, and check commands from the project
-roadmap. See README.md for the planned interface and the current status.
+Annotation detail levels are summary, blocks, statements (the default),
+expressions, and educational. A dry run prints only planned unified diffs on
+stdout and sends the model note, every summary, notice, diagnostic, warning, and
+skip to stderr. A real annotate or strip run also uses stderr for its status and
+leaves stdout empty. Only selected, eligible, non-symlink regular files are
+written; malformed or protected regions are preserved and reported. An unknown
+result is annotated as unknown with its reason, never as a bound.
+
+Not yet implemented: the check command from the project roadmap. See README.md
+for the planned interface and the current status.
 
 Exit status:
-  0  success, including a full read-only analysis whose evidence is limited
+  0  success, including a full read-only analysis whose evidence is limited,
+     an unchanged file, or an explained policy skip
   1  unknown command, invalid arguments, invalid target, or a load, parse,
-     analysis, or output write failure
+     analysis, plan, provider, publication, or output write failure
 `
 
 // commandUsage renders the help of one analysis command. The two differ only in
@@ -162,6 +181,8 @@ func run(args []string, stdout, stderr io.Writer, ver string) int {
 		return printVersion(stdout, ver)
 	case "analyze", "explain":
 		return runAnalysis(args[0], args[1:], stdout, stderr)
+	case "annotate", "strip":
+		return runMutation(args[0], args[1:], stdout, stderr)
 	default:
 		reportUnknownCommand(stderr, args[0])
 		return exitFailure

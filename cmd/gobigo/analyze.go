@@ -74,7 +74,7 @@ func runAnalysis(command string, args []string, stdout, stderr io.Writer) int {
 		}
 		return exitSuccess
 	}
-	r.note()
+	r.note(r.stdout)
 	for _, path := range selected.Files {
 		r.file(path)
 	}
@@ -136,9 +136,11 @@ func (r *runner) fail(lead string) {
 	r.write(r.stderr, lead+"\n")
 }
 
-// note states the model once for the whole run.
-func (r *runner) note() {
-	r.write(r.stdout, block("", "Note", []string{model}))
+// note states the model once for the whole run, on the stream a command reports
+// on: stdout for the read-only commands, whose stdout carries the report itself,
+// and stderr for the write commands, whose stdout carries only planned diffs.
+func (r *runner) note(stream io.Writer) {
+	r.write(stream, block("", "Note", []string{model}))
 }
 
 // diagnostics reports every diagnostic selection produced. A failure fails the

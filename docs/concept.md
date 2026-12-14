@@ -3,9 +3,8 @@
 **Status:** Design document for the project's direction. The annotation format and lifecycle it points to are
 specified in [annotations.md](annotations.md) and are implemented in the internal packages, together with the first
 conservative constant-time analysis engine in `internal/analysis` and the mapping of its results onto annotation
-requests in `internal/annotationplan`; the read-only `analyze` and `explain` commands are implemented, and the
-public `annotate`, `strip`, and `check` commands are not.
-[README](../README.md) is the current status reference.
+requests in `internal/annotationplan`. The public `analyze`, `explain`, `annotate`, and `strip` commands are
+implemented; the public `check` command remains planned. [README](../README.md) is the current status reference.
 
 ## 1. Mission
 
@@ -55,8 +54,9 @@ Target selection resolves every path to a physical path before using it, and rep
 link at or below the resolution base. Conventional operating-system path aliases above the base — macOS `/var` and
 `/tmp`, for instance — are accepted, since refusing them would make the tool unusable on such systems. This policy is
 static: it describes the file system at resolution time and does not defend against a path being replaced
-afterwards. That gap is harmless while GoBigO only reads source. The write path re-validates the resolved path and
-holds the target open before it renames, which reduces the window for a substitution but does not close it.
+afterwards. The read-only commands are unaffected by that gap, because they read and never write. The write path
+re-validates the resolved path and holds the target open before it renames, which reduces the window for a
+substitution but does not close it.
 
 ## 2.1 Complexity QA
 
@@ -171,8 +171,8 @@ classification (owned, malformed, near-miss), the complexity information model, 
 including generated separator lines, the in-memory refresh lifecycle, placement and safety rules, target
 selection, worked examples, and the acceptance test matrix. Its format, ownership discovery, stripping,
 serialization, placement, insertion, and refresh lifecycle are implemented in the internal packages and exercised
-by tests, as is the complexity analysis they consume and its mapping onto annotation requests; only the `annotate`
-and `strip` commands that would write the result have no command yet.
+by tests, as is the complexity analysis they consume and its mapping onto annotation requests. The public `annotate`
+and `strip` commands now drive that lifecycle over selected files; `check` remains planned.
 
 ### Annotation contract
 
@@ -265,15 +265,14 @@ Suggestions are advisory. GoBigO will not rewrite executable code as part of the
 
 ## 7. Milestones
 
-Status: milestone M1.5, part 1 is delivered — `gobigo analyze` and `gobigo explain` are implemented and read-only,
-and `help` and `version` remain. `annotate`, `strip`, and `check` have no command yet, so the annotation pipeline
-still takes complexity values from its caller.
+Status: milestone M1.5, part 2 is delivered — `gobigo analyze`, `gobigo explain`, `gobigo annotate`, and
+`gobigo strip` are implemented, along with `help` and `version`. The complexity QA `check` command remains planned.
 
 | Milestone | Deliverable and acceptance criteria |
 | --- | --- |
 | M0: Foundation | Establish repositories, project identity, license, Go module, basic CLI, local QA, and CI. Document the annotation ownership format. |
 | M1: Reversible source annotation | Discover Go functions and statements; emit previewable annotations for a small set of known constant-time operations; strip exactly those annotations; report unsupported constructs. Demonstrate byte-for-byte restoration and idempotency. |
-| M1.5: Public read-only analysis | Expose the analyzer as `gobigo analyze` and `gobigo explain` over the shared target selection: explicit files, directories, recursive patterns, overlapping mixes, and standalone files, reported deterministically with physical positions, explicit diagnostics, and exit statuses that separate an analysis with limited evidence from a failure. Read-only by construction: no source, module file, or build state is touched. Delivered in part 1; part 2 adds the writing commands. |
+| M1.5: Public analysis and reversible annotation | Expose the analyzer as `gobigo analyze` and `gobigo explain` over the shared target selection: explicit files, directories, recursive patterns, overlapping mixes, and standalone files, reported deterministically with physical positions, explicit diagnostics, and exit statuses that separate an analysis with limited evidence from a failure. Both are read-only by construction: no source, module file, or build state is touched. Delivered in part 1; part 2 adds `gobigo annotate` and `gobigo strip`, which preview their change with `--dry-run` and write only selected, eligible, non-symlink regular files. |
 | M1.6: Complexity QA | Add the read-only `check` command: single-file, package, and recursive evaluation; pass, needs-improvement, and inconclusive outcomes; actionable findings with deterministic reports and meaningful exit statuses; Makefile and CI integration. Scheduled after the first working analyzer. |
 | M2: Loop analysis | Analyze bounded linear, logarithmic, and selected nested loops. Distinguish local, inclusive, and cumulative costs, independent input dimensions, and conditional execution counts. Verify with reference fixtures. |
 | M3: Space analysis | Distinguish fixed storage, input-dependent allocations, output, auxiliary memory, and cumulative allocation. Model simple slices, maps, and allocation lifetimes conservatively. |

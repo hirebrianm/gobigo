@@ -1,18 +1,18 @@
 # GoBigO source annotation specification
 
-**Status:** This is the normative specification, and part of it is implemented. The annotation format, ownership
-discovery, stripping, serialization, placement, insertion, refresh lifecycle, atomic write path, the unified diff
-both dry-run previews print, and the per-file orchestration that drives selection through to preview or publication
-exist in the internal packages `internal/annotate`, `internal/writeback`, `internal/preview`, and `internal/workflow`,
-and are exercised by tests. The first conservative constant-time analysis engine exists in `internal/analysis`, and
-the mapping that turns its results into the annotation requests the refresh lifecycle places — at all five detail
-levels this document names, `summary`, `blocks`, `statements`, `expressions`, and `educational` — exists in
-`internal/annotationplan`; both are exercised by tests. The
-`annotate` and `strip` commands, the `--dry-run` presentation that would print the diff, and the command pipeline
-that would supply those requests do not exist, so the parts of this document that describe them and the command
-examples that show them describe intended behavior only. The read-only `gobigo analyze` and `gobigo explain`
-commands do exist and render this same complexity model to a terminal, as section 3 records. The current status
-reference is the [README](../README.md).
+**Status:** This is the normative specification, and the annotation lifecycle it defines is implemented. The
+annotation format, ownership discovery, stripping, serialization, placement, insertion, refresh lifecycle, atomic
+write path, the unified diff both dry-run previews print, and the per-file orchestration that drives selection through
+to preview or publication exist in the internal packages `internal/annotate`, `internal/writeback`,
+`internal/preview`, and `internal/workflow`, and are exercised by tests. The first conservative constant-time analysis
+engine exists in `internal/analysis`, and the mapping that turns its results into the annotation requests the refresh
+lifecycle places — at all five detail levels this document names, `summary`, `blocks`, `statements`, `expressions`,
+and `educational` — exists in `internal/annotationplan`; both are exercised by tests. The public `annotate` and
+`strip` commands now drive that lifecycle, including `--dry-run` preview and the command pipeline that supplies the
+requests. The read-only `gobigo analyze` and `gobigo explain` commands render this same complexity model to a
+terminal, as section 3 records. Examples that use the fuller planned complexity model, or a caller-supplied value the
+current engine does not produce, remain examples of the specification rather than claims about today's output. The
+current status reference is the [README](../README.md).
 
 This document is the authoritative specification for annotations that GoBigO generates in Go source files. It
 defines the annotation format, the complexity information an annotation may carry, the ownership and lifecycle
@@ -315,11 +315,14 @@ This section defines the information an annotation may represent. The model is i
 compact and block forms are deterministic serializations of it (sections 2.3, 2.4, and 3.6), and the same model
 drives terminal reports and future integrations.
 
-Status: the terminal half is implemented. `gobigo analyze` and `gobigo explain` render the analysis's own bounds,
-reasons, evidence, and assumptions using the certainty vocabulary of section 3.5 — a supported tight bound as
-`Θ(1)`, a conditional bound tagged and its assumptions listed, and an unsupported result as `unknown` with its
-reason — and they report no field the analysis did not produce: no space measure, no execution count, and no case
-qualifier. The annotation half is not implemented, because `annotate` and `strip` have no command yet.
+Status: the terminal and annotation halves are implemented for the current conservative engine. `gobigo analyze` and
+`gobigo explain` render the analysis's own bounds, reasons, evidence, and assumptions using the certainty vocabulary of
+section 3.5 — a supported tight bound as `Θ(1)`, a conditional bound tagged and its assumptions listed, and an
+unsupported result as `unknown` with its reason. `gobigo annotate` maps those results into the annotation record at
+the selected detail level, and `gobigo strip` removes the resulting owned annotations. Both commands report no field
+the analysis did not produce: no space measure, no execution count, and no case qualifier. The terminal report is
+concise by construction: a run states its result counts and a bounded set of examples rather than repeating one
+message per line, and `gobigo explain` remains the command that lists every result.
 
 ### 3.1 The annotation record
 
@@ -521,7 +524,7 @@ Consequences the analyzer must respect:
 
 ## 4. Annotation ownership and lifecycle
 
-This section defines the behavior of the proposed `annotate` and `strip` commands.
+This section defines the behavior of the `annotate` and `strip` commands.
 
 ```text
 gobigo annotate [--dry-run] [--detail=LEVEL] TARGET...
@@ -725,9 +728,8 @@ reported on its own — display path, whether it would or did change, the diff, 
 placement skips, hard-link reports, and a per-file failure — and a failure on one file never suppresses the results
 of the others. A snapshot the rules will not modify is skipped as a whole file and reported with its reason, which
 leaves the run clean; a declined placement request is narrower and still leaves the file processed, and a near-miss is
-informational and does not by itself skip anything (section 4.3). The commands that would print this report are not
-implemented, and no command supplies the requests yet: `internal/annotationplan` maps an `internal/analysis`
-classification onto them, but nothing calls it from a command.
+informational and does not by itself skip anything (section 4.3). The public `annotate` and `strip` commands print
+this report, and `gobigo annotate` supplies the requests through `internal/annotationplan` over the clean snapshot.
 
 ### 4.9 Conflict detection and atomic writes
 
@@ -1028,9 +1030,9 @@ reported skip.
 Target selection is shared by `analyze`, `explain`, `annotate`, and `strip`, and preserves the requirements
 established in the concept document.
 
-Status: `analyze` and `explain` are implemented and use it read-only, once per invocation over the current directory,
-reporting every diagnostic and notice selection produces. `annotate` and `strip` have no command yet, so the writing
-half of this section describes intended behavior.
+Status: `analyze`, `explain`, `annotate`, and `strip` are implemented and use it once per invocation over the current
+directory, reporting every diagnostic and notice selection produces. `analyze` and `explain` use the selection
+read-only; `annotate` and `strip` use it to limit writes to the selected, eligible files.
 
 ### 6.1 Target forms and deduplication
 
@@ -1075,10 +1077,11 @@ analysis proceeds on what is supported and reports the gap:
 ## 7. Examples
 
 The annotated forms in this section are the shapes the implemented serializer, placement rules, and byte model
-produce. What does not exist today is the analysis supplying the complexity claims written inside them, and the
-commands that would put them into a file, so each example is **intended output**, not output captured from the tool.
-Complexity claims follow the cost model of the concept document: fixed-width scalars occupy constant storage; logical
-input sizes, not process memory, define `n`.
+produce. The current analysis supplies only the supported time classifications described in section 3; examples that
+use input-size symbols, space measures, cases, execution counts, or optimization guidance show the fuller annotation
+model and are **intended output**, not output captured from today's engine. Complexity claims follow the cost model of
+the concept document: fixed-width scalars occupy constant storage; logical input sizes, not process memory, define
+`n`.
 
 Code examples are rendered with four-space indentation for readability. Real Go source is conventionally
 tab-indented, and the verification fixtures behind section 7.1 used tabs; indentation is irrelevant to the
@@ -1399,16 +1402,15 @@ Mapping the diagram onto the code: `SEL` is `internal/targets` over `internal/pa
 `internal/annotate`, the `PREV` diff is `internal/preview`, and `WR` and `SWR` are `internal/writeback`.
 `internal/workflow` is the loop that walks the selected paths through them and collects the per-file report.
 `internal/analysis` classifies time bounds, and `internal/annotationplan` maps them onto the annotation values a
-`PLAN` carries, so the `ANZ` node's output exists as a library. The complexity values every example in section 7
-assumes still go beyond it: they carry input-size symbols, space measures, and the best, worst, expected, and amortized
-forms, none of which the engine reports. Still missing are the `annotate` and `strip` commands that would drive the
-workflow and print its report and supply those requests, and the presentation behind the `PREV` and `HOLD` nodes.
-Until then the lifecycle is exercised end to end over real files — by the workflow tests with the complexity values
-supplied by the caller, and by the mapping tests with the values the analysis produces.
+`PLAN` carries. The public `annotate` and `strip` commands drive the workflow and print its report, and the `PREV`
+and `HOLD` nodes are exercised through their `--dry-run` and per-file output. The lifecycle is therefore exercised end
+to end over real files, while the complexity values every example in section 7 assumes still go beyond today's engine:
+they carry input-size symbols, space measures, and the best, worst, expected, and amortized forms, none of which the
+current engine reports.
 
 ### 8.1 Lifecycle diagram
 
-The diagram shows the proposed lifecycle end to end. Both commands share a front end that selects targets,
+The diagram shows the lifecycle end to end. Both commands share a front end that selects targets,
 parses each file, and classifies every annotation-like line; `annotate` then analyzes an in-memory clean
 snapshot and writes only when the planned bytes differ, while `strip` removes valid owned units and writes only
 when the result differs. Both commands' dry-run paths converge on one shared preview node: the diff is
@@ -1430,7 +1432,7 @@ flowchart TB
   CLS["Parse and classify annotation-like lines"]
   SNAP("In-memory clean snapshot")
 
-  subgraph AP["Annotate (proposed)"]
+  subgraph AP["Annotate"]
     direction TB
     ANZ("Analyze the snapshot")
     PLAN("Desired annotation plan")
@@ -1438,7 +1440,7 @@ flowchart TB
     WR("Atomic per-file write")
   end
 
-  subgraph SP["Strip (proposed)"]
+  subgraph SP["Strip"]
     direction TB
     CUT("Remove valid owned units")
     SGATE{"Write?"}
@@ -1534,13 +1536,10 @@ produced in the external verification workspace purely as evidence that the cano
 legible; it is not a repository deliverable. Adopting the rendered-asset convention, including the standardized
 adjacent artifact links, is deferred to a milestone that can own the renderer configuration and its checks.
 
-**Proposed-status convention.** The GossipGrid system distinguishes implemented (solid) from planned (dashed,
-slate, labeled) elements *within* a mixed diagram. Some nodes here are implemented today and some are not, but the
-diagram's subject is the whole lifecycle, and a mixed treatment would suggest the dashed nodes are the exception
-rather than the current state: the pipelines around them are unbuilt for the same reason. The status is therefore
-carried explicitly instead: each pipeline subgraph title is marked `(proposed)`, meaning the pipeline as a whole is
-proposed, and the document status banner at the top separates the implemented stages from the rest. This is a
-documented, deliberate adaptation of the convention.
+**Status convention.** The diagram shows the lifecycle as one coherent pipeline. Its implementation status is carried
+by the document status banner and the surrounding prose rather than by mixing solid and dashed elements inside the
+diagram: the lifecycle nodes are implemented, while the current engine's complexity coverage remains narrower than the
+full annotation model this specification defines.
 
 ### 8.3 Second-diagram decision
 

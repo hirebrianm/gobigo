@@ -1011,16 +1011,14 @@ func TestFailureDetailsAreEscaped(t *testing.T) {
 
 func TestUnimplementedCommandsStayUnknown(t *testing.T) {
 	workspace(t, map[string]string{"demo.go": mixed})
-	for _, command := range []string{"annotate", "strip", "check"} {
-		stdout, stderr, code := execute(t, command, "demo.go")
-		if code != exitFailure {
-			t.Errorf("%s: exit code = %d, want %d", command, code, exitFailure)
-		}
-		if stdout != "" {
-			t.Errorf("%s: stdout = %q, want empty", command, stdout)
-		}
-		if !strings.Contains(stderr, "unknown command") {
-			t.Errorf("%s: stderr = %q, want an unknown command", command, stderr)
-		}
+	stdout, stderr, code := execute(t, "check", "demo.go")
+	if code != exitFailure {
+		t.Errorf("check: exit code = %d, want %d", code, exitFailure)
+	}
+	if stdout != "" {
+		t.Errorf("check: stdout = %q, want empty", stdout)
+	}
+	if !strings.Contains(stderr, "unknown command") {
+		t.Errorf("check: stderr = %q, want an unknown command", stderr)
 	}
 }

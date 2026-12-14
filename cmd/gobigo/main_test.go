@@ -119,8 +119,6 @@ func TestUnknownCommand(t *testing.T) {
 		name string
 		args []string
 	}{
-		{name: "command with no CLI yet", args: []string{"annotate"}},
-		{name: "strip has no CLI yet", args: []string{"strip"}},
 		{name: "check has no CLI yet", args: []string{"check"}},
 		{name: "arbitrary command", args: []string{"bogus"}},
 		{name: "unknown flag", args: []string{"--bogus"}},
