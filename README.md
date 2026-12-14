@@ -10,7 +10,7 @@ declarations, expressions, function calls, branches, and loops contribute to tha
 
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
-> **Project status:** Milestone M1.4, complete. This section is the current status reference for the project.
+> **Project status:** Milestone M1.5, part 1 complete. This section is the current status reference for the project.
 >
 > Implemented: the Go module, a CLI skeleton (`help` and `version`), the local QA workflow, continuous integration,
 > the source annotation specification ([docs/annotations.md](docs/annotations.md)), deterministic target selection
@@ -19,23 +19,26 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 > insertion, the in-memory annotation refresh lifecycle, the shared atomic write path with conflict detection, the
 > deterministic unified diff both dry-run previews print, the per-file orchestration that drives selection through to
 > preview or publication, the first conservative constant-time analysis engine that classifies evidence-backed time
-> bounds for the operations one file contains, and the mapping that turns those classifications into the annotation
+> bounds for the operations one file contains, the mapping that turns those classifications into the annotation
 > requests the refresh lifecycle places, at all five specification detail levels: `summary`, `blocks`, `statements`,
-> `expressions`, and `educational`. They live in the internal packages `internal/targets`, `internal/source`,
-> `internal/syntax`, `internal/annotate`, `internal/writeback`, `internal/preview`, `internal/workflow`,
-> `internal/analysis`, and `internal/annotationplan`.
+> `expressions`, and `educational`, and the two public read-only commands `gobigo analyze` and `gobigo explain` that
+> drive selection, loading, discovery, and the analysis engine to a terminal report. They live in the internal
+> packages `internal/targets`, `internal/source`, `internal/syntax`, `internal/annotate`, `internal/writeback`,
+> `internal/preview`, `internal/workflow`, `internal/analysis`, `internal/annotationplan`, and `internal/report`.
 >
-> Not implemented: every analysis command, so the annotation and preview pipeline still takes complexity values from
-> the caller rather than from the engine — `annotationplan.Provider` supplies the requests and fits `workflow.Annotate`
-> directly, but no command drives it yet; the public `annotate` and `strip` commands, including the `--dry-run`
-> presentation that would call the diff and print the report; and the complexity QA `check` command. No public command
-> uses the internal packages yet, and no user-facing command writes to a source file.
+> Not implemented: the commands that write. `annotate` and `strip` still have no public command, so the annotation and
+> preview pipeline still takes complexity values from the caller rather than from the engine — `annotationplan.Provider`
+> supplies the requests and fits `workflow.Annotate` directly, but nothing drives it yet — and the `--dry-run`
+> presentation that would call the diff and print the report does not exist either. The complexity QA `check` command
+> is likewise still planned. `analyze` and `explain` are the first public callers of the internal packages, and they
+> are read-only: no user-facing command writes to a source file yet.
 >
-> The planned command-line interface below describes intended behavior, not available functionality. The annotation
-> example under [Mapping time results to annotation
-> requests](#mapping-time-results-to-annotation-requests) is the actual output the implemented analysis and mapping
-> produce; the annotation examples inside the other milestone sections are for caller-supplied values. See [Building
-> and running the CLI](#building-and-running-the-cli) for what works today.
+> The planned command-line interface below describes intended behavior for what is not implemented yet. The analysis
+> examples under [Public read-only analysis](#public-read-only-analysis) and the annotation example under
+> [Mapping time results to annotation
+> requests](#mapping-time-results-to-annotation-requests) are actual output the implemented code produces; the
+> annotation examples inside the other milestone sections are for caller-supplied values. See [Building and running
+> the CLI](#building-and-running-the-cli) for what works today.
 
 ## Motivation
 
@@ -178,16 +181,16 @@ This is roadmap only: `check` is not implemented, and no command in this milesto
 
 ## Proposed command-line interface
 
-The following commands illustrate the planned interface. They are not executable until the corresponding features
-are implemented. Only `help` and `version` are implemented today; see
-[Building and running the CLI](#building-and-running-the-cli).
+The following commands illustrate the planned interface. `analyze` and `explain` are implemented and read-only; the
+rest are not executable until the corresponding features are implemented. See [Building and running the
+CLI](#building-and-running-the-cli).
 
 ```bash
-# Analyze individual files or packages without changing files.
+# Analyze individual files or packages without changing files. (implemented)
 gobigo analyze allocator.go
 gobigo analyze ./...
 
-# Explain a file in detail.
+# Explain a file in detail. (implemented)
 gobigo explain allocator.go
 
 # Preview source annotations without changing files.
@@ -272,7 +275,8 @@ for the pipelines that run the same validation.
 ### Source selection and loading
 
 Milestone M1.1 implements deterministic target selection (`internal/targets`), read-only source loading
-(`internal/source`), and the physical-path policy they share (`internal/paths`). No public command uses them yet.
+(`internal/source`), and the physical-path policy they share (`internal/paths`). `gobigo analyze` and `gobigo
+explain` are their first public callers, and both use them read-only; the writing commands do not exist yet.
 
 Selection accepts single Go files (relative or absolute), directories, recursive patterns (`./...`,
 `./internal/...`), and any mix of overlapping targets. Results are deduplicated by normalized absolute physical path
@@ -361,8 +365,9 @@ map iteration order.
 
 Discovery is a foundation, not an analysis. Complexity classification exists as a separate engine
 (`internal/analysis`, described under milestone M1.4), and the mapping from its results onto annotation requests
-exists too (`internal/annotationplan`, described under the same milestone), but every analysis command remains
-unimplemented and no public command exposes discovery today.
+exists too (`internal/annotationplan`, described under the same milestone). The public commands that expose
+discovery today are the read-only `gobigo analyze` and `gobigo explain` described under milestone M1.5; the writing
+commands remain unimplemented.
 
 ### Annotation ownership and in-memory stripping
 
@@ -627,7 +632,8 @@ not part of it either: the caller supplies the requests. That mapping is impleme
 Milestone M1.3C.3 is implementing the diff the dry-run previews print (`internal/preview`); this is the diff itself,
 without the file orchestration around it. `preview.Unified` compares one file's current bytes with its planned bytes
 and returns one standard unified diff, so `annotate` and `strip` will share a single presentation rather than each
-describing its own. The package is internal and no command calls it yet.
+describing its own. The package is internal; the dry-run commands that would call it are not implemented, so no
+command calls it yet.
 
 **One function, in memory.** `Unified(path string, before, after []byte) []byte` reads nothing, writes nothing, runs
 no external tool, and never modifies its inputs. Identical bytes return no output, which is the same condition as
@@ -745,15 +751,17 @@ shift that section 5.6 requires an `annotate` message to state, and hard-link re
 no whole-file content across the batch. A preview's diff is the one exception, and it holds excerpts of the planned
 change rather than the file.
 
-**What this milestone does not do.** There is no command, no output, and no analysis of its own: the workflow is a
-library the future `annotate` and `strip` commands will call, and it performs no type checking and no dependency
-resolution. Complexity comes from the request provider it is handed, which `internal/annotationplan` now supplies.
+**What this milestone does not do.** There is no command and no analysis of its own: the workflow is a library the
+future `annotate` and `strip` commands will call — `gobigo analyze` and `gobigo explain` do not use it, because they
+write nothing — and it performs no type checking and no dependency resolution. Complexity comes from the request
+provider it is handed, which `internal/annotationplan` now supplies.
 
 ### Conservative constant-time analysis
 
 Milestone M1.4 begins the analyzer with `internal/analysis`, the first small, independent analysis engine. What it
-delivers is evidence-backed time classification, which the next section maps onto annotation requests; no command
-consumes a classification yet. The engine never writes to disk, never reopens a source file, never executes
+delivers is evidence-backed time classification, which the next section maps onto annotation requests. `gobigo
+analyze` and `gobigo explain` are its first public consumers; nothing turns a classification into a source change
+yet. The engine never writes to disk, never reopens a source file, never executes
 analyzed code, and retains no state between calls.
 
 **One entry point, exact nodes.** `Analyze(file syntax.File) (Report, error)` classifies the operations one discovered
@@ -900,6 +908,127 @@ mapping produces for the last statement above — same source, same run, nothing
 time per execution. At `educational` the same block also carries the evidence behind the bound and the reason field
 behind the target's own.
 
+### Public read-only analysis
+
+Milestone M1.5 begins the user-facing half of the tool with `gobigo analyze TARGET...` and `gobigo explain
+TARGET...`, in `cmd/gobigo`, and the shared terminal rendering in `internal/report`. Both commands select once over
+the current directory, load each selected file read-only, discover its syntax, analyze it, and print a report. They
+write nothing, build nothing, resolve no dependency, load no module, and execute nothing analyzed, and they use the
+standard library alone.
+
+**Selection is the reviewed one, used once.** A single `targets.Select` call resolves every target form — explicit
+`.go` files, directories, recursive patterns, and any overlapping mix — against the physical current directory, and
+each selected file is then loaded, discovered, and analyzed independently. A file that cannot be loaded, does not
+parse completely, or cannot be analyzed is reported and the remaining files are still processed; a partial parse
+never presents a confident result, because the parser's recovered tree is not proof of anything. Reports go to
+standard output and every diagnostic to standard error, including the informational notices selection produces, so
+nothing is swallowed.
+
+**Analyze summarizes, explain explains.** `analyze` reports the named functions and methods in discovery order, each
+with its physical source position, its inclusive time per invocation, and — for a result the rules do not support —
+the specific reason, or for a supported bound, the condition it rests on. A supported tight bound is rendered `Θ(1)`;
+nothing else is rendered as a constant, and no space, count, loop, probabilistic, or case claim is invented.
+`explain` adds the per-execution result of every statement and expression, reports known children inside constructs
+the rules do not support, gives each function literal its own scope rather than folding it into the enclosing
+declaration, and shows the evidence and assumptions behind each result.
+
+**The single-file model is stated once, and its consequences at the file.** Every report opens with the model that
+bounds it: bounds are inclusive, per invocation of a function or closure and per execution of a statement or
+expression, and files are checked in isolation. What that could not establish for a particular file — the imports it
+declares and the type problems the checker reported — is reported at that file, which is what distinguishes an
+analysis that succeeded with limited evidence from one that failed. The first is a successful run; the second, and
+any invalid invocation, invalid target, or output write failure, exits 1.
+
+**`analyze` summarizes checker diagnostics; `explain` lists them.** Checking a file in isolation makes the type
+checker report a diagnostic for operations whose cost depends on code it cannot read, so a large file — or a whole
+project — can carry thousands of them, and repeating each one buries the summaries that answer the question the
+command was asked. `analyze` therefore states how many the checker reported for the file, gives the first as an
+example with its physical position, and, when more remain, points at `gobigo explain` for the full list; the count
+comes from the checker's own report, not from parsing its prose, and a single diagnostic is reported on its own
+without the hint. `explain` keeps the complete list. Import limitations and per-result conditions are stated as
+before by both commands, and no diagnostic is dropped by either.
+
+**Display is safe by construction.** Filenames, targets, import paths, and diagnostics can carry text the file system
+or the source supplied, so every control character — C0, DEL, and the C1 range — and every invalid UTF-8 byte is
+rendered visibly rather than passed through, escaped once on the way out, and a report is a deterministic function of
+its inputs: no time, environment, or random data appears in it.
+
+#### An actual report
+
+This is the real output of `gobigo analyze` over a function that reads a slice length, guards the empty case, and
+returns a column count. The declaration is unknown because of the branch, and the report says exactly why:
+
+```text
+Note: Bounds are inclusive: per invocation of a function or closure, and per execution
+      of a statement or expression. Files are checked in isolation, so uncovered work
+      stays unknown.
+width.go
+  func Width, line 5: unknown
+    Width is not a supported constant-time function: conditional execution is not
+    supported; how many times a branch runs depends on the condition's value, which this
+    analysis does not evaluate
+```
+
+The same file under `gobigo explain` keeps that result and adds the work inside it. The branch is still unknown, but
+the comparison inside its condition, the supported declaration and returns, and the `len` it depends on are each
+reported on their own, with the evidence and the assumption behind the conditional bound:
+
+```text
+  func Width, line 5: unknown
+    Width is not a supported constant-time function: conditional execution is not
+    supported; how many times a branch runs depends on the condition's value, which this
+    analysis does not evaluate
+    statement, line 6:2: Θ(1) (conditional)
+      short declaration of supported scalar values
+      because: every initializer is a supported fixed-width scalar operation
+      conditional on: the predeclared name is not shadowed by a declaration in another
+                      file of the same package, which this analysis cannot read
+    expression, line 6:7: Θ(1) (conditional)
+      len of a slice, conditional on the predeclared built-in not being shadowed
+      elsewhere in the package
+      because: len resolved to the predeclared built-in by the checker
+      conditional on: the predeclared name is not shadowed by a declaration in another
+                      file of the same package, which this analysis cannot read
+    statement, line 7:2: unknown
+      conditional execution is not supported; how many times a branch runs depends on
+      the condition's value, which this analysis does not evaluate
+    expression, line 7:5: Θ(1)
+      comparison of fixed-width scalar values
+      because: comparison of two resolved fixed-width scalars
+    statement, line 8:3: Θ(1)
+      return of supported scalar values
+      because: every returned expression is a supported fixed-width scalar operation
+    statement, line 10:2: Θ(1)
+      return of supported scalar values
+      because: every returned expression is a supported fixed-width scalar operation
+    expression, line 10:9: Θ(1)
+      fixed-width scalar arithmetic
+      because: arithmetic on two resolved fixed-width scalars of the same class
+```
+
+Neither run touched the file.
+
+A file the checker reports two problems in shows the two presentations at the file. This is the real end of the
+`analyze` report for one:
+
+```text
+  analyzed with limitations:
+    2 type errors reported: line 5, column 9: type error reported for this operation;
+                            its cost is not classified
+      Use gobigo explain for the full list.
+```
+
+and the same lines from `explain`, which reports every diagnostic instead:
+
+```text
+  analyzed with limitations:
+    type errors:
+        line 5, column 9: type error reported for this operation; its cost is not
+        classified
+        line 10, column 9: type error reported for this operation; its cost is not
+        classified
+```
+
 ### Continuous integration
 
 GitLab is the authoritative repository; GitHub is its public mirror. Both run the same validation and build sequence
@@ -951,6 +1080,7 @@ Build the `gobigo` executable into `./bin`:
 ```bash
 make build
 ./bin/gobigo --help
+./bin/gobigo analyze ./internal/analysis
 ```
 
 Development builds report version `dev`. Override the version at link time with:
@@ -966,11 +1096,23 @@ Implemented commands:
 | `gobigo` (no arguments) | Print help to standard output; exit status 0. |
 | `gobigo --help`, `gobigo -h`, `gobigo help` | Print help to standard output; exit status 0. |
 | `gobigo --version`, `gobigo -v`, `gobigo version` | Print the version to standard output; exit status 0. |
+| `gobigo analyze TARGET...` | Report the time complexity of the named functions and methods; read-only; exit status 0, or 1 on an invalid invocation or target, a load, parse, or analysis failure, or an output write failure. |
+| `gobigo explain TARGET...` | Report the same results statement by statement and expression by expression, with the evidence behind them; read-only; same exit statuses. |
+| `gobigo analyze -h`, `gobigo explain --help` | Print that command's help to standard output; exit status 0. |
+
+Both analysis commands accept Go files, directories, recursive patterns such as `./...`, and any overlapping mix of
+them, resolved against the current directory; a standalone file needs no module or Git repository. `--` separates the
+flags from the targets, so a file whose name begins with `-` can be named and the targets named before it are kept,
+and an unknown flag is an error rather than a target. A missing target is a usage error, never an implicit current
+directory. A symbolic link is never followed: naming one is a notice rather than a failure, and a run whose only
+target was such a link exits 0 with the notice and no report. Reports go to standard output and diagnostics —
+including the notices selection produces — to standard error.
 
 Unknown commands, unknown flags, and extra arguments to `help` or `version` exit with status 1 and print an
-actionable error to standard error. A failure writing help, version, or diagnostic output also exits with status 1.
-The `analyze`, `explain`, `annotate`, `strip`, and `check` commands described below are planned and are not yet
-implemented.
+actionable error to standard error. A failure writing help, version, a report, or a diagnostic also exits with
+status 1. An analysis whose evidence is limited is a successful run: the report says what could not be established,
+and the exit status is 0. The `annotate`, `strip`, and `check` commands described above are planned and are not yet
+implemented; `gobigo annotate` today reports an unknown command.
 
 ### Local quality assurance
 

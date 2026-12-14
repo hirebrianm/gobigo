@@ -1,9 +1,11 @@
 // Command gobigo is the command-line interface for GoBigO, a Go-native
 // static analysis and educational tool for algorithmic complexity.
 //
-// This milestone provides the CLI foundation only: help and version output.
-// The analyze, explain, annotate, and strip commands described in the
-// project roadmap are not implemented.
+// The analysis commands are read-only: they select Go source, load it, discover
+// its syntax, and classify the operations it contains, and they never write to a
+// source file, invoke the Go command, resolve a dependency, or execute anything
+// analyzed. The annotate, strip, and check commands described in the project
+// roadmap are not implemented.
 package main
 
 import (
@@ -25,28 +27,113 @@ const (
 const usage = `gobigo - understand algorithmic complexity in Go source code.
 
 GoBigO is a Go-native static analysis and educational tool that reveals and
-explains the time and space complexity of Go code.
+explains the time and space complexity of Go code. Analysis is read-only: no
+source file is written, built, or executed.
 
 Implemented commands:
-  help          Show this help message.
-  version       Print the gobigo version.
+  analyze TARGET...   Report the time complexity of the named functions and
+                      methods, each with its physical source position.
+  explain TARGET...   Report the same results statement by statement and
+                      expression by expression, with the evidence behind them.
+  help                Show this help message.
+  version             Print the gobigo version.
 
 Global flags:
-  --help, -h    Show this help message and exit.
-  --version, -v Print the version and exit.
-
-Not yet implemented: the analyze, explain, annotate, and strip commands from
-the project roadmap. See README.md for the planned interface and status.
+  --help, -h          Show this help message and exit.
+  --version, -v       Print the version and exit.
 
 Usage:
-  gobigo <command>
+  gobigo analyze TARGET...
+  gobigo explain TARGET...
   gobigo --help
   gobigo --version
 
+Examples:
+  gobigo analyze main.go
+  gobigo analyze ./internal/...
+  gobigo explain main.go
+  gobigo analyze -- -weird-name.go
+
+Both analysis commands accept Go files, directories, and recursive patterns, in
+any mix and with overlapping targets, and accept several in one invocation.
+Relative paths are resolved against the current directory, and standalone files
+work without a module or a Git repository. Each also accepts -h or --help for
+its own help, and -- so a file whose name begins with "-" can be named; the
+targets named before -- are kept. An unknown flag is an error, never a target.
+A symbolic link is never followed: naming one is a notice, not a failure, and a
+run that selects nothing else exits 0 with no report.
+
+What the analysis reports today:
+  Time only. A supported tight bound is reported as Θ(1) for the constant-time
+  operations the rules cover, and anything else is reported unknown with its
+  specific reason. Loops, branches, strings, conversions, generic functions,
+  opaque calls, and unresolved imports have no bound yet. No space measure,
+  iteration count, best/worst/expected case, or optimization advice is
+  reported.
+
+Evidence is single-file: each file is type-checked on its own with no importer
+installed, so no import is loaded. Work that depends on an import has no bound
+and stays unknown; only a bound that rests on a predeclared name is reported
+conditional, with the assumption it rests on. Checking one file on its own can
+also report type problems about code that is not available to it. The commands
+say so rather than resolve it from a build list or a network.
+
+Not yet implemented: the annotate, strip, and check commands from the project
+roadmap. See README.md for the planned interface and the current status.
+
 Exit status:
-  0  success
-  1  unknown command, invalid arguments, or output write failure
+  0  success, including a full read-only analysis whose evidence is limited
+  1  unknown command, invalid arguments, invalid target, or a load, parse,
+     analysis, or output write failure
 `
+
+// commandUsage renders the help of one analysis command. The two differ only in
+// the detail they report, so one text serves both.
+func commandUsage(command string) string {
+	// The explain detail is wrapped by hand: the help is written at a fixed width,
+	// and the two commands differ enough in length that one line would otherwise
+	// run far past it.
+	detail := "the inclusive time bound per invocation of every named function and method"
+	if command == "explain" {
+		detail = "the inclusive time bound of every statement, expression, and function literal,\n" +
+			"together with the evidence and assumptions behind each result"
+	}
+	return fmt.Sprintf(`gobigo %s TARGET...
+
+Report %s.
+
+Every result is reported in discovery order with the physical source position it
+was found at. A supported tight bound is reported as Θ(1); anything the rules do
+not cover is reported unknown with its specific reason, and a conditional bound
+lists the assumption it rests on.
+
+Targets: Go files, directories, and recursive patterns such as ./..., in any mix
+and with overlapping targets, resolved against the current directory. Standalone
+files work without a module or a Git repository. A symbolic link is never
+followed: naming one is a notice, not a failure, and a run that selects nothing
+else exits 0 with no report.
+
+Every bound is an inclusive time bound: per invocation of a function or closure,
+and per execution of a statement or expression. No space measure, iteration
+count, best/worst/expected case, or optimization advice is reported, and no
+source file is written, built, or executed.
+
+Evidence is single-file: each file is type-checked on its own with no importer
+installed, so no import is loaded. Work that depends on an import has no bound
+and stays unknown; only a bound that rests on a predeclared name is reported
+conditional, with the assumption it rests on. Checking one file on its own can
+also report type problems about code that is not available to it.
+
+Flags:
+  -h, --help   Show this help and exit.
+  --           Treat every remaining argument as a target, so a file whose name
+               begins with "-" can be named. Targets named before -- are kept.
+
+Exit status:
+  0  success, including an analysis whose evidence is limited
+  1  invalid invocation or target, or a load, parse, analysis, or output failure
+`, command, detail)
+}
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, version))
@@ -73,6 +160,8 @@ func run(args []string, stdout, stderr io.Writer, ver string) int {
 			return exitFailure
 		}
 		return printVersion(stdout, ver)
+	case "analyze", "explain":
+		return runAnalysis(args[0], args[1:], stdout, stderr)
 	default:
 		reportUnknownCommand(stderr, args[0])
 		return exitFailure
@@ -82,6 +171,15 @@ func run(args []string, stdout, stderr io.Writer, ver string) int {
 // printUsage writes the usage text and reports whether it succeeded.
 func printUsage(stdout io.Writer) int {
 	if _, err := fmt.Fprint(stdout, usage); err != nil {
+		return exitFailure
+	}
+	return exitSuccess
+}
+
+// printCommandUsage writes one analysis command's help and reports whether it
+// succeeded.
+func printCommandUsage(stdout io.Writer, command string) int {
+	if _, err := fmt.Fprint(stdout, commandUsage(command)); err != nil {
 		return exitFailure
 	}
 	return exitSuccess

@@ -1,0 +1,1026 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// mixed is the fixture the declaration-level expectations are reasoned against.
+// It holds a supported constant declaration, a conditional one, an unsupported
+// loop, and two methods that share a name and differ only by receiver type.
+const mixed = `package demo
+
+// Length reports a slice length.
+func Length(xs []int) int {
+	n := len(xs)
+	return n
+}
+
+// Width reports a row width: zero for an empty row.
+func Width(xs []int) int {
+	n := len(xs)
+	if n == 0 {
+		return 0
+	}
+	return n + 1
+}
+
+// Total sums a slice.
+func Total(xs []int) int {
+	total := 0
+	for _, x := range xs {
+		total += x
+	}
+	return total
+}
+
+type counter struct{ total int }
+
+// Add adds to the counter.
+func (c *counter) Add(n int) {
+	c.total += n
+}
+
+type tally struct{ total int }
+
+// Add adds to the tally.
+func (t tally) Add(n int) int {
+	return t.total + n
+}
+`
+
+// physicalTempDir returns the physical spelling of a temporary directory. On
+// macOS t.TempDir may be reached through the /var system alias, and analysis
+// resolves against a physical base, so every workspace is physical.
+func physicalTempDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	physical, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatalf("EvalSymlinks(%s): %v", dir, err)
+	}
+	return physical
+}
+
+// workspace creates a fresh physical temporary directory holding files, makes it
+// the working directory, and returns it. The command then runs where a user runs
+// it: relative targets resolve against this directory.
+func workspace(t *testing.T, files map[string]string) string {
+	t.Helper()
+	root := physicalTempDir(t)
+	for name, content := range files {
+		write(t, filepath.Join(root, name), content)
+	}
+	t.Chdir(root)
+	return root
+}
+
+// write creates one file, its parent directories included.
+func write(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+// execute runs the CLI in the current directory and returns its streams.
+func execute(t *testing.T, args ...string) (stdout, stderr string, code int) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	code = run(args, &out, &errOut, version)
+	return out.String(), errOut.String(), code
+}
+
+// flatten collapses a report's line breaks and runs of spaces, so an assertion
+// about a phrase does not depend on where the report wrapped it.
+func flatten(text string) string {
+	return strings.Join(strings.Fields(text), " ")
+}
+
+// lineOf returns the one-based physical line a source anchor begins on, so an
+// expectation names the construct it is about instead of a hard-coded number.
+func lineOf(t *testing.T, source, anchor string) int {
+	t.Helper()
+	offset := strings.Index(source, anchor)
+	if offset < 0 {
+		t.Fatalf("fixture does not contain the anchor %q", anchor)
+	}
+	return 1 + strings.Count(source[:offset], "\n")
+}
+
+func TestAnalyzeSummarizesDeclarations(t *testing.T) {
+	workspace(t, map[string]string{
+		"demo.go":  mixed,
+		"other.go": "package demo\n\n// Answer returns a constant.\nfunc Answer() int {\n\treturn 42\n}\n",
+	})
+	stdout, stderr, code := execute(t, "analyze", "demo.go", "other.go")
+
+	if code != exitSuccess {
+		t.Errorf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want empty", stderr)
+	}
+	tests := []struct {
+		name   string
+		anchor string
+		want   string
+	}{
+		{name: "supported tight bound", anchor: "func Length", want: fmt.Sprintf("  func Length, line %d: Θ(1) (conditional)", lineOf(t, mixed, "func Length"))},
+		{name: "unsupported construct", anchor: "func Width", want: fmt.Sprintf("  func Width, line %d: unknown", lineOf(t, mixed, "func Width"))},
+		{name: "unsupported loop", anchor: "func Total", want: fmt.Sprintf("  func Total, line %d: unknown", lineOf(t, mixed, "func Total"))},
+	}
+	for _, tt := range tests {
+		if !strings.Contains(stdout, tt.want) {
+			t.Errorf("%s: stdout does not contain %q:\n%s", tt.name, tt.want, stdout)
+		}
+	}
+	flat := flatten(stdout)
+	for _, want := range []string{
+		// The specific reason of an unsupported result, and the condition the
+		// supported one rests on.
+		"loops are not supported",
+		"conditional execution is not supported",
+		"conditional on: the predeclared name is not shadowed",
+		// The model, stated once for the run.
+		"Bounds are inclusive",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("stdout does not contain %q:\n%s", want, stdout)
+		}
+	}
+	if count := strings.Count(stdout, "Bounds are inclusive"); count != 1 {
+		t.Errorf("the model is stated %d times, want once:\n%s", count, stdout)
+	}
+	// analyze summarizes declarations only: no statement or expression result.
+	if strings.Contains(stdout, "statement,") || strings.Contains(stdout, "expression,") {
+		t.Errorf("analyze reported statement or expression results:\n%s", stdout)
+	}
+	// Discovery order is source order.
+	order := []string{"func Length", "func Width", "func Total", "(*counter) Add", "(tally) Add"}
+	previous := -1
+	for _, name := range order {
+		index := strings.Index(stdout, name)
+		if index < 0 {
+			t.Errorf("stdout does not report %q:\n%s", name, stdout)
+			continue
+		}
+		if index <= previous {
+			t.Errorf("%q is not reported after the declaration before it:\n%s", name, stdout)
+		}
+		previous = index
+	}
+}
+
+// TestNoteIsCompact covers the size of the note that introduces every report: it
+// states the model in at most three lines, so it does not outweigh the results it
+// introduces. The bound allows for both kinds of target the note names — a
+// statement and an expression — which is what the note has to say; anything
+// longer would be commentary on the model rather than the model.
+func TestNoteIsCompact(t *testing.T) {
+	workspace(t, map[string]string{"demo.go": "package demo\n\n// Answer returns a constant.\nfunc Answer() int {\n\treturn 42\n}\n"})
+	stdout, _, code := execute(t, "analyze", "demo.go")
+
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d", code, exitSuccess)
+	}
+	lines := strings.Split(stdout, "\n")
+	if !strings.HasPrefix(lines[0], "Note: ") {
+		t.Fatalf("stdout does not open with the note:\n%s", stdout)
+	}
+	// The first file's section follows the note, so the note is every line before
+	// that line: never more than the bound above.
+	for index, line := range lines {
+		if line != "demo.go" {
+			continue
+		}
+		if index > 3 {
+			t.Errorf("the note runs to %d lines, want at most three:\n%s", index, stdout)
+		}
+		return
+	}
+	t.Errorf("stdout does not report the file after the note:\n%s", stdout)
+}
+
+func TestAnalyzeDistinguishesSameNamedMethods(t *testing.T) {
+	workspace(t, map[string]string{"demo.go": mixed})
+	stdout, _, code := execute(t, "analyze", "demo.go")
+
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d", code, exitSuccess)
+	}
+	// The receiver type is what tells the two methods apart; the receiver's own
+	// name is not part of the signature.
+	for _, want := range []string{"func (*counter) Add,", "func (tally) Add,"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("stdout does not distinguish the methods, missing %q:\n%s", want, stdout)
+		}
+	}
+	if strings.Contains(stdout, "func (c) Add") || strings.Contains(stdout, "func (t) Add") {
+		t.Errorf("stdout reports a receiver's own name rather than its type:\n%s", stdout)
+	}
+}
+
+func TestAnalyzeRendersGenericReceivers(t *testing.T) {
+	source := `package demo
+
+// Stack holds values of one type.
+type Stack[T any] struct{ items []T }
+
+// Push adds one value.
+func (s *Stack[T]) Push(v T) {
+}
+
+// Map holds values of two types.
+type Map[K comparable, V any] struct{ entries map[K]V }
+
+// Get reads one entry.
+func (m *Map[K, V]) Get(k K) (V, bool) {
+	var zero V
+	return zero, false
+}
+`
+	workspace(t, map[string]string{"demo.go": source})
+	stdout, stderr, code := execute(t, "analyze", "demo.go")
+
+	if code != exitSuccess {
+		t.Errorf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	for _, want := range []string{
+		"func (*Stack[T]) Push, line 7:",
+		"func (*Map[K, V]) Get, line 14:",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("stdout does not render the receiver, missing %q:\n%s", want, stdout)
+		}
+	}
+}
+
+func TestAnalyzeReportsNoFunctions(t *testing.T) {
+	workspace(t, map[string]string{"const.go": "package demo\n\nconst Answer = 42\n"})
+	stdout, stderr, code := execute(t, "analyze", "const.go")
+
+	if code != exitSuccess {
+		t.Errorf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	if !strings.Contains(stdout, "const.go\n  no functions or methods declared\n") {
+		t.Errorf("stdout does not say the file declares no functions:\n%s", stdout)
+	}
+}
+
+func TestExplainAddsStatementsExpressionsAndClosures(t *testing.T) {
+	source := `package demo
+
+// Run applies f a fixed number of times and returns the last value.
+func Run(f func(int) int) int {
+	value := 0
+	apply := func(x int) int {
+		return x * 2
+	}
+	value = apply(3)
+	return f(value)
+}
+`
+	workspace(t, map[string]string{"demo.go": source})
+	stdout, stderr, code := execute(t, "explain", "demo.go")
+
+	if code != exitSuccess {
+		t.Errorf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want empty", stderr)
+	}
+	closure := fmt.Sprintf("func Run, line %d", lineOf(t, source, "func Run"))
+	body := strings.Index(stdout, closure)
+	if body < 0 {
+		t.Fatalf("stdout does not report the declaration:\n%s", stdout)
+	}
+	// A known child inside an unsupported construct: the declaration is unknown,
+	// and the statement that is supported keeps its own result.
+	for _, want := range []string{
+		"statement, line " + fmt.Sprint(lineOf(t, source, "value := 0")) + ":2: Θ(1)",
+		"expression, line " + fmt.Sprint(lineOf(t, source, "x * 2")) + ":10: Θ(1)",
+		"fixed-width scalar arithmetic",
+		"because: ",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("explain does not contain %q:\n%s", want, stdout)
+		}
+	}
+	// A closure is reported in its own scope, beneath the declaration it sits in
+	// and beside the statements of that declaration.
+	closureLine := "    closure, line " + fmt.Sprint(lineOf(t, source, "apply := func")) + ":11: Θ(1)"
+	if !strings.Contains(stdout, closureLine) {
+		t.Errorf("explain does not report the closure in its own scope, missing %q:\n%s", closureLine, stdout)
+	}
+	inner := "      statement, line " + fmt.Sprint(lineOf(t, source, "return x * 2")) + ":3: Θ(1)"
+	if !strings.Contains(stdout, inner) {
+		t.Errorf("explain does not nest the closure's statement under it, missing %q:\n%s", inner, stdout)
+	}
+}
+
+func TestExplainReportsAssumptions(t *testing.T) {
+	workspace(t, map[string]string{"demo.go": mixed})
+	stdout, _, code := execute(t, "explain", "demo.go")
+
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d", code, exitSuccess)
+	}
+	flat := flatten(stdout)
+	for _, want := range []string{
+		"because: len resolved to the predeclared built-in by the checker",
+		"conditional on: the predeclared name is not shadowed",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("stdout does not contain %q:\n%s", want, stdout)
+		}
+	}
+}
+
+func TestPhysicalPositionsIgnoreLineDirectives(t *testing.T) {
+	source := "//line demo.go:9999\npackage demo\n\n// Answer returns a constant.\nfunc Answer() int {\n\treturn 42\n}\n"
+	workspace(t, map[string]string{"demo.go": source})
+	stdout, _, code := execute(t, "analyze", "demo.go")
+
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d", code, exitSuccess)
+	}
+	// The physical line of the declaration, not the logical line the directive
+	// names for it.
+	if want := "func Answer, line 5: Θ(1)"; !strings.Contains(stdout, want) {
+		t.Errorf("stdout does not report the physical position, missing %q:\n%s", want, stdout)
+	}
+	if strings.Contains(stdout, "9999") {
+		t.Errorf("stdout reports a logical position:\n%s", stdout)
+	}
+}
+
+func TestMixedBatchReportsEveryFile(t *testing.T) {
+	workspace(t, map[string]string{
+		"good.go":   "package demo\n\n// Answer returns a constant.\nfunc Answer() int {\n\treturn 42\n}\n",
+		"broken.go": "package demo\n\nfunc Broken( {\n}\n",
+		"notgo.txt": "package demo\n",
+	})
+	stdout, stderr, code := execute(t, "analyze", "good.go", "broken.go", "missing.go", "notgo.txt")
+
+	if code != exitFailure {
+		t.Errorf("exit code = %d, want %d", code, exitFailure)
+	}
+	// The eligible file is still analyzed after the others failed.
+	if !strings.Contains(stdout, "good.go\n  func Answer, line 4: Θ(1)") {
+		t.Errorf("stdout does not report the eligible file:\n%s", stdout)
+	}
+	if strings.Contains(stdout, "broken.go") {
+		t.Errorf("a file that did not parse completely presents a result:\n%s", stdout)
+	}
+	for _, want := range []string{
+		`broken.go: does not parse completely`,
+		`"missing.go": target does not exist`,
+		`"notgo.txt": target is not a Go source file`,
+	} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr does not contain %q:\n%s", want, stderr)
+		}
+	}
+}
+
+func TestDeterministicOutput(t *testing.T) {
+	workspace(t, map[string]string{
+		"a.go":        "package demo\n\n// Answer returns a constant.\nfunc Answer() int {\n\treturn 42\n}\n",
+		"nested/b.go": "package demo\n\n// Loop sums a slice.\nfunc Loop(xs []int) int {\n\ttotal := 0\n\tfor _, x := range xs {\n\t\ttotal += x\n\t}\n\treturn total\n}\n",
+	})
+	firstOut, firstErr, firstCode := execute(t, "analyze", ".")
+	secondOut, secondErr, secondCode := execute(t, "analyze", ".")
+
+	if firstCode != exitSuccess || secondCode != firstCode {
+		t.Errorf("exit codes = %d and %d, want %d twice", firstCode, secondCode, exitSuccess)
+	}
+	if firstOut != secondOut || firstErr != secondErr {
+		t.Errorf("repeated runs differ:\nfirst:\n%s%s\nsecond:\n%s%s", firstOut, firstErr, secondOut, secondErr)
+	}
+}
+
+func TestOverlappingTargetsSelectEachFileOnce(t *testing.T) {
+	workspace(t, map[string]string{
+		"a.go":        "package demo\n\n// Answer returns a constant.\nfunc Answer() int {\n\treturn 42\n}\n",
+		"nested/b.go": "package demo\n\n// AlsoAnswer returns a constant.\nfunc AlsoAnswer() int {\n\treturn 43\n}\n",
+	})
+	stdout, stderr, code := execute(t, "analyze", ".", "./...", "a.go", "nested/b.go")
+
+	if code != exitSuccess {
+		t.Errorf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	for _, want := range []string{"a.go\n  func Answer", "nested/b.go\n  func AlsoAnswer"} {
+		if count := strings.Count(stdout, want); count != 1 {
+			t.Errorf("stdout reports %q %d times, want once:\n%s", want, count, stdout)
+		}
+	}
+}
+
+func TestUnresolvedImportsAreReportedAtTheFile(t *testing.T) {
+	source := "package demo\n\nimport \"fmt\"\n\n// Print reports a value.\nfunc Print(v int) {\n\tfmt.Println(v)\n}\n"
+	workspace(t, map[string]string{"demo.go": source})
+	stdout, _, code := execute(t, "explain", "demo.go")
+
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d", code, exitSuccess)
+	}
+	for _, want := range []string{
+		"demo.go\n",
+		"analyzed with limitations:",
+		"imports were not loaded: fmt",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("stdout does not contain %q:\n%s", want, stdout)
+		}
+	}
+	// A file analyzed with limited evidence is a successful run.
+	if !strings.Contains(stdout, "func Print,") {
+		t.Errorf("stdout does not report the declaration:\n%s", stdout)
+	}
+}
+
+// multipleProblems is the fixture the checker reports several problems in: two
+// calls it cannot resolve, one per function, plus an import the isolated check
+// never loaded. It is small and its diagnostics are deterministic, so the
+// presentation of the checker's report can be reasoned about without a corpus.
+const multipleProblems = `package demo
+
+import "fmt"
+
+// Answer returns a constant.
+func Answer() int {
+	fmt.Println(undefined)
+	return 1
+}
+
+// AlsoAnswer returns another constant.
+func AlsoAnswer() int {
+	return missing() + 1
+}
+`
+
+// TestMultipleCheckerDiagnosticsAreSummarizedByAnalyze covers what analyze does
+// with a file the checker reports several problems in. In isolated checking that
+// is common — a whole project produces thousands — so the count and the first
+// diagnostic are what the summary states, and the rest are pointed at rather than
+// printed. The import limitation is still stated in full alongside them.
+func TestMultipleCheckerDiagnosticsAreSummarizedByAnalyze(t *testing.T) {
+	workspace(t, map[string]string{"demo.go": multipleProblems})
+	stdout, stderr, code := execute(t, "analyze", "demo.go")
+
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	flat := flatten(stdout)
+	first := fmt.Sprintf("2 type errors reported: line %d, column", lineOf(t, multipleProblems, "fmt.Println(undefined)"))
+	if !strings.Contains(flat, first) {
+		t.Errorf("stdout does not count the diagnostics and give the first as an example, want %q:\n%s", first, stdout)
+	}
+	if !strings.Contains(flat, "Use gobigo explain for the full list.") {
+		t.Errorf("stdout does not point at explain for the remaining diagnostics:\n%s", stdout)
+	}
+	// Only the first diagnostic is printed, so the second one's own position is
+	// absent: the report counts what it withholds rather than repeating it.
+	second := fmt.Sprintf("line %d, column", lineOf(t, multipleProblems, "return missing()"))
+	if strings.Contains(flat, second) {
+		t.Errorf("analyze printed a diagnostic past the first example:\n%s", stdout)
+	}
+	if !strings.Contains(flat, "analyzed with limitations: imports were not loaded: fmt") {
+		t.Errorf("stdout does not state the import limitation:\n%s", stdout)
+	}
+	if strings.Contains(stdout, "type errors:\n") {
+		t.Errorf("analyze printed the diagnostic list rather than the summary:\n%s", stdout)
+	}
+}
+
+// TestExplainKeepsEveryCheckerDiagnostic covers the other half of that
+// distinction: explain is the command a reader reaches for the whole list, so it
+// reports every diagnostic the checker produced and does not point anywhere else.
+func TestExplainKeepsEveryCheckerDiagnostic(t *testing.T) {
+	workspace(t, map[string]string{"demo.go": multipleProblems})
+	stdout, stderr, code := execute(t, "explain", "demo.go")
+
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	flat := flatten(stdout)
+	if !strings.Contains(flat, "type errors: line") {
+		t.Errorf("stdout does not list the diagnostics:\n%s", stdout)
+	}
+	for _, anchor := range []string{"fmt.Println(undefined)", "return missing()"} {
+		position := fmt.Sprintf("line %d, column", lineOf(t, multipleProblems, anchor))
+		if !strings.Contains(flat, position) {
+			t.Errorf("stdout does not report the diagnostic at %s:\n%s", position, stdout)
+		}
+	}
+	if strings.Contains(flat, "Use gobigo explain") {
+		t.Errorf("explain points at itself for the full list:\n%s", stdout)
+	}
+}
+
+// TestSingleCheckerDiagnosticIsReportedWithoutAHint covers the single-item report:
+// with one diagnostic there is no list to withhold, so the wording stays singular
+// and the hint that would send a reader to another command for one item is not
+// printed.
+func TestSingleCheckerDiagnosticIsReportedWithoutAHint(t *testing.T) {
+	source := "package demo\n\n// Answer returns a constant.\nfunc Answer() int {\n\treturn missing()\n}\n"
+	workspace(t, map[string]string{"demo.go": source})
+	stdout, stderr, code := execute(t, "analyze", "demo.go")
+
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	flat := flatten(stdout)
+	position := fmt.Sprintf("1 type error reported: line %d, column", lineOf(t, source, "return missing()"))
+	if !strings.Contains(flat, position) {
+		t.Errorf("stdout does not report the single diagnostic, want %q:\n%s", position, stdout)
+	}
+	if strings.Contains(flat, "Use gobigo explain") {
+		t.Errorf("a single diagnostic is told to use explain for a full list:\n%s", stdout)
+	}
+}
+
+func TestAnalysisIsReadOnly(t *testing.T) {
+	root := workspace(t, map[string]string{
+		"go.mod":      "module demo\n\ngo 1.27\n",
+		"go.sum":      "",
+		"a.go":        "package demo\n\n// Answer returns a constant.\nfunc Answer() int {\n\treturn 42\n}\n",
+		"nested/b.go": "package demo\n\n// Loop sums a slice.\nfunc Loop(xs []int) int {\n\ttotal := 0\n\tfor _, x := range xs {\n\t\ttotal += x\n\t}\n\treturn total\n}\n",
+	})
+	before := snapshotTree(t, root)
+
+	for _, command := range []string{"analyze", "explain"} {
+		if _, _, code := execute(t, command, "."); code != exitSuccess {
+			t.Fatalf("%s: exit code = %d, want %d", command, code, exitSuccess)
+		}
+	}
+
+	after := snapshotTree(t, root)
+	if len(before) != len(after) {
+		t.Fatalf("the tree changed: %d entries before, %d after", len(before), len(after))
+	}
+	for name, previous := range before {
+		current, ok := after[name]
+		if !ok {
+			t.Errorf("%s disappeared", name)
+			continue
+		}
+		if current.content != previous.content || current.mode != previous.mode ||
+			!current.modTime.Equal(previous.modTime) || !os.SameFile(current.info, previous.info) {
+			t.Errorf("%s changed: content %v, mode %v, modified %v, identity %v",
+				name, current.content != previous.content, current.mode, current.modTime,
+				!os.SameFile(current.info, previous.info))
+		}
+	}
+}
+
+// treeEntry is everything a read-only check records about one path.
+type treeEntry struct {
+	content string
+	info    fs.FileInfo
+	mode    fs.FileMode
+	modTime time.Time
+}
+
+// snapshotTree records every path in a directory tree.
+func snapshotTree(t *testing.T, root string) map[string]treeEntry {
+	t.Helper()
+	entries := make(map[string]treeEntry)
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		recorded := treeEntry{info: info, mode: info.Mode(), modTime: info.ModTime()}
+		if !d.IsDir() {
+			data, err := os.ReadFile(path) // #nosec G304 -- reading the test's own tree is the point of the check.
+			if err != nil {
+				return err
+			}
+			recorded.content = string(data)
+		}
+		relative, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		entries[relative] = recorded
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk: %v", err)
+	}
+	return entries
+}
+
+func TestInvocationOutsideModuleOrRepository(t *testing.T) {
+	root := workspace(t, map[string]string{
+		"standalone.go": "package main\n\n// Answer returns a constant.\nfunc Answer() int {\n\treturn 42\n}\n",
+	})
+	for _, name := range []string{"go.mod", ".git"} {
+		if _, err := os.Lstat(filepath.Join(root, name)); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("%s exists in the workspace: %v", name, err)
+		}
+	}
+	stdout, stderr, code := execute(t, "analyze", "standalone.go")
+
+	if code != exitSuccess {
+		t.Errorf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	if !strings.Contains(stdout, "standalone.go\n  func Answer, line 4: Θ(1)") {
+		t.Errorf("a standalone file outside a module was not analyzed:\n%s", stdout)
+	}
+}
+
+func TestInvocationInsideModuleDoesNotChangeModuleFiles(t *testing.T) {
+	root := workspace(t, map[string]string{
+		"go.mod": "module demo\n\ngo 1.27\n",
+		"a.go":   "package demo\n\n// Answer returns a constant.\nfunc Answer() int {\n\treturn 42\n}\n",
+	})
+	modFile := filepath.Join(root, "go.mod")
+	before, err := os.Stat(modFile)
+	if err != nil {
+		t.Fatalf("stat go.mod: %v", err)
+	}
+	if _, _, code := execute(t, "analyze", "./..."); code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d", code, exitSuccess)
+	}
+	after, err := os.Stat(modFile)
+	if err != nil {
+		t.Fatalf("stat go.mod: %v", err)
+	}
+	if !after.ModTime().Equal(before.ModTime()) || !os.SameFile(after, before) {
+		t.Errorf("go.mod changed: modified %v -> %v", before.ModTime(), after.ModTime())
+	}
+	if _, err := os.Lstat(filepath.Join(root, "go.sum")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("go.sum was created: %v", err)
+	}
+}
+
+func TestFlagValidation(t *testing.T) {
+	workspace(t, map[string]string{"demo.go": mixed})
+	tests := []struct {
+		name string
+		args []string
+		want string
+		// namesCommand reports whether the diagnostic is about the invocation
+		// rather than about one target, and so names the command.
+		namesCommand bool
+	}{
+		{name: "no targets", args: []string{"analyze"}, want: "no targets specified", namesCommand: true},
+		{name: "explain with no targets", args: []string{"explain"}, want: "no targets specified", namesCommand: true},
+		{name: "unknown flag", args: []string{"analyze", "--bogus", "demo.go"}, want: `unknown flag "--bogus"`, namesCommand: true},
+		{name: "unknown short flag", args: []string{"explain", "-x", "demo.go"}, want: `unknown flag "-x"`, namesCommand: true},
+		{name: "unknown flag before the separator", args: []string{"analyze", "--bogus", "--", "demo.go"},
+			want: `unknown flag "--bogus"`, namesCommand: true},
+		{name: "empty target", args: []string{"analyze", ""}, want: `"": empty target`},
+		{name: "separator alone", args: []string{"analyze", "--"}, want: "no targets specified", namesCommand: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stdout, stderr, code := execute(t, tt.args...)
+			if code != exitFailure {
+				t.Errorf("exit code = %d, want %d", code, exitFailure)
+			}
+			if stdout != "" {
+				t.Errorf("stdout = %q, want empty", stdout)
+			}
+			if !strings.Contains(stderr, tt.want) {
+				t.Errorf("stderr = %q, want it to contain %q", stderr, tt.want)
+			}
+			if tt.namesCommand && !strings.Contains(stderr, "gobigo: "+tt.args[0]) {
+				t.Errorf("stderr = %q, want it to name the command", stderr)
+			}
+		})
+	}
+}
+
+func TestDoubleDashAllowsNamesBeginningWithDash(t *testing.T) {
+	workspace(t, map[string]string{"-weird.go": "package demo\n\n// Answer returns a constant.\nfunc Answer() int {\n\treturn 42\n}\n"})
+	stdout, stderr, code := execute(t, "analyze", "--", "-weird.go")
+
+	if code != exitSuccess {
+		t.Errorf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	if !strings.Contains(stdout, "-weird.go\n  func Answer, line 4: Θ(1)") {
+		t.Errorf("the file was not analyzed:\n%s", stdout)
+	}
+	// Without the separator the same name is a flag, and a flag is never a target.
+	if _, _, code := execute(t, "analyze", "-weird.go"); code != exitFailure {
+		t.Errorf("exit code = %d, want %d for a bare dash name", code, exitFailure)
+	}
+}
+
+// TestSeparatorKeepsTheTargetsNamedBeforeIt covers the mixed case: an ordinary
+// target named before -- and a dash name named after it are both targets of the
+// same invocation, for either command.
+func TestSeparatorKeepsTheTargetsNamedBeforeIt(t *testing.T) {
+	workspace(t, map[string]string{
+		"first.go":    "package demo\n\n// Answer returns a constant.\nfunc Answer() int {\n\treturn 42\n}\n",
+		"-leading.go": "package demo\n\n// Leading returns a constant.\nfunc Leading() int {\n\treturn 43\n}\n",
+	})
+	for _, command := range []string{"analyze", "explain"} {
+		stdout, stderr, code := execute(t, command, "first.go", "--", "-leading.go")
+		if code != exitSuccess {
+			t.Errorf("%s: exit code = %d, want %d (stderr %q)", command, code, exitSuccess, stderr)
+		}
+		for _, want := range []string{
+			"first.go\n  func Answer, line 4: Θ(1)",
+			"-leading.go\n  func Leading, line 4: Θ(1)",
+		} {
+			if !strings.Contains(stdout, want) {
+				t.Errorf("%s: stdout does not report %q:\n%s", command, want, stdout)
+			}
+		}
+	}
+}
+
+// TestSeparatorKeepsAnInvalidTargetNamedBeforeIt covers the same mix when the
+// target before -- cannot be honoured: its error is still reported and the run
+// still fails, while the file after -- is analyzed.
+func TestSeparatorKeepsAnInvalidTargetNamedBeforeIt(t *testing.T) {
+	workspace(t, map[string]string{
+		"-leading.go": "package demo\n\n// Leading returns a constant.\nfunc Leading() int {\n\treturn 43\n}\n",
+	})
+	for _, command := range []string{"analyze", "explain"} {
+		stdout, stderr, code := execute(t, command, "missing.go", "--", "-leading.go")
+		if code != exitFailure {
+			t.Errorf("%s: exit code = %d, want %d", command, code, exitFailure)
+		}
+		if !strings.Contains(stderr, `"missing.go": target does not exist`) {
+			t.Errorf("%s: stderr loses the error for the target before --:\n%s", command, stderr)
+		}
+		if !strings.Contains(stdout, "-leading.go\n  func Leading, line 4: Θ(1)") {
+			t.Errorf("%s: the target after -- was not analyzed:\n%s", command, stdout)
+		}
+	}
+}
+
+func TestInvalidTargetFailsAlongsideASuccessfulFile(t *testing.T) {
+	workspace(t, map[string]string{
+		"good.go":   "package demo\n\n// Answer returns a constant.\nfunc Answer() int {\n\treturn 42\n}\n",
+		"notgo.txt": "package demo\n",
+	})
+	stdout, stderr, code := execute(t, "analyze", "good.go", "notgo.txt")
+
+	// The eligible file is still reported, but an invalid target fails the run.
+	if code != exitFailure {
+		t.Errorf("exit code = %d, want %d", code, exitFailure)
+	}
+	if !strings.Contains(stdout, "good.go\n  func Answer, line 4: Θ(1)") {
+		t.Errorf("stdout does not report the eligible file:\n%s", stdout)
+	}
+	if !strings.Contains(stderr, `"notgo.txt": target is not a Go source file`) {
+		t.Errorf("stderr does not report the invalid target:\n%s", stderr)
+	}
+}
+
+func TestNoEligibleSources(t *testing.T) {
+	workspace(t, map[string]string{"README.md": "# demo\n", "nested/notes.txt": "nothing here\n"})
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "directory", args: []string{"analyze", "."}, want: "directory contains no eligible Go source files"},
+		{name: "recursive pattern", args: []string{"analyze", "./..."}, want: "recursive pattern matched no eligible Go source files"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stdout, stderr, code := execute(t, tt.args...)
+			if code != exitFailure {
+				t.Errorf("exit code = %d, want %d", code, exitFailure)
+			}
+			if stdout != "" {
+				t.Errorf("stdout = %q, want empty: nothing was analyzed", stdout)
+			}
+			if !strings.Contains(stderr, tt.want) {
+				t.Errorf("stderr = %q, want it to contain %q", stderr, tt.want)
+			}
+		})
+	}
+}
+
+func TestSubcommandHelp(t *testing.T) {
+	workspace(t, nil)
+	for _, command := range []string{"analyze", "explain"} {
+		for _, flag := range []string{"-h", "--help"} {
+			stdout, stderr, code := execute(t, command, flag)
+			if code != exitSuccess {
+				t.Errorf("%s %s: exit code = %d, want %d", command, flag, code, exitSuccess)
+			}
+			if stderr != "" {
+				t.Errorf("%s %s: stderr = %q, want empty", command, flag, stderr)
+			}
+			if want := "gobigo " + command + " TARGET..."; !strings.Contains(stdout, want) {
+				t.Errorf("%s %s: stdout does not begin with %q:\n%s", command, flag, want, stdout)
+			}
+			for _, section := range []string{"Exit status", "Flags", "single-file"} {
+				if !strings.Contains(stdout, section) {
+					t.Errorf("%s %s: help does not mention %q", command, flag, section)
+				}
+			}
+		}
+	}
+}
+
+func TestOutputWriteFailures(t *testing.T) {
+	workspace(t, map[string]string{
+		"demo.go":   mixed,
+		"broken.go": "package demo\n\nfunc Broken( {\n}\n",
+	})
+	t.Run("stdout failure fails the run", func(t *testing.T) {
+		var stderr bytes.Buffer
+		if code := run([]string{"analyze", "demo.go"}, failingWriter{}, &stderr, version); code != exitFailure {
+			t.Errorf("exit code = %d, want %d", code, exitFailure)
+		}
+	})
+	t.Run("stderr failure fails the run", func(t *testing.T) {
+		var stdout bytes.Buffer
+		if code := run([]string{"analyze", "missing.go"}, &stdout, failingWriter{}, version); code != exitFailure {
+			t.Errorf("exit code = %d, want %d", code, exitFailure)
+		}
+	})
+	t.Run("stderr failure fails a notice", func(t *testing.T) {
+		root := physicalTempDir(t)
+		write(t, filepath.Join(root, "a.go"), "package demo\n")
+		if err := os.Symlink(filepath.Join(root, "a.go"), filepath.Join(root, "link.go")); err != nil {
+			t.Fatalf("symlink: %v", err)
+		}
+		t.Chdir(root)
+		var stdout bytes.Buffer
+		if code := run([]string{"analyze", "."}, &stdout, failingWriter{}, version); code != exitFailure {
+			t.Errorf("exit code = %d, want %d", code, exitFailure)
+		}
+	})
+}
+
+func TestSymbolicLinkNoticeDoesNotFailTheRun(t *testing.T) {
+	root := physicalTempDir(t)
+	write(t, filepath.Join(root, "a.go"), "package demo\n\n// Answer returns a constant.\nfunc Answer() int {\n\treturn 42\n}\n")
+	if err := os.Symlink(filepath.Join(root, "a.go"), filepath.Join(root, "link.go")); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+	t.Chdir(root)
+	stdout, stderr, code := execute(t, "analyze", ".")
+
+	if code != exitSuccess {
+		t.Errorf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	if !strings.Contains(stderr, "note:") || !strings.Contains(stderr, "symbolic link skipped") {
+		t.Errorf("the skipped link is not reported:\n%s", stderr)
+	}
+	if !strings.Contains(stdout, "a.go\n  func Answer") {
+		t.Errorf("the real file was not analyzed:\n%s", stdout)
+	}
+}
+
+// TestExplicitSymlinkAloneSucceedsWithANotice covers the case where selection
+// skipped the only target on purpose: the notice is the whole answer, so the run
+// is clean and there is no report. A target selection refused to honour still
+// fails the run, which the other tests cover.
+func TestExplicitSymlinkAloneSucceedsWithANotice(t *testing.T) {
+	root := physicalTempDir(t)
+	write(t, filepath.Join(root, "a.go"), "package demo\n\n// Answer returns a constant.\nfunc Answer() int {\n\treturn 42\n}\n")
+	if err := os.Symlink(filepath.Join(root, "a.go"), filepath.Join(root, "link.go")); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+	t.Chdir(root)
+	stdout, stderr, code := execute(t, "analyze", "link.go")
+
+	if code != exitSuccess {
+		t.Errorf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	if stdout != "" {
+		t.Errorf("stdout = %q, want no report: the link was not selected", stdout)
+	}
+	if !strings.Contains(stderr, "note:") || !strings.Contains(stderr, "symbolic link") {
+		t.Errorf("the skipped link is not reported:\n%s", stderr)
+	}
+	// A notice that cannot be written is still a failed run.
+	var failing bytes.Buffer
+	if code := run([]string{"analyze", "link.go"}, &failing, failingWriter{}, version); code != exitFailure {
+		t.Errorf("exit code = %d, want %d when the notice cannot be written", code, exitFailure)
+	}
+}
+
+func TestHostileNamesAreEscaped(t *testing.T) {
+	directory := "odd\x07name"
+	file := "esc\x1b[31ape.go"
+	root := workspace(t, map[string]string{
+		filepath.Join(directory, file): "package demo\n\n// Answer returns a constant.\nfunc Answer() int {\n\treturn 42\n}\n",
+	})
+	stdout, stderr, code := execute(t, "analyze", directory)
+
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	if !strings.Contains(stdout, `\x07name/esc\x1b[31ape.go`) {
+		t.Errorf("stdout does not name the file with escapes:\n%s", stdout)
+	}
+	for _, output := range []string{stdout, stderr} {
+		for _, control := range []string{"\x07", "\x1b"} {
+			if strings.Contains(output, control) {
+				t.Errorf("output carries the raw control character %q:\n%q", control, output)
+			}
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(root, directory)); err != nil {
+		t.Errorf("the workspace changed: %v", err)
+	}
+}
+
+// TestC1ControlInAnImportPathIsEscaped covers the eight-bit controls: U+009B is
+// a control character a terminal may honour, and it is escaped like any other.
+// The path is carried by an import rather than a filename because the file
+// systems this runs on refuse some control characters in a name, and report.Path
+// covers the filename spelling separately.
+func TestC1ControlInAnImportPathIsEscaped(t *testing.T) {
+	source := "package demo\n\nimport \"eg.io/\u009bpath\"\n\n// Print reports a value.\nfunc Print(v int) {\n\t_ = v\n}\n"
+	workspace(t, map[string]string{"demo.go": source})
+	stdout, stderr, code := execute(t, "analyze", "demo.go")
+
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	// U+009B is encoded as the two bytes C2 9B, and each byte is spelled out.
+	if !strings.Contains(stdout, `imports were not loaded: eg.io/\xc2\x9bpath`) {
+		t.Errorf("stdout does not spell the C1 control out:\n%s", stdout)
+	}
+	for _, output := range []string{stdout, stderr} {
+		if strings.Contains(output, "\u009b") {
+			t.Errorf("output carries the raw C1 control character:\n%q", output)
+		}
+	}
+}
+
+// TestHostileImportPathIsEscaped covers an import path that carries a control
+// character. The path is source text, and it is printed as a limitation of the
+// file rather than only in a header, so it is escaped where it is reported.
+func TestHostileImportPathIsEscaped(t *testing.T) {
+	source := `package demo
+
+import "eg.io/\x1b[31mimport"
+
+// Print reports a value.
+func Print(v int) {
+	_ = v
+}
+`
+	workspace(t, map[string]string{"demo.go": source})
+	stdout, stderr, code := execute(t, "explain", "demo.go")
+
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	if !strings.Contains(stdout, `imports were not loaded: eg.io/\x1b[31mimport`) {
+		t.Errorf("stdout does not report the import path escaped:\n%s", stdout)
+	}
+	for _, output := range []string{stdout, stderr} {
+		if strings.Contains(output, "\x1b") {
+			t.Errorf("output carries the raw escape character:\n%q", output)
+		}
+	}
+}
+
+// TestFailureDetailsAreEscaped covers the failure paths, including the ones that
+// happen while loading: a loader, parser, or analyzer error can quote a path or
+// source text, and it reaches the stream escaped rather than as a control.
+func TestFailureDetailsAreEscaped(t *testing.T) {
+	got := detail("cannot read /base/odd\x07name/esc\x1b[31m.go: permission denied")
+	if strings.ContainsAny(got, "\x07\x1b") {
+		t.Errorf("the failure detail carries a raw control character: %q", got)
+	}
+	if !strings.Contains(got, `odd\x07name/esc\x1b[31m.go`) {
+		t.Errorf("the failure detail does not spell the control characters out: %q", got)
+	}
+}
+
+func TestUnimplementedCommandsStayUnknown(t *testing.T) {
+	workspace(t, map[string]string{"demo.go": mixed})
+	for _, command := range []string{"annotate", "strip", "check"} {
+		stdout, stderr, code := execute(t, command, "demo.go")
+		if code != exitFailure {
+			t.Errorf("%s: exit code = %d, want %d", command, code, exitFailure)
+		}
+		if stdout != "" {
+			t.Errorf("%s: stdout = %q, want empty", command, stdout)
+		}
+		if !strings.Contains(stderr, "unknown command") {
+			t.Errorf("%s: stderr = %q, want an unknown command", command, stderr)
+		}
+	}
+}

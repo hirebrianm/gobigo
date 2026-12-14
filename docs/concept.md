@@ -3,7 +3,8 @@
 **Status:** Design document for the project's direction. The annotation format and lifecycle it points to are
 specified in [annotations.md](annotations.md) and are implemented in the internal packages, together with the first
 conservative constant-time analysis engine in `internal/analysis` and the mapping of its results onto annotation
-requests in `internal/annotationplan`; the analysis commands and the public `annotate` and `strip` commands are not.
+requests in `internal/annotationplan`; the read-only `analyze` and `explain` commands are implemented, and the
+public `annotate`, `strip`, and `check` commands are not.
 [README](../README.md) is the current status reference.
 
 ## 1. Mission
@@ -170,8 +171,8 @@ classification (owned, malformed, near-miss), the complexity information model, 
 including generated separator lines, the in-memory refresh lifecycle, placement and safety rules, target
 selection, worked examples, and the acceptance test matrix. Its format, ownership discovery, stripping,
 serialization, placement, insertion, and refresh lifecycle are implemented in the internal packages and exercised
-by tests, as is the complexity analysis they consume and its mapping onto annotation requests; only the commands
-that would present the result are not.
+by tests, as is the complexity analysis they consume and its mapping onto annotation requests; only the `annotate`
+and `strip` commands that would write the result have no command yet.
 
 ### Annotation contract
 
@@ -245,7 +246,7 @@ gobigo/
 ```
 
 The layout above is a proposal, not the current tree. The packages that exist today are the ones
-[README](../README.md) lists; `internal/report`, `examples`, and `testdata` are still proposed.
+[README](../README.md) lists, `internal/report` among them; `examples` and `testdata` are still proposed.
 
 Keep symbolic expressions within the analysis package until their complexity warrants a separate package. Avoid
 speculative abstractions and circular dependencies.
@@ -264,10 +265,15 @@ Suggestions are advisory. GoBigO will not rewrite executable code as part of the
 
 ## 7. Milestones
 
+Status: milestone M1.5, part 1 is delivered — `gobigo analyze` and `gobigo explain` are implemented and read-only,
+and `help` and `version` remain. `annotate`, `strip`, and `check` have no command yet, so the annotation pipeline
+still takes complexity values from its caller.
+
 | Milestone | Deliverable and acceptance criteria |
 | --- | --- |
 | M0: Foundation | Establish repositories, project identity, license, Go module, basic CLI, local QA, and CI. Document the annotation ownership format. |
 | M1: Reversible source annotation | Discover Go functions and statements; emit previewable annotations for a small set of known constant-time operations; strip exactly those annotations; report unsupported constructs. Demonstrate byte-for-byte restoration and idempotency. |
+| M1.5: Public read-only analysis | Expose the analyzer as `gobigo analyze` and `gobigo explain` over the shared target selection: explicit files, directories, recursive patterns, overlapping mixes, and standalone files, reported deterministically with physical positions, explicit diagnostics, and exit statuses that separate an analysis with limited evidence from a failure. Read-only by construction: no source, module file, or build state is touched. Delivered in part 1; part 2 adds the writing commands. |
 | M1.6: Complexity QA | Add the read-only `check` command: single-file, package, and recursive evaluation; pass, needs-improvement, and inconclusive outcomes; actionable findings with deterministic reports and meaningful exit statuses; Makefile and CI integration. Scheduled after the first working analyzer. |
 | M2: Loop analysis | Analyze bounded linear, logarithmic, and selected nested loops. Distinguish local, inclusive, and cumulative costs, independent input dimensions, and conditional execution counts. Verify with reference fixtures. |
 | M3: Space analysis | Distinguish fixed storage, input-dependent allocations, output, auxiliary memory, and cumulative allocation. Model simple slices, maps, and allocation lifetimes conservatively. |

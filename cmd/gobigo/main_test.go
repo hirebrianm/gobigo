@@ -46,7 +46,7 @@ func TestHelpOutput(t *testing.T) {
 			if out != usage {
 				t.Errorf("stdout does not match usage text:\n%s", out)
 			}
-			for _, want := range []string{"help", "version", "--help", "--version"} {
+			for _, want := range []string{"analyze", "explain", "help", "version", "--help", "--version"} {
 				if !strings.Contains(out, want) {
 					t.Errorf("usage text missing implemented command or flag %q", want)
 				}
@@ -55,6 +55,32 @@ func TestHelpOutput(t *testing.T) {
 				t.Error("usage text does not identify planned commands as not implemented")
 			}
 		})
+	}
+}
+
+// TestHelpIsHonestAboutWhatItReports covers the claims the help makes. The
+// analysis reports time only today; work that depends on an import has no bound
+// at all, and only a bound that rests on a predeclared name is conditional, so
+// the help must not present an unresolved import as a condition on a bound.
+func TestHelpIsHonestAboutWhatItReports(t *testing.T) {
+	texts := map[string]string{
+		"usage":   usage,
+		"analyze": commandUsage("analyze"),
+		"explain": commandUsage("explain"),
+	}
+	for name, text := range texts {
+		if strings.Contains(text, "imported package is conditional") {
+			t.Errorf("%s help presents an imported package as a condition on a bound:\n%s", name, text)
+		}
+		if !strings.Contains(text, "stays unknown") {
+			t.Errorf("%s help does not say uncovered work stays unknown:\n%s", name, text)
+		}
+	}
+	if !strings.Contains(usage, "Time only") {
+		t.Error("usage does not say the analysis reports time only")
+	}
+	if !strings.Contains(usage, "No space measure") {
+		t.Error("usage does not disclaim a space measure")
 	}
 }
 
@@ -93,7 +119,9 @@ func TestUnknownCommand(t *testing.T) {
 		name string
 		args []string
 	}{
-		{name: "planned command is not operational", args: []string{"analyze"}},
+		{name: "command with no CLI yet", args: []string{"annotate"}},
+		{name: "strip has no CLI yet", args: []string{"strip"}},
+		{name: "check has no CLI yet", args: []string{"check"}},
 		{name: "arbitrary command", args: []string{"bogus"}},
 		{name: "unknown flag", args: []string{"--bogus"}},
 		{name: "unknown single dash flag", args: []string{"-x"}},

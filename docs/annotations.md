@@ -9,8 +9,10 @@ the mapping that turns its results into the annotation requests the refresh life
 levels this document names, `summary`, `blocks`, `statements`, `expressions`, and `educational` — exists in
 `internal/annotationplan`; both are exercised by tests. The
 `annotate` and `strip` commands, the `--dry-run` presentation that would print the diff, and the command pipeline
-that would supply those requests do not exist: those parts of this document, and every command example in it, describe
-intended behavior only. The current status reference is the [README](../README.md).
+that would supply those requests do not exist, so the parts of this document that describe them and the command
+examples that show them describe intended behavior only. The read-only `gobigo analyze` and `gobigo explain`
+commands do exist and render this same complexity model to a terminal, as section 3 records. The current status
+reference is the [README](../README.md).
 
 This document is the authoritative specification for annotations that GoBigO generates in Go source files. It
 defines the annotation format, the complexity information an annotation may carry, the ownership and lifecycle
@@ -312,6 +314,12 @@ enforceable at specification review time.
 This section defines the information an annotation may represent. The model is independent of rendering: the
 compact and block forms are deterministic serializations of it (sections 2.3, 2.4, and 3.6), and the same model
 drives terminal reports and future integrations.
+
+Status: the terminal half is implemented. `gobigo analyze` and `gobigo explain` render the analysis's own bounds,
+reasons, evidence, and assumptions using the certainty vocabulary of section 3.5 — a supported tight bound as
+`Θ(1)`, a conditional bound tagged and its assumptions listed, and an unsupported result as `unknown` with its
+reason — and they report no field the analysis did not produce: no space measure, no execution count, and no case
+qualifier. The annotation half is not implemented, because `annotate` and `strip` have no command yet.
 
 ### 3.1 The annotation record
 
@@ -1019,6 +1027,10 @@ reported skip.
 
 Target selection is shared by `analyze`, `explain`, `annotate`, and `strip`, and preserves the requirements
 established in the concept document.
+
+Status: `analyze` and `explain` are implemented and use it read-only, once per invocation over the current directory,
+reporting every diagnostic and notice selection produces. `annotate` and `strip` have no command yet, so the writing
+half of this section describes intended behavior.
 
 ### 6.1 Target forms and deduplication
 

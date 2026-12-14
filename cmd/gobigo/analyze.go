@@ -1,0 +1,476 @@
+package main
+
+import (
+	"fmt"
+	"go/ast"
+	"io"
+	"strconv"
+	"strings"
+
+	"github.com/hirebrianm/gobigo/internal/analysis"
+	"github.com/hirebrianm/gobigo/internal/paths"
+	"github.com/hirebrianm/gobigo/internal/report"
+	"github.com/hirebrianm/gobigo/internal/source"
+	"github.com/hirebrianm/gobigo/internal/syntax"
+	"github.com/hirebrianm/gobigo/internal/targets"
+)
+
+// base is the resolution base both analysis commands use. It is the current
+// directory, which target selection resolves to a physical path before it selects
+// anything; relative targets are resolved against it and nothing changes the
+// process working directory.
+const base = "."
+
+// model is stated once per invocation, because it bounds every result of the run
+// and of every file in it. It stays short: a note that outweighs the report it
+// introduces is noise, and the per-result reasons carry the specifics.
+const model = "Bounds are inclusive: per invocation of a function or closure, and per execution of a " +
+	"statement or expression. Files are checked in isolation, so uncovered work stays unknown."
+
+// runAnalysis implements analyze and explain. The two differ only in what they
+// print: analyze summarizes the named declarations, and explain adds every
+// statement, expression, and function literal result with the evidence behind it.
+// Both select once, load read-only, discover, and analyze; neither writes,
+// builds, resolves a dependency, or executes anything analyzed.
+func runAnalysis(command string, args []string, stdout, stderr io.Writer) int {
+	r := runner{stdout: stdout, stderr: stderr, detail: command == "explain"}
+
+	list, help, problem := parseTargets(args)
+	if problem != "" {
+		r.fail("gobigo: " + command + ": " + problem)
+		return exitFailure
+	}
+	if help {
+		return printCommandUsage(stdout, command)
+	}
+	if len(list) == 0 {
+		// A missing target is a usage error, never an implicit current directory.
+		r.fail("gobigo: " + command + ": no targets specified; name a Go file, a directory, or a recursive pattern")
+		return exitFailure
+	}
+
+	origin, err := paths.Base(base)
+	if err != nil {
+		r.fail("gobigo: " + command + ": cannot resolve the current directory: " + report.Escape(err.Error()))
+		return exitFailure
+	}
+	r.origin = origin
+
+	selected, err := targets.Select(base, list)
+	if err != nil {
+		// A selection error can quote a target or a path, so it is escaped like
+		// any other text the user or the file system supplied.
+		r.fail("gobigo: " + command + ": " + report.Escape(err.Error()))
+		return exitFailure
+	}
+	r.diagnostics(selected.Diagnostics)
+	if len(selected.Files) == 0 {
+		// Nothing was selected. A target selection refused to honour has already
+		// failed the run above; when selection only skipped what it is designed to
+		// skip, the notices above are the whole answer and the run is clean, because
+		// there is no report to give for a file it was told not to read.
+		if r.failed {
+			return exitFailure
+		}
+		return exitSuccess
+	}
+	r.note()
+	for _, path := range selected.Files {
+		r.file(path)
+	}
+	if r.failed {
+		return exitFailure
+	}
+	return exitSuccess
+}
+
+// parseTargets validates a command's arguments and returns its targets. Only -h,
+// --help, and -- are recognised: anything else beginning with "-" is an unknown
+// flag and is reported rather than read as a target. A lone "-" is a target,
+// because it names a file. Everything after "--" is a target and nothing after it
+// is a flag, so a name that begins with "-" can be given and the targets named
+// before the separator are kept.
+func parseTargets(args []string) (list []string, help bool, problem string) {
+	afterSeparator := false
+	for _, arg := range args {
+		switch {
+		case afterSeparator:
+			list = append(list, arg)
+		case arg == "--":
+			afterSeparator = true
+		case arg == "-h" || arg == "--help":
+			help = true
+		case len(arg) > 1 && arg[0] == '-':
+			return nil, false, fmt.Sprintf("unknown flag %q; name a Go file, a directory, or a recursive "+
+				"pattern, or use -- before a name that begins with %q", arg, "-")
+		default:
+			list = append(list, arg)
+		}
+	}
+	return list, help, ""
+}
+
+// runner carries one invocation's output state. Every write is checked, and a
+// failed write fails the run: a report that did not reach the user is not a
+// successful report.
+type runner struct {
+	origin string
+	stdout io.Writer
+	stderr io.Writer
+	detail bool
+	failed bool
+}
+
+// write reports whether text reached its stream.
+func (r *runner) write(stream io.Writer, text string) bool {
+	if _, err := fmt.Fprint(stream, text); err != nil {
+		r.failed = true
+		return false
+	}
+	return true
+}
+
+// fail reports one failure on standard error and fails the run.
+func (r *runner) fail(lead string) {
+	r.failed = true
+	r.write(r.stderr, lead+"\n")
+}
+
+// note states the model once for the whole run.
+func (r *runner) note() {
+	r.write(r.stdout, block("", "Note", []string{model}))
+}
+
+// diagnostics reports every diagnostic selection produced. A failure fails the
+// run; a notice is informational and leaves the run clean. Nothing is swallowed:
+// both are printed, in the order selection produced them. The target is quoted,
+// so an empty or awkward name is still visibly the thing being reported on.
+func (r *runner) diagnostics(diagnostics []targets.Diagnostic) {
+	for _, diagnostic := range diagnostics {
+		message := fmt.Sprintf("%q: %s", diagnostic.Target, report.Escape(diagnostic.Message))
+		if diagnostic.Path != "" && diagnostic.Path != diagnostic.Target {
+			message += " (at " + report.Path(r.origin, diagnostic.Path) + ")"
+		}
+		if diagnostic.Level == targets.LevelFailure {
+			r.fail("gobigo: " + message)
+			continue
+		}
+		r.write(r.stderr, "gobigo: note: "+message+"\n")
+	}
+}
+
+// file loads, discovers, and analyzes one selected path and prints its section.
+// Each step is independent, so a file that fails reports its own problem and the
+// remaining files are still processed.
+func (r *runner) file(path string) {
+	display := report.Path(r.origin, path)
+
+	snapshots, err := source.Load([]string{path})
+	if err != nil {
+		r.fail(display + ": could not load the file\n" + detail(err.Error()))
+		return
+	}
+	if len(snapshots) != 1 {
+		r.fail(display + ": could not load the file\n" + detail("no source snapshot was loaded"))
+		return
+	}
+
+	file := syntax.Discover([]source.Snapshot{snapshots[0]})[0]
+	if !file.Complete {
+		// A partial parse fails this file: the parser recovered a tree whose shapes
+		// and positions are not proof of anything, so no bound is reported for it.
+		r.fail(display + ": does not parse completely, so no result is reported for it\n" +
+			detail(parseDetail(file.Diagnostics)))
+		return
+	}
+
+	result, err := analysis.Analyze(file)
+	if err != nil {
+		r.fail(display + ": could not be analyzed\n" + detail(err.Error()))
+		return
+	}
+	r.section(display, file, result)
+}
+
+// section prints one file's report: its display path, then the results this
+// command reports for it, then what its evidence could not establish.
+func (r *runner) section(display string, file syntax.File, result analysis.Report) {
+	if !r.write(r.stdout, display+"\n") {
+		return
+	}
+	declared := 0
+	for _, res := range result.Results {
+		if res.Kind == analysis.TargetFunction {
+			declared++
+			r.result(res, 0)
+			continue
+		}
+		if r.detail {
+			r.result(res, scopeDepth(res.Target))
+		}
+	}
+	if declared == 0 {
+		r.write(r.stdout, "  no functions or methods declared\n")
+	}
+	r.limitations(file, result)
+}
+
+// result prints one result: what it is, where it is, and its bound. analyze
+// reports the reason for an unsupported result and the condition a supported one
+// rests on; explain adds the reason of every result and the evidence behind a
+// supported bound. The strings these blocks print come from the source and the
+// type checker, and block escapes every entry, so nothing here has to.
+func (r *runner) result(res analysis.Result, depth int) {
+	indent := strings.Repeat("  ", depth+1)
+	text := indent + entry(res) + "\n"
+	body := strings.Repeat("  ", depth+2)
+	if !res.Supported() || r.detail {
+		text += block(body, "", []string{res.Reason})
+	}
+	if res.Supported() && r.detail {
+		text += block(body, "because", res.Time.Evidence)
+	}
+	if res.Supported() && res.Time.Certainty == analysis.CertaintyConditional {
+		text += block(body, "conditional on", res.Time.Assumptions)
+	}
+	r.write(r.stdout, text)
+}
+
+// limitations states what this file's evidence could not establish. It is
+// reported at the file it concerns, and it is what distinguishes an analysis that
+// succeeded with limited evidence from one that failed.
+func (r *runner) limitations(file syntax.File, result analysis.Report) {
+	imports := importsOf(file)
+	if len(imports) == 0 && !result.IllTyped {
+		return
+	}
+	text := "  analyzed with limitations:\n"
+	if len(imports) > 0 {
+		text += block("    ", "imports were not loaded", imports)
+	}
+	if len(result.TypeErrors) > 0 {
+		text += r.typeErrors(result.TypeErrors)
+	}
+	r.write(r.stdout, text)
+}
+
+// typeErrors states the problems the checker reported in one file. In isolated
+// checking the checker can report a problem for code a file refers to but that is
+// not available to it, so a large file — and a whole project — can carry thousands
+// of them, and printing each one buries the summaries the command exists to give.
+// The summary report therefore states the count and the first diagnostic as an
+// example, and points at explain when more remain. explain reports every one, as
+// it reports every other result.
+//
+// The count is the length of the checker's own list; nothing here parses or
+// rewrites a diagnostic's prose, and the entries are printed as they were
+// reported. The label says only that the checker reported problems: a problem can
+// also come from code the file refers to but that is not available to it, so the
+// report does not claim where each one sits.
+func (r *runner) typeErrors(typeErrors []string) string {
+	if r.detail {
+		return block("    ", "type errors", typeErrors)
+	}
+	text := block("    ", fmt.Sprintf("%d %s reported", len(typeErrors), noun(len(typeErrors), "type error",
+		"type errors")), []string{typeErrors[0]})
+	if len(typeErrors) > 1 {
+		text += report.Wrap("      ", "Use gobigo explain for the full list.") + "\n"
+	}
+	return text
+}
+
+// noun picks the singular or plural spelling of a countable noun from the count,
+// so the report reads "1 type error" and "3 type errors" without deciding anything
+// from the diagnostic's own wording.
+func noun(count int, one, many string) string {
+	if count == 1 {
+		return one
+	}
+	return many
+}
+
+// entry renders one result as its label, its physical position, and its bound.
+// Every result the analysis reports carries the exact node it classifies, so the
+// position is always the construct's own. The label names declarations by the
+// names the source gave them, so it is escaped like the rest of the report.
+func entry(res analysis.Result) string {
+	start := res.Target.Range.Start
+	position := fmt.Sprintf(", line %d", start.Line)
+	if res.Kind != analysis.TargetFunction {
+		position += fmt.Sprintf(":%d", start.Column)
+	}
+	return report.Escape(label(res)) + position + ": " + report.Bound(res.Time)
+}
+
+// label names the construct a result describes. A declaration is named by its
+// function name and receiver type, so two methods that share a name are told
+// apart; every other target is named by its kind.
+func label(res analysis.Result) string {
+	if res.Kind != analysis.TargetFunction {
+		return res.Kind.String()
+	}
+	decl, ok := res.Target.Node.(*ast.FuncDecl)
+	if !ok {
+		return "func " + res.Name
+	}
+	return signature(decl)
+}
+
+// signature renders a declaration as "func name" or "func (receiver type) name".
+// The receiver's own name is not part of the signature: its type is what
+// distinguishes one method from another with the same name.
+func signature(decl *ast.FuncDecl) string {
+	if decl.Recv == nil || len(decl.Recv.List) == 0 {
+		return "func " + decl.Name.Name
+	}
+	return "func (" + receiver(decl.Recv.List[0].Type) + ") " + decl.Name.Name
+}
+
+// receiver renders a receiver type. A Go receiver's base type is defined in the
+// method's own package, so a receiver is a type name, a pointer to one, or a
+// generic instantiation of those — the set handled here. A shape this renderer
+// does not know is reported as "receiver" rather than guessed at.
+func receiver(expr ast.Expr) string {
+	switch node := expr.(type) {
+	case *ast.Ident:
+		return node.Name
+	case *ast.StarExpr:
+		return "*" + receiver(node.X)
+	case *ast.ParenExpr:
+		return receiver(node.X)
+	case *ast.IndexExpr:
+		if base, ok := node.X.(*ast.Ident); ok {
+			if arguments, ok := typeArguments([]ast.Expr{node.Index}); ok {
+				return base.Name + "[" + arguments + "]"
+			}
+		}
+	case *ast.IndexListExpr:
+		if base, ok := node.X.(*ast.Ident); ok {
+			if arguments, ok := typeArguments(node.Indices); ok {
+				return base.Name + "[" + arguments + "]"
+			}
+		}
+	}
+	return "receiver"
+}
+
+// typeArguments renders the type arguments of a generic receiver, reporting
+// whether every one of them is a plain name.
+func typeArguments(arguments []ast.Expr) (string, bool) {
+	names := make([]string, 0, len(arguments))
+	for _, argument := range arguments {
+		ident, ok := argument.(*ast.Ident)
+		if !ok {
+			return "", false
+		}
+		names = append(names, ident.Name)
+	}
+	return strings.Join(names, ", "), true
+}
+
+// scopeDepth returns how many function scopes enclose a target: zero for a
+// declaration, one for a statement inside it or for a function literal declared
+// in it, and one more for each scope a target is nested in. Indenting by it is
+// what shows a closure's results in the closure's own scope rather than as
+// sequential statements of the function around it.
+func scopeDepth(target *syntax.Node) int {
+	depth := 0
+	for node := target.Parent; node != nil; node = node.Parent {
+		switch node.Node.(type) {
+		case *ast.FuncDecl, *ast.FuncLit:
+			depth++
+		}
+	}
+	return depth
+}
+
+// importsOf returns the import paths a file declares, which are exactly the
+// imports the isolated analysis did not load. A path is source text, so it is
+// reported through a block, which escapes it.
+func importsOf(file syntax.File) []string {
+	root, ok := firstFile(file)
+	if !ok {
+		return nil
+	}
+	declared := make([]string, 0, len(root.Imports))
+	for _, spec := range root.Imports {
+		path, err := strconv.Unquote(spec.Path.Value)
+		if err != nil {
+			// The parser always produces a well-formed literal; the literal itself
+			// is the honest fallback.
+			path = spec.Path.Value
+		}
+		declared = append(declared, path)
+	}
+	return declared
+}
+
+// firstFile returns the file's own syntax node from its discovery result.
+func firstFile(file syntax.File) (*ast.File, bool) {
+	if len(file.Nodes) == 0 || file.Nodes[0] == nil {
+		return nil, false
+	}
+	root, ok := file.Nodes[0].Node.(*ast.File)
+	return root, ok && root != nil
+}
+
+// parseDetail renders the parser's diagnostics with the physical position each
+// names, in the order they were reported.
+func parseDetail(diagnostics []syntax.Diagnostic) string {
+	parts := make([]string, 0, len(diagnostics))
+	for _, diagnostic := range diagnostics {
+		if diagnostic.Position.Valid() {
+			parts = append(parts, fmt.Sprintf("line %d, column %d: %s",
+				diagnostic.Position.Line, diagnostic.Position.Column, diagnostic.Message))
+			continue
+		}
+		parts = append(parts, diagnostic.Message)
+	}
+	return strings.Join(parts, "; ")
+}
+
+// detail indents the underlying explanation of a failure beneath its lead line.
+// The explanation is whatever the loader, the parser, or the analyzer returned,
+// which can quote source text or a path, so it is escaped before it is wrapped.
+// This runs on every failure path, including the ones that happen while loading.
+func detail(text string) string {
+	wrapped := report.Wrap("    ", report.Escape(text))
+	if wrapped == "" {
+		return ""
+	}
+	return wrapped + "\n"
+}
+
+// block renders a labelled, wrapped block. One labelled entry stays a single
+// item whose continuation aligns under its text; several entries follow a label
+// of their own, each on its own wrapped line beneath it, so one label is never
+// repeated per entry. An empty label marks an unlabelled block.
+//
+// Every entry is escaped here, once, on the way out. This is the block a report's
+// source- and checker-supplied text passes through — a reason, an evidence list,
+// an assumption, an import path, a type diagnostic — so escaping it here is what
+// keeps a control character in any of them from reaching a terminal as a control
+// sequence. Escaping is idempotent, so text that is already safe passes through
+// unchanged and nothing is escaped twice.
+func block(indent, label string, entries []string) string {
+	if len(entries) == 0 {
+		return ""
+	}
+	var out strings.Builder
+	if label == "" {
+		for _, entry := range entries {
+			out.WriteString(report.Wrap(indent, report.Escape(entry)))
+			out.WriteString("\n")
+		}
+		return out.String()
+	}
+	if len(entries) == 1 {
+		return report.WrapUnder(indent+label+": ", report.Escape(entries[0])) + "\n"
+	}
+	out.WriteString(indent + label + ":\n")
+	for _, entry := range entries {
+		out.WriteString(report.Wrap(indent+"    ", report.Escape(entry)))
+		out.WriteString("\n")
+	}
+	return out.String()
+}
