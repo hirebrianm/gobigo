@@ -4,41 +4,44 @@ import (
 	"go/ast"
 )
 
-// composeLinear lifts one range loop's established linear bound to the inclusive
-// bound of the named declaration that holds it, and reports whether the shape is
-// narrow enough for the lift to be sound.
+// composeLoop lifts one proved range loop's bound to the inclusive bound of the named
+// declaration that holds it, and reports whether the shape is narrow enough for the
+// lift to be sound.
 //
 // The loop's own bound is per entry into that loop. It becomes a bound per invocation
 // of the declaration only when nothing else in the body can change what the loop
 // counts, skip the loop, end the invocation early, or add work the loop's bound does
 // not already cover. So the body may hold exactly one range statement whose bound the
-// rules proved linear, and every other direct statement must be a straight-line
-// fixed-width scalar operation the rules also bound — with at most one ordinary
-// return, and only as the body's last statement, handing back only the operands the
-// same allowlist admits.
+// rules proved, and every other direct statement must be a straight-line fixed-width
+// scalar operation the rules also bound — with at most one ordinary return, and only
+// as the body's last statement, handing back only the operands the same allowlist
+// admits. A pair of nested ranges is lifted by the same route, over both of its sizes.
 //
 // Everything else refuses the lift and the declaration keeps whatever its ordinary
 // composition reports, even where the loop itself has a per-entry result: a second
 // loop, a loop whose time is not proved, a conditional, a call, a branch, a labeled
 // or control-transferring statement, a return before the range, an index, a
 // dereference, a division, a remainder, a variable shift, a store into or a read of
-// the slice the loop ranges over, a generic declaration, or a declaration the checker
+// a slice the loop traverses, a generic declaration, or a declaration the checker
 // reported a problem anywhere in.
 //
 // Only a named declaration is lifted. A function literal is composed by composeBody
 // alone, so a loop inside one never reaches here and never lifts its closure.
-func (a *analyzer) composeLinear(declaration *ast.FuncDecl) (classification, bool) {
+func (a *analyzer) composeLoop(declaration *ast.FuncDecl) (classification, bool) {
 	if declaration.Body == nil || a.declarationHasProblems(declaration) {
 		return classification{}, false
 	}
-	index, loop, ok := a.linearLoop(declaration.Body.List)
+	index, loop, ok := a.soleProvedLoop(declaration.Body.List)
 	if !ok {
 		return classification{}, false
 	}
-	state, ok := a.traversalOf(loop)
+	// The loop's proof is already cached, so only the context the surrounding-work check
+	// needs is built here and neither body is walked a second time.
+	parameter, ok := a.rangeParameter(loop, declaration)
 	if !ok {
 		return classification{}, false
 	}
+	state := traversal{declaration: declaration, loop: loop, parameter: parameter}
 	rest := declaration.Body.List[index+1:]
 	// A body may end in a single ordinary return, and only there: a return anywhere
 	// else is a path out of the invocation that the loop's bound does not cover, and
@@ -58,19 +61,28 @@ func (a *analyzer) composeLinear(declaration *ast.FuncDecl) (classification, boo
 			return classification{}, false
 		}
 	}
+	if bound := a.classifyStatement(loop).bound; bound.Growth == GrowthNestedRanges {
+		outer, inner := bound.Dimension, bound.InnerDimension
+		return nestedRanges(nestedDeclarationEvidence(outer.Symbol, inner.Symbol),
+			outer, inner, nestedDeclarationReason(outer, inner)), true
+	}
 	dimension := state.dimension()
 	return linear(linearDeclarationEvidence(dimension), dimension, declarationLinearReason(dimension)), true
 }
 
-// linearLoop returns the index and the syntax of the one range statement of a body
-// whose own bound the rules proved linear, and reports whether there is exactly one.
+// soleProvedLoop returns the index and the syntax of the one range statement of a body
+// whose own bound the rules proved, and reports whether there is exactly one.
 //
 // A body with a second loop is refused even when both are proved: the cost of two
 // traversals is a sum this composition does not perform, and reporting either one's
 // bound as the declaration's would understate the other. A loop the rules proved a
 // count for but not a time is refused too — an unproved loop is an unknown, and an
 // unknown beside a proved one does not become a bound.
-func (a *analyzer) linearLoop(statements []ast.Stmt) (int, *ast.RangeStmt, bool) {
+//
+// Each admitted class also has to carry the typed evidence of its own class: a nested
+// bound states its pair beside it and a linear bound states none. A bound whose growth
+// class and record disagree is refused rather than lifted.
+func (a *analyzer) soleProvedLoop(statements []ast.Stmt) (int, *ast.RangeStmt, bool) {
 	index, loop := -1, (*ast.RangeStmt)(nil)
 	for position, statement := range statements {
 		rangeStatement, ok := statement.(*ast.RangeStmt)
@@ -80,8 +92,10 @@ func (a *analyzer) linearLoop(statements []ast.Stmt) (int, *ast.RangeStmt, bool)
 		if index >= 0 {
 			return 0, nil, false
 		}
-		class := a.classifyStatement(statement)
-		if !class.bound.Supported() || class.bound.Growth != GrowthLinear {
+		class := a.classifyStatement(rangeStatement)
+		growth := class.bound.Growth
+		if !class.bound.Supported() || (growth != GrowthLinear && growth != GrowthNestedRanges) ||
+			(growth == GrowthNestedRanges) != (class.nested != nil) {
 			return 0, nil, false
 		}
 		index, loop = position, rangeStatement

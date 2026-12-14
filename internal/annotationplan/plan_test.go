@@ -948,6 +948,120 @@ func TestHalvingAssignmentKeepsTheLoopFactWithoutALift(t *testing.T) {
 	}
 }
 
+// TestNestedRangeAnnotationsCarryBothSizes covers the one v1 size field for the pair of
+// nested slice ranges: both lengths, named once, and the loop and the declaration that
+// holds it each state the same two definitions with the scope that applies to them.
+//
+// Reasoning: the pair grows in two independent sizes and the annotation states both,
+// because one letter alone would assert a bound no proof supports. The loop's size is
+// read at outer range entry, which is where both lengths hold, and the declaration's is
+// read over the whole invocation, which is the scope of that target's own bound. The
+// loop states only the outer symbol as its iteration count, since one execution of the
+// loop is one outer step and the inner range is a step inside it. Neither the inner
+// range nor the body statement gains a size or a cumulative time in this stage: the
+// inner range is not proved, and the body statement is an ordinary constant beside a
+// loop, not work counted over one entry into a pair.
+func TestNestedRangeAnnotationsCarryBothSizes(t *testing.T) {
+	const src = "package demo\n" +
+		"\n" +
+		"// Pairs sums every pair of two slices.\n" +
+		"func Pairs(xs, ys []int) int {\n" +
+		"\ttotal := 0\n" +
+		"\tfor _, x := range xs {\n" +
+		"\t\tfor _, y := range ys {\n" +
+		"\t\t\ttotal += x + y\n" +
+		"\t\t}\n" +
+		"\t}\n" +
+		"\treturn total\n" +
+		"}\n"
+
+	_, file := load(t, "pairs.go", src)
+	result := plan(t, file, annotationplan.Statements)
+
+	const loopSize = "n = len(xs) and m = len(ys)"
+	checkRequests(t, result.Requests, []wantRequest{
+		{line: 4, block: true, separator: true, fields: [][2]string{
+			{"Function", "Pairs"},
+			{"Input size", loopSize},
+			{"Time", "Θ(1 + n·(m + 1))"}},
+		},
+		{line: 5, block: false, separator: false, fields: [][2]string{
+			{"Time", "Θ(1)"}},
+		},
+		{line: 6, block: true, separator: false, fields: [][2]string{
+			{"Input size", loopSize + " at outer range entry"},
+			{"Time", "Θ(1 + n·(m + 1))"},
+			{"Iterations", "n (per execution)"}},
+		},
+		{line: 7, block: true, separator: false, fields: [][2]string{
+			{"Time", "unknown (" + reasonRange + ")"}},
+		},
+		{line: 8, block: false, separator: false, fields: [][2]string{
+			{"Time", "Θ(1)"}},
+		},
+		{line: 11, block: false, separator: false, fields: [][2]string{
+			{"Time", "Θ(1)"}},
+		},
+	})
+	requireExactNodes(t, file, result.Requests)
+
+	for _, tc := range []struct {
+		name string
+		line int
+		want string
+	}{
+		{
+			name: "the declaration summary is a separated block naming both sizes",
+			line: 4,
+			want: "// gobigo:begin\n" +
+				"// gobigo| Function: Pairs\n" +
+				"// gobigo| Input size: n = len(xs) and m = len(ys)\n" +
+				"// gobigo| Time: Θ(1 + n·(m + 1))\n" +
+				"// gobigo:end:sep\n",
+		},
+		{
+			name: "the outer loop states both sizes at entry and one count",
+			line: 6,
+			want: "// gobigo:begin\n" +
+				"// gobigo| Input size: n = len(xs) and m = len(ys) at outer range entry\n" +
+				"// gobigo| Time: Θ(1 + n·(m + 1))\n" +
+				"// gobigo| Iterations: n (per execution)\n" +
+				"// gobigo:end\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := targetAt(t, result.Requests, tc.line)
+			if got := strings.Join(render(t, request), "\n") + "\n"; got != tc.want {
+				t.Errorf("the annotation for line %d renders as:\n%s\nwant:\n%s", tc.line, got, tc.want)
+			}
+		})
+	}
+
+	// The unlifted shape: a closing return the composition does not accept leaves the
+	// loop proved with both sizes intact while the declaration names no size at all.
+	const unlifted = "package demo\n" +
+		"\n" +
+		"func Pairs(xs, ys []int) int {\n" +
+		"\ttotal := 0\n" +
+		"\tfor _, x := range xs {\n" +
+		"\t\tfor _, y := range ys {\n" +
+		"\t\t\ttotal += x + y\n" +
+		"\t\t}\n" +
+		"\t}\n" +
+		"\treturn total % len(xs)\n" +
+		"}\n"
+
+	_, other := load(t, "unlifted.go", unlifted)
+	wider := plan(t, other, annotationplan.Statements)
+	if got := describeFields(targetAt(t, wider.Requests, 5).Annotation.Fields); !strings.Contains(got,
+		"Input size: n = len(xs) and m = len(ys) at outer range entry | Time: Θ(1 + n·(m + 1))") {
+		t.Errorf("the unlifted outer loop states %q", got)
+	}
+	if fields := targetAt(t, wider.Requests, 3).Annotation.Fields; hasLabel(fields, "Input size") {
+		t.Errorf("a declaration the lift refuses states a size: %s", describeFields(fields))
+	}
+}
+
 // hasLabel reports whether any field carries the given label.
 func hasLabel(fields []annotate.Field, label string) bool {
 	for _, field := range fields {

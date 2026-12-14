@@ -20,53 +20,97 @@ func nestedShape(outer *ast.RangeStmt) (*ast.RangeStmt, bool) {
 	return inner, true
 }
 
-// nestedFacts establishes counts over one entry into the outer range. Both
-// lengths are defined there, even when the inner loop is never reached.
-// The inner length stays fixed because the body cannot change either slice.
-func (a *analyzer) nestedFacts(outer *ast.RangeStmt) (NestedRanges, bool) {
+// nestedFacts establishes the pair over one entry into the outer range and returns the
+// fact and the inner range's syntax. Both lengths are defined at outer entry, even when
+// the inner loop is never reached.
+func (a *analyzer) nestedFacts(outer *ast.RangeStmt) (NestedRanges, *ast.RangeStmt, bool) {
 	inner, ok := nestedShape(outer)
 	if !ok {
-		return NestedRanges{}, false
+		return NestedRanges{}, nil, false
 	}
 	declaration, ok := a.directDeclaration(outer, outer.Body)
 	if !ok {
-		return NestedRanges{}, false
+		return NestedRanges{}, nil, false
 	}
 	outerParameter, ok := a.rangeParameter(outer, declaration)
 	if !ok {
-		return NestedRanges{}, false
+		return NestedRanges{}, nil, false
 	}
 	innerParameter, ok := a.rangeParameter(inner, declaration)
 	if !ok || outerParameter == innerParameter {
-		return NestedRanges{}, false
+		return NestedRanges{}, nil, false
 	}
 	innerNode := a.nodes[inner]
 	if innerNode == nil || !innerNode.Range.Valid() {
-		return NestedRanges{}, false
+		return NestedRanges{}, nil, false
 	}
 	state := traversal{declaration: declaration, loop: outer, parameter: outerParameter}
 	if !a.collectRangedVariables(outer, &state) || !a.collectRangedVariables(inner, &state) {
-		return NestedRanges{}, false
+		return NestedRanges{}, nil, false
 	}
-	// One pass over the inner body is the whole store check. The state holds the outer
-	// parameter and both loops' iteration variables, and a slice is never fixed-width
-	// scalar storage, so neither slice can be stored into and a rebinding of either is
-	// refused here too.
+	// One pass over the inner body is the whole store check. A slice is never
+	// fixed-width scalar storage, so neither slice can be stored into and a rebinding of
+	// either is refused here too.
 	if !a.bodyCompletes(inner.Body, &state) {
-		return NestedRanges{}, false
+		return NestedRanges{}, nil, false
 	}
 	if a.declarationHasProblems(declaration) {
-		return NestedRanges{}, false
+		return NestedRanges{}, nil, false
 	}
-	outerSymbol, innerSymbol := nestedSymbolsFor(outerParameter.Name(), innerParameter.Name())
+	symbols := NestedSymbols(outerParameter.Name(), innerParameter.Name())
 	return NestedRanges{
 		Scope:     nestedScope,
-		Outer:     nestedDimension(outerParameter, outerSymbol),
-		Inner:     nestedDimension(innerParameter, innerSymbol),
+		Outer:     nestedDimension(outerParameter, symbols[0]),
+		Inner:     nestedDimension(innerParameter, symbols[1]),
 		InnerLine: innerNode.Range.Start.Line,
 		Certainty: CertaintyEstablished,
-		Evidence:  nestedEvidence(outerSymbol, innerSymbol),
-	}, true
+		Evidence:  nestedEvidence(symbols[0], symbols[1]),
+	}, inner, true
+}
+
+// nestedTime checks the cost of each statement separately from the count proof.
+// An empty body still incurs range control on every iteration.
+func (a *analyzer) nestedTime(fact NestedRanges, innerRange *ast.RangeStmt) (classification, bool) {
+	for _, statement := range innerRange.Body.List {
+		if !constantPerExecution(a.classifyStatement(statement)) {
+			return classification{}, false
+		}
+	}
+	outer, inner := fact.Outer, fact.Inner
+	return nestedRanges(
+		nestedTimeEvidence(outer.Symbol, inner.Symbol),
+		outer, inner, nestedTimeReason(outer, inner),
+	), true
+}
+
+// nestedDeclarationReason explains why a local bound covers the whole invocation.
+func nestedDeclarationReason(outer, inner Dimension) string {
+	return "each invocation reaches the nested ranges once with " + outer.Definition + " and " +
+		inner.Definition + " unchanged. All surrounding work takes constant time"
+}
+
+// nestedDeclarationEvidence records the conditions that preserve both input sizes.
+func nestedDeclarationEvidence(outerSymbol, innerSymbol string) []string {
+	return []string{
+		"the declaration type-checks and reaches the outer range exactly once",
+		"the outer range has a proved bound in " + outerSymbol + " and " + innerSymbol,
+		"all other statements are straight-line, constant-time scalar work and touch neither slice",
+	}
+}
+
+// nestedTimeReason includes setup even when the inner slice is empty.
+func nestedTimeReason(outer, inner Dimension) string {
+	return "the inclusive cost per entry into the outer range includes setup and " + outer.Symbol +
+		" inner traversals of Θ(1 + " + inner.Symbol + ") each"
+}
+
+// nestedTimeEvidence explains the two independent costs in the bound.
+func nestedTimeEvidence(outerSymbol, innerSymbol string) []string {
+	return []string{
+		"each direct inner statement has an unconditional Θ(1) cost per execution",
+		"each inner traversal pays for setup and " + innerSymbol + " range steps, even with an empty body",
+		"the outer range pays for setup and enters the inner range " + outerSymbol + " times",
+	}
 }
 
 // innerRangeOf requires a range as the outer body's only statement.
@@ -78,17 +122,12 @@ func innerRangeOf(body *ast.BlockStmt) (*ast.RangeStmt, bool) {
 	return inner, ok
 }
 
-// nestedSymbolsFor returns the two size symbols a nested pair is stated in.
-//
-// Both parameter names are excluded, because a definition that reads `xs = len(xs)` while
-// the loop's own body reads xs as the slice would name one letter for two quantities. The
-// default reading is n then m, which is why a pair over parameters named n and m is
-// stated in p and q instead.
-func nestedSymbolsFor(outerName, innerName string) (string, string) {
-	candidates := []string{"n", "m", "p", "q"}
+// NestedSymbols selects the first two symbols in order that name neither slice.
+// Four candidates suffice because the pair excludes at most two names.
+func NestedSymbols(outerName, innerName string) [2]string {
 	var chosen [2]string
 	found := 0
-	for _, candidate := range candidates {
+	for _, candidate := range []string{"n", "m", "p", "q"} {
 		if candidate == outerName || candidate == innerName {
 			continue
 		}
@@ -98,7 +137,7 @@ func nestedSymbolsFor(outerName, innerName string) (string, string) {
 			break
 		}
 	}
-	return chosen[0], chosen[1]
+	return chosen
 }
 
 // nestedDimension states one of the pair's input sizes over a slice parameter.

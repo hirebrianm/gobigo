@@ -25,39 +25,29 @@ declarations, expressions, function calls, branches, and loops contribute to tha
 
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
-> **Project status** — M2 loop analysis is in progress. Part 8 adds exact counts for nested slice ranges
-> to `gobigo explain`.
+> **Project status** — M2 loop analysis is in progress. Part 9 adds time bounds for nested slice ranges.
 >
-> The `gobigo` CLI implements `analyze`, `explain`, `check`, `annotate`, `strip`, `help`, and `version`. The analysis
-> is time-only and single-file: a supported tight bound is `Θ(1)`, and two growing bounds are proved. The first is
-> `Θ(1 + n)`, where n is the length of the slice a range loop traverses, for such a loop whose body is straight-line
-> fixed-width scalar work, and for the declaration that holds exactly that loop and nothing the loop's bound does not
-> already cover. The second is `Θ(1 + log₂ N)`, where N is the value the integer parameter of a canonical halving loop
-> held at loop entry, clamped from below at one, for such a loop whose guard and one halving step are both established
-> constants, and for the declaration that holds exactly that loop as its first statement and, at most, a closing return
-> of the same parameter or an integer literal. Anything else is reported unknown with its reason, and no space measure,
-> case distinction, or optimization advice is reported. `gobigo explain` also states exactly how many times the body
-> of a bounded range loop is entered per entry into that loop, over that declaration's own slice parameter. The count
-> is a separate fact from the bound and never becomes one on its own.
+> The `gobigo` CLI implements `analyze`, `explain`, `check`, `annotate`, `strip`, `help`, and `version`. Analysis
+> covers time in a single file. It reports `Θ(1)` for supported constant work and explains any unknowns.
+> Space, case distinctions and optimization advice are outside the current scope.
 >
-> Each direct statement of such a proved body additionally carries the cumulative work it performs over **one** entry
-> into that loop: its own `Θ(1)` per execution taken over the exactly known number of executions that entry performs,
-> so `total += v` is `Θ(n)`, and zero work over a zero-length slice. It is a second quantity about the same statement,
-> not a replacement for its bound: the statement stays `Θ(1)` per execution, the loop keeps `Θ(1 + n)` with its setup
-> and control included, nothing is summed into either twice, and nothing is claimed about how many times the enclosing
-> invocation reaches the loop.
+> - **Single slice range** — `Θ(1 + n)` for `n` body executions, where `n` is the slice length at entry.
+> - **Integer halving** — `Θ(1 + log₂ N)` for `⌊log₂ N⌋` assignments and one more comparison, where
+>   `N = max(1, n)` at entry.
+> - **Nested slice ranges** — `Θ(1 + n·(m + 1))` for `n` inner traversals and `n·m` body executions,
+>   where `n` and `m` are the slice lengths at outer entry.
 >
-> For `for n > 1 { n /= 2 }` and its `n = n / 2` equivalent, let `N = max(1, n)` at loop entry. A proved loop
-> performs `⌊log₂ N⌋` assignments and one more comparison. At eight, the assignment runs three times and the
-> comparison runs four times. At one or below, only the final comparison runs.
+> A loop bound requires a separate proof of the work in its body. The function can inherit that bound only
+> when the surrounding code also qualifies. For slice ranges, the other statements must be constant-time
+> scalar work that preserves the inputs and reaches the loop exactly once.
 >
-> The assignment's annotation shows `Θ(1)` per execution and `Θ(log₂ N)` over one entry into the loop.
-> The loop reports both counts. Use `gobigo explain` for the comparison's cumulative work and the proof.
-> The analyzer proves the loop's time from the costs of both operations. A function-wide proof additionally
-> requires the loop to come first, followed by at most a return of the parameter or an integer literal.
+> In a single slice range, `total += v` costs `Θ(1)` each time and `Θ(n)` across the loop. An empty slice
+> means zero additions. For nested ranges, an empty inner slice still leaves `n` inner loop setups.
 >
-> For supported nested ranges over two slice parameters, `explain` reports the number of entries into the
-> inner loop and the number of executions of its body. The two lengths can differ.
+> For `for n > 1 { n /= 2 }` or its `n = n / 2` equivalent, eight gives three assignments and four comparisons.
+> At one or below, only the last comparison runs. Annotations give the assignment's `Θ(1)` cost per execution
+> and `Θ(log₂ N)` cumulative work. Use `explain` for the comparison's work. A function-wide proof requires
+> the halving loop first, followed by at most a return of the parameter or an integer literal.
 >
 > Also implemented: the local QA workflow and continuous integration, the source annotation specification
 > ([docs/annotations.md](docs/annotations.md)), deterministic target selection with read-only source loading,
@@ -245,15 +235,9 @@ budget: it removes the unit from evaluation, changes nothing the analysis report
 bound from the exclusion. See
 [Excluding expensive but necessary work](#excluding-expensive-but-necessary-work).
 
-Two growing bounds are proved today. The first is `Θ(1 + n)`, where n is the length of the slice a range loop
-traverses, for such a loop whose body is straight-line fixed-width scalar work, and for the declaration that holds
-exactly that loop and nothing the loop's bound does not already cover. The second is `Θ(1 + log₂ N)`, where N is the
-value the integer parameter of a canonical halving loop held at loop entry, clamped from below at one, for such a
-loop whose guard and one halving step are both established constants, and for the declaration that holds exactly
-that loop as its first statement and, at most, a closing return of the same parameter or an integer literal. Under
-the constant time budget a declaration whose bound is proved to grow with an input size is a proven exceedance and
-the run reports needs improvement. A loop, an opaque call, an arbitrary bound expression, or missing evidence is
-never read as a violation — only a proved bound can be.
+A declaration with a proved linear slice traversal, logarithmic halving loop or nested slice traversal
+exceeds the constant budget. The checker requires a bound for the whole declaration. A loop alone,
+an opaque call or missing evidence cannot establish a violation.
 
 Policy configuration and complexity regression detection — comparing a revision against an earlier one — will follow
 incrementally. GoBigO's own source is inventoried by the opt-in advisory trial `make complexity-check`
@@ -854,7 +838,8 @@ incomplete parse or a missing file root fails with an error and produces no resu
 
 **Bounds carry their evidence.** Each `Result.Time` is a `Bound` with a `Kind` (`Unknown` as the zero value, `Theta`
 for a tight bound), a typed growth class and the input size it grows in (`GrowthNone` as the zero value, so an
-unfilled bound asserts no growth and fails closed), an expression, a certainty (`unknown`, `established`, or
+unfilled bound asserts no growth and fails closed), the second input size a `GrowthNestedRanges` bound grows in
+(`InnerDimension`, zero for every other class), an expression, a certainty (`unknown`, `established`, or
 `conditional`), the evidence and reason supporting it, and any explicit assumptions. A result is never supported
 without a reason, and an unsupported result always says what it is ignorant of.
 
@@ -1091,6 +1076,47 @@ never bounds. The halving assignment is a direct statement of that proved body, 
 expression and not a target, and the loop already reports its count as `Evaluations`. A declaration the lift refuses
 is annotated with whatever the ordinary composition established for it.
 
+For nested ranges, the declaration and outer loop share a single `Input size` field per annotation.
+The loop measures both lengths at outer entry. Its `Iterations` field counts outer iterations only.
+Here is the default `statements` preview for `pairs.go`, with tabs expanded and trailing spaces omitted.
+
+```diff
+--- a/pairs.go
++++ b/pairs.go
+@@ -1,11 +1,29 @@
+ package demo
+
++// gobigo:begin
++// gobigo| Function: Pairs
++// gobigo| Input size: n = len(xs) and m = len(ys)
++// gobigo| Time: Θ(1 + n·(m + 1))
++// gobigo:end:sep
++
+ func Pairs(xs, ys []int) int {
++       // gobigo Time: Θ(1)
+        total := 0
++       // gobigo:begin
++       // gobigo| Input size: n = len(xs) and m = len(ys) at outer range entry
++       // gobigo| Time: Θ(1 + n·(m + 1))
++       // gobigo| Iterations: n (per execution)
++       // gobigo:end
+        for _, x := range xs {
++               // gobigo:begin
++               // gobigo| Time: unknown (the inclusive cost of a range loop is not established; composing the
++               // gobigo+ loop's trip count with the cost of its body is not performed here)
++               // gobigo:end
+                for _, y := range ys {
++                       // gobigo Time: Θ(1)
+                        total += x + y
+                }
+        }
++       // gobigo Time: Θ(1)
+        return total
+ }
+```
+
+The inner range has no separate time result yet. The addition has a per-execution bound only.
+
 ### Public read-only analysis
 
 Milestone M1.5 part 1 delivered the read-only half of the user-facing tool with `gobigo analyze TARGET...` and
@@ -1112,9 +1138,9 @@ nothing is swallowed.
 **Analyze summarizes, explain explains.** `analyze` reports the named functions and methods in discovery order, each
 with its physical source position, its inclusive time per invocation, and — for a result the rules do not support —
 the specific reason, or for a supported bound, the condition it rests on. A supported tight bound is rendered `Θ(1)`,
-and the proved growing bounds are rendered `Θ(1 + n)` and `Θ(1 + log₂ N)`, each with the size it grows in and the
-scope it is measured over; nothing else is rendered as a bound, and no space, probabilistic, or case claim is
-invented.
+and the proved growing bounds are rendered `Θ(1 + n)`, `Θ(1 + log₂ N)` and `Θ(1 + n·(m + 1))`, each with the size it
+grows in and the scope it is measured over; nothing else is rendered as a bound, and no space, probabilistic, or case
+claim is invented.
 `explain` adds the per-execution result of every statement and expression, reports known children inside constructs
 the rules do not support, gives each function literal its own scope rather than folding it into the enclosing
 declaration, and shows the evidence and assumptions behind each result.
@@ -1213,11 +1239,18 @@ is entered `n` times. Its body runs `m` times per entry and `n·m` times in tota
 `Result.NestedRanges` with both dimensions measured at outer entry. The first two symbols in `n, m, p, q`
 that differ from both parameter names identify these dimensions.
 
+When every direct statement of the inner body has an unconditional `Θ(1)` bound, each inner traversal
+costs `Θ(1 + m)`. Even an empty body still incurs range control for all `m` iterations. Including outer
+setup and the `n` traversals gives `Θ(1 + n·(m + 1))`. The two sizes may differ.
+
 The outer range must appear directly in a non-generic function or method. Its only body statement must be a
 range over a different slice parameter. Both slices must have fixed-width scalar elements. Iteration variables
 must be fresh or omitted. The inner body must complete without changing either slice or writing to iteration
-variables. Calls, indexing, division, early exits and branches fall outside this rule. See
-[the annotation specification](docs/annotations.md) for details.
+variables. Calls, indexing, division, early exits and branches fall outside this rule. The function
+inherits the bound only if surrounding statements are straight-line, constant-time scalar operations
+that touch neither slice. Reassigning either slice before the loop prevents a function-wide proof.
+The loop still has a local bound based on the lengths at outer entry.
+See [the annotation specification](docs/annotations.md) for details.
 
 **The single-file model is stated once, and its consequences at the file.** Every report opens with the model that
 bounds it: bounds are inclusive, per invocation of a function or closure and per execution of a statement or
@@ -1465,7 +1498,8 @@ A preceding reassignment or a second loop can prevent a function-wide proof whil
 For `Halve(8)`, the assignment takes `n` from 8 to 4 to 2 to 1. The fourth comparison ends the loop. For
 `Halve(1)`, only that final comparison runs. This is why the two `cumulative work` lines differ.
 
-For two nested slice ranges, `gobigo explain` reports counts on the outer statement.
+For this example, save the function in `pairs.go` after `package demo` and a blank line.
+The first excerpt shows the function bound from `gobigo analyze pairs.go`.
 
 ```go
 func Pairs(xs, ys []int) int {
@@ -1480,19 +1514,31 @@ func Pairs(xs, ys []int) int {
 ```
 
 ```text
-    statement, line 5:2: unknown
-      the inclusive cost of a range loop is not established; composing the loop's trip
-      count with the cost of its body is not performed here
+  func Pairs, line 3: Θ(1 + n·(m + 1))
+    size: n = len(xs) and m = len(ys), measured over one invocation of the declaration
+```
+
+`gobigo explain pairs.go` also shows how often the inner loop runs. Here is the full outer statement entry.
+
+```text
+    statement, line 5:2: Θ(1 + n·(m + 1))
+      the inclusive cost per entry into the outer range includes setup and n inner
+      traversals of Θ(1 + m) each
+      size: n = len(xs) and m = len(ys), measured over one execution of the target
       nested counts: At outer entry n = len(xs) and m = len(ys). The inner range at line
                      6 is entered n times per entry into this loop. Its body runs
                      exactly m times per entry and n·m times in total. An empty outer
                      slice gives zero inner entries. An empty inner slice gives n
                      entries and zero body executions. These counts alone establish no
                      time bound.
+      because:
+          each direct inner statement has an unconditional Θ(1) cost per execution
+          each inner traversal pays for setup and m range steps, even with an empty body
+          the outer range pays for setup and enters the inner range n times
 ```
 
 For lengths 3 and 5, the inner range runs three times and its body runs fifteen times. If the second slice is
-empty, the range still runs three times and the body never executes. The time bound remains unknown.
+empty, the range still runs three times and the body never executes, and the bound is `Θ(1 + n)`.
 
 A file the checker reports two problems in shows the two presentations at the file. This is the real end of the
 `analyze` report for one:
@@ -1554,8 +1600,10 @@ passes the same test on its own fields: its dimension must name a real parameter
 that name, and define that size the way its growth class states it — the length that parameter held for a linear bound,
 the value it held clamped from below at one for a logarithmic one — and its expression must state that same symbol, so
 a contradictory dimension, a size defined by something other than the parameter it names, or a dimension beside a
-constant bound yields no fact. An expression is never parsed for an input-size symbol, and no reason or diagnostic
-prose is consulted for a decision.
+constant bound yields no fact. A bound over a pair of nested slice ranges is held to the same test over both of its
+sizes, which have to be two different parameters, and a stray inner dimension on any other growth class yields no
+fact either. An expression is never parsed for
+an input-size symbol, and no reason or diagnostic prose is consulted for a decision.
 
 **A gap is not a pass, and never erases a finding.** A file that cannot be loaded, does not parse completely, or
 cannot be analyzed is reported on standard error, fails the run, and keeps the findings the files that did load
@@ -1572,14 +1620,9 @@ determine whether a package is valid: the file may be genuinely invalid, or the 
 evidence cannot resolve, and the report claims neither. A proven violation outranks a knowledge gap, and a runtime,
 usage, or stream failure outranks all outcomes.
 
-Two growing bounds are proved today: `Θ(1 + n)`, for an eligible range loop over the declaration's own fixed-width
-scalar slice parameter and for the declaration that holds exactly that loop and nothing the loop's bound does not
-already cover; and `Θ(1 + log₂ N)`, for a recognized halving loop whose guard and one halving step are both
-established constants and for the declaration that holds exactly that loop as its first statement and, at most, a
-closing return of the same parameter or an integer literal. Under this budget a declaration whose bound is proved to
-grow with an input size is a proven exceedance, and the run reports needs improvement. The comparator's over-budget
-verdict is unchanged and still never fires on a fabricated or missing bound: a loop, an opaque call, an arbitrary
-bound expression, or missing evidence is not read as a violation — only a proved bound is.
+A proved `Θ(1 + n)`, `Θ(1 + log₂ N)` or `Θ(1 + n·(m + 1))` declaration exceeds the constant budget.
+The comparator groups nested ranges with polynomial growth. The report preserves both lengths and the
+full expression. Inconsistent sizes or missing evidence leave the check inconclusive.
 
 #### An actual budget report
 

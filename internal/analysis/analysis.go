@@ -134,13 +134,15 @@
 // inside either, not a declaration, and not a sibling statement. A loop the declaration
 // lift refuses keeps both records exactly as a proved one does.
 //
-// # Exact counts for nested slice ranges
+// # Inclusive time of nested slice ranges
 //
-// When an outer range directly contains a single inner range, Result.NestedRanges
-// can record both slice lengths at outer entry. For lengths n and m the outer
-// iterations enter the inner loop n times. Each entry runs its body m times,
-// giving n·m executions in all. The sizes are independent even when the caller
-// supplies the same slice twice. These frequencies alone establish no time bound.
+// Result.NestedRanges records the independent lengths n and m at outer entry.
+// The inner body runs n·m times. When each direct statement in it has a proved,
+// unconditional constant cost, each inner traversal costs Θ(1 + m). The outer
+// range therefore costs Θ(1 + n·(m + 1)), including setup for empty slices.
+//
+// A declaration may inherit this bound under the same straight-line rules as
+// a single range. The inner range has no separate time result yet.
 //
 // # Cost model
 //
@@ -304,6 +306,9 @@ type Bound struct {
 	// bound asserting a growing class without one carries no fact, because a size
 	// named nowhere is a size no reader can find.
 	Dimension Dimension
+	// InnerDimension describes the inner slice for GrowthNestedRanges.
+	// It is zero for every other growth class.
+	InnerDimension Dimension
 	// Certainty is how much evidence supports the bound.
 	Certainty Certainty
 	// Evidence names the rules that produced the bound, one clause per rule
@@ -403,11 +408,8 @@ type Result struct {
 	// for every statement the rules do not recognize as one. It belongs to the
 	// loop statement alone and is nil everywhere else.
 	Halving *Halving
-	// NestedRanges is the pair of exact frequencies one recognized pair of nested
-	// range loops states, or nil for every statement the rules do not recognize.
-	// It belongs to the outer range statement alone: the inner loop is a statement
-	// of the outer body and carries no count of its own here. Like Trips and
-	// Halving it is a frequency and never a bound.
+	// NestedRanges holds the exact counts on the outer statement.
+	// Time separately records the inclusive cost when the body work is proved.
 	NestedRanges *NestedRanges
 }
 

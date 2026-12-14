@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1520,16 +1521,19 @@ func Pairs(xs, ys []int) int {
 `
 
 // TestExplainStatesTheThreeCountsOfANestedPair covers the CLI presentation of one pair of
-// nested ranges.
+// nested ranges, and the bound the same proof establishes for it and its declaration.
 //
 // Reasoning: three counts and one section, because they are three different facts about
 // one entry into the outer loop, and each has to say what it counts. Entering the inner
 // range and executing its body are different events, so the section separates the n inner
 // entries from the m body executions per entry and the n·m in total, and names the entry
-// both sizes are read at. The inner loop is named by its own physical line, and the
-// section says plainly that these are frequencies and not costs, because a product of two
-// lengths invites a bound and none is claimed here. Each assertion reads one entry of the
-// report, so a later entry of another role cannot satisfy it.
+// both sizes are read at. The inner loop is named by its own physical line.
+//
+// The counts stay frequencies, but the same proof establishes an inclusive time over both
+// lengths, so the outer range and the declaration each carry Θ(1 + n·(m + 1)) and name
+// both sizes in one size field. The bound is never the body count alone, which is what
+// the assertion against Θ(n·m) holds. Each assertion reads one entry of the report, so a
+// later entry of another role cannot satisfy it.
 func TestExplainStatesTheThreeCountsOfANestedPair(t *testing.T) {
 	workspace(t, map[string]string{"demo.go": nestedFixture})
 	stdout, stderr, code := execute(t, "explain", "demo.go")
@@ -1537,13 +1541,14 @@ func TestExplainStatesTheThreeCountsOfANestedPair(t *testing.T) {
 	if code != exitSuccess {
 		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
 	}
-	outer := fmt.Sprintf("statement, line %d:2: unknown", lineOf(t, nestedFixture, "for _, x := range xs {"))
+	outerLine := lineOf(t, nestedFixture, "for _, x := range xs {")
+	innerLine := lineOf(t, nestedFixture, "for _, y := range ys {")
+	outer := fmt.Sprintf("statement, line %d:2: Θ(1 + n·(m + 1))", outerLine)
 	entry := flatten(entryOf(t, stdout, outer))
 	if !strings.HasPrefix(entry, outer+" ") {
-		t.Fatalf("stdout reports no unknown entry for the outer range:\n%s", stdout)
+		t.Fatalf("stdout reports no proved entry for the outer range:\n%s", stdout)
 	}
-	innerLine := lineOf(t, nestedFixture, "for _, y := range ys {")
-	if !strings.HasPrefix(entry, outer+" the inclusive cost of a range loop") {
+	if !strings.HasPrefix(entry, outer+" the inclusive cost per entry into the outer range") {
 		t.Fatalf("the counts are not stated under the outer range:\n%s", entry)
 	}
 	for _, want := range []string{
@@ -1553,25 +1558,33 @@ func TestExplainStatesTheThreeCountsOfANestedPair(t *testing.T) {
 		"empty outer slice gives zero inner entries",
 		"empty inner slice gives n entries and zero body executions",
 		"counts alone establish no time bound",
+		"size: n = len(xs) and m = len(ys), measured over one execution of the target",
 	} {
 		if !strings.Contains(entry, want) {
-			t.Errorf("the nested counts do not state %q:\n%s", want, entry)
+			t.Errorf("the nested entry does not state %q:\n%s", want, entry)
 		}
 	}
 	if count := strings.Count(stdout, "nested counts:"); count != 1 {
 		t.Errorf("the nested counts are stated %d times, want once:\n%s", count, stdout)
 	}
-	// Nothing is promoted: the inner range and the declaration state nothing of their
-	// own, and no bound is rendered from the two lengths.
-	inner := fmt.Sprintf("statement, line %d:3:", innerLine)
-	if entry := entryOf(t, stdout, inner); strings.Contains(entry, "nested counts:") {
-		t.Errorf("the inner range states the pair's counts as well:\n%s", entry)
+	// The inner range states nothing of the pair's own, which belongs to the outer
+	// statement alone, and keeps the ordinary unknown a loop inside another loop reports.
+	inner := fmt.Sprintf("statement, line %d:3: unknown", innerLine)
+	innerEntry := flatten(entryOf(t, stdout, inner))
+	if strings.Contains(innerEntry, "nested counts:") {
+		t.Errorf("the inner range states the pair's counts as well:\n%s", innerEntry)
+	}
+	if !strings.HasPrefix(innerEntry, inner+" the inclusive cost of a range loop") {
+		t.Errorf("the inner range reports no bound of its own:\n%s", innerEntry)
 	}
 	if strings.Contains(stdout, "Θ(n·m)") || strings.Contains(stdout, "Θ(n m)") {
-		t.Errorf("a frequency was rendered as a bound:\n%s", stdout)
+		t.Errorf("the bound was reduced to the body count:\n%s", stdout)
 	}
-	if !strings.Contains(stdout, "func Pairs, line 3: unknown") {
-		t.Errorf("the declaration is not reported unknown:\n%s", stdout)
+	// The declaration lifts the bound, and a budget run over it is a proven exceedance
+	// that names both sizes it grows in.
+	declaration := "func Pairs, line 3: Θ(1 + n·(m + 1))"
+	if !strings.Contains(flatten(stdout), flatten(declaration)) {
+		t.Errorf("the declaration does not lift the bound:\n%s", stdout)
 	}
 	summary, summaryErr, summaryCode := execute(t, "analyze", "demo.go")
 	if summaryCode != exitSuccess {
@@ -1579,6 +1592,63 @@ func TestExplainStatesTheThreeCountsOfANestedPair(t *testing.T) {
 	}
 	if strings.Contains(summary, "nested counts:") {
 		t.Errorf("the summary reports the counts:\n%s", summary)
+	}
+	if !strings.Contains(flatten(summary),
+		flatten(declaration+" size: n = len(xs) and m = len(ys), measured over one invocation")) {
+		t.Errorf("the summary does not state both sizes of the lifted bound:\n%s", summary)
+	}
+	checkOut, checkErr, checkCode := execute(t, "check", "--max-time=constant", "demo.go")
+	if checkCode != checkNeedsImprovement {
+		t.Errorf("check exit code = %d, want %d (stderr %q)", checkCode, checkNeedsImprovement, checkErr)
+	}
+	for _, want := range []string{
+		flatten(declaration),
+		flatten("n = len(xs) and m = len(ys), measured over one invocation of the declaration"),
+		"exceeds the O(1) per invocation budget selected with --max-time=constant",
+	} {
+		if !strings.Contains(flatten(checkOut), want) {
+			t.Errorf("check does not state %q:\n%s", want, checkOut)
+		}
+	}
+}
+
+// TestANestedPairWithAnUncostedBodyStatesNoBound covers a shape whose inclusive time is
+// not established, so nothing about it becomes a bound.
+//
+// Reasoning: the growth follows from an established Θ(1) per inner body execution, so an
+// inner body the rules classify no constant for leaves the whole pair unproved, its
+// declaration unknown, and no size stated for either.
+func TestANestedPairWithAnUncostedBodyStatesNoBound(t *testing.T) {
+	const src = `package demo
+
+func Pairs(xs, ys []int) int {
+	total := 0
+	for _, x := range xs {
+		for _, y := range ys {
+			total += helper(x + y)
+		}
+	}
+	return total
+}
+
+func helper(x int) int { return x }
+`
+	workspace(t, map[string]string{"demo.go": src})
+	stdout, stderr, code := execute(t, "explain", "demo.go")
+
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	if count := strings.Count(stdout, "nested counts:"); count != 0 {
+		t.Errorf("an uncosted inner body states nested counts:\n%s", stdout)
+	}
+	for _, want := range []string{
+		"func Pairs, line 3: unknown",
+		"statement, line 5:2: unknown",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("stdout does not report %q:\n%s", want, stdout)
+		}
 	}
 }
 
@@ -1618,4 +1688,59 @@ func Pairs(n, m []int) int {
 			t.Errorf("the nested counts do not state %q:\n%s", want, entry)
 		}
 	}
+	// The size line names the two parameters by their own names inside the len calls
+	// and the symbols by the letters the bound is written in.
+	summary := entryOf(t, stdout, "func Pairs, line 3:")
+	if !strings.Contains(flatten(summary),
+		flatten("size: p = len(n) and q = len(m), measured over one invocation of the declaration")) {
+		t.Errorf("the size is not stated in the free symbols:\n%s", summary)
+	}
+}
+
+// exemptNestedPair is the canonical pair excluded whole by a directive in its doc group.
+const exemptNestedPair = `package demo
+
+//gobigo:skip-check the pair traversal is required by an external format
+// Pairs sums every pair of two slices.
+func Pairs(xs, ys []int) int {
+	total := 0
+	for _, x := range xs {
+		for _, y := range ys {
+			total += x + y
+		}
+	}
+	return total
+}
+`
+
+// TestAWholeSkipIgnoresAProvedNestedPairBound covers the directive's precedence over the
+// bound the nested proof establishes: the declaration is excluded as a unit with its
+// identity, its location, and its reason, and the proved bound decides nothing while it is
+// excluded. Exemptions keep their meaning across the new class, so nothing is decided for
+// a selection with nothing else in it.
+func TestAWholeSkipIgnoresAProvedNestedPairBound(t *testing.T) {
+	root := workspace(t, map[string]string{"demo.go": exemptNestedPair})
+	before := snapshotTree(t, root)
+	stdout, stderr, code := execute(t, "check", "--max-time="+budgetToken, "demo.go")
+
+	if code != checkInconclusive {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, checkInconclusive, stderr)
+	}
+	flat := flatten(stdout)
+	excluded := "demo.go: func Pairs, line " + strconv.Itoa(lineOf(t, exemptNestedPair, "func Pairs")) +
+		": excluded by directive, line " + strconv.Itoa(lineOf(t, exemptNestedPair, "//gobigo:skip-check")) +
+		": the pair traversal is required by an external format"
+	for _, want := range []string{
+		excluded,
+		"evaluated 0 declarations: 0 within, 0 over, 0 inconclusive",
+		"outcome: inconclusive",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("stdout does not contain %q:\n%s", want, stdout)
+		}
+	}
+	if strings.Contains(flat, "Θ(1 + n·(m + 1))") || strings.Contains(flat, "needs improvement") {
+		t.Errorf("an excluded nested declaration was decided:\n%s", stdout)
+	}
+	requireTreeUnchanged(t, root, before)
 }

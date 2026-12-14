@@ -281,12 +281,21 @@ func timeSize(res analysis.Result) string {
 // The two halves are stated together because neither is usable alone: a definition
 // without a scope says what n is but not what one unit of the bound counts, and a
 // scope without a definition says what is counted but not in whose length.
+//
+// A bound over one pair of nested slice ranges states both of its sizes, because the
+// bound is written over two independent lengths and a letter alone names neither of
+// them. They are stated in the one field rather than two, so a bound of either shape
+// occupies the same place in the report.
 func sizeOf(bound analysis.Bound, scope string) string {
 	dimension := bound.Dimension
 	if dimension.Symbol == "" || dimension.Definition == "" {
 		return ""
 	}
-	return dimension.Definition + ", measured over " + scope
+	definition := dimension.Definition
+	if bound.Growth == analysis.GrowthNestedRanges && bound.InnerDimension.Definition != "" {
+		definition = dimension.Definition + " and " + bound.InnerDimension.Definition
+	}
+	return definition + ", measured over " + scope
 }
 
 // sizeScope names the scope a bound is measured over, from the kind of target it

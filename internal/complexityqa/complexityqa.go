@@ -28,21 +28,10 @@
 //
 // # The supported verdict
 //
-// Over is the verdict that a declaration is proven to exceed its budget. It is
-// reachable only from a growth class that grows faster than a constant, and two of
-// them are reachable from analyzer output today: a declaration whose established bound
-// is Θ(1 + n) — linear in the length the slice a range loop traverses — and one whose
-// established bound is Θ(1 + log₂ N) — logarithmic in the value the integer parameter
-// of a recognized halving loop held at loop entry — are both proven over the constant
-// budget. In each case the size it grows in is carried on the bound's own typed
-// dimension. The class and the dimension are read from the bound's fields and
-// cross-checked against its expression and against each other, so a fabricated
-// expression, a contradictory pair, an absent dimension, a dimension that names no
-// parameter or defines a size by something other than that parameter, a conditional or
-// unknown bound, an opaque call, or missing evidence is never a violation: it is
-// unknown, and unknown is Inconclusive. The comparator's other superconstant classes
-// are exercised on synthetic growth facts in the package tests, and those facts are not
-// analyzer output.
+// A proved linear, logarithmic or nested range bound exceeds a constant
+// budget. FactOf checks the typed growth class, expression and dimensions.
+// Compare requires unconditional evidence. Inconsistent facts and unsupported
+// declarations remain inconclusive.
 //
 // # Coverage is not a pass
 //
@@ -126,13 +115,8 @@ func (b Budget) Selected() bool { return b.Kind == BudgetConstantTime }
 
 // Growth is an asymptotic growth class a bound asserts.
 //
-// The classes are the absence of a class, the class that does not grow, and the
-// classes a proven exceedance can rest on. Two of the growing ones are reachable from
-// real analyzer output today: Linear, for a proved range loop, and Logarithmic, for a
-// proved integer-halving loop. Linear is still the fastest of the two, and the ones
-// above it are implemented because the comparator states a closed order over growth
-// rather than a list of the shapes the analyzer happens to produce, so the package
-// tests exercise them on synthetic facts that are not analyzer output.
+// Nested slice ranges use GrowthPolynomial for budget comparison only.
+// Reports keep the two independent sizes and the original expression.
 type Growth int
 
 const (
@@ -144,8 +128,7 @@ const (
 	GrowthLogarithmic
 	// GrowthLinear grows with one input size: Θ(n).
 	GrowthLinear
-	// GrowthPolynomial grows with a power of an input size: Θ(n²), Θ(n³), and
-	// so on.
+	// GrowthPolynomial includes powers of one input and products of independent sizes.
 	GrowthPolynomial
 	// GrowthExponential grows with an exponential of an input size.
 	GrowthExponential
@@ -193,6 +176,8 @@ type Fact struct {
 	// that grows with no input size, and a supported growing fact always carries
 	// one: a fact without a size it grows in is not a fact.
 	Dimension analysis.Dimension
+	// InnerDimension carries the second size for nested ranges only.
+	InnerDimension analysis.Dimension
 }
 
 // Supported reports whether the fact is a supported bound: a growth class this
@@ -565,6 +550,12 @@ func factOf(bound analysis.Bound) Fact {
 	if !bound.Supported() || bound.Kind != analysis.Theta {
 		return Fact{}
 	}
+	// Only the nested class states two independent sizes. An inner size beside any
+	// other class is a field that class has no meaning for, and it is refused rather
+	// than carried, because a report would render a size the bound does not grow in.
+	if bound.Growth != analysis.GrowthNestedRanges && bound.InnerDimension != (analysis.Dimension{}) {
+		return Fact{}
+	}
 	// The evidence is what supports the bound, and it has to be real: a bound
 	// whose evidence list is empty names nothing behind it, so every entry must
 	// name a rule and a blank one is not. This is the whole of the evidence test;
@@ -589,7 +580,7 @@ func factOf(bound analysis.Bound) Fact {
 			Evidence:    bound.Evidence,
 		}
 	case analysis.GrowthLinear:
-		if !linearDimensionConsistent(bound.Dimension) || bound.Expression != "1 + "+bound.Dimension.Symbol {
+		if !growingDimensionConsistent(bound.Dimension) || bound.Expression != "1 + "+bound.Dimension.Symbol {
 			return Fact{}
 		}
 		return Fact{
@@ -609,40 +600,78 @@ func factOf(bound analysis.Bound) Fact {
 			Evidence:    bound.Evidence,
 			Dimension:   bound.Dimension,
 		}
+	case analysis.GrowthNestedRanges:
+		// The class is compared as polynomial because that is the class this
+		// comparator's order puts it in. Nothing here reads it back out of the bound:
+		// both dimensions and the whole expression are still checked as the bound
+		// states them, so a comparison against a budget never invents a shape.
+		if !nestedDimensionConsistent(bound) {
+			return Fact{}
+		}
+		return Fact{
+			Growth:         GrowthPolynomial,
+			Established:    established,
+			Evidence:       bound.Evidence,
+			Dimension:      bound.Dimension,
+			InnerDimension: bound.InnerDimension,
+		}
 	default:
 		return Fact{}
 	}
 }
 
-// linearDimensionConsistent reports whether one bound's dimension states a size a
-// reader can resolve: a real parameter, the one approved symbol for it, and a
-// definition built from exactly those two.
-//
-// The three fields have to agree with each other, because a growing bound is a claim
-// about one input and each field is half of that claim. The name must be a Go
-// identifier and not the blank identifier, so a definition never names storage that
-// does not exist; the symbol must be the one this package's growing sizes are stated
-// in for that name, so a bound never carries a letter the report cannot resolve and
-// so that a parameter named n is never defined by itself; and the definition must be
-// exactly the sentence those two fields build, so a size cannot be defined by
-// something other than the length of the parameter it names. Nothing here is read out
-// of prose — the fields are compared structurally with the identifier rule Go itself
-// states.
-func linearDimensionConsistent(dimension analysis.Dimension) bool {
-	if dimension.Name == "" || dimension.Name == "_" || !token.IsIdentifier(dimension.Name) {
+// nestedDimensionConsistent checks both lengths, their order and the full formula.
+func nestedDimensionConsistent(bound analysis.Bound) bool {
+	outer, inner := bound.Dimension, bound.InnerDimension
+	if outer.Name == inner.Name {
 		return false
 	}
-	if dimension.Symbol != approvedSymbol(dimension.Name) {
+	chosen := analysis.NestedSymbols(outer.Name, inner.Name)
+	if outer.Symbol != chosen[0] || inner.Symbol != chosen[1] {
+		return false
+	}
+	if !lengthDimensionConsistent(outer) || !lengthDimensionConsistent(inner) {
+		return false
+	}
+	return bound.Expression == analysis.NestedExpression(outer.Symbol, inner.Symbol)
+}
+
+// lengthDimensionConsistent checks the name and definition. The caller
+// checks the symbol because a nested pair reserves both parameter names.
+func lengthDimensionConsistent(dimension analysis.Dimension) bool {
+	if dimension.Name == "" || dimension.Name == "_" || !token.IsIdentifier(dimension.Name) {
 		return false
 	}
 	return dimension.Definition == dimension.Symbol+" = len("+dimension.Name+")"
 }
 
+// growingDimensionConsistent checks the length for a single linear range.
+func growingDimensionConsistent(dimension analysis.Dimension) bool {
+	if dimension.Symbol != approvedSymbol(dimension.Name) {
+		return false
+	}
+	return lengthDimensionConsistent(dimension)
+}
+
+// approvedSymbol returns the one size symbol a length over a parameter of the given
+// name may carry.
+//
+// n is the symbol a length is stated in, and it yields when the parameter owns that
+// name, so a parameter named n is stated in m. This is the same choice the analysis
+// makes for its own dimension, restated here as the closed set of symbols a consumer
+// accepts rather than as a rule read from the analysis's text.
+func approvedSymbol(parameterName string) string {
+	if parameterName == "n" {
+		return "m"
+	}
+	return "n"
+}
+
 // logarithmicDimensionConsistent reports whether one bound's dimension states a size
 // a reader can resolve for a bound that grows with its logarithm.
 //
-// The consistency is the same three-field agreement linearDimensionConsistent asks of
-// a linear bound, with the one difference that the size here is a value and not a
+// The consistency is the same three-field agreement growingDimensionConsistent asks of
+// a length, with the one difference that the size here is a value and not a
 // length: the definition must be exactly the clamped entry value of the parameter the
 // dimension names, so a logarithmic bound can never state a size defined by something
 // other than that parameter. Nothing here is read out of prose.
@@ -668,20 +697,6 @@ func logarithmicSymbol(parameterName string) string {
 		return "M"
 	}
 	return "N"
-}
-
-// approvedSymbol returns the one size symbol a bound growing in a parameter of the
-// given name may carry.
-//
-// n is the symbol a growing size is stated in, and it yields when the parameter owns
-// that name, so a parameter named n is stated in m. This is the same choice the
-// analysis makes for its own dimension, restated here as the closed set of symbols a
-// consumer accepts rather than as a rule read from the analysis's text.
-func approvedSymbol(parameterName string) string {
-	if parameterName == "n" {
-		return "m"
-	}
-	return "n"
 }
 
 // hasEvidence reports whether every entry of an evidence list names a rule: the

@@ -61,6 +61,26 @@ func logarithmic() analysis.Bound {
 	}
 }
 
+// nested is the bound the analyzer reports for a declaration whose one proved pair of
+// nested slice ranges makes its inclusive cost grow in two independent lengths: a tight
+// bound over both sizes, each carried on its own field of the bound, established, with
+// the rules that produced it named.
+func nested() analysis.Bound {
+	return analysis.Bound{
+		Kind:       analysis.Theta,
+		Expression: "1 + n·(m + 1)",
+		Growth:     analysis.GrowthNestedRanges,
+		Dimension: analysis.Dimension{
+			Name: "xs", Symbol: "n", Definition: "n = len(xs)",
+		},
+		InnerDimension: analysis.Dimension{
+			Name: "ys", Symbol: "m", Definition: "m = len(ys)",
+		},
+		Certainty: analysis.CertaintyEstablished,
+		Evidence:  []string{"the body holds exactly one pair of nested slice ranges and the rules proved it"},
+	}
+}
+
 // conditional is the same bound resting on an assumption the file cannot settle.
 func conditional() analysis.Bound {
 	bound := constant()
@@ -348,6 +368,139 @@ func TestBothApprovedSymbolsAreAdmitted(t *testing.T) {
 	if verdict := complexityqa.Compare(selected(), constantFact); verdict != complexityqa.VerdictWithin {
 		t.Errorf("verdict = %v, want %v", verdict, complexityqa.VerdictWithin)
 	}
+}
+
+// TestNestedRangesAreComparedAsPolynomial covers the one growth class the analyzer
+// reaches with two input sizes.
+//
+// Reasoning: the class this comparator's order puts a two-size bound in is Polynomial, so
+// that is what the fact carries and that is what decides the verdict. The comparison is
+// the only thing that reads it that way: both dimensions travel on the fact unchanged, so
+// a report still renders the two sizes the bound states. The refusals are the ones that
+// would make the claim something other than what was proved — one size stated twice, one
+// parameter stated twice, a symbol that is not the one the shared selection picks for those
+// two parameter names, a name or definition that does not match its own field, a missing
+// size, and an expression in the wrong order.
+func TestNestedRangesAreComparedAsPolynomial(t *testing.T) {
+	renamed := nested()
+	renamed.Expression = "1 + p·(q + 1)"
+	renamed.Dimension = analysis.Dimension{Name: "n", Symbol: "p", Definition: "p = len(n)"}
+	renamed.InnerDimension = analysis.Dimension{Name: "m", Symbol: "q", Definition: "q = len(m)"}
+
+	swapped := nested()
+	swapped.Expression = "1 + m·(n + 1)"
+	swapped.Dimension = analysis.Dimension{Name: "ys", Symbol: "m", Definition: "m = len(ys)"}
+	swapped.InnerDimension = analysis.Dimension{Name: "xs", Symbol: "n", Definition: "n = len(xs)"}
+
+	oneSymbol := nested()
+	oneSymbol.Expression = "1 + n·(n + 1)"
+	oneSymbol.InnerDimension = analysis.Dimension{Name: "xs", Symbol: "n", Definition: "n = len(xs)"}
+
+	wrongSymbol := nested()
+	wrongSymbol.Expression = "1 + m·(n + 1)"
+	wrongSymbol.InnerDimension = analysis.Dimension{Name: "ys", Symbol: "m", Definition: "m = len(ys)"}
+
+	noInner := nested()
+	noInner.InnerDimension = analysis.Dimension{}
+
+	wrongOrder := nested()
+	wrongOrder.Expression = "1 + n + m"
+
+	bodyCount := nested()
+	bodyCount.Expression = "1 + n·m"
+
+	innerNameIsOuterSymbol := nested()
+	innerNameIsOuterSymbol.InnerDimension = analysis.Dimension{Name: "n", Symbol: "m", Definition: "m = len(n)"}
+
+	innerDefinitionElsewhere := nested()
+	innerDefinitionElsewhere.InnerDimension.Definition = "m = len(xs)"
+
+	unestablished := nested()
+	unestablished.Certainty = analysis.CertaintyConditional
+
+	unevidenced := nested()
+	unevidenced.Evidence = nil
+
+	admitted := map[string]analysis.Bound{"the canonical pair": nested(), "a pair stated in p and q": renamed}
+	for name, bound := range admitted {
+		fact := complexityqa.FactOf(complexityqa.Declaration{Name: "Pairs", Bound: bound})
+		if !fact.Supported() || fact.Growth != complexityqa.GrowthPolynomial {
+			t.Errorf("%s: bound %+v yielded %+v, want the polynomial class", name, bound, fact)
+		}
+		if fact.Dimension != bound.Dimension || fact.InnerDimension != bound.InnerDimension {
+			t.Errorf("%s: the fact carried %q and %q, want %q and %q", name,
+				fact.Dimension, fact.InnerDimension, bound.Dimension, bound.InnerDimension)
+		}
+		if verdict := complexityqa.Compare(selected(), fact); verdict != complexityqa.VerdictOver {
+			t.Errorf("%s: verdict = %v, want %v", name, verdict, complexityqa.VerdictOver)
+		}
+	}
+
+	innerNameIsSymbol := nested()
+	innerNameIsSymbol.InnerDimension = analysis.Dimension{Name: "m", Symbol: "m", Definition: "m = len(m)"}
+
+	blankInnerName := nested()
+	blankInnerName.InnerDimension.Name = "_"
+
+	// One parameter under two labels: two different symbols and two well-formed
+	// definitions, but no second size.
+	sameParameter := nested()
+	sameParameter.InnerDimension = analysis.Dimension{Name: "xs", Symbol: "m", Definition: "m = len(xs)"}
+
+	refused := map[string]analysis.Bound{
+		"an inner dimension on a linear class":      withInner(linear()),
+		"an inner dimension on a constant class":    withInner(constant()),
+		"an inner dimension on a logarithmic class": withInner(logarithmic()),
+		"two symbols for one letter":                oneSymbol,
+		"a symbol the shared selection rejects":     wrongSymbol,
+		"a name that is not a Go identifier":        numericInnerName,
+		"a name that is the blank identifier":       blankInnerName,
+		"a missing inner size":                      noInner,
+		"an expression in the wrong order":          wrongOrder,
+		"the body count instead of the bound":       bodyCount,
+		"a name that is the other symbol":           innerNameIsOuterSymbol,
+		"a definition of another parameter":         innerDefinitionElsewhere,
+		"a conditional nested bound":                unestablished,
+		"a nested bound with no evidence":           unevidenced,
+		"a pair whose parameters own both symbols":  ownedSymbols,
+		"the halves stated in the other order":      swapped,
+		"a symbol the inner name owns":              innerNameIsSymbol,
+		"both sizes over one parameter":             sameParameter,
+	}
+	for name, bound := range refused {
+		fact := complexityqa.FactOf(complexityqa.Declaration{Name: "Pairs", Bound: bound})
+		if fact.Supported() {
+			t.Errorf("%s: bound %+v yielded a supported fact %+v", name, bound, fact)
+		}
+		if verdict := complexityqa.Compare(selected(), fact); verdict != complexityqa.VerdictInconclusive {
+			t.Errorf("%s: verdict = %v, want %v", name, verdict, complexityqa.VerdictInconclusive)
+		}
+	}
+}
+
+// withInner returns the given bound carrying an inner size no class of it has.
+func withInner(bound analysis.Bound) analysis.Bound {
+	bound.InnerDimension = analysis.Dimension{Name: "ys", Symbol: "m", Definition: "m = len(ys)"}
+	return bound
+}
+
+// The nested bounds whose fields disagree with each other.
+var (
+	// numericInnerName states a size over a name that is not a Go identifier.
+	numericInnerName = withName(nested(), "0", "m", "m = len(0)")
+	// ownedSymbols is over parameters named n and m, whose first two free symbols are
+	// p and q, so stating m for the second is not the selection.
+	ownedSymbols = func() analysis.Bound {
+		bound := withName(nested(), "n", "m", "m = len(m)")
+		bound.Expression = "1 + n·(m + 1)"
+		return bound
+	}()
+)
+
+// withName returns the pair bound with one of its two sizes replaced.
+func withName(bound analysis.Bound, name, symbol, definition string) analysis.Bound {
+	bound.InnerDimension = analysis.Dimension{Name: name, Symbol: symbol, Definition: definition}
+	return bound
 }
 
 // TestUnsupportedBoundsAreNeverAPass covers every shape of "no bound here". Each

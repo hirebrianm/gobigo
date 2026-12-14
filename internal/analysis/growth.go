@@ -37,9 +37,18 @@ const (
 	// nothing about an arbitrary-precision value, and the setup keeps the bound true
 	// at a size of one.
 	GrowthLogarithmic
+	// GrowthNestedRanges describes two independent slice lengths. Each outer
+	// iteration incurs inner setup even when the inner slice is empty.
+	GrowthNestedRanges
 )
 
 // logarithmicExpression renders the bounded function of a bound that grows with the
 // logarithm of one input size: the setup, then the base-two logarithm of the symbol
 // the size is written in.
 func logarithmicExpression(symbol string) string { return "1 + log₂ " + symbol }
+
+// NestedExpression gives the inclusive cost shared by the analyzer and QA.
+// The leading 1 covers setup when the outer slice is empty.
+func NestedExpression(outerSymbol, innerSymbol string) string {
+	return "1 + " + outerSymbol + "·(" + innerSymbol + " + 1)"
+}

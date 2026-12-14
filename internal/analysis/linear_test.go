@@ -137,8 +137,8 @@ func Touch(values []int) {
 // nothing else. Two loops are a sum this composition does not perform; a call, a
 // branch, a return, an index, a division, a variable shift, a control transfer, and a
 // store into the ranged slice each either end the invocation early, add work the loop
-// does not cover, or change the length it counted; a nested loop is not a direct
-// statement at all; a generic declaration depends on type arguments this analysis does
+// does not cover, or change the length it counted; a second independent loop is a sum
+// this composition does not perform; a generic declaration depends on type arguments this analysis does
 // not see; and a declaration the checker reported a problem in has evidence that is
 // partly missing. The last five are the closing return's own operands, which the same
 // allowlist governs: an index and a read of the ranged slice contradict the fact that
@@ -313,14 +313,15 @@ func Doubled(values []int) int {
 	return total
 }
 `,
-		"a nested loop in the body": `package demo
+		"a second independent loop in the body": `package demo
 
-func Paired(values []int, others []int) int {
+func Summed(values []int, others []int) int {
 	total := 0
 	for _, v := range values {
-		for _, w := range others {
-			total += v + w
-		}
+		total += v
+	}
+	for _, w := range others {
+		total += w
 	}
 	return total
 }

@@ -188,9 +188,11 @@ func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 	conditional := bound.Certainty == analysis.CertaintyConditional
 	// growing reports that the bound carries a typed input size the annotation must
 	// name. It is read from the bound's own fields and never from its expression, so
-	// a bound that merely renders like a growing one gains no size field.
-	growing := (bound.Growth == analysis.GrowthLinear || bound.Growth == analysis.GrowthLogarithmic) &&
-		bound.Dimension.Symbol != "" && bound.Dimension.Definition != ""
+	// a bound that merely renders like a growing one gains no size field. Three growth
+	// classes carry one, and the nested one carries two.
+	growing := bound.Dimension.Symbol != "" && bound.Dimension.Definition != "" &&
+		(bound.Growth == analysis.GrowthLinear || bound.Growth == analysis.GrowthLogarithmic ||
+			bound.Growth == analysis.GrowthNestedRanges)
 	// halving is the pair of exact counts of the recognized loop this result reports,
 	// which is present only on that loop's own statement.
 	halving := result.Halving
@@ -213,7 +215,7 @@ func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 			annotate.Field{Label: "Input size", Value: halving.Dimension.Definition + " at loop entry"})
 	case growing:
 		annotation.Fields = append(annotation.Fields,
-			annotate.Field{Label: "Input size", Value: bound.Dimension.Definition})
+			annotate.Field{Label: "Input size", Value: growingSize(bound, kind)})
 	case cumulative != nil:
 		annotation.Fields = append(annotation.Fields,
 			annotate.Field{Label: "Input size", Value: cumulativeSize(cumulative)})
@@ -228,12 +230,15 @@ func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 			annotate.Field{Label: "Iterations", Value: halving.Body + " (per execution)"},
 			annotate.Field{Label: "Evaluations", Value: halving.Guards + " (per execution)"})
 	}
-	if growing && bound.Growth == analysis.GrowthLinear && isRange(result.Target.Node) {
+	if growing && isRange(result.Target.Node) &&
+		(bound.Growth == analysis.GrowthLinear || bound.Growth == analysis.GrowthNestedRanges) {
 		// The body count of the very loop this annotation is about, stated in the
 		// size the bound is stated in and scoped to one execution of the target. It
 		// is a frequency and not a bound, and only the loop's own annotation carries
 		// it: an enclosing declaration's block states the target's own bound and no
-		// iteration count of a statement inside it.
+		// iteration count of a statement inside it. A nested pair states its outer
+		// length and nothing else, because the inner length counts per outer iteration
+		// and no field here scopes a figure that way.
 		annotation.Fields = append(annotation.Fields,
 			annotate.Field{Label: "Iterations", Value: bound.Dimension.Symbol + " (per execution)"})
 	}
@@ -276,6 +281,25 @@ func cumulativeWork(result analysis.Result) *analysis.Cumulative {
 		return cumulative
 	}
 	return nil
+}
+
+// growingSize states the input size one growing bound is stated in, with the moment both
+// of its sizes were taken when the bound grows in two.
+//
+// A pair of nested slice ranges has an outer length and an inner length, and a bound over
+// both names neither with one letter, so both definitions are stated together. A
+// declaration states its sizes as the invocation's own, while a statement states them as
+// the moment its loop measured them, because a statement before the loop could in principle
+// have changed a length and the bound is about the ones the loop counted.
+func growingSize(bound analysis.Bound, kind target) string {
+	if bound.Growth != analysis.GrowthNestedRanges || bound.InnerDimension.Definition == "" {
+		return bound.Dimension.Definition
+	}
+	sizes := bound.Dimension.Definition + " and " + bound.InnerDimension.Definition
+	if kind == targetDecl {
+		return sizes
+	}
+	return sizes + " at outer range entry"
 }
 
 // cumulativeSize records when the enclosing loop measured its input.

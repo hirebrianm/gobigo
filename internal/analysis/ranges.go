@@ -48,18 +48,18 @@ const (
 // statement in the body. A loop that carries a count but whose time is not proved
 // keeps the count and stays unknown, exactly as a loop with neither did.
 //
-// The pair of nested frequencies is a third and independent fact, established by its own
-// rules over the outer statement alone, with both of its sizes read at one entry into the
-// outer loop. It stands beside the other two and is never composed into a bound either.
+// A nested pair records both frequencies on the outer statement. Its time
+// also requires a separate proof of constant work in the inner body.
 func (a *analyzer) classifyRange(loop *ast.RangeStmt) classification {
 	trips, state, ok := a.rangeFacts(loop)
 	class := classification{reason: rangeLoopReason, cause: rangeLoopCause, trips: trips}
-	// The pair's own rule runs only where this statement's body is itself a range, which
-	// is the shape's cheapest test. An ordinary single loop therefore never reaches it,
-	// and no range fact above is computed for the pair a second time.
-	if _, shape := innerRangeOf(loop.Body); shape {
-		if nested, ok := a.nestedFacts(loop); ok {
-			class.nested = &nested
+	if fact, inner, nested := a.nestedFacts(loop); nested {
+		class.nested = &fact
+		if proved, ok := a.nestedTime(fact, inner); ok {
+			return classification{
+				bound: proved.bound, reason: proved.reason, cause: nestedCause,
+				trips: trips, nested: class.nested,
+			}
 		}
 	}
 	if !ok {

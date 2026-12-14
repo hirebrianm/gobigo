@@ -217,7 +217,7 @@ fields are omitted; unknown results are rendered explicitly.
 | # | Label | Form | Meaning |
 | --- | --- | --- | --- |
 | 1 | `Function` / `Method` | block | Annotated symbol name. |
-| 2 | `Input size` | block | Symbolic input-size definitions, e.g. `n = len(values)`. |
+| 2 | `Input size` | block | Symbolic input-size definitions, e.g. `n = len(values)`. A bound over two independent sizes names both in this one field. |
 | 3 | `Time` | both | Headline inclusive time of the target. |
 | 4 | `Time (best)` | both | Best-case time bound. |
 | 5 | `Time (worst)` | both | Worst-case time bound. |
@@ -315,29 +315,21 @@ This section defines the information an annotation may represent. The model is i
 compact and block forms are deterministic serializations of it (sections 2.3, 2.4, and 3.6), and the same model
 drives terminal reports and future integrations.
 
-Status: the terminal and annotation halves are implemented for the current conservative engine. `gobigo analyze` and
-`gobigo explain` render the analysis's own bounds, reasons, evidence, and assumptions using the certainty vocabulary of
-section 3.5 — a supported tight bound as `Θ(1)`, or, for the two proved growing bounds, as `Θ(1 + n)` and
-`Θ(1 + log₂ N)`, each with the size it grows in and the scope it is measured over, a conditional bound tagged and its
-assumptions listed, and an unsupported result as `unknown` with its reason. `gobigo annotate` maps those results into
-the annotation record at the selected detail level, and `gobigo strip` removes the resulting owned annotations. No
-command reports a field the analysis did not produce: no space measure, no invented count, and no case qualifier. The
-counts any command renders are the ones the analysis established for a proved loop — a proved linear range's body
-count, a recognized integer-halving loop's body and guard counts, which the annotation carries for that loop alone as
-`Iterations` and `Evaluations`, the exact floor formulas with their mandatory per-execution scope, and the execution
-count and cumulative time of a direct statement of either proved body over one entry into that loop. The terminal report
-is concise by construction: a run states its result counts and a bounded set of examples rather than repeating one
-message per line, and `gobigo explain`
-remains the command that lists every result. `gobigo check` consumes the same model read-only against the one budget a
-caller can select, `--max-time=constant`: a declaration passes only in the closed constant case — a tight bound whose
-expression is exactly `1`, with real evidence and no assumption — and a bound proved to grow with an input size, in a
-typed growing class with its dimension and evidence — linear or logarithmic — and that dimension itself consistent,
-naming a real parameter, the one approved symbol for it, and the definition that class requires, exactly that
-parameter's length for a linear bound and that parameter's entry value clamped from below at one for a logarithmic
-one — is a proven exceedance; every other shape of bound is inconclusive rather than a verdict, and no field's prose
-is read as a decision. The flag's value is that ASCII token:
-`Θ(1)` is the measured tight bound being compared and `O(1)` the upper limit, and neither expression is ever a flag
-value.
+The single-file engine reports tight time bounds for supported constant work, slice ranges, integer
+halving and nested slice ranges. `analyze` and `explain` identify the sizes and scope of each growing bound.
+Conditional results list their assumptions. Unknown results include a reason. `explain` also shows the
+evidence, exact counts and any cumulative work described in section 3.7.
+
+`annotate` renders these results at the selected detail level. `strip` removes owned annotations.
+Neither command invents counts, case qualifiers or space measurements. Their terminal summaries
+limit the number of examples. Use `gobigo explain` to inspect every result.
+
+`gobigo check --max-time=constant` compares named declarations against an `O(1)` time budget. An
+unconditional, evidenced `Θ(1)` passes. A proved linear, logarithmic or nested range bound exceeds it.
+The comparator checks the typed growth class, expression and size definitions. A linear size names
+a slice length. A logarithmic size names the entry value clamped to at least one. Nested ranges use
+two distinct slice parameters and compare as polynomial growth. Duplicate parameters, an unexpected
+second size or incomplete evidence leave the result inconclusive.
 
 ### 3.1 The annotation record
 
@@ -596,9 +588,11 @@ Consequences the analyzer must respect:
   Its body must consist of a single range over a different slice parameter. Both slices must have fixed-width
   scalar elements. Each header may omit its iteration variables or declare fresh ones. The inner body must
   satisfy the straight-line completion rules and may write to neither slice nor either loop's iteration variables.
-  Both lengths are measured at outer entry. The allowed operations preserve the inner length. The outer statement
-  carries `Result.NestedRanges`, and `explain` reports the counts described in section 7.5. This rule emits no
-  annotation fields and establishes no time bound.
+  Both lengths are measured at outer entry. The outer statement carries the exact counts in
+  `Result.NestedRanges`. The inclusive bound `Θ(1 + n·(m + 1))` also requires an unconditional, evidenced
+  `Θ(1)` bound on each direct inner statement. The annotation names both lengths in one `Input size` field.
+  The outer loop states `n` iterations per execution. The inner range has no separate time or iteration
+  field derived from the pair. Section 7.5 shows the generated annotations.
 - **Dependent bounds are not input-value dependent.** For the triangular pattern `for j := i + 1; j < n`, the
   inner iteration count is `n - i - 1` and the total is `n(n-1)/2 = Θ(n²)`. Both depend only on `n`, not on the
   input values. What *is* input-value dependent is the execution count of a conditional statement inside the
@@ -1401,7 +1395,8 @@ where the loop already reports its count as `Evaluations`. Section 3.7 defines t
 
 ### 7.5 Nested loops over independent input collections
 
-Proposed behavior; not implemented.
+The accounting below is proposed for indexed loops. The counts and the inclusive time of the corresponding pair of
+slice ranges are delivered, and the delivered annotation is shown at the end of this section.
 
 ```go
     // gobigo Time: Θ(1 + n·(m+1)) | Iterations: n (total)
@@ -1438,9 +1433,46 @@ is `n - i - 1` and whose total is `n(n-1)/2 = Θ(n²)`. Both depend only on `n`,
 is input-value dependent is the execution count of a conditional statement *inside* that body — the README's
 `CountEqualPairs` example illustrates exactly that distinction.
 
-The current implementation covers the **counts** for the corresponding pair of slice ranges. It reports
-`n` inner loop entries, `m` executions of the inner body per entry and `n·m` executions in total. It reports
-no explicit condition count for a range. The indexed example and cost bounds above remain proposed.
+For **slice ranges**, `explain` reports the exact counts on the outer statement. There are `n` inner
+traversals, `m` inner iterations per traversal and `n·m` inner body executions. A range has no explicit
+condition count. Each inner traversal pays for setup, including when `m = 0`.
+
+The function inherits the outer bound when it reaches the pair once and all surrounding work consists of
+straight-line, constant-time scalar operations that touch neither slice. Reassigning either slice beforehand
+prevents this function-wide proof. The local bound still describes the lengths at outer entry.
+
+At statement detail, `gobigo annotate` produces the following annotations for `Pairs`. Indentation is shown
+as spaces.
+
+```go
+// gobigo:begin
+// gobigo| Function: Pairs
+// gobigo| Input size: n = len(xs) and m = len(ys)
+// gobigo| Time: Θ(1 + n·(m + 1))
+// gobigo:end:sep
+
+func Pairs(xs, ys []int) int {
+    // gobigo Time: Θ(1)
+    total := 0
+    // gobigo:begin
+    // gobigo| Input size: n = len(xs) and m = len(ys) at outer range entry
+    // gobigo| Time: Θ(1 + n·(m + 1))
+    // gobigo| Iterations: n (per execution)
+    // gobigo:end
+    for _, x := range xs {
+        // gobigo:begin
+        // gobigo| Time: unknown (the inclusive cost of a range loop is not established; composing the
+        // gobigo+ loop's trip count with the cost of its body is not performed here)
+        // gobigo:end
+        for _, y := range ys {
+            // gobigo Time: Θ(1)
+            total += x + y
+        }
+    }
+    // gobigo Time: Θ(1)
+    return total
+}
+```
 
 ### 7.6 Slice allocation and copying
 

@@ -51,9 +51,10 @@ func before(anchor, added string) nestedFixtureOption {
 // Reasoning: the pair has two dimensions and no third quantity, so the record carries the
 // outer size, the inner size, the inner loop's own line, and the evidence, and a consumer
 // reads the three frequencies out of the two sizes. Every case varies one thing at a time,
-// and every case owes the same absences: the inner loop carries nothing, the outer loop's
-// own bound and body count stay as they were, no cumulative record appears, and the
-// declaration's bound is not promoted from a frequency.
+// and every case owes the same absences: the inner loop carries no nested record of its
+// own, the outer loop states no body count, and no cumulative record appears anywhere.
+//
+// The proof these fixtures also carry is TestNestedRangeTimeIsProved.
 func TestNestedRangesAreEstablishedForOnePair(t *testing.T) {
 	const canonical = "for _, x := range xs {"
 	const inner = "for _, y := range ys {"
@@ -137,8 +138,8 @@ func TestNestedRangesAreEstablishedForOnePair(t *testing.T) {
 			if fact == nil {
 				t.Fatal("the outer range states no nested counts")
 			}
-			if outer.Trips != nil || outer.Supported() {
-				t.Errorf("the outer range states its own count or bound beside the pair: %s", describeBound(outer))
+			if outer.Trips != nil {
+				t.Errorf("the outer range states its own body count beside the pair: %s", describeBound(outer))
 			}
 			if fact.Outer != testCase.dimensions.of(true) {
 				t.Errorf("outer dimension = %+v, want %+v", fact.Outer, testCase.dimensions.of(true))
@@ -313,6 +314,165 @@ func TestNestedRangesAreRefusedForOtherShapes(t *testing.T) {
 	}
 }
 
+// TestNestedRangeTimeIsProved covers the inclusive time of the pair, on the outer
+// statement and on the declaration that holds it.
+//
+// Reasoning: the two lengths are independent, so the bound is written over both and is
+// never an n² and never the body count alone. Each case states the bound both targets
+// report and the two symbols it is stated in, and each case checks that the inner range
+// states no nested bound of its own. The refusals are of the lift alone, so each also
+// shows the pair keeping its local bound.
+func TestNestedRangeTimeIsProved(t *testing.T) {
+	const canonical = "for _, x := range xs {"
+	const inner = "for _, y := range ys {"
+	const body = "total += x + y"
+
+	cases := map[string]struct {
+		options      []nestedFixtureOption
+		outer, inner string
+		symbols      string
+		lifts        bool
+	}{
+		"the canonical pair": {
+			outer: canonical, inner: inner, symbols: "n·(m + 1)", lifts: true,
+		},
+		// The headers name no variable, because a declared one the body never reads is
+		// not valid Go. The empty body still pays range control on all m iterations, so
+		// the bound keeps the + 1; it is m = 0 that leaves Θ(1) for one entry.
+		"an empty inner body": {
+			options: []nestedFixtureOption{
+				replace(canonical, "for range xs {"),
+				replace(inner, "for range ys {"),
+				replace("\t\t\t"+body+"\n", ""),
+			},
+			outer: "for range xs {", inner: "for range ys {", symbols: "n·(m + 1)", lifts: true,
+		},
+		"a statement before the outer loop": {
+			options: []nestedFixtureOption{
+				replace("\tfor _, x := range xs {", "\ttotal++\n\t"+canonical),
+			},
+			outer: canonical, inner: inner, symbols: "n·(m + 1)", lifts: true,
+		},
+		"a closing return of a literal": {
+			options: []nestedFixtureOption{replace("\treturn total", "\treturn 1")},
+			outer:   canonical, inner: inner, symbols: "n·(m + 1)", lifts: true,
+		},
+		"a declaration the lift refuses": {
+			options: []nestedFixtureOption{
+				replace("\treturn total", "\treturn 1 % total"),
+			},
+			outer: canonical, inner: inner, symbols: "n·(m + 1)",
+		},
+		"the outer slice is rebound before the loop": {
+			options: []nestedFixtureOption{before(canonical, "xs = nil")},
+			outer:   canonical, inner: inner, symbols: "n·(m + 1)",
+		},
+		"the inner slice is rebound before the loop": {
+			options: []nestedFixtureOption{before(canonical, "ys = nil")},
+			outer:   canonical, inner: inner, symbols: "n·(m + 1)",
+		},
+	}
+	for name, testCase := range cases {
+		t.Run(name, func(t *testing.T) {
+			src := nestedFixture(testCase.options...)
+			report, _ := analyzeSource(t, src)
+			outer := resultAt(t, report, src, testCase.outer)
+			if outer.Time.Growth != analysis.GrowthNestedRanges {
+				t.Fatalf("the outer range reports growth %d: %s", outer.Time.Growth, describeBound(outer))
+			}
+			if want := "1 + " + testCase.symbols; outer.Time.Expression != want {
+				t.Errorf("expression = %q, want %q", outer.Time.Expression, want)
+			}
+			if outer.Time.Dimension.Symbol != "n" || outer.Time.InnerDimension.Symbol != "m" {
+				t.Errorf("dimensions = %q and %q, want n and m",
+					outer.Time.Dimension.Symbol, outer.Time.InnerDimension.Symbol)
+			}
+			if outer.Time.Certainty != analysis.CertaintyEstablished || len(outer.Time.Evidence) == 0 {
+				t.Errorf("the bound is not established with real evidence: %+v", outer.Time)
+			}
+			if inner := resultAt(t, report, src, testCase.inner); inner.Time.Growth == analysis.GrowthNestedRanges {
+				t.Errorf("the inner range carries the pair's bound: %s", describeBound(inner))
+			}
+			declaration := onlyFunction(t, report)
+			if testCase.lifts {
+				if declaration.Time.Growth != analysis.GrowthNestedRanges {
+					t.Fatalf("the declaration does not lift the bound: %s", describeBound(*declaration))
+				}
+				if declaration.Time.InnerDimension != outer.Time.InnerDimension {
+					t.Errorf("the declaration states %+v inside, want %+v",
+						declaration.Time.InnerDimension, outer.Time.InnerDimension)
+				}
+				return
+			}
+			if declaration.Supported() {
+				t.Errorf("the refused lift reports a bound: %s", describeBound(*declaration))
+			}
+			if !outer.Supported() {
+				t.Error("the pair lost its own local bound with the lift")
+			}
+		})
+	}
+}
+
+// TestNestedRangeTimeRefusals covers what keeps a pair's inclusive time unproved even
+// where its two lengths are established.
+//
+// Reasoning: the growth follows from an established Θ(1) per inner body execution, so
+// each fixture adds exactly one thing that leaves one of those executions uncosted or
+// conditional. A call, a division, an index, and a branch each either perform work the
+// rules classify no bound for or run a statement conditionally, and a conditional bound
+// is an assumption rather than evidence. A body that cannot complete is refused by the
+// shape rule already, so it states no pair at all and is covered there.
+func TestNestedRangeTimeRefusals(t *testing.T) {
+	const canonical = "for _, x := range xs {"
+	const inner = "for _, y := range ys {"
+	const body = "total += x + y"
+
+	cases := map[string]struct {
+		options []nestedFixtureOption
+		outer   string
+	}{
+		"the inner body calls a function": {
+			options: []nestedFixtureOption{
+				replace(body, "total += helper(x + y)"),
+				replace("\treturn total\n}", "\treturn total\n}\n\nfunc helper(x int) int { return x }"),
+			},
+		},
+		"the inner body reads a package-level variable": {
+			options: []nestedFixtureOption{
+				replace("package demo\n", "package demo\n\nvar scale = 2\n"),
+				replace(body, "total += x*scale + y"),
+			},
+		},
+		"the inner body divides": {
+			options: []nestedFixtureOption{replace(body, "total += x / y")},
+		},
+		"the inner body indexes": {
+			options: []nestedFixtureOption{replace(body, "total += xs[0] + y")},
+		},
+	}
+	for name, testCase := range cases {
+		t.Run(name, func(t *testing.T) {
+			src := nestedFixture(testCase.options...)
+			report, _ := analyzeSource(t, src)
+			outer := resultAt(t, report, src, canonical)
+			if outer.Time.Growth == analysis.GrowthNestedRanges {
+				t.Errorf("the outer range proves a bound it cannot: %s", describeBound(outer))
+			}
+			if outer.Supported() {
+				t.Errorf("the outer range reports a bound: %s", describeBound(outer))
+			}
+			if inner := resultAt(t, report, src, inner); inner.Supported() {
+				t.Errorf("the inner range reports a bound: %s", describeBound(inner))
+			}
+			declaration := resultAt(t, report, src, "func Pairs(")
+			if declaration.Supported() {
+				t.Errorf("the declaration reports a bound: %s", describeBound(declaration))
+			}
+		})
+	}
+}
+
 // TestNestedRangesSurviveALineDirective covers the physical position the inner loop is
 // named by.
 //
@@ -362,17 +522,14 @@ func resultAt(t *testing.T, report analysis.Report, src, anchor string) analysis
 }
 
 // checkNothingElseStatesCounts asserts the absences every positive case owes: the counts
-// belong to the outer statement alone, neither loop's own count or bound is stated beside
-// them, no cumulative record appears anywhere in the file, and the declaration's bound is
-// not promoted from a frequency.
+// belong to the outer statement alone, the inner loop states no count of its own, no
+// cumulative record appears anywhere in the file, and the outer loop states no body count
+// of its own.
 func checkNothingElseStatesCounts(t *testing.T, report analysis.Report, outerLine int) {
 	t.Helper()
 	for _, result := range report.Results {
 		if result.NestedRanges != nil && result.Target.Range.Start.Line != outerLine {
 			t.Errorf("a second result states nested counts at line %d", result.Target.Range.Start.Line)
-		}
-		if result.Kind == analysis.TargetFunction && result.Supported() {
-			t.Errorf("the declaration's bound was promoted from a frequency: %s", describeBound(result))
 		}
 		if result.Trips != nil || result.Halving != nil || result.Cumulative != nil {
 			t.Errorf("a result states another kind of count at line %d", result.Target.Range.Start.Line)
