@@ -1,10 +1,7 @@
 # GitLab CI — GoBigO
 #
-# Pipeline: QA (make qa: formatting, go vet, golangci-lint, Markdown lint,
-# gosec, tests with race detection, whitespace validation) followed by build
-# (make build plus executable smoke checks). The advisory self-check trial is a
-# third job that depends on neither, so it runs independently of them and gates
-# neither.
+# QA must pass before the advisory self-check starts. Build waits for the
+# trial to finish, then compiles and smoke-tests the CLI even if the trial failed.
 #
 # GitLab is the authoritative repository; GitHub is its public mirror
 # (.github/workflows/ci.yml runs the same Makefile targets there).
@@ -14,13 +11,9 @@
 # — no version duplication in this file. The Makefile's check_tool gates only
 # report missing tools; `make qa` never installs anything itself.
 #
-# The runner executes one job at a time; splitting the QA sequence into several
-# jobs would not reduce elapsed time and would multiply container preparation
-# and tool installation cost, so `qa` and `build` stay as they are (GossipGrid
-# convention). Caching uses the runner's persistent /cache volume for the Go
-# module and build caches. Git whitespace validation creates throwaway index
-# and object stores under mktemp that are never cached, and build output
-# (bin/) is smoke-checked inline rather than archived.
+# One runner processes jobs serially. Keeping QA together avoids repeated
+# setup. The persistent /cache volume holds Go module and build caches.
+# Temporary Git metadata and smoke-tested binaries stay out of the cache.
 
 variables:
   # Full clone: whitespace-check reads HEAD from the repository (git read-tree
@@ -35,8 +28,8 @@ variables:
 
 stages:
   - qa
-  - build
   - advisory
+  - build
 
 # Pipeline triggers: merge requests and branch pushes. Per GitLab's
 # documentation, tag pushes use CI_PIPELINE_SOURCE == "push". Branch pushes
@@ -94,35 +87,11 @@ qa:
     # every validation failure propagates; no allow_failure is used.
     - make qa
 
-build:
-  stage: build
-  before_script:
-    # Log the effective toolchain so the pinned version is visible in every job.
-    - go version
-    - *cache_setup
-    # Only make is needed here: the build is pure Go (no CGO) and the QA
-    # tools are not required. The module cache from the qa job is reused.
-    - apk add --no-cache make
-  script:
-    - make build
-    # Smoke-check the built executable's implemented commands; a non-zero
-    # exit status from either check fails the job.
-    - ./bin/gobigo --help
-    - ./bin/gobigo --version
-
-# M1.6 advisory self-check trial. The job measures what GoBigO's own `check`
-# reports over its own source with no budget selected: a bare declaration
-# inventory. It is advisory and non-blocking — allow_failure keeps a failure
-# visible in the pipeline without gating it — but the failure is real and the
-# exit status is never suppressed, so an operational breakage of the trial
-# still shows up as a red job rather than as an empty summary.
-#
-# `needs: []` makes it start with the pipeline rather than after the required
-# jobs, so the trial is measured independently of them and gates neither.
+# Stage order makes the build wait for the trial. A failure remains visible
+# as a warning and does not prevent the build.
 advisory-self-check:
   stage: advisory
   allow_failure: true
-  needs: []
   before_script:
     - go version
     - *cache_setup
@@ -139,7 +108,7 @@ advisory-self-check:
     # would be printed. The status is therefore taken with an explicit `if`,
     # before anything else, so the nonzero case is handled even when the log holds
     # nothing the summary filter matches.
-    - |
+    - |-
       set -e
       work=$(mktemp -d)
       trap 'rm -rf "$work"' EXIT
@@ -173,3 +142,19 @@ advisory-self-check:
       echo "certifies a declaration; only a selected budget can. Reproduce the full report locally"
       echo "with 'make complexity-check'."
       echo "Advisory trial completed; this job is allowed to fail and gates nothing."
+
+build:
+  stage: build
+  before_script:
+    # Log the effective toolchain so the pinned version is visible in every job.
+    - go version
+    - *cache_setup
+    # Only make is needed here: the build is pure Go (no CGO) and the QA
+    # tools are not required. The module cache from the qa job is reused.
+    - apk add --no-cache make
+  script:
+    - make build
+    # Smoke-check the built executable's implemented commands; a non-zero
+    # exit status from either check fails the job.
+    - ./bin/gobigo --help
+    - ./bin/gobigo --version

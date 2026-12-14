@@ -1825,18 +1825,13 @@ statement and expression evidence matters.
 
 ### Continuous integration
 
-GitLab is the authoritative repository; GitHub is its public mirror. Both run the same validation and build sequence
-on the events the trigger table below lists — every branch push, tag push, and merge request on GitLab, and pushes to
-`main` and pull requests against `main` on GitHub:
+GitLab is the authoritative repository and GitHub is its public mirror. Both run the same three jobs in order.
 
-1. `make qa` — formatting, `go vet`, golangci-lint, Markdown lint, gosec, tests with race detection, and whitespace
-   validation. Any failing check fails the pipeline.
-2. `make build` — compiles `./bin/gobigo`.
-3. Smoke checks — the built executable's `--help` and `--version` commands must exit with status 0.
-
-Both pipelines also run the advisory self-check trial in a job of its own that depends on nothing, so it runs
-independently of the QA and build sequence above rather than after it, and it gates neither of them; see
-[The advisory self-check trial](#the-advisory-self-check-trial).
+1. **QA** runs `make qa` to check formatting, `go vet`, golangci-lint, Markdown lint, gosec, tests with race
+   detection, and whitespace. If QA fails, the pipeline skips both remaining jobs.
+2. **[Advisory self-check](#the-advisory-self-check-trial)** runs `make complexity-check`. The build waits for
+   the report but can proceed even if the trial fails.
+3. **Build** runs `make build` to compile `./bin/gobigo`. Both `--help` and `--version` must exit successfully.
 
 CI installs the pinned QA tools with `make install-tools` before validating. `make qa` itself never installs tools or
 modifies files. QA tool versions are defined once, in the Makefile, and both pipelines use those exact versions.
@@ -1957,16 +1952,14 @@ its own status 2 for any failure while printing `make: *** [complexity-check] Er
 distinguish the cases reads the labeled line the target prints, not make's exit status. Both CI jobs capture make's
 status and print it.
 
-In CI the trial runs as a separately named job that is allowed to fail — `allow_failure: true` on GitLab and
-`continue-on-error: true` on GitHub — so an advisory outcome or a broken trial never blocks the required QA and build
-jobs. The job depends on nothing on either platform, so it is measured independently of them rather than after them.
-It is advisory, but its step still exits with a real status and prints the tail of its log on failure, so operational
-breakage stays visible instead of being suppressed. The full report names thousands of declarations, so the job
-redirects it to a temporary log, takes the exit status before anything else can abort the shell, and prints only the
-coverage counts, the numeric status, the limitations, and how to reproduce the full report locally. No report content
-reaches CI command syntax: the summary is filtered to the target's own summary lines, and both the summary and the
-failure excerpt pass through a byte filter that renders every non-printable character, carriage returns included, as
-`?` under a fixed plain-text label. No artifact is stored.
+After QA passes, both pipelines run the trial in a separate job before building. GitLab uses `allow_failure: true`
+and GitHub uses `continue-on-error: true` so a trial failure leaves the build eligible to run. The step preserves
+the exit status and prints the tail of the log on failure.
+
+The full report covers thousands of declarations. Each job captures it in a temporary log and prints only the
+coverage counts, status, limitations, and local reproduction command on success. The summary filter selects known
+report lines. Both the summary and failure excerpt replace non-printable bytes with `?`, and each diagnostic gets
+a fixed prefix so the runner cannot interpret it as a command. No artifact is stored.
 
 Limitations of the trial as it stands:
 

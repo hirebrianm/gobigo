@@ -124,15 +124,13 @@ status with an explicit conditional rather than a bare assignment after the comm
 whatever the recipe shell's errexit setting is, and make reports its own status for a failing recipe line rather than
 the command's, so callers read the labeled status line rather than make's exit status.
 
-The trial runs in CI as a separately named job that is allowed to fail on both platforms and depends on nothing, so it
-runs independently of the required QA and build jobs rather than after them, and blocks neither an advisory outcome
-nor a broken trial. The failing case still exits nonzero and prints its diagnostics, so operational breakage stays
-visible; nothing the tool prints reaches CI command syntax, since report lines pass a fixed label and a byte filter
-that renders every non-printable character as `?`. What the trial cannot do today is enforce anything. The analyzer
-establishes constant-time bounds for only a small fraction of GoBigO's own declarations and evidence is single-file,
-so the inventory is dominated by unknown bounds and no policy breach can be produced on this source. Promotion to a
-gate requires a meaningful share of established bounds first, then a measured inconclusive share, then repeated
-measurement; that measurement belongs to the architect, not to this trial.
+Both CI pipelines run the trial in a separate job after QA passes. A QA failure skips the trial and build.
+The build waits for the trial to finish and can proceed if the trial fails. Failures retain their exit status
+and diagnostics. The job filters report output and prefixes failure lines to keep them separate from CI commands.
+
+The trial inventories declarations without selecting a budget. Single-file analysis leaves most bounds unknown.
+Before enforcing a budget, measure how many bounds the analyzer establishes and how often results remain
+inconclusive across repeated runs. Enforcement needs enough coverage to make a passing result meaningful.
 
 ## 3. Complexity model
 

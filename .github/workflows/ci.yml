@@ -1,11 +1,8 @@
 # GitHub Actions — GoBigO CI
 #
-# GitHub is the public mirror of the authoritative GitLab repository. This
-# workflow mirrors the GitLab pipeline: one `ci` job runs `make qa` (formatting,
-# go vet, golangci-lint, Markdown lint, gosec, tests with race detection,
-# whitespace validation) followed by `make build` and executable smoke checks.
-# The advisory M1.6 self-check trial is a second job of its own that depends on
-# neither, so it runs alongside them and gates neither.
+# GitHub mirrors GitLab. QA must pass before the advisory self-check starts.
+# Build waits for the trial to finish, then compiles and smoke-tests the CLI
+# even if the trial failed.
 #
 # QA tool versions are pinned solely in the Makefile and installed with
 # `make install-tools` — no version duplication in this file. The Go
@@ -18,11 +15,6 @@
 # Makefile (which defines the QA tool versions) are the cache-key inputs;
 # the cached module store also spares re-downloading the QA tools'
 # dependencies on subsequent runs.
-#
-# QA and build share one job: the repository is small and `make qa` is already
-# the aggregate target, so splitting them would multiply setup cost without
-# reducing elapsed time (same rationale as the GitLab pipeline). The advisory
-# self-check trial is a separate job that depends on neither of them.
 
 name: CI
 
@@ -59,8 +51,8 @@ env:
   GOTOOLCHAIN: local
 
 jobs:
-  ci:
-    name: QA and build
+  qa:
+    name: QA
     # Standard hosted runner: no privileged execution. The preinstalled C
     # toolchain keeps CGO enabled, so the race detector works out of the box.
     runs-on: ubuntu-latest
@@ -101,22 +93,10 @@ jobs:
         # Default bash -e semantics: any failing check fails the job.
         run: make qa
 
-      - name: Build
-        run: make build
-
-      - name: Verify executable
-        # Smoke-check the built executable's implemented commands.
-        run: |
-          ./bin/gobigo --help
-          ./bin/gobigo --version
-
-  # M1.6 advisory self-check trial, in its own job so it can never gate the QA
-  # and build job above, and with no `needs`, so it starts with that job rather
-  # than after it. continue-on-error marks it advisory, but the step below still
-  # exits with the target's real status: an operational breakage of the trial
-  # shows up as a visibly failing step, not as an empty summary.
+  # Preserve diagnostics and the failing step status during the M1.6 trial.
   advisory-self-check:
     name: Advisory self-check (M1.6 trial)
+    needs: qa
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
@@ -151,7 +131,7 @@ jobs:
         # explicit `if`, before anything else, so the nonzero case is handled even
         # when the log holds nothing the summary filter matches. Every filter
         # below is guarded so the step also behaves under `pipefail`.
-        run: |
+        run: |-
           set -eu
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
@@ -186,3 +166,44 @@ jobs:
           echo "certifies a declaration; only a selected budget can. Reproduce the full report locally"
           echo "with 'make complexity-check'."
           echo "Advisory trial completed; this job is advisory and gates nothing."
+
+  build:
+    name: Build
+    # Accept either completed trial outcome. Respect cancellation and skipped jobs.
+    needs: [qa, advisory-self-check]
+    if: ${{ !cancelled() && needs.qa.result == 'success' && (needs.advisory-self-check.result == 'success' || needs.advisory-self-check.result == 'failure') }}
+    # Standard hosted runner: no privileged execution.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        # actions/checkout v7.0.1 (SHA-pinned; same pin as the jobs above)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          # The workflow never pushes; do not persist the token in .git/config.
+          persist-credentials: false
+
+      - name: Set up Go
+        # actions/setup-go v7.1.0 (SHA-pinned; same pin as the jobs above)
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+          # go.mod tracks module dependencies; the Makefile defines the QA
+          # tool versions, so changes to either invalidate the cache.
+          cache-dependency-path: |
+            go.mod
+            Makefile
+
+      - name: Show Go version
+        # Log the effective toolchain to confirm the pinned version is in use.
+        run: go version
+
+      - name: Build
+        run: make build
+
+      - name: Verify executable
+        # Smoke-check the built executable's implemented commands.
+        run: |
+          ./bin/gobigo --help
+          ./bin/gobigo --version
