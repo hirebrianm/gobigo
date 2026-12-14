@@ -156,6 +156,11 @@ func (a *analyzer) parentOf(n ast.Node) *syntax.Node {
 // composition: a body calling an unresolved function cannot be constant, and the
 // call's unknown is what makes the declaration unknown rather than a silent
 // omission of the call.
+//
+// A body whose only growing part is one proved range loop is lifted first, under
+// the narrow composition composeLinear states, because the ordinary composition
+// sums every statement's per-execution bound and would either drop the loop's growth
+// or refuse the body outright.
 func (a *analyzer) classifyDeclaration(funcDecl *ast.FuncDecl) classification {
 	if funcDecl.Body == nil {
 		return unknown(fmt.Sprintf("%s is declared without a body; its cost is not established by this file",
@@ -164,6 +169,9 @@ func (a *analyzer) classifyDeclaration(funcDecl *ast.FuncDecl) classification {
 	if funcDecl.Type.TypeParams != nil {
 		return unknown(fmt.Sprintf("%s is generic; its cost depends on type arguments this analysis does not see",
 			funcDecl.Name.Name))
+	}
+	if lifted, ok := a.composeLinear(funcDecl); ok {
+		return lifted
 	}
 	composed := a.composeBody(funcDecl.Body.List)
 	if composed.supported() {
@@ -202,12 +210,24 @@ func (a *analyzer) classifyClosure(literal *ast.FuncLit) classification {
 // every explanation below them. The assumptions of the supported statements are
 // carried up, so a body whose only weakness is an assumption stays conditional
 // rather than collapsing to unknown.
+//
+// A statement whose bound grows with an input size is not a constant, so it is
+// never summed into one here. This is the composition a function literal and every
+// declaration that is not lifted use, and it is the reason a supported linear child
+// cannot be collapsed into a Θ(1) in any context: the sum is over per-execution
+// bounds and a growing bound is not one of them.
 func (a *analyzer) composeBody(statements []ast.Stmt) classification {
 	var failed causeSet
 	var assumptions []string
 	for _, stmt := range statements {
 		child := a.classifyStatement(stmt)
 		failed.add(child)
+		if child.growing() {
+			// The statement's assumptions are not carried up with it: the body
+			// asserts nothing at all, so there is no bound for an assumption to
+			// qualify.
+			continue
+		}
 		assumptions = appendAssumptions(assumptions, child.assumptions...)
 	}
 	if cause := failed.text(); cause != "" {

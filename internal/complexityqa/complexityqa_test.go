@@ -9,14 +9,35 @@ import (
 )
 
 // constant is the bound the analyzer reports for a supported constant-time
-// declaration: a tight bound of exactly "1", established, with the rule that
-// produced it named. Every case that expects a pass starts from it.
+// declaration: a tight bound of the constant growth class, an expression of exactly
+// "1", established, with the rule that produced it named. Every case that expects a
+// pass starts from it.
 func constant() analysis.Bound {
 	return analysis.Bound{
 		Kind:       analysis.Theta,
 		Expression: "1",
+		Growth:     analysis.GrowthConstant,
 		Certainty:  analysis.CertaintyEstablished,
 		Evidence:   []string{"every statement in the body is a supported constant-time operation"},
+	}
+}
+
+// linear is the bound the analyzer reports for a declaration whose one proved range
+// loop makes its inclusive cost linear: a tight bound of the linear growth class, an
+// expression of "1 + n", the size it grows in carried on the bound's own dimension,
+// established, with the rules that produced it named.
+func linear() analysis.Bound {
+	return analysis.Bound{
+		Kind:       analysis.Theta,
+		Expression: "1 + n",
+		Growth:     analysis.GrowthLinear,
+		Dimension: analysis.Dimension{
+			Name:       "values",
+			Symbol:     "n",
+			Definition: "n = len(values)",
+		},
+		Certainty: analysis.CertaintyEstablished,
+		Evidence:  []string{"the body holds exactly one range loop and the rules proved it linear"},
 	}
 }
 
@@ -62,6 +83,161 @@ func TestConstantBudgetAcceptsAnEstablishedConstant(t *testing.T) {
 	}
 }
 
+// TestLinearBudgetIsAProvenExceedance covers the one bound the analyzer reports that
+// grows: an established Θ(1 + n) with the size it grows in carried on the bound's own
+// dimension. It is proven over the constant budget, and the fact carries that size so
+// a report can name it.
+func TestLinearBudgetIsAProvenExceedance(t *testing.T) {
+	fact := complexityqa.FactOf(complexityqa.Declaration{Name: "Sum", Bound: linear()})
+	if !fact.Supported() || fact.Growth != complexityqa.GrowthLinear {
+		t.Fatalf("an established linear bound was not read as the linear class: %+v", fact)
+	}
+	if !fact.Established {
+		t.Errorf("an established linear bound was not read as established: %+v", fact)
+	}
+	if fact.Dimension.Definition != "n = len(values)" || fact.Dimension.Symbol != "n" {
+		t.Errorf("the fact did not carry the bound's own dimension: %+v", fact.Dimension)
+	}
+	if verdict := complexityqa.Compare(selected(), fact); verdict != complexityqa.VerdictOver {
+		t.Errorf("verdict = %v, want %v", verdict, complexityqa.VerdictOver)
+	}
+}
+
+// TestLinearFactsFailClosed covers every way a growing bound can fail to be a fact.
+// Each of them must yield no growth class at all, so none is ever an exceedance: a
+// fabricated expression, a class that disagrees with the expression or the dimension
+// beside it, a missing dimension, a missing rule, a conditional bound, and a bound
+// that rests on an assumption are each a claim nobody can check.
+func TestLinearFactsFailClosed(t *testing.T) {
+	noDimension := linear()
+	noDimension.Dimension = analysis.Dimension{}
+	emptySymbol := linear()
+	emptySymbol.Dimension.Symbol = "   "
+	fabricated := analysis.Bound{
+		Kind:       analysis.Theta,
+		Expression: "1 + n",
+		Certainty:  analysis.CertaintyEstablished,
+		Evidence:   []string{"a rule"},
+	}
+	stringOnly := analysis.Bound{
+		Kind:       analysis.Theta,
+		Expression: "n",
+		Growth:     analysis.GrowthLinear,
+		Dimension: analysis.Dimension{
+			Name: "values", Symbol: "n", Definition: "n = len(values)",
+		},
+		Certainty: analysis.CertaintyEstablished,
+		Evidence:  []string{"a rule"},
+	}
+	contradictory := linear()
+	contradictory.Expression = "1"
+	unproved := linear()
+	unproved.Certainty = analysis.CertaintyUnknown
+	conditional := linear()
+	conditional.Certainty = analysis.CertaintyConditional
+	conditional.Assumptions = []string{"the predeclared name is not shadowed"}
+	inconsistent := linear()
+	inconsistent.Assumptions = []string{"the predeclared name is not shadowed"}
+	unevidenced := linear()
+	unevidenced.Evidence = nil
+	blankEvidence := linear()
+	blankEvidence.Evidence = []string{"  "}
+	noName := linear()
+	noName.Dimension.Name = ""
+	blankName := linear()
+	blankName.Dimension.Name = "  "
+	blankIdentifier := linear()
+	blankIdentifier.Dimension.Name = "_"
+	noDefinition := linear()
+	noDefinition.Dimension.Definition = ""
+	definedElsewhere := linear()
+	definedElsewhere.Dimension.Name = "rows"
+	definitionElsewhere := linear()
+	definitionElsewhere.Dimension.Definition = "k = len(xs)"
+	ownNameIsSymbol := linear()
+	ownNameIsSymbol.Dimension.Name = "n"
+	ownNameIsSymbol.Dimension.Definition = "n = len(n)"
+	numericSymbol := linear()
+	numericSymbol.Dimension.Symbol = "0"
+	numericSymbol.Expression = "1 + 0"
+	definesANumber := linear()
+	definesANumber.Dimension.Definition = "0 = len(values)"
+
+	cases := map[string]analysis.Bound{
+		"a linear class with no dimension":               noDimension,
+		"a linear class whose symbol is blank":           emptySymbol,
+		"a linear expression with no growth class":       fabricated,
+		"a linear growth class and a plain symbol":       stringOnly,
+		"a linear class stating the constant":            contradictory,
+		"a linear bound of unknown certainty":            unproved,
+		"a conditional linear bound":                     conditional,
+		"an established linear bound with an assumption": inconsistent,
+		"a linear bound with no evidence":                unevidenced,
+		"a linear bound whose only evidence is blank":    blankEvidence,
+		"a linear class with no parameter name":          noName,
+		"a linear class whose parameter name is blank":   blankName,
+		"a linear class whose parameter is the blank":    blankIdentifier,
+		"a linear class with no definition":              noDefinition,
+		"a definition that names another parameter":      definedElsewhere,
+		"a definition of another symbol over another":    definitionElsewhere,
+		"a parameter named n stated in n":                ownNameIsSymbol,
+		"a symbol that is not an identifier":             numericSymbol,
+		"a definition that defines a number":             definesANumber,
+	}
+	for name, bound := range cases {
+		t.Run(name, func(t *testing.T) {
+			fact := complexityqa.FactOf(complexityqa.Declaration{Name: "Sum", Bound: bound})
+			if fact.Supported() {
+				t.Errorf("bound %+v yielded a supported fact %+v", bound, fact)
+			}
+			if verdict := complexityqa.Compare(selected(), fact); verdict != complexityqa.VerdictInconclusive {
+				t.Errorf("verdict = %v, want %v", verdict, complexityqa.VerdictInconclusive)
+			}
+		})
+	}
+}
+
+// TestBothApprovedSymbolsAreAdmitted covers the two sizes a growing bound may
+// legitimately state, and the ordinary constant beside them.
+//
+// Reasoning: the guard has to admit what the analyzer actually produces rather than
+// only refuse bad fields, and the analyzer states a growth in n unless the ranged
+// parameter is itself named n, in which case it states m. Both forms carry a real
+// parameter, the approved symbol for it, and a definition built from exactly those
+// two, so both are proven exceedances; an ordinary constant is still a fit, so the
+// guard is not a blanket refusal of every bound that carries or lacks a dimension.
+func TestBothApprovedSymbolsAreAdmitted(t *testing.T) {
+	renamed := analysis.Bound{
+		Kind:       analysis.Theta,
+		Expression: "1 + m",
+		Growth:     analysis.GrowthLinear,
+		Dimension: analysis.Dimension{
+			Name: "n", Symbol: "m", Definition: "m = len(n)",
+		},
+		Certainty: analysis.CertaintyEstablished,
+		Evidence:  []string{"the body holds exactly one range loop and the rules proved it linear"},
+	}
+	for name, bound := range map[string]analysis.Bound{"a size stated in n": linear(), "a size stated in m": renamed} {
+		fact := complexityqa.FactOf(complexityqa.Declaration{Name: "Sum", Bound: bound})
+		if !fact.Supported() || fact.Growth != complexityqa.GrowthLinear {
+			t.Errorf("%s: bound %+v yielded %+v, want the linear class", name, bound, fact)
+		}
+		if fact.Dimension != bound.Dimension {
+			t.Errorf("%s: the fact carried %+v, want %+v", name, fact.Dimension, bound.Dimension)
+		}
+		if verdict := complexityqa.Compare(selected(), fact); verdict != complexityqa.VerdictOver {
+			t.Errorf("%s: verdict = %v, want %v", name, verdict, complexityqa.VerdictOver)
+		}
+	}
+	constantFact := complexityqa.FactOf(complexityqa.Declaration{Name: "Answer", Bound: constant()})
+	if !constantFact.Supported() || constantFact.Growth != complexityqa.GrowthConstant {
+		t.Errorf("an ordinary constant bound yielded %+v", constantFact)
+	}
+	if verdict := complexityqa.Compare(selected(), constantFact); verdict != complexityqa.VerdictWithin {
+		t.Errorf("verdict = %v, want %v", verdict, complexityqa.VerdictWithin)
+	}
+}
+
 // TestUnsupportedBoundsAreNeverAPass covers every shape of "no bound here". Each
 // of them must fail closed, because a missing, unknown, conditional, unevidenced,
 // or self-contradictory bound says nothing about whether the declaration fits the
@@ -87,6 +263,16 @@ func TestUnsupportedBoundsAreNeverAPass(t *testing.T) {
 		"a conditional bound":                                  conditional(),
 		"an established bound still carrying an assumption":    inconsistent(),
 		"a bound outside the closed case":                      {Kind: analysis.Theta, Expression: "1", Certainty: analysis.CertaintyUnknown},
+		"a constant class carrying a growing dimension": {
+			Kind:       analysis.Theta,
+			Expression: "1",
+			Growth:     analysis.GrowthConstant,
+			Dimension: analysis.Dimension{
+				Name: "values", Symbol: "n", Definition: "n = len(values)",
+			},
+			Certainty: analysis.CertaintyEstablished,
+			Evidence:  []string{"a rule"},
+		},
 	}
 	for name, bound := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -213,10 +399,10 @@ func TestExpressionIsNotParsed(t *testing.T) {
 }
 
 // TestSyntheticOverBudgetVerdict exercises the comparator's over-budget verdict
-// on synthetic growth facts. The analyzer classifies constant-time operations
-// only and reports no larger bound, so no run over real source reaches this
-// verdict today; these facts stand in for the growth classes a future analyzer
-// will report, and they are not analyzer output.
+// across the full closed set of growth classes. The analyzer proves constant and
+// linear bounds today — TestLinearBudgetIsAProvenExceedance covers the linear one
+// on a real fact — so the superlinear classes here stand in for the growth
+// classes a future analyzer will report, and are not analyzer output.
 //
 // Only three classes exist, and the two superconstant ones are here to prove the
 // comparator: a class that grows faster than a constant is Over, and the absence
@@ -765,10 +951,11 @@ func TestAScopedCheckFailsClosed(t *testing.T) {
 		})
 	}
 
-	// A scoped exceedance outranks everything else too. No run over real source can
-	// produce one today, because the analyzer reports a constant bound only, so it
-	// is exercised on a synthetic growth fact rather than an invented analyzer
-	// output, exactly as the whole-declaration comparator is.
+	// A scoped exceedance outranks everything else too. Real source produces one
+	// through the CLI — an unskipped linear statement in a partially excluded
+	// declaration — but the precedence rule is exercised here on a synthetic growth
+	// fact, independently of analyzer coverage, exactly as the whole-declaration
+	// comparator is.
 	summary := complexityqa.Aggregate(selected(), complexityqa.Run{
 		Partial: []complexityqa.Partial{{
 			Assessed: []complexityqa.Assessed{{

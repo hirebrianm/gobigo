@@ -1,0 +1,173 @@
+package analysis
+
+import (
+	"go/ast"
+)
+
+// composeLinear lifts one range loop's established linear bound to the inclusive
+// bound of the named declaration that holds it, and reports whether the shape is
+// narrow enough for the lift to be sound.
+//
+// The loop's own bound is per entry into that loop. It becomes a bound per invocation
+// of the declaration only when nothing else in the body can change what the loop
+// counts, skip the loop, end the invocation early, or add work the loop's bound does
+// not already cover. So the body may hold exactly one range statement whose bound the
+// rules proved linear, and every other direct statement must be a straight-line
+// fixed-width scalar operation the rules also bound — with at most one ordinary
+// return, and only as the body's last statement, handing back only the operands the
+// same allowlist admits.
+//
+// Everything else refuses the lift and the declaration keeps whatever its ordinary
+// composition reports, even where the loop itself has a per-entry result: a second
+// loop, a loop whose time is not proved, a conditional, a call, a branch, a labeled
+// or control-transferring statement, a return before the range, an index, a
+// dereference, a division, a remainder, a variable shift, a store into or a read of
+// the slice the loop ranges over, a generic declaration, or a declaration the checker
+// reported a problem anywhere in.
+//
+// Only a named declaration is lifted. A function literal is composed by composeBody
+// alone, so a loop inside one never reaches here and never lifts its closure.
+func (a *analyzer) composeLinear(declaration *ast.FuncDecl) (classification, bool) {
+	if declaration.Body == nil || a.declarationHasProblems(declaration) {
+		return classification{}, false
+	}
+	index, loop, ok := a.linearLoop(declaration.Body.List)
+	if !ok {
+		return classification{}, false
+	}
+	state, ok := a.traversalOf(loop)
+	if !ok {
+		return classification{}, false
+	}
+	rest := declaration.Body.List[index+1:]
+	// A body may end in a single ordinary return, and only there: a return anywhere
+	// else is a path out of the invocation that the loop's bound does not cover, and
+	// the statements a return would sit among are then not all reached.
+	returned := false
+	if last := len(rest) - 1; last >= 0 {
+		if _, ok := rest[last].(*ast.ReturnStmt); ok {
+			rest, returned = rest[:last], true
+		}
+	}
+	if !a.straightLine(declaration.Body.List[:index], &state) || !a.straightLine(rest, &state) {
+		return classification{}, false
+	}
+	if returned {
+		closing := declaration.Body.List[len(declaration.Body.List)-1]
+		if !a.returnedOperandsComplete(closing, &state) || !constantPerExecution(a.classifyStatement(closing)) {
+			return classification{}, false
+		}
+	}
+	dimension := state.dimension()
+	return linear(linearDeclarationEvidence(dimension), dimension, declarationLinearReason(dimension)), true
+}
+
+// linearLoop returns the index and the syntax of the one range statement of a body
+// whose own bound the rules proved linear, and reports whether there is exactly one.
+//
+// A body with a second loop is refused even when both are proved: the cost of two
+// traversals is a sum this composition does not perform, and reporting either one's
+// bound as the declaration's would understate the other. A loop the rules proved a
+// count for but not a time is refused too — an unproved loop is an unknown, and an
+// unknown beside a proved one does not become a bound.
+func (a *analyzer) linearLoop(statements []ast.Stmt) (int, *ast.RangeStmt, bool) {
+	index, loop := -1, (*ast.RangeStmt)(nil)
+	for position, statement := range statements {
+		rangeStatement, ok := statement.(*ast.RangeStmt)
+		if !ok {
+			continue
+		}
+		if index >= 0 {
+			return 0, nil, false
+		}
+		class := a.classifyStatement(statement)
+		if !class.bound.Supported() || class.bound.Growth != GrowthLinear {
+			return 0, nil, false
+		}
+		index, loop = position, rangeStatement
+	}
+	if index < 0 || loop == nil {
+		return 0, nil, false
+	}
+	return index, loop, true
+}
+
+// returnedOperandsComplete reports whether one body statement hands its results back
+// as straight-line non-panicking work over storage the rules recognize.
+//
+// The closing return is held to the same allowlist as every other statement of the
+// body, and for the same two reasons. A result the rules classify as constant per
+// execution can still panic — a division, a remainder, or a variable shift by a value
+// the traversal produced is the ordinary case — so the classification alone does not
+// say the invocation ends cleanly. And a result that reads the slice the loop ranges
+// over, or reaches it through an index, contradicts the fact the lift rests on: the
+// claim that nothing outside the loop touches that slice would be false, and an index
+// is storage work the rules bound without the allowlist ever admitting it.
+//
+// A statement that is not a return is refused, so this is never reached for a shape
+// the caller did not already establish as the body's last statement.
+func (a *analyzer) returnedOperandsComplete(statement ast.Stmt, state *traversal) bool {
+	returnStatement, ok := statement.(*ast.ReturnStmt)
+	if !ok {
+		return false
+	}
+	for _, result := range returnStatement.Results {
+		if !a.operandIsScalar(result, state) {
+			return false
+		}
+	}
+	return true
+}
+
+// straightLine reports whether every direct statement of a slice is a straight-line
+// fixed-width scalar operation the rules also bound.
+//
+// The shape is asked twice and both answers are required. The allowlist is what
+// refuses the constructs that end a traversal early, block, panic, or reach storage
+// the rules do not cover — including every read of and write to the slice parameter
+// the loop ranges over, which is what keeps the length at function entry the length
+// the loop counted. The classification is what refuses a shape the allowlist admits
+// but the rules could not actually bound: an index is on neither list of a caller's
+// making, but an unsupported one is not constant, and an assumption is a precondition
+// rather than evidence.
+//
+// A return is not on the allowlist, so a return before the loop is refused here.
+func (a *analyzer) straightLine(statements []ast.Stmt, state *traversal) bool {
+	for _, statement := range statements {
+		if !a.statementCompletes(statement, state) {
+			return false
+		}
+		if !constantPerExecution(a.classifyStatement(statement)) {
+			return false
+		}
+	}
+	return true
+}
+
+// declarationLinearReason states why one declaration's inclusive time is linear in
+// the size its one loop is stated in, naming both the size and the scope.
+func declarationLinearReason(dimension Dimension) string {
+	return "the body holds exactly one range loop, whose inclusive cost is Θ(1 + " + dimension.Symbol +
+		") per entry into it; every other direct statement is a constant-time straight-line operation, " +
+		"nothing in the body can skip the loop or change the length it counts, so the inclusive cost per " +
+		"invocation is Θ(1 + " + dimension.Symbol + ") where " + dimension.Definition
+}
+
+// linearDeclarationEvidence names the facts that establish one declaration's
+// inclusive Θ(1 + symbol) bound, one clause per fact.
+func linearDeclarationEvidence(dimension Dimension) []string {
+	name := dimension.Name
+	return []string{
+		"the body holds exactly one range loop and the rules proved that loop's inclusive cost linear, " +
+			"so it accounts for the whole of the growth in the bound",
+		"every other direct statement of the body is a straight-line fixed-width scalar operation with an " +
+			"established unconditional Θ(1) bound and real evidence, so each adds a constant per invocation",
+		"the loop is a direct statement of the body reached without any branch, return, call, or control " +
+			"transfer, so no invocation skips it and no invocation enters it twice",
+		"no statement outside the loop reads or writes the slice parameter the loop ranges over, so the " +
+			"length that parameter held at function entry is the length " + dimension.Symbol + " counted at " +
+			"range entry, and " + name + " is that same parameter",
+		"the checker reported no problem anywhere in the declaration, so its evidence is complete rather " +
+			"than partly missing",
+	}
+}

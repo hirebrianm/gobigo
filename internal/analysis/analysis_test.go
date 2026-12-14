@@ -604,6 +604,11 @@ func parseFixture(t *testing.T, src string) (*ast.File, error) {
 // not per file: both are established, each in its own dimension, and neither is
 // reported for the other or summed.
 //
+// Every fixture here also carries the loop's own inclusive time, because every one of
+// them has a body the rules bound at Θ(1) per entry. The bound is asserted alongside
+// the count and never read out of it: the two must state the same size in the same
+// symbol, and the bound's growth class is the typed one rather than a rendered string.
+//
 // The parameter named n is the other half of that: the size symbol a count is stated
 // in is n, but not when the source already uses n for the parameter itself, so that
 // count is stated in m. The symbol is asserted separately from the definition, and
@@ -712,9 +717,28 @@ func NamedN(n []int) int {
 		if len(result.Trips.Evidence) == 0 {
 			t.Errorf("%s: the trip count carries no evidence", want.anchor)
 		}
-		// The count is a frequency, so the loop's own bound stays unknown.
-		if result.Supported() {
-			t.Errorf("%s: the loop reports a cost composed from its trip count", want.anchor)
+		// The loop's inclusive time is established here too, and it states the same
+		// size in the same symbol as the count does.
+		if !result.Supported() {
+			t.Errorf("%s: the loop reports no bound", want.anchor)
+			continue
+		}
+		if result.Time.Growth != analysis.GrowthLinear {
+			t.Errorf("%s: growth = %d, want the linear class", want.anchor, result.Time.Growth)
+		}
+		if got, wantBound := result.Time.Expression, "1 + "+symbol; got != wantBound {
+			t.Errorf("%s: expression = %q, want %q", want.anchor, got, wantBound)
+		}
+		if result.Time.Dimension != result.Trips.Dimension {
+			t.Errorf("%s: bound dimension %+v differs from the count's %+v",
+				want.anchor, result.Time.Dimension, result.Trips.Dimension)
+		}
+		if result.Time.Certainty != analysis.CertaintyEstablished {
+			t.Errorf("%s: bound certainty = %v, want established", want.anchor, result.Time.Certainty)
+		}
+		if len(result.Time.Evidence) == 0 || len(result.Time.Assumptions) != 0 {
+			t.Errorf("%s: bound evidence %+v or assumptions %+v are not what an established bound carries",
+				want.anchor, result.Time.Evidence, result.Time.Assumptions)
 		}
 	}
 }
@@ -1274,15 +1298,18 @@ func F(n []int) int {
 	}
 }
 
-// TestTripCountsAreIndependentOfBounds covers the rule that a frequency is never
-// folded into a bound.
+// TestBodyCountsAreNeverMultipliedIntoStatements covers the rule that a count stays
+// a count: no statement's own result is scaled by the number of times its enclosing
+// loop is entered.
 //
-// Reasoning: the loop's Time and the enclosing declaration's Time are both unknown
-// in the supported fixture, which is the whole point of the separation: the count
-// says how many times the body runs, and nothing in this increment composes that
-// with the cost of the body. A report that turned the count into a bound would make
-// the two indistinguishable.
-func TestTripCountsAreIndependentOfBounds(t *testing.T) {
+// Reasoning: the accumulator inside the loop body runs once per element, and its own
+// result is still the per-execution Θ(1) it always was. A report that folded the loop
+// into its statements would render the accumulator as Θ(n) per execution and double
+// count the traversal — once in the statement and once in the loop's bound. So the
+// accumulator keeps its ordinary result, the loop is the only target carrying a
+// count, and the only targets carrying a growing bound are the loop and the
+// declaration that lifts it.
+func TestBodyCountsAreNeverMultipliedIntoStatements(t *testing.T) {
 	const src = `package demo
 
 func Sum(values []int) int {
@@ -1295,22 +1322,29 @@ func Sum(values []int) int {
 `
 	report, _ := analyzeSource(t, src)
 	counted := 0
+	growing := 0
 	for _, result := range report.Results {
-		if result.Trips == nil {
-			continue
+		if result.Trips != nil {
+			counted++
+			if result.Kind != analysis.TargetStatement {
+				t.Errorf("a %v carries a count, which belongs to a range statement", result.Kind)
+			}
+			if result.Trips.Scope != "per entry into this loop" ||
+				result.Trips.Dimension.Definition != "n = len(values)" {
+				t.Errorf("count = %+v", *result.Trips)
+			}
 		}
-		counted++
-		if result.Supported() {
-			t.Errorf("the %v at line %d carries a supported bound alongside its count",
-				result.Kind, result.Target.Range.Start.Line)
-		}
-		if result.Trips.Scope != "per entry into this loop" ||
-			result.Trips.Dimension.Definition != "n = len(values)" {
-			t.Errorf("count = %+v", *result.Trips)
+		if result.Supported() && result.Time.Growth == analysis.GrowthLinear {
+			growing++
 		}
 	}
 	if counted != 1 {
 		t.Errorf("%d counts reported, want 1", counted)
+	}
+	// Exactly two targets grow: the loop itself and the declaration that lifts it.
+	// Nothing inside the body does.
+	if growing != 2 {
+		t.Errorf("%d results report a growing bound, want 2", growing)
 	}
 	// The accumulator's own per-execution result is the ordinary assignment result,
 	// unchanged by the count that sits above it.
@@ -1324,17 +1358,15 @@ func Sum(values []int) int {
 	if assignment.Trips != nil {
 		t.Errorf("the assignment carries a count, which belongs to the loop")
 	}
-	for _, name := range []string{"Sum"} {
-		result := findResult(t, report, src, analysis.TargetFunction, "func "+name)
-		if result == nil {
-			t.Fatalf("no result for %s", name)
-		}
-		if result.Supported() {
-			t.Errorf("%s reports a supported bound: %s", name, describeBound(*result))
-		}
-		if result.Trips != nil {
-			t.Errorf("%s carries a count, which belongs to the loop", name)
-		}
+	result := findResult(t, report, src, analysis.TargetFunction, "func Sum")
+	if result == nil {
+		t.Fatal("no result for Sum")
+	}
+	if result.Time.Growth != analysis.GrowthLinear {
+		t.Errorf("Sum reports growth %d, want the linear class", result.Time.Growth)
+	}
+	if result.Trips != nil {
+		t.Errorf("Sum carries a count, which belongs to the loop")
 	}
 }
 

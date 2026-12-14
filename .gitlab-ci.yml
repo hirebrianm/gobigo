@@ -166,8 +166,8 @@ advisory-self-check:
         | LC_ALL=C tr -c '[:print:]\n' '?' || true
       echo "--- limitations ---"
       echo "No budget is selected, so this inventories declarations and enforces no policy: no"
-      echo "declaration is certified, and the analyzer reports constant-time bounds only, so no"
-      echo "budget violation can be demonstrated on real source. Evidence is single-file, so most"
-      echo "declarations stay unknown. A bare check never certifies a declaration; only a selected"
-      echo "budget can. Reproduce the full report locally with 'make complexity-check'."
+      echo "declaration is certified, and a bare run demonstrates no budget violation whatever the"
+      echo "bound. Evidence is single-file, so most declarations stay unknown. A bare check never"
+      echo "certifies a declaration; only a selected budget can. Reproduce the full report locally"
+      echo "with 'make complexity-check'."
       echo "Advisory trial completed; this job is allowed to fail and gates nothing."

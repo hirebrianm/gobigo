@@ -45,6 +45,54 @@ func (c classification) supported() bool { return c.bound.Supported() }
 // failed reports whether the classification is unsupported.
 func (c classification) failed() bool { return !c.supported() }
 
+// growing reports whether a classification carries a supported bound that grows
+// with an input size.
+//
+// Such a bound is not a constant, so no rule that sums its children into a constant
+// may accept one. The test is on the typed growth class and never on the rendered
+// expression, so a bound that merely looks like a constant cannot slip through it.
+func (c classification) growing() bool {
+	return c.bound.Supported() && c.bound.Growth != GrowthConstant
+}
+
+// growingCause is the root cause an enclosing operation reports in place of a child
+// whose bound grows with an input size and names none of its own.
+const growingCause = "a supported part of it has an inclusive cost that grows with an input size"
+
+// constantPerExecution reports whether a classification carries the one shape of
+// child result a composition of constant work may accept: an established Θ(1) bound
+// with real evidence and no assumption.
+//
+// Every half matters. An unsupported or unevidenced bound names nothing behind it,
+// an assumption is a precondition the file could not settle, and a bound that grows
+// is not a constant however it renders. The expression is checked against the growth
+// class only to refuse a bound whose own halves disagree.
+func constantPerExecution(class classification) bool {
+	bound := class.bound
+	if !bound.Supported() || bound.Growth != GrowthConstant || bound.Expression != "1" {
+		return false
+	}
+	if bound.Certainty != CertaintyEstablished || len(bound.Assumptions) > 0 {
+		return false
+	}
+	return hasEvidence(bound.Evidence)
+}
+
+// hasEvidence reports whether every entry of an evidence list names a rule: the list
+// is non-empty and no entry is empty or blank whitespace. An evidence list whose
+// entries are all blank names nothing that supports the bound it is attached to.
+func hasEvidence(evidence []string) bool {
+	if len(evidence) == 0 {
+		return false
+	}
+	for _, entry := range evidence {
+		if strings.TrimSpace(entry) == "" {
+			return false
+		}
+	}
+	return true
+}
+
 // causeSet collects the distinct root causes that made an operation fail.
 //
 // The cap is what bounds a reason's size. A wide or deep expression can have
@@ -60,9 +108,21 @@ type causeSet struct {
 const maxCauses = 2
 
 // add records one child's root cause.
+//
+// A growing child is recorded too. It is not a failed child — it carries a supported
+// bound — but its bound is not a constant, so a parent that sums its children into
+// one has to report why it cannot, and the child's own cause is that reason.
 func (c *causeSet) add(child classification) {
 	if child.failed() {
 		c.addCause(child.cause)
+		return
+	}
+	if child.growing() {
+		cause := child.cause
+		if cause == "" {
+			cause = growingCause
+		}
+		c.addCause(cause)
 	}
 }
 
@@ -103,7 +163,20 @@ func (c causeSet) text() string {
 // conditional, because its cost includes evaluating the conditional one: reporting
 // the parent as established would drop a precondition the parent depends on, and
 // the reader would have to know to look at the child to find it.
+//
+// The same rule closes the parent off from a child that grows. An operation is
+// constant only when every part of it is, so one part whose bound grows with an
+// input size makes the parent assert nothing rather than collapse that growth into
+// a constant. The guard is here and not only at the callers because the callers are
+// exactly the places that decide a whole operation is supported.
 func promote(evidence []string, reason string, children ...classification) classification {
+	var failed causeSet
+	for _, child := range children {
+		failed.add(child)
+	}
+	if cause := failed.text(); cause != "" {
+		return unsupported("the operation is not a supported constant-time operation", cause)
+	}
 	var assumptions []string
 	for _, child := range children {
 		assumptions = appendAssumptions(assumptions, child.assumptions...)
@@ -141,6 +214,7 @@ func constant(evidence []string, reason string) classification {
 		bound: Bound{
 			Kind:       Theta,
 			Expression: "1",
+			Growth:     GrowthConstant,
 			Certainty:  CertaintyEstablished,
 			Evidence:   evidence,
 		},
@@ -155,6 +229,7 @@ func conditionalConstant(evidence []string, assumptions []string, reason string)
 		bound: Bound{
 			Kind:        Theta,
 			Expression:  "1",
+			Growth:      GrowthConstant,
 			Certainty:   CertaintyConditional,
 			Evidence:    evidence,
 			Assumptions: assumptions,
@@ -163,6 +238,29 @@ func conditionalConstant(evidence []string, assumptions []string, reason string)
 		assumptions: assumptions,
 	}
 }
+
+// linear builds the inclusive Θ(1 + symbol) bound of one target whose cost is one
+// fixed setup plus one Θ(1) unit for every entry the size counts.
+//
+// The setup is kept in the expression instead of being simplified away, so the bound
+// is also true of a zero-length input: at zero it costs Θ(1) and not nothing.
+func linear(evidence []string, dimension Dimension, reason string) classification {
+	return classification{
+		bound: Bound{
+			Kind:       Theta,
+			Expression: linearExpression(dimension.Symbol),
+			Growth:     GrowthLinear,
+			Dimension:  dimension,
+			Certainty:  CertaintyEstablished,
+			Evidence:   evidence,
+		},
+		reason: reason,
+	}
+}
+
+// linearExpression renders the bounded function of a bound that grows in one input
+// size: the setup, then the symbol the size is written in.
+func linearExpression(symbol string) string { return "1 + " + symbol }
 
 // unknown builds an unsupported classification whose reason is also its root
 // cause: this is the shape of a rule that stopped at something it could not

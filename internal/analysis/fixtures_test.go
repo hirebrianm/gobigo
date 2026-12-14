@@ -16,10 +16,11 @@ import (
 
 const (
 	// establishedBound and conditionalBound are how describeBound renders the
-	// two supported constant bounds, so an expectation states the whole claim
-	// rather than only its kind.
+	// two supported constant bounds, and linearBound the one supported growing
+	// bound, so an expectation states the whole claim rather than only its kind.
 	establishedBound = "Θ(1)/established"
 	conditionalBound = "Θ(1)/conditional"
+	linearBound      = "Θ(1 + n)/established"
 	boundUnknown     = "unknown"
 )
 
@@ -275,12 +276,14 @@ func Max[T int | float64](a, b T) T {
 
 // TestLoopWithConstantCostBody covers a loop whose body is supported.
 //
-// Reasoning: the loop's inclusive cost is not composed, so the loop and the
-// function are unknown. Its trip count is a separate fact and is established
-// here, because the ranged expression is the enclosing function's own slice
-// parameter and every statement of the body completes. The statements inside
-// the body are constant per execution, and that question is independent of how
-// many times the loop runs, so they keep their own results and no count.
+// Reasoning: the loop's body is constant per entry, its ranged expression is the
+// enclosing function's own slice parameter, and every statement of the body
+// completes, so both of its facts are established: an exact body count of one per
+// element, and an inclusive Θ(1 + n) per entry into it. The enclosing declaration
+// holds nothing but that loop and a declaration and a return around it, so it lifts
+// the same bound. The statements inside the body stay constant per execution, and
+// that question is independent of how many times the loop runs, so they keep their
+// own results and no count.
 func TestLoopWithConstantCostBody(t *testing.T) {
 	const src = `package demo
 
@@ -295,12 +298,14 @@ func Total(xs []int) int {
 	report, _ := analyzeSource(t, src)
 	checkResults(t, report, src, []want{
 		{kind: analysis.TargetFunction, name: "Total", anchor: "func Total",
-			bound: boundUnknown, reason: "the inclusive cost of a range loop is not composed"},
+			bound: linearBound, certainty: analysis.CertaintyEstablished,
+			reason: "per invocation is Θ(1 + n) where n = len(xs)"},
 		{kind: analysis.TargetStatement, anchor: "count := 0",
 			bound: establishedBound, certainty: analysis.CertaintyEstablished,
 			reason: "short declaration"},
 		{kind: analysis.TargetStatement, anchor: "for _, x := range xs {",
-			bound: boundUnknown, reason: "the inclusive cost of a range loop is not established"},
+			bound: linearBound, certainty: analysis.CertaintyEstablished,
+			reason: "per entry into this loop is Θ(1 + n)"},
 		{kind: analysis.TargetStatement, anchor: "count += x",
 			bound: establishedBound, certainty: analysis.CertaintyEstablished,
 			reason: "assignment"},

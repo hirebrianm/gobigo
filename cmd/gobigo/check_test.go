@@ -327,7 +327,7 @@ func TestCheckBadTargetsAndInvalidFlagsAreDistinct(t *testing.T) {
 // opaque or unsupported operation names its own cause.
 func TestCheckReportsEachDeclarationsOwnReason(t *testing.T) {
 	sources := "package demo\n\n// Length reports a slice length.\nfunc Length(xs []int) int {\n\tn := len(xs)\n\treturn n\n}\n\n" +
-		"// Total sums a slice.\nfunc Total(xs []int) int {\n\ttotal := 0\n\tfor _, x := range xs {\n\t\ttotal += x\n\t}\n\treturn total\n}\n"
+		"// Total sums a slice by index.\nfunc Total(xs []int) int {\n\ttotal := 0\n\tfor i := 0; i < len(xs); i++ {\n\t\ttotal += xs[i]\n\t}\n\treturn total\n}\n"
 	root := workspace(t, map[string]string{"demo.go": sources})
 	before := snapshotTree(t, root)
 	stdout, stderr, code := execute(t, "check", "--max-time="+budgetToken, "demo.go")
@@ -518,12 +518,109 @@ func TestCheckPassesEveryEstablishedConstant(t *testing.T) {
 	requireTreeUnchanged(t, root, before)
 }
 
+// sumLinear is the canonical sum: one range loop over the declaration's own slice
+// parameter with straight-line fixed-width scalar body work, the exact shape the
+// linear proof is stated for.
+const sumLinear = `package demo
+
+// Sum adds a slice.
+func Sum(values []int) int {
+	total := 0
+	for _, v := range values {
+		total += v
+	}
+	return total
+}
+`
+
+// TestCheckReportsAProvenLinearExceedance covers the finding a real violation
+// produces: the proved Θ(1 + n) bound grows with an input size, so it exceeds the
+// constant time budget, and the finding names the declaration, its physical
+// position, the bound, the size it grows in and the scope it is measured over, the
+// budget it is compared against, and the run states its outcome and exits 2.
+//
+// The same file under a bare check stays an inventory: the proved bound is reported
+// with its size, nothing is decided against a policy, and the run is inconclusive,
+// because a violation requires a selected budget.
+func TestCheckReportsAProvenLinearExceedance(t *testing.T) {
+	root := workspace(t, map[string]string{"demo.go": sumLinear})
+	before := snapshotTree(t, root)
+
+	stdout, stderr, code := execute(t, "check", "--max-time="+budgetToken, "demo.go")
+	if code != checkNeedsImprovement {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, checkNeedsImprovement, stderr)
+	}
+	flat := flatten(stdout)
+	for _, want := range []string{
+		"demo.go: func Sum, line 4: Θ(1 + n)",
+		"n = len(values), measured over one invocation of the declaration",
+		"exceeds the O(1) per invocation budget selected with --max-time=constant",
+		"budget: constant time O(1) per invocation, selected with --max-time=constant",
+		"evaluated 1 declaration: 0 within, 1 over, 0 inconclusive (1 established, 0 conditional, 0 unknown)",
+		"0 files could not be evaluated, 0 with a type-checking gap",
+		"outcome: needs improvement",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("stdout does not contain %q:\n%s", want, stdout)
+		}
+	}
+	requireTreeUnchanged(t, root, before)
+
+	stdout, stderr, code = execute(t, "check", "demo.go")
+	if code != checkInconclusive {
+		t.Fatalf("bare check: exit code = %d, want %d (stderr %q)", code, checkInconclusive, stderr)
+	}
+	flat = flatten(stdout)
+	for _, want := range []string{
+		"demo.go: func Sum, line 4: Θ(1 + n)",
+		"n = len(values), measured over one invocation of the declaration",
+		"budget: none selected",
+		"evaluated 1 declaration: 0 within, 0 over, 1 inconclusive (1 established, 0 conditional, 0 unknown)",
+		"outcome: inconclusive",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("the bare check does not contain %q:\n%s", want, stdout)
+		}
+	}
+	if strings.Contains(flat, "outcome: pass") || strings.Contains(flat, "needs improvement") {
+		t.Errorf("the bare check decided a declaration:\n%s", stdout)
+	}
+	requireTreeUnchanged(t, root, before)
+}
+
+// undecidedFile is the fixture the "never a pass" rule is reasoned against: one
+// established constant, one supported bound that rests on an assumption, and one
+// declaration the rules do not support. None of the three grows with an input size,
+// so no exceedance is reachable through it and every one of them stays undecided.
+const undecidedFile = `package demo
+
+// Answer returns a constant.
+func Answer() int {
+	return 42
+}
+
+// Length reports a slice length.
+func Length(xs []int) int {
+	n := len(xs)
+	return n
+}
+
+// Width reports a row width: zero for an empty row.
+func Width(xs []int) int {
+	n := len(xs)
+	if n == 0 {
+		return 0
+	}
+	return n + 1
+}
+`
+
 // TestCheckLeavesConditionalAndUnknownInconclusive covers the rule that an
 // unknown or a conditional bound is never a pass: a declaration the rules do not
 // support, and one whose supported bound rests on an assumption, are both
 // inconclusive, each with the bound and the reason it carries.
 func TestCheckLeavesConditionalAndUnknownInconclusive(t *testing.T) {
-	workspace(t, map[string]string{"demo.go": mixed})
+	workspace(t, map[string]string{"demo.go": undecidedFile})
 	stdout, stderr, code := execute(t, "check", "--max-time="+budgetToken, "demo.go")
 
 	if code != checkInconclusive {
@@ -531,10 +628,10 @@ func TestCheckLeavesConditionalAndUnknownInconclusive(t *testing.T) {
 	}
 	flat := flatten(stdout)
 	for _, want := range []string{
-		// The established constants pass; the rest do not, and the split of the
+		// The established constant passes; the rest do not, and the split of the
 		// inconclusive ones says which are conditional and which are unknown.
-		"evaluated 5 declarations: 2 within, 0 over, 3 inconclusive",
-		"2 established, 1 conditional, 2 unknown",
+		"evaluated 3 declarations: 1 within, 0 over, 2 inconclusive",
+		"1 established, 1 conditional, 1 unknown",
 		"outcome: inconclusive",
 		// A conditional bound names the bound it carries and the assumption it
 		// rests on, and an unknown one names the construct the rules do not cover.
@@ -542,9 +639,6 @@ func TestCheckLeavesConditionalAndUnknownInconclusive(t *testing.T) {
 		"Θ(1) (conditional)",
 		"conditional bound, not established",
 		"shadowed",
-		// A range loop's reason names the loop construct's own cost, never the
-		// number of times its body executes: a trip count is not a bound.
-		"the inclusive cost of a range loop is not composed",
 		"conditional execution is not supported",
 	} {
 		if !strings.Contains(flat, want) {
@@ -652,17 +746,21 @@ func TestCheckEmptySelectionEvaluatesNothing(t *testing.T) {
 // TestCheckIsDeterministic covers the reproducibility a CI consumer depends on:
 // the same source produces byte-identical output across runs, and the report
 // carries no path, timestamp, or environment detail beyond the display path.
+//
+// The fixture holds all four shapes the report renders — an established constant, a
+// conditional bound, an unknown one, and a bound that grows — so the repetition is
+// checked over every kind of line at once rather than over one.
 func TestCheckIsDeterministic(t *testing.T) {
 	root := workspace(t, map[string]string{"demo.go": mixed})
 	before := snapshotTree(t, root)
 
 	first, _, code := execute(t, "check", "--max-time="+budgetToken, ".")
-	if code != checkInconclusive {
-		t.Fatalf("exit code = %d, want %d", code, checkInconclusive)
+	if code != checkNeedsImprovement {
+		t.Fatalf("exit code = %d, want %d", code, checkNeedsImprovement)
 	}
 	for attempt := 0; attempt < 3; attempt++ {
 		again, _, code := execute(t, "check", "--max-time="+budgetToken, ".")
-		if code != checkInconclusive || again != first {
+		if code != checkNeedsImprovement || again != first {
 			t.Fatalf("run %d is not identical: code=%d", attempt, code)
 		}
 	}
@@ -673,9 +771,10 @@ func TestCheckIsDeterministic(t *testing.T) {
 }
 
 // TestCheckStatusesMatchTheDocumentedOutcomes covers the exit-status contract on
-// its own. A proven violation cannot be produced through the CLI today, because
-// the analyzer reports constant-time bounds only, so the mapping from an outcome
-// to its status is checked directly rather than left untested.
+// its own. The needs-improvement outcome is reachable through the CLI — a proved
+// linear bound exceeds the constant budget — but the mapping from an outcome to
+// its status is checked directly for every documented outcome, including the zero
+// value no run constructs.
 func TestCheckStatusesMatchTheDocumentedOutcomes(t *testing.T) {
 	cases := []struct {
 		outcome complexityqa.Outcome

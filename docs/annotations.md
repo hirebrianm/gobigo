@@ -317,17 +317,22 @@ drives terminal reports and future integrations.
 
 Status: the terminal and annotation halves are implemented for the current conservative engine. `gobigo analyze` and
 `gobigo explain` render the analysis's own bounds, reasons, evidence, and assumptions using the certainty vocabulary of
-section 3.5 — a supported tight bound as `Θ(1)`, a conditional bound tagged and its assumptions listed, and an
-unsupported result as `unknown` with its reason. `gobigo annotate` maps those results into the annotation record at
-the selected detail level, and `gobigo strip` removes the resulting owned annotations. Both commands report no field
-the analysis did not produce: no space measure, no execution count, and no case qualifier. The terminal report is
-concise by construction: a run states its result counts and a bounded set of examples rather than repeating one
-message per line, and `gobigo explain` remains the command that lists every result. `gobigo check` consumes the same
-model read-only and compares only the closed constant case — a tight bound whose expression is exactly `1`, with real
-evidence and no assumption — against the one budget a caller can select, `--max-time=constant`; every other shape of
-bound is inconclusive rather than a verdict, and no field's prose is read as a decision. The flag's value is that
-ASCII token: `Θ(1)` is the measured tight bound being compared and `O(1)` the upper limit, and neither expression is
-ever a flag value.
+section 3.5 — a supported tight bound as `Θ(1)`, or, for the one proved growing bound, as `Θ(1 + n)` with the size it
+grows in and the scope it is measured over, a conditional bound tagged and its assumptions listed, and an unsupported
+result as `unknown` with its reason. `gobigo annotate` maps those results into the annotation record at the selected
+detail level, and `gobigo strip` removes the resulting owned annotations. No command reports a field the analysis did
+not produce: no space measure, no invented count — the one count any command renders is the body count the analysis
+established for a proved linear range — and no case qualifier. The terminal report is concise by construction: a run
+states its result counts and a bounded set of examples rather than repeating one message per line, and `gobigo explain`
+remains the command that lists every result. `gobigo check` consumes the same model read-only against the one budget a
+caller can select, `--max-time=constant`: a declaration passes only in the closed constant case — a tight bound whose
+expression is exactly `1`, with real evidence and no assumption — and a bound proved to grow with an input size, in
+the typed linear growth class with its dimension and evidence — and that dimension itself consistent, naming a real
+parameter, the one approved symbol for it, and a definition of exactly that parameter's length — is a proven
+exceedance; every other shape of bound is inconclusive rather than a verdict, and no field's prose is read as a
+decision. The flag's value is that ASCII token:
+`Θ(1)` is the measured tight bound being compared and `O(1)` the upper limit, and neither expression is ever a flag
+value.
 
 ### 3.1 The annotation record
 
@@ -525,12 +530,18 @@ Consequences the analyzer must respect:
 - **A body count is a frequency and never a bound.** The `Iterations` field counts body entries and carries its
   mandatory scope qualifier; the `Time` field of the same loop is a separate result about cost. The first increment of
   loop analysis establishes one such count — exactly how many times the body of a range statement is entered per entry
-  into that loop, where `n` is the length the ranged slice held at range entry and a nil or empty slice gives zero —
-  and reports it without composing it into any bound. The count is established only for a range statement that is a
-  direct statement of the body of one non-generic function declaration or method, over that declaration's own slice
-  parameter of fixed-width scalar elements; everything else states none. The loop's own time and the enclosing
-  function's bound stay unknown until the composition between a body count and a per-execution body cost is
-  established, and no annotation field is emitted from a count alone.
+  into that loop, where `n` is the length the ranged slice held at range entry and a nil or empty slice gives zero.
+  The count is established only for a range statement that is a direct statement of the body of one non-generic
+  function declaration or method, over that declaration's own slice parameter of fixed-width scalar elements;
+  everything else states none. The second increment composes that count with a per-execution body cost exactly once:
+  where a body holds exactly one such fully proved range — every body statement carrying an established,
+  unconditional `Θ(1)` bound with real evidence and no assumption — and nothing the loop's bound does not already
+  cover, the loop's inclusive time is proved `Θ(1 + n)` per entry, the enclosing declaration lifts that bound under a
+  narrow composition in which every other direct statement is the same kind of straight-line scalar work and an
+  optional closing return hands back only operands on that same allowlist, and the annotation carries the `Input size`
+  and `Iterations` fields the proof establishes.
+  Every other loop states its count, or nothing, and its time and the enclosing function's bound stay unknown; no
+  annotation field is emitted from a count alone.
 - **Dependent bounds are not input-value dependent.** For the triangular pattern `for j := i + 1; j < n`, the
   inner iteration count is `n - i - 1` and the total is `n(n-1)/2 = Θ(n²)`. Both depend only on `n`, not on the
   input values. What *is* input-value dependent is the execution count of a conditional statement inside the

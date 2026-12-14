@@ -48,7 +48,7 @@ const exemptPartial = `package demo
 func Audit(rows []int) int {
 	//gobigo:skip-check the first call is required by an external contract
 	external(rows)
-	other(rows)
+	other()
 	return 1
 }
 
@@ -57,13 +57,9 @@ func external(rows []int) int {
 	return len(rows)
 }
 
-// other sums the rows.
-func other(rows []int) int {
-	total := 0
-	for _, r := range rows {
-		total += r
-	}
-	return total
+// other reports a fixed allowance.
+func other() int {
+	return 1
 }
 `
 
@@ -315,31 +311,147 @@ func Walk(rows []int) int {
 }
 `
 
+// exemptLinearWhole is a proved linear declaration excluded whole by a directive in
+// its doc group: the exclusion removes the declaration as a unit, and the proved
+// bound beside it decides nothing.
+const exemptLinearWhole = `package demo
+
+//gobigo:skip-check the traversal is required by the export format
+// Sum adds a slice.
+func Sum(values []int) int {
+	total := 0
+	for _, v := range values {
+		total += v
+	}
+	return total
+}
+`
+
+// exemptLinearLoop is the same declaration with the exclusion narrowed to the loop
+// itself: the remaining direct statements are established constants, so the scoped
+// check passes for what it assessed while the declaration keeps no whole
+// certificate.
+const exemptLinearLoop = `package demo
+
+// Sum adds a slice, the traversal excluded.
+func Sum(values []int) int {
+	total := 0
+	//gobigo:skip-check the traversal is required by the export format
+	for _, v := range values {
+		total += v
+	}
+	return total
+}
+`
+
+// TestAWholeSkipIgnoresAProvedLinearLoop covers the directive's precedence over the
+// one bound the analysis can prove to exceed the budget: the declaration is
+// excluded as a unit with its identity, location, and reason, its proved bound
+// decides nothing while it is excluded, and a selection with nothing else in it
+// evaluates nothing and stays inconclusive.
+func TestAWholeSkipIgnoresAProvedLinearLoop(t *testing.T) {
+	root := workspace(t, map[string]string{"demo.go": exemptLinearWhole})
+	before := snapshotTree(t, root)
+	stdout, stderr, code := execute(t, "check", "--max-time="+budgetToken, "demo.go")
+
+	if code != checkInconclusive {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, checkInconclusive, stderr)
+	}
+	flat := flatten(stdout)
+	excluded := "demo.go: func Sum, line " + strconv.Itoa(lineOf(t, exemptLinearWhole, "func Sum")) +
+		": excluded by directive, line " + strconv.Itoa(lineOf(t, exemptLinearWhole, "//gobigo:skip-check")) +
+		": the traversal is required by the export format"
+	for _, want := range []string{
+		excluded,
+		"evaluated 0 declarations: 0 within, 0 over, 0 inconclusive",
+		"1 declaration excluded by directive, 0 declarations partially checked: " +
+			"0 statements excluded, 0 statements assessed",
+		"outcome: inconclusive",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("stdout does not contain %q:\n%s", want, stdout)
+		}
+	}
+	// An exclusion is not a bound and not a verdict: the proved growth decides
+	// nothing while the declaration is excluded whole.
+	if strings.Contains(flat, "Θ(1 + n)") || strings.Contains(flat, "needs improvement") {
+		t.Errorf("an excluded linear declaration was decided:\n%s", stdout)
+	}
+	requireTreeUnchanged(t, root, before)
+}
+
+// TestAStatementSkipPassesTheRemainderOfALinearDeclaration covers the scoped pass
+// over the shape the linear proof produces: the proved loop is excluded as one
+// statement, the remaining direct statements are established constants, and the run
+// passes for what it assessed, labelled partial. The declaration's own bound is
+// stated as context with its size and scope, and the exclusion decides nothing the
+// analysis did not prove.
+func TestAStatementSkipPassesTheRemainderOfALinearDeclaration(t *testing.T) {
+	root := workspace(t, map[string]string{"demo.go": exemptLinearLoop})
+	before := snapshotTree(t, root)
+	stdout, stderr, code := execute(t, "check", "--max-time="+budgetToken, "demo.go")
+
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	flat := flatten(stdout)
+	for _, want := range []string{
+		"partial coverage, 1 statement excluded by directive, 2 statements assessed, " +
+			"declaration bound Θ(1 + n)",
+		"n = len(values), measured over one invocation of the declaration",
+		"excluded line " + strconv.Itoa(lineOf(t, exemptLinearLoop, "for _, v := range values {")) +
+			" by directive: the traversal is required by the export format",
+		"line " + strconv.Itoa(lineOf(t, exemptLinearLoop, "total := 0")) + ": Θ(1)",
+		"line " + strconv.Itoa(lineOf(t, exemptLinearLoop, "return total")) + ": Θ(1)",
+		"0 declarations excluded by directive, 1 declaration partially checked: " +
+			"1 statement excluded, 2 statements assessed",
+		"outcome: pass (partial coverage)",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("stdout does not contain %q:\n%s", want, stdout)
+		}
+	}
+	requireTreeUnchanged(t, root, before)
+}
+
 // TestAnUnmarkedRangeStatementIsStillAssessed covers the regression a distinct
-// statement kind would cause. A scoped check matches a directive's statements to the
-// analysis by the kind the analysis reports them under, so a range statement reported
-// under another kind is not found, and the statement the developer did not exclude
-// would then be reported as missing instead of assessed.
+// statement kind would cause, and the exemption it doubles as a guard for.
+//
+// A scoped check matches a directive's statements to the analysis by the kind the
+// analysis reports them under, so a range statement reported under another kind is
+// not found, and the statement the developer did not exclude would then be reported
+// as missing instead of assessed.
 //
 // Reasoning: the excluded traversal is reported as excluded with its own reason, the
 // unmarked one is assessed on the result the analysis established for it, and neither
-// is stated as having no result. The declaration stays undecided, because a statement
-// bound the analysis does not establish is not a fit for the budget.
+// is stated as having no result. That unmarked traversal is a proved Θ(1 + n), so the
+// exclusion beside it hides nothing: the run reports the exceedance and does not pass.
+// The declaration itself stays undecided, because two traversals are not the one loop
+// the declaration's bound is composed from.
 func TestAnUnmarkedRangeStatementIsStillAssessed(t *testing.T) {
 	root := workspace(t, map[string]string{"demo.go": unmarkedRange})
 	before := snapshotTree(t, root)
 	stdout, stderr, code := execute(t, "check", "--max-time="+budgetToken, "demo.go")
 
-	if code == exitSuccess {
-		t.Fatalf("an unestablished statement bound passed the budget (stderr %q)", stderr)
+	if code != checkNeedsImprovement {
+		t.Fatalf("exit code = %d, want %d (stderr %q):\n%s", code, checkNeedsImprovement, stderr, stdout)
 	}
+	// The two traversals are spelled alike, so the one the directive did not name is
+	// the later of the two occurrences rather than the first.
+	last := strings.LastIndex(unmarkedRange, "for range rows {")
+	if last < 0 {
+		t.Fatal("the fixture holds no range statement")
+	}
+	secondLine := 1 + strings.Count(unmarkedRange[:last], "\n")
 	flat := flatten(stdout)
 	for _, want := range []string{
 		"partial coverage, 1 statement excluded by directive, 2 statements assessed",
 		"excluded line " + strconv.Itoa(lineOf(t, unmarkedRange, "for range rows {")) +
 			" by directive: the first traversal is required by the export format",
-		"the inclusive cost of a range loop is not established",
+		"line " + strconv.Itoa(secondLine) +
+			": Θ(1 + n), n = len(rows), measured over one execution of the statement",
 		"line " + strconv.Itoa(lineOf(t, unmarkedRange, "return 1")) + ": Θ(1)",
+		"outcome: needs improvement",
 	} {
 		if !strings.Contains(flat, want) {
 			t.Errorf("stdout does not contain %q:\n%s", want, stdout)
@@ -349,6 +461,153 @@ func TestAnUnmarkedRangeStatementIsStillAssessed(t *testing.T) {
 		t.Errorf("an assessed statement was reported as missing:\n%s", stdout)
 	}
 	requireTreeUnchanged(t, root, before)
+}
+
+// sumInitializerExcluded is Sum with the exclusion narrowed to its initializer, so
+// the proved loop stays assessed and the run has to name that statement itself.
+const sumInitializerExcluded = `package demo
+
+// Sum adds a slice, its initializer excluded.
+func Sum(values []int) int {
+	//gobigo:skip-check the initializer is a fixed store
+	total := 0
+	for _, v := range values {
+		total += v
+	}
+	return total
+}
+`
+
+// sumUnexcluded is Sum exactly as the analysis proves it, with no directive at all.
+const sumUnexcluded = `package demo
+
+// Sum adds a slice.
+func Sum(values []int) int {
+	total := 0
+	for _, v := range values {
+		total += v
+	}
+	return total
+}
+`
+
+// TestSumIsReportedInEveryForm covers the one declaration the linear proof produces
+// as a bare declaration, as a partially checked one whose initializer was excluded,
+// and as a partially checked one whose loop was excluded.
+//
+// Reasoning: the three forms differ in what the check evaluates and not in what the
+// analysis proved, so the bound and its size are stated the same way in all three —
+// including with no budget selected, where nothing is compared but the size is still
+// a fact about the bound. What differs is the outcome and the tally it belongs to.
+// The bare form is a whole-declaration exceedance and the run states one evaluated
+// declaration; excluding the initializer leaves the loop assessed, and that statement
+// is named on its own line with its physical line, its size, and the budget it
+// exceeds, with the statements tallied apart from the declarations so that "0 over"
+// among the declarations cannot hide it; excluding the loop leaves two established
+// constants and the run passes for what it assessed. A bare inventory with no budget
+// selected decides nothing and stays inconclusive, and the statement counts in each
+// tally are the counts of the statements the fixture really holds.
+func TestSumIsReportedInEveryForm(t *testing.T) {
+	declaration := "func Sum, line " +
+		strconv.Itoa(lineOf(t, sumUnexcluded, "func Sum"))
+	loopLine := lineOf(t, sumInitializerExcluded, "for _, v := range values {")
+	initializerLine := lineOf(t, sumInitializerExcluded, "total := 0")
+	returnLine := lineOf(t, sumInitializerExcluded, "return total")
+
+	t.Run("bare with no budget selected", func(t *testing.T) {
+		workspace(t, map[string]string{"demo.go": sumUnexcluded})
+		stdout, stderr, code := execute(t, "check", "demo.go")
+
+		if code != checkInconclusive {
+			t.Fatalf("exit code = %d, want %d (stderr %q)", code, checkInconclusive, stderr)
+		}
+		flat := flatten(stdout)
+		for _, want := range []string{
+			declaration + ": Θ(1 + n)",
+			"n = len(values), measured over one invocation of the declaration",
+			"evaluated 1 declaration: 0 within, 0 over, 1 inconclusive",
+			"outcome: inconclusive",
+		} {
+			if !strings.Contains(flat, want) {
+				t.Errorf("stdout does not contain %q:\n%s", want, stdout)
+			}
+		}
+		if strings.Contains(flat, "exceeds the") {
+			t.Errorf("a run with no budget selected stated an exceedance:\n%s", stdout)
+		}
+	})
+
+	t.Run("whole declaration over the budget", func(t *testing.T) {
+		workspace(t, map[string]string{"demo.go": sumUnexcluded})
+		stdout, stderr, code := execute(t, "check", "--max-time="+budgetToken, "demo.go")
+
+		if code != checkNeedsImprovement {
+			t.Fatalf("exit code = %d, want %d (stderr %q)", code, checkNeedsImprovement, stderr)
+		}
+		flat := flatten(stdout)
+		for _, want := range []string{
+			declaration + ": Θ(1 + n)",
+			"n = len(values), measured over one invocation of the declaration",
+			"exceeds the O(1) per invocation budget selected with --max-time=constant",
+			"evaluated 1 declaration: 0 within, 1 over, 0 inconclusive",
+			"outcome: needs improvement",
+		} {
+			if !strings.Contains(flat, want) {
+				t.Errorf("stdout does not contain %q:\n%s", want, stdout)
+			}
+		}
+		if strings.Contains(flat, "assessed") {
+			t.Errorf("a whole-declaration run stated a statement tally:\n%s", stdout)
+		}
+	})
+
+	t.Run("initializer excluded and the loop assessed", func(t *testing.T) {
+		workspace(t, map[string]string{"demo.go": sumInitializerExcluded})
+		stdout, stderr, code := execute(t, "check", "--max-time="+budgetToken, "demo.go")
+
+		if code != checkNeedsImprovement {
+			t.Fatalf("exit code = %d, want %d (stderr %q)", code, checkNeedsImprovement, stderr)
+		}
+		flat := flatten(stdout)
+		for _, want := range []string{
+			"partial coverage, 1 statement excluded by directive, 2 statements assessed, " +
+				"declaration bound Θ(1 + n)",
+			"n = len(values), measured over one invocation of the declaration",
+			"excluded line " + strconv.Itoa(initializerLine) +
+				" by directive: the initializer is a fixed store",
+			"line " + strconv.Itoa(loopLine) + ": Θ(1 + n), n = len(values), measured over one execution " +
+				"of the statement, exceeds the O(1) per invocation budget selected with --max-time=constant",
+			"line " + strconv.Itoa(returnLine) + ": Θ(1)",
+			"evaluated 0 declarations: 0 within, 0 over, 0 inconclusive",
+			"1 statement excluded, 2 statements assessed",
+			"assessed 2 statements: 1 within, 1 over, 0 inconclusive, 0 missing",
+			"outcome: needs improvement",
+		} {
+			if !strings.Contains(flat, want) {
+				t.Errorf("stdout does not contain %q:\n%s", want, stdout)
+			}
+		}
+	})
+
+	t.Run("loop excluded and the remainder assessed", func(t *testing.T) {
+		workspace(t, map[string]string{"demo.go": exemptLinearLoop})
+		stdout, stderr, code := execute(t, "check", "--max-time="+budgetToken, "demo.go")
+
+		if code != exitSuccess {
+			t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+		}
+		flat := flatten(stdout)
+		for _, want := range []string{
+			"partial coverage, 1 statement excluded by directive, 2 statements assessed",
+			"line " + strconv.Itoa(lineOf(t, exemptLinearLoop, "total := 0")) + ": Θ(1)",
+			"assessed 2 statements: 2 within, 0 over, 0 inconclusive, 0 missing",
+			"outcome: pass (partial coverage)",
+		} {
+			if !strings.Contains(flat, want) {
+				t.Errorf("stdout does not contain %q:\n%s", want, stdout)
+			}
+		}
+	})
 }
 
 // TestACarriageReturnInsideTheTokenGrantsNoExemption covers the spelling the parser
@@ -492,7 +751,7 @@ func TestAScopedCheckAssessesTheRemainingStatements(t *testing.T) {
 			" by directive: the first call is required by an external contract",
 		// The unmarked call beside the marked one is still unresolved on its own
 		// result, and the statement after it is still reported.
-		"line " + strconv.Itoa(lineOf(t, exemptPartial, "other(rows)")) + ": unknown",
+		"line " + strconv.Itoa(lineOf(t, exemptPartial, "other()")) + ": unknown",
 		"call to other is not a supported operation",
 		"0 declarations excluded by directive, 1 declaration partially checked: " +
 			"1 statement excluded, 2 statements assessed",

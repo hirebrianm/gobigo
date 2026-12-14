@@ -162,6 +162,9 @@ func foldsExpressions(level Detail) bool { return level.width() >= widthExpressi
 //     A block wraps it under the serializer's own column budget instead of
 //     truncating the explanation or running past the width every other generated
 //     line respects.
+//   - A bound that grows with an input size. The `Input size` field names that size
+//     and is a block-only field, so a Θ(1 + n) target carries the definition beside
+//     its bound rather than a letter a reader has no way to resolve.
 //
 // An unknown bound states the analysis's explanation inside its value, which is how
 // specification section 2.3 renders it, rather than leaving a bare unknown that says
@@ -171,12 +174,30 @@ func foldsExpressions(level Detail) bool { return level.width() >= widthExpressi
 func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 	bound := result.Time
 	conditional := bound.Certainty == analysis.CertaintyConditional
+	// growing reports that the bound carries a typed input size the annotation must
+	// name. It is read from the bound's own fields and never from its expression, so
+	// a bound that merely renders like a growing one gains no size field.
+	growing := bound.Growth == analysis.GrowthLinear && bound.Dimension.Symbol != "" &&
+		bound.Dimension.Definition != ""
 
-	annotation := annotate.Annotation{Block: kind == targetDecl || conditional}
+	annotation := annotate.Annotation{Block: kind == targetDecl || conditional || growing}
 	if label, name := symbolLabel(result); label != "" {
 		annotation.Fields = append(annotation.Fields, annotate.Field{Label: label, Value: name})
 	}
+	if growing {
+		annotation.Fields = append(annotation.Fields,
+			annotate.Field{Label: "Input size", Value: bound.Dimension.Definition})
+	}
 	annotation.Fields = append(annotation.Fields, annotate.Field{Label: "Time", Value: boundValue(result)})
+	if growing && isRange(result.Target.Node) {
+		// The body count of the very loop this annotation is about, stated in the
+		// size the bound is stated in and scoped to one execution of the target. It
+		// is a frequency and not a bound, and only the loop's own annotation carries
+		// it: an enclosing declaration's block states the target's own bound and no
+		// iteration count of a statement inside it.
+		annotation.Fields = append(annotation.Fields,
+			annotate.Field{Label: "Iterations", Value: bound.Dimension.Symbol + " (per execution)"})
+	}
 	if conditional {
 		annotation.Fields = append(annotation.Fields,
 			annotate.Field{Label: "Assumptions", Value: join(bound.Assumptions)})
@@ -189,6 +210,17 @@ func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 	// separator (rule P12).
 	annotation.Separator = kind == targetDecl
 	return annotation
+}
+
+// isRange reports whether a target is a range statement, which is the one target
+// whose annotation carries a body count.
+//
+// The question is asked of the syntax node the analysis reported, not of a label or a
+// rendered bound, so a statement that merely sits beside a loop is not counted with
+// it.
+func isRange(node any) bool {
+	_, ok := node.(*ast.RangeStmt)
+	return ok
 }
 
 // fitsCompact reports whether an annotation's content is short enough for the

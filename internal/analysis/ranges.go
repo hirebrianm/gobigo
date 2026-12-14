@@ -19,6 +19,10 @@ const rangeLoopReason = "the inclusive cost of a range loop is not established; 
 // loop's whole reason.
 const rangeLoopCause = "the inclusive cost of a range loop is not composed"
 
+// linearLoopCause is the root cause an enclosing operation reports in place of a
+// range loop whose inclusive cost the rules proved linear.
+const linearLoopCause = "the inclusive cost of a range loop grows with the length of the slice it ranges over"
+
 // The symbol a body count is stated in.
 //
 // A count has to name the size it counts in, and that name must not collide with the
@@ -34,19 +38,29 @@ const (
 	occupiedTripsSymbol = "m"
 )
 
-// classifyRange classifies one range loop as the construct it is, and reports the
-// exact number of times its body is entered per entry into it when the rules
-// recognize the shape.
+// classifyRange classifies one range loop as the construct it is, reports the exact
+// number of times its body is entered per entry into it when the rules recognize the
+// shape, and — when the body's own cost is proved too — the loop's inclusive time.
 //
-// The two are independent. The count is never multiplied into a bound, and the
-// enclosing declaration stays unknown: the cost of a body per execution and the
-// number of times it is entered do not add up to anything this analysis can sum yet.
+// The count and the bound are separate facts and neither is inferred from the other.
+// The count never becomes a bound on its own, and the bound is never read back out of
+// the count's text: it is established by asking what one body entry costs of every
+// statement in the body. A loop that carries a count but whose time is not proved
+// keeps the count and stays unknown, exactly as a loop with neither did.
 func (a *analyzer) classifyRange(loop *ast.RangeStmt) classification {
-	return classification{
-		reason: rangeLoopReason,
-		cause:  rangeLoopCause,
-		trips:  a.rangeTrips(loop),
+	trips, state, ok := a.rangeFacts(loop)
+	class := classification{reason: rangeLoopReason, cause: rangeLoopCause, trips: trips}
+	if !ok {
+		return class
 	}
+	bound, ok := a.rangeTime(state)
+	if !ok {
+		return class
+	}
+	class.bound = bound.bound
+	class.reason = bound.reason
+	class.cause = linearLoopCause
+	return class
 }
 
 // traversal is what one range loop's trip-count rule is allowed to refer to.
@@ -58,6 +72,8 @@ type traversal struct {
 	// declaration is the function declaration whose own body holds the loop as a
 	// direct statement.
 	declaration *ast.FuncDecl
+	// loop is the range statement the traversal belongs to.
+	loop *ast.RangeStmt
 	// parameter is the slice parameter the loop ranges over.
 	parameter *types.Var
 	// ranged holds the loop's own iteration variables, which the body may read but
@@ -65,24 +81,27 @@ type traversal struct {
 	ranged []*types.Var
 }
 
-// rangeTrips establishes the exact number of times a range loop's body is entered
-// per entry into that loop, or nil when no rule supports the shape.
+// rangeFacts establishes what one range loop can state: the exact number of times
+// its body is entered per entry into that loop, and the traversal state every rule
+// about the loop rests on.
 //
 // The count is the slice's length, evaluated once at range entry. Go evaluates the
 // range expression a single time, so the length the traversal runs over is the length
 // the slice descriptor held when the loop was entered — not the length any other read
 // of that slice in the file held, and not a value the loop itself can change, since a
 // body has no way to reach the descriptor it ranges over.
-func (a *analyzer) rangeTrips(loop *ast.RangeStmt) *Trips {
+//
+// The count is nil when no rule supports the shape, and the state is absent exactly
+// then: there is nothing to state the count or the time in.
+func (a *analyzer) rangeFacts(loop *ast.RangeStmt) (*Trips, traversal, bool) {
 	state, ok := a.traversalOf(loop)
 	if !ok {
-		return nil
+		return nil, traversal{}, false
 	}
-	name := state.parameter.Name()
-	symbol := dimensionSymbolFor(name)
+	symbol := state.dimension().Symbol
 	return &Trips{
 		Scope:     "per entry into this loop",
-		Dimension: Dimension{Name: name, Symbol: symbol, Definition: symbol + " = len(" + name + ")"},
+		Dimension: state.dimension(),
 		Certainty: CertaintyEstablished,
 		Evidence: []string{
 			"the loop is a direct statement of a non-generic function declaration's own body, so every " +
@@ -96,6 +115,70 @@ func (a *analyzer) rangeTrips(loop *ast.RangeStmt) *Trips {
 			"the checker reported no problem anywhere in the enclosing declaration, so its evidence is " +
 				"complete rather than partly missing",
 		},
+	}, state, true
+}
+
+// dimension states the input size this loop's count and its bound are stated in.
+//
+// One call produces it for both, so the symbol the count is written in and the symbol
+// the bound is written in are the same letter and cannot drift apart.
+func (t traversal) dimension() Dimension {
+	name := t.parameter.Name()
+	symbol := dimensionSymbolFor(name)
+	return Dimension{Name: name, Symbol: symbol, Definition: symbol + " = len(" + name + ")"}
+}
+
+// rangeTime establishes the inclusive time of one eligible range loop: one fixed
+// setup, then one range control step and one body entry per element of the slice the
+// loop ranges over, each body entry costing a fixed number of machine steps.
+//
+// The count alone establishes nothing. It says how many times the body is entered and
+// says nothing about what one entry costs, so the cost is asked of the body directly:
+// every statement of the body must carry an established, unconditional Θ(1) bound
+// with real evidence and no assumption, which is a typed test on each statement's own
+// classification and not a reading of the allowlist that let the count stand. An
+// empty body passes vacuously — control still runs, so the setup and the range
+// control remain, and those are what the Θ(1) and the size in the bound are.
+//
+// Nothing is counted twice. Each body statement's bound is per execution of that
+// statement and the loop's bound is the sum over its entries, so a statement's own
+// per-execution result stays Θ(1) on its own result and is not restated inside the
+// loop's.
+func (a *analyzer) rangeTime(state traversal) (classification, bool) {
+	for _, statement := range state.loop.Body.List {
+		if !constantPerExecution(a.classifyStatement(statement)) {
+			return classification{}, false
+		}
+	}
+	dimension := state.dimension()
+	return linear(
+		linearTimeEvidence(dimension.Symbol),
+		dimension,
+		rangeTimeReason(dimension.Symbol),
+	), true
+}
+
+// rangeTimeReason states why an eligible range loop's inclusive time is linear in
+// the size its body count is stated in. The reason names the size and the scope, so
+// a reader never has to recover either from the bound alone.
+func rangeTimeReason(symbol string) string {
+	return "the inclusive cost per entry into this loop is Θ(1 + " + symbol + "): one fixed setup, " +
+		symbol + " range control steps, and one Θ(1) body entry per step, where " + symbol +
+		" is the length the ranged slice held at range entry"
+}
+
+// linearTimeEvidence names the facts that establish one range loop's inclusive
+// Θ(1 + symbol) bound, one clause per fact.
+func linearTimeEvidence(symbol string) []string {
+	return []string{
+		"the exact body count is established for this very loop, so it enters its body exactly " + symbol +
+			" times per entry into it and zero times over a nil or empty slice",
+		"every statement of the body carries an established unconditional Θ(1) bound with real evidence " +
+			"and no assumption, so each of those entries costs a fixed number of machine steps",
+		"the loop's setup is one fixed number of steps performed once per entry into the loop, and it is " +
+			"counted even when the slice is empty, which is what the 1 in the bound is",
+		"range control costs one fixed number of steps per body entry in the source-level abstract model, " +
+			"so the " + symbol + " control steps and the " + symbol + " body entries are the size in the bound",
 	}
 }
 
@@ -125,7 +208,7 @@ func (a *analyzer) traversalOf(loop *ast.RangeStmt) (traversal, bool) {
 	if !ok {
 		return traversal{}, false
 	}
-	state := traversal{declaration: declaration, parameter: parameter}
+	state := traversal{declaration: declaration, loop: loop, parameter: parameter}
 	if !a.collectRangedVariables(loop, &state) {
 		return traversal{}, false
 	}

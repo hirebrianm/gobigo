@@ -27,8 +27,9 @@ const (
 const usage = `gobigo - understand algorithmic complexity in Go source code.
 
 GoBigO is a Go-native static analysis and educational tool that reveals and
-explains the time complexity of Go code, today as a constant-time bound for a
-limited subset of Go operations. analyze, explain, and check are read-only.
+explains the time complexity of Go code, today as proved constant-time bounds
+and one proved linear bound for a limited subset of Go operations. analyze,
+explain, and check are read-only.
 annotate and strip may write only selected, eligible Go files; use --dry-run to
 preview a write command without changing anything. No command builds or executes
 analyzed code.
@@ -83,24 +84,30 @@ nothing and reports inconclusive.
 What the analysis reports today:
   Time only. A supported tight bound is reported as Θ(1) for the constant-time
   operations the rules cover, and anything else is reported unknown with its
-  specific reason. Loops, branches, strings, conversions, generic functions,
-  opaque calls, and unresolved imports have no bound yet. No space measure,
-  best/worst/expected case, or optimization advice is reported.
+  specific reason. One growing bound is proved: Θ(1 + n), where n is the length
+  of the slice a range loop traverses, for such a loop whose body is straight-line
+  fixed-width scalar work, and for the declaration that holds exactly that loop
+  and nothing the loop's bound does not already cover. Branches, strings,
+  conversions, generic functions, opaque calls, two proved loops in one body, and
+  unresolved imports have no bound yet. No space measure, best/worst/expected
+  case, or optimization advice is reported. Every reported time claim names the
+  size it grows in and the scope it is measured over.
 
   explain adds one frequency, as "body entries: exactly n per entry into this
   loop, where n = len(values) is the length the slice held at range entry, and
   a nil or empty slice gives zero". The size is stated in the symbol n unless
   the ranged parameter is itself named n, in which case both the count and its
-  definition use m instead, as in "exactly m ... where m = len(n)". It is a
-  count and not a bound: no cost is composed from it, and the loop's own time
-  and the time of the function around it stay unknown. A count is stated only for a range statement that is a direct
-  statement of one non-generic function declaration's own body, over that
-  declaration's own slice parameter of fixed-width scalar elements, with a body
-  on the allowlist of operations that complete. A loop that could end early,
-  block, panic, divide, or write to the loop's own variables states no count,
-  and neither does one inside a function literal, a conditional, or another
-  loop, one over storage the declaration does not own, or one in a declaration
-  the checker reported a problem in.
+  definition use m instead, as in "exactly m ... where m = len(n)". The count is
+  a separate fact from the bound and never becomes one on its own: a loop whose
+  body the rules cannot cost states the count and stays unknown, and one they can
+  cost states Θ(1 + n) beside it. A count is stated only for a range statement
+  that is a direct statement of one non-generic function declaration's own body,
+  over that declaration's own slice parameter of fixed-width scalar elements,
+  with a body on the allowlist of operations that complete. A loop that could end
+  early, block, panic, divide, or write to the loop's own variables states no
+  count, and neither does one inside a function literal, a conditional, or
+  another loop, one over storage the declaration does not own, or one in a
+  declaration the checker reported a problem in.
 
 Evidence is single-file: each file is type-checked on its own with no importer
 installed, so no import is loaded. Work that depends on an import has no bound
@@ -119,10 +126,10 @@ the command still reports every named declaration with its bound and an accurate
 count, but nothing is evaluated against a policy and the run is inconclusive.
 Outcomes are pass, needs improvement, and inconclusive; an unknown, conditional,
 or unestablished bound is inconclusive and never a pass, and no declaration is
-certified without a selected budget. A file the type checker reported a problem
-in is not fully evaluated and keeps the run inconclusive. The analyzer reports
-constant-time bounds only today, so no run over real source can demonstrate a
-budget violation yet.
+certified without a selected budget. A declaration whose bound is proved to grow
+with an input size is a proven exceedance of this budget and reports needs
+improvement. A file the type checker reported a problem in is not fully evaluated
+and keeps the run inconclusive.
 
 Expensive but necessary work can be excluded from a check with a directive the
 developer writes in the source:
@@ -187,9 +194,10 @@ func commandUsage(command string) string {
 Report %s.
 
 Every result is reported in discovery order with the physical source position it
-was found at. A supported tight bound is reported as Θ(1); anything the rules do
-not cover is reported unknown with its specific reason, and a conditional bound
-lists the assumption it rests on.
+was found at. A supported tight bound is reported as Θ(1), and the one proved
+growing bound as Θ(1 + n) with the size it grows in and the scope it is measured
+over; anything the rules do not cover is reported unknown with its specific
+reason, and a conditional bound lists the assumption it rests on.
 
 Targets: Go files, directories, and recursive patterns such as ./..., in any mix
 and with overlapping targets, resolved against the current directory. Standalone

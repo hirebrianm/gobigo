@@ -29,12 +29,17 @@
 // # The supported verdict
 //
 // Over is the verdict that a declaration is proven to exceed its budget. It is
-// reachable only from a growth class that grows faster than a constant, and this
-// version of the analyzer classifies constant-time operations only, so no run
-// over real source can produce it today. A loop, an opaque call, an arbitrary
-// bound expression, or missing evidence is not a violation: it is unknown, and
-// unknown is Inconclusive. The contract is exercised on synthetic growth facts
-// in the package tests, and those facts are not analyzer output.
+// reachable only from a growth class that grows faster than a constant, and the
+// only one the analyzer reports today is linear: a declaration whose established
+// bound is Θ(1 + n), with the size it grows in carried on the bound's own typed
+// dimension, is proven over the constant budget. The class and the dimension are
+// read from the bound's fields and cross-checked against its expression and against
+// each other, so a fabricated expression, a contradictory pair, an absent dimension, a
+// dimension that names no parameter or defines a size by something other than that
+// parameter's length, a conditional or unknown bound, an opaque call, or missing
+// evidence is never a violation: it is unknown, and unknown is Inconclusive. The
+// comparator's other superconstant classes are exercised on synthetic growth facts in
+// the package tests, and those facts are not analyzer output.
 //
 // # Coverage is not a pass
 //
@@ -67,6 +72,7 @@
 package complexityqa
 
 import (
+	"go/token"
 	"strings"
 
 	"github.com/hirebrianm/gobigo/internal/analysis"
@@ -117,11 +123,12 @@ func (b Budget) Selected() bool { return b.Kind == BudgetConstantTime }
 
 // Growth is an asymptotic growth class a bound asserts.
 //
-// Only the three classes this package needs exist: the absence of a class, a
-// class that does not grow, and the classes a proven exceedance can rest on.
-// The named superconstant classes are what the synthetic over-budget comparator
-// test uses; the analyzer reports no larger bound today, so no run over real
-// source reaches them.
+// The classes are the absence of a class, the class that does not grow, and the
+// classes a proven exceedance can rest on. Linear is the fastest a real bound grows
+// today, so it is the only superconstant class a run over real source reaches; the
+// ones above it are implemented because the comparator states a closed order over
+// growth rather than a list of the shapes the analyzer happens to produce, and the
+// package tests exercise them on synthetic facts that are not analyzer output.
 type Growth int
 
 const (
@@ -176,6 +183,12 @@ type Fact struct {
 	// names nothing that supports it and fails closed, so an "established"
 	// bound carrying no evidence is never a fact.
 	Evidence []string
+	// Dimension is the input size the bound grows in, carried from the analysis's
+	// own typed record so a report can name the size a finding is about instead of
+	// restating a symbol the reader has no way to resolve. It is zero for a class
+	// that grows with no input size, and a supported growing fact always carries
+	// one: a fact without a size it grows in is not a fact.
+	Dimension analysis.Dimension
 }
 
 // Supported reports whether the fact is a supported bound: a growth class this
@@ -518,21 +531,41 @@ func assess(budget Budget, declaration Declaration) Partial {
 	return partial
 }
 
+// constantExpression is the expression a bound of the constant growth class states.
+const constantExpression = "1"
+
 // FactOf states the bounded fact one declaration carries, from the bound the
 // analysis reported for it.
 //
-// A bound is read as a supported fact only when it is exactly the closed constant
-// case: the tight relation Θ, the expression exactly "1", real evidence, and a
-// certainty that is established while listing no assumption. That is a typed test
-// on the bound's own fields. A larger bound the analyzer reports today does not
-// exist — this version classifies constant-time operations only — so no other
-// expression is interpreted, and an expression this function does not recognize
-// yields no growth class rather than a guess read out of its text.
+// A bound is read as a supported fact only from its own typed fields: the tight
+// relation Θ, a growth class the analysis states, a dimension whenever the class
+// grows, an expression consistent with both, real evidence, and a certainty that is
+// established while listing no assumption. The expression is never the evidence and
+// no wording is read, so a fabricated string, a class that disagrees with the
+// expression or the dimension beside it, an absent dimension, or absent evidence
+// yields no growth class rather than a guess, and is never an exceedance or a pass.
 func FactOf(declaration Declaration) Fact { return factOf(declaration.Bound) }
 
 // factOf states the bounded fact one bound carries.
+//
+// The class decides the consistency the bound has to satisfy. The constant class
+// states no input size, so its expression is exactly "1" and it carries no dimension
+// at all: a size beside a Θ(1) is a claim the two halves cannot both be right about.
+// A growing class must state a size a reader can resolve — a real parameter, the one
+// approved symbol for it, and a definition built from exactly those two — and must
+// write that same symbol into its expression, because a bound that grows in a size a
+// reader cannot find is a claim nobody can check. Anything else — no class, a class
+// outside the two read here, or a set of fields that disagrees with itself — yields no
+// fact.
 func factOf(bound analysis.Bound) Fact {
-	if !bound.Supported() || bound.Kind != analysis.Theta || bound.Expression != "1" {
+	if !bound.Supported() || bound.Kind != analysis.Theta {
+		return Fact{}
+	}
+	// The evidence is what supports the bound, and it has to be real: a bound
+	// whose evidence list is empty names nothing behind it, so every entry must
+	// name a rule and a blank one is not. This is the whole of the evidence test;
+	// no wording is read.
+	if !hasEvidence(bound.Evidence) {
 		return Fact{}
 	}
 	// A bound that claims to be established while still listing assumptions it
@@ -541,18 +574,67 @@ func factOf(bound analysis.Bound) Fact {
 	// halves being trusted: an established bound lists no assumption, and a
 	// conditional one is not established.
 	established := bound.Certainty == analysis.CertaintyEstablished && len(bound.Assumptions) == 0
-	// The evidence is what supports the bound, and it has to be real: a bound
-	// whose evidence list is empty names nothing behind it, so every entry must
-	// name a rule and a blank one is not. This is the whole of the evidence test;
-	// no wording is read.
-	if !hasEvidence(bound.Evidence) {
+	switch bound.Growth {
+	case analysis.GrowthConstant:
+		if bound.Expression != constantExpression || bound.Dimension != (analysis.Dimension{}) {
+			return Fact{}
+		}
+		return Fact{
+			Growth:      GrowthConstant,
+			Established: established,
+			Evidence:    bound.Evidence,
+		}
+	case analysis.GrowthLinear:
+		if !linearDimensionConsistent(bound.Dimension) || bound.Expression != "1 + "+bound.Dimension.Symbol {
+			return Fact{}
+		}
+		return Fact{
+			Growth:      GrowthLinear,
+			Established: established,
+			Evidence:    bound.Evidence,
+			Dimension:   bound.Dimension,
+		}
+	default:
 		return Fact{}
 	}
-	return Fact{
-		Growth:      GrowthConstant,
-		Established: established,
-		Evidence:    bound.Evidence,
+}
+
+// linearDimensionConsistent reports whether one bound's dimension states a size a
+// reader can resolve: a real parameter, the one approved symbol for it, and a
+// definition built from exactly those two.
+//
+// The three fields have to agree with each other, because a growing bound is a claim
+// about one input and each field is half of that claim. The name must be a Go
+// identifier and not the blank identifier, so a definition never names storage that
+// does not exist; the symbol must be the one this package's growing sizes are stated
+// in for that name, so a bound never carries a letter the report cannot resolve and
+// so that a parameter named n is never defined by itself; and the definition must be
+// exactly the sentence those two fields build, so a size cannot be defined by
+// something other than the length of the parameter it names. Nothing here is read out
+// of prose — the fields are compared structurally with the identifier rule Go itself
+// states.
+func linearDimensionConsistent(dimension analysis.Dimension) bool {
+	if dimension.Name == "" || dimension.Name == "_" || !token.IsIdentifier(dimension.Name) {
+		return false
 	}
+	if dimension.Symbol != approvedSymbol(dimension.Name) {
+		return false
+	}
+	return dimension.Definition == dimension.Symbol+" = len("+dimension.Name+")"
+}
+
+// approvedSymbol returns the one size symbol a bound growing in a parameter of the
+// given name may carry.
+//
+// n is the symbol a growing size is stated in, and it yields when the parameter owns
+// that name, so a parameter named n is stated in m. This is the same choice the
+// analysis makes for its own dimension, restated here as the closed set of symbols a
+// consumer accepts rather than as a rule read from the analysis's text.
+func approvedSymbol(parameterName string) string {
+	if parameterName == "n" {
+		return "m"
+	}
+	return "n"
 }
 
 // hasEvidence reports whether every entry of an evidence list names a rule: the

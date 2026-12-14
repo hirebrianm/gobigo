@@ -528,6 +528,19 @@ func (r *runner) findings(summary complexityqa.Summary) {
 		text := fmt.Sprintf("%s: %s, %s: %s", declaration.File, declaration.Name,
 			lineText(declaration.Line), report.Bound(declaration.Bound))
 		r.write(r.stdout, report.WrapUnder("  ", report.Escape(text))+"\n")
+		// A bound that grows names the size it grows in and the scope it is measured
+		// over, because a bound that renders as Θ(1 + n) leaves the reader to find
+		// out which parameter n is and what one unit of it counts. The line is
+		// stated for every verdict a growing bound reaches, including a run with no
+		// budget selected: the size is a fact about the bound, not about the policy.
+		r.size(declaration.Bound, invocationScope)
+		// A proven exceedance also names the budget it exceeds, because the bound on
+		// its own line says what the declaration costs and not whether that is too
+		// much. It is stated for an Over verdict alone: the other two verdicts
+		// already say what happened on their own line.
+		if finding.Verdict == complexityqa.VerdictOver {
+			r.write(r.stdout, report.WrapUnder("      ", report.Escape(overBudget()))+"\n")
+		}
 		// The reason is stated only when it says something the bound itself does
 		// not: a declaration within the budget needs no explanation, and a
 		// conditional bound has already been tagged "(conditional)" on its own
@@ -539,6 +552,36 @@ func (r *runner) findings(summary complexityqa.Summary) {
 	}
 	r.partials(summary.Partial)
 	r.skipped(summary.Skipped)
+}
+
+// invocationScope is the scope a declaration's own bound is measured over.
+const invocationScope = "one invocation of the declaration"
+
+// executionScope is the scope one direct statement's bound is measured over.
+const executionScope = "one execution of the statement"
+
+// size states the input size one bound grows in, on its own indented line under the
+// line that reports the bound, and prints nothing for a bound that carries no size.
+//
+// A bound of Θ(1 + n) names a letter, and a letter on its own is not a size: the line
+// says which parameter's length it is and what one unit of the bound is measured
+// against, so no reported time claim leaves a reader to recover either fact from
+// somewhere else. The size is the analysis's own typed dimension, read from the bound
+// and never from its rendered expression.
+func (r *runner) size(bound analysis.Bound, scope string) {
+	if size := sizeOf(bound, scope); size != "" {
+		r.write(r.stdout, report.WrapUnder("      ", report.Escape(size))+"\n")
+	}
+}
+
+// overBudget states which budget one proven exceedance exceeds.
+//
+// The size the bound grows in is stated beside the bound itself rather than repeated
+// here, so the two lines together name the declaration, its bound, the size, the
+// budget, and the outcome without either sentence carrying the other's work.
+func overBudget() string {
+	return "exceeds the " + budgetLimit + " per invocation budget selected with " +
+		budgetOption + "=" + budgetToken
 }
 
 // partials prints the declarations a directive narrowed to their remaining direct
@@ -559,6 +602,10 @@ func (r *runner) partials(partials []complexityqa.Partial) {
 			len(partial.Assessed), noun(len(partial.Assessed), "statement", "statements"),
 			report.Bound(declaration.Bound))
 		r.write(r.stdout, report.WrapUnder("  ", report.Escape(text))+"\n")
+		// The declaration's own bound is a time claim like any other, so a bound that
+		// grows names its size here too rather than only in the whole-declaration
+		// report.
+		r.size(declaration.Bound, invocationScope)
 		for _, excluded := range partial.Excluded {
 			r.write(r.stdout, report.WrapUnder("      ", report.Escape(fmt.Sprintf(
 				"excluded %s by directive: %s", lineText(excluded.Line), excluded.Reason)))+"\n")
@@ -570,16 +617,29 @@ func (r *runner) partials(partials []complexityqa.Partial) {
 }
 
 // assessedText renders one assessed direct statement: its physical line, the bound
-// the analysis established for it, and the specific cause when that bound is not a
-// fit. A statement the analysis reported no result for is stated as missing rather
-// than as unknown or as fine, because nothing was established for it and the
-// coverage of its declaration is incomplete.
+// the analysis established for it, the size that bound grows in when it grows in
+// one, and the specific cause when that bound is not a fit. A statement the analysis
+// reported no result for is stated as missing rather than as unknown or as fine,
+// because nothing was established for it and the coverage of its declaration is
+// incomplete.
 func assessedText(assessed complexityqa.Assessed) string {
 	if assessed.Missing {
 		return fmt.Sprintf("%s: no result reported, so the coverage is incomplete",
 			lineText(assessed.Line))
 	}
 	text := fmt.Sprintf("%s: %s", lineText(assessed.Line), report.Bound(assessed.Bound))
+	// A statement's bound is per execution, so its size is stated against that scope
+	// and not against the invocation the declaration is measured over.
+	if size := sizeOf(assessed.Bound, executionScope); size != "" {
+		text += ", " + size
+	}
+	// A statement proven to exceed the budget says so on its own line, with the line
+	// it sits on and the size that bound grows in: a statement over the budget is a
+	// finding in its own right, and a tally elsewhere in the report cannot stand in
+	// for naming the statement.
+	if assessed.Verdict == complexityqa.VerdictOver {
+		text += ", " + overBudget()
+	}
 	if assessed.Reason != "" {
 		text += ", " + assessed.Reason
 	}
@@ -638,6 +698,17 @@ func (r *runner) outcome(summary complexityqa.Summary) {
 			len(summary.Partial), noun(len(summary.Partial), "declaration", "declarations"),
 			summary.Statements.Excluded, noun(summary.Statements.Excluded, "statement", "statements"),
 			summary.Statements.Total, noun(summary.Statements.Total, "statement", "statements")))
+	}
+	// The assessed statements are tallied on a line of their own, and apart from the
+	// declaration tally above: they are statements, not declarations, and a partially
+	// checked declaration is counted in no declaration verdict at all. Stating the
+	// split here is what keeps "0 over" among the declarations from reading as though
+	// nothing in the run exceeded the budget when one assessed statement did.
+	if summary.Statements.Total > 0 || summary.Statements.Excluded > 0 {
+		r.write(r.stdout, fmt.Sprintf("assessed %d %s: %d within, %d over, %d inconclusive, %d missing\n",
+			summary.Statements.Total, noun(summary.Statements.Total, "statement", "statements"),
+			summary.Statements.Within, summary.Statements.Over, summary.Statements.Inconclusive,
+			summary.Statements.Missing))
 	}
 	r.write(r.stdout, report.WrapUnder("", "outcome: "+outcomeText(summary))+"\n")
 }
@@ -720,8 +791,12 @@ Exemptions:
   evaluated individually by their own results, and the report says the coverage
   is partial: no whole-declaration certificate is produced, an unknown or
   unsupported result among them stays unresolved, and the cost of the exempt code
-  is never inferred by subtraction. A selection with nothing left to evaluate is
-  inconclusive.
+  is never inferred by subtraction. A statement proven over the budget is labeled
+  on its own line with the physical line it sits on, the size its bound grows in,
+  and the budget it exceeds, and the assessed statements are tallied on a line of
+  their own apart from the declaration counts, so a statement violation is never
+  hidden behind a declaration tally that counts none. A selection with nothing
+  left to evaluate is inconclusive.
 
   Only those two placements are recognized. A directive above a nested statement,
   inside a closure body, above a bare block, or against a file, a range, or any
@@ -742,10 +817,13 @@ name with its receiver type where it has one, and the bound the analysis
 established for it, with the analysis's own specific reason when that bound is
 not a fit: the assumption a conditional bound rests on, or the unsupported
 construct behind an unknown one. A declaration within the budget carries no
-reason, because the bound on its line already says what happened. The run then
-states the budget it applied, the per-verdict counts with the split of the
-inconclusive declarations into established, conditional, and unknown, the number
-of files that could not be fully evaluated, and its outcome.
+reason, because the bound on its line already says what happened. A bound that
+grows states the size it grows in and the scope it is measured over on the line
+beneath it, whether or not a budget was selected. The run then states the budget
+it applied, the per-verdict counts with the split of the inconclusive declarations
+into established, conditional, and unknown, the number of files that could not be
+fully evaluated, the tally of the individually assessed statements when any
+declaration was partially checked, and its outcome.
 
 Outcomes:
   pass              a budget was selected, every evaluated named declaration is
@@ -769,13 +847,15 @@ evidence and not a claim about the file, and a valid file is never read as ill
 typed for a sibling it did not load. Unresolved imports stay a stated
 single-file limitation for the same reason.
 
-This release supports a constant time budget only, and the analyzer supports a
-constant time bound only, so a declaration whose bound is unknown, conditional,
-or not established is inconclusive rather than a violation. The analyzer cannot
-yet report a bound larger than a constant, so no run over real source can
-demonstrate a budget violation today; the comparison contract supports that
-verdict and is exercised on synthetic growth facts in its own tests. A loop, an
-opaque call, or missing evidence is never read as an exceedance.
+This release supports a constant time budget only. A declaration whose bound is
+proved to grow with an input size — today Θ(1 + n), where n is the length of the
+slice a range loop traverses — is a proven exceedance of it, and the finding
+names the declaration, its bound, the size it grows in, and the budget. Every
+other shape stays inconclusive rather than becoming a violation: a declaration
+whose bound is unknown, conditional, or not established, a loop the rules could
+not cost, an opaque call, or missing evidence. An exceedance is read from the
+bound's own typed growth class and dimension and never from its rendered text, so
+a bound that merely looks like a growing one is not a violation.
 
 Targets: Go files, directories, and recursive patterns such as ./..., in any mix
 and with overlapping targets, resolved against the current directory. Standalone

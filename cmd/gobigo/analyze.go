@@ -238,6 +238,9 @@ func (r *runner) result(res analysis.Result, depth int) {
 	if !res.Supported() || r.detail {
 		text += block(body, "", []string{res.Reason})
 	}
+	if size := timeSize(res); size != "" {
+		text += block(body, "size", []string{size})
+	}
 	if res.Trips != nil {
 		text += block(body, "body entries", []string{bodyEntries(res)})
 	}
@@ -248,6 +251,47 @@ func (r *runner) result(res analysis.Result, depth int) {
 		text += block(body, "conditional on", res.Time.Assumptions)
 	}
 	r.write(r.stdout, text)
+}
+
+// timeSize states the input size a supported bound grows in, with the scope that
+// bound is measured over.
+//
+// A bound of Θ(1 + n) names a letter, and a letter on its own is not a size: the
+// line says which parameter's length it is and what one unit of the bound is measured
+// against, so no reported time claim leaves a reader to recover either fact from
+// somewhere else. It is stated only for a bound that carries a dimension, which is
+// exactly the set of bounds that grow with an input size; a Θ(1) bound grows in no
+// input and names none.
+func timeSize(res analysis.Result) string {
+	return sizeOf(res.Time, sizeScope(res.Kind))
+}
+
+// sizeOf states one bound's input size beside the scope that bound is measured
+// over, and returns nothing for a bound that carries no size.
+//
+// The two halves are stated together because neither is usable alone: a definition
+// without a scope says what n is but not what one unit of the bound counts, and a
+// scope without a definition says what is counted but not in whose length.
+func sizeOf(bound analysis.Bound, scope string) string {
+	dimension := bound.Dimension
+	if dimension.Symbol == "" || dimension.Definition == "" {
+		return ""
+	}
+	return dimension.Definition + ", measured over " + scope
+}
+
+// sizeScope names the scope a bound is measured over, from the kind of target it
+// belongs to. The scopes are the two internal/analysis documents, and a kind the
+// renderer does not know is stated as unscoped rather than guessed at.
+func sizeScope(kind analysis.TargetKind) string {
+	switch kind {
+	case analysis.TargetFunction, analysis.TargetClosure:
+		return "one invocation of the declaration"
+	case analysis.TargetStatement, analysis.TargetExpression:
+		return "one execution of the target"
+	default:
+		return "the scope this analysis states for the target"
+	}
 }
 
 // limitations states what this file's evidence could not establish. It is

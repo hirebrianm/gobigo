@@ -245,15 +245,16 @@ func TestStatementsLevelIsTheDefaultAndAddsStatements(t *testing.T) {
 // TestUnknownControlFlowKeepsKnownBodyWork covers the rule that an unknown
 // control-flow cost must not erase separately known work inside it.
 //
-// Reasoning: the loop is unknown because its trip count is not evaluated, but every
-// statement in its body still has a per-execution result, and the body's own results
-// are requested independently of the loop's.
+// Reasoning: the loop ranges over a slice expression rather than over the parameter
+// itself, so no rule states a count or a cost for it, but every statement in its body
+// still has a per-execution result, and the body's own results are requested
+// independently of the loop's.
 func TestUnknownControlFlowKeepsKnownBodyWork(t *testing.T) {
 	const src = "package demo\n" +
 		"\n" +
 		"func Sum(xs []int) int {\n" +
 		"\ttotal := 0\n" +
-		"\tfor _, x := range xs {\n" +
+		"\tfor _, x := range xs[1:] {\n" +
 		"\t\ttotal += x\n" +
 		"\t}\n" +
 		"\treturn total\n" +
@@ -559,6 +560,93 @@ func TestSerializationUsesTheOwnedGrammar(t *testing.T) {
 		},
 	}
 
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			request := targetAt(t, result.Requests, tc.line)
+			if got := strings.Join(render(t, request), "\n") + "\n"; got != tc.want {
+				t.Errorf("the annotation for line %d renders as:\n%s\nwant:\n%s", tc.line, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestLinearAnnotationsCarrySizeAndCount covers the mapping for the one bound the
+// analysis proves to grow: the declaration's summary and the loop's own annotation
+// each name the input size the bound grows in, the loop additionally states the body
+// count the analysis established for it, and no other target gains either field.
+//
+// Reasoning: Sum holds exactly one range loop over its own slice parameter with
+// straight-line fixed-width scalar body work, so the loop and the declaration that
+// holds exactly that loop both carry Θ(1 + n) in n = len(values). Input size is a
+// block-only field, so both targets render as blocks rather than compact lines. The
+// count belongs to the loop alone — an enclosing declaration's block states the
+// target's own bound and no iteration count of a statement inside it — and the
+// statements beside the loop are established constants that carry no size at all.
+func TestLinearAnnotationsCarrySizeAndCount(t *testing.T) {
+	const src = "package demo\n" +
+		"\n" +
+		"// Sum adds a slice.\n" +
+		"func Sum(values []int) int {\n" +
+		"\ttotal := 0\n" +
+		"\tfor _, v := range values {\n" +
+		"\t\ttotal += v\n" +
+		"\t}\n" +
+		"\treturn total\n" +
+		"}\n"
+
+	_, file := load(t, "sum.go", src)
+	result := plan(t, file, annotationplan.Statements)
+
+	checkRequests(t, result.Requests, []wantRequest{
+		{line: 4, block: true, separator: true, fields: [][2]string{
+			{"Function", "Sum"},
+			{"Input size", "n = len(values)"},
+			{"Time", "Θ(1 + n)"}},
+		},
+		{line: 5, block: false, separator: false, fields: [][2]string{
+			{"Time", "Θ(1)"}},
+		},
+		{line: 6, block: true, separator: false, fields: [][2]string{
+			{"Input size", "n = len(values)"},
+			{"Time", "Θ(1 + n)"},
+			{"Iterations", "n (per execution)"}},
+		},
+		{line: 7, block: false, separator: false, fields: [][2]string{
+			{"Time", "Θ(1)"}},
+		},
+		{line: 9, block: false, separator: false, fields: [][2]string{
+			{"Time", "Θ(1)"}},
+		},
+	})
+	requireExactNodes(t, file, result.Requests)
+
+	// The rendered lines, verbatim: the size precedes the bound it explains, the
+	// count follows it on the loop alone, and both forms stay inside the owned
+	// grammar the serializer defines.
+	cases := []struct {
+		name string
+		line int
+		want string
+	}{
+		{
+			name: "the declaration summary is a separated block carrying the size",
+			line: 4,
+			want: "// gobigo:begin\n" +
+				"// gobigo| Function: Sum\n" +
+				"// gobigo| Input size: n = len(values)\n" +
+				"// gobigo| Time: Θ(1 + n)\n" +
+				"// gobigo:end:sep\n",
+		},
+		{
+			name: "the loop is a block carrying the size, the bound, and its count",
+			line: 6,
+			want: "// gobigo:begin\n" +
+				"// gobigo| Input size: n = len(values)\n" +
+				"// gobigo| Time: Θ(1 + n)\n" +
+				"// gobigo| Iterations: n (per execution)\n" +
+				"// gobigo:end\n",
+		},
+	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			request := targetAt(t, result.Requests, tc.line)

@@ -1,0 +1,33 @@
+package analysis
+
+// Growth is the kind of growth a Bound asserts in an input size.
+//
+// It is the typed half of a bound, and it is the half a consumer decides on. Kind
+// says what relation is asserted and Expression is how that bound is written for a
+// reader, but a rendered expression is a display string: it can be fabricated, it
+// can be contradictory, and reading a growth class out of it would be reading
+// prose. Growth is a closed typed value, so a consumer that has to decide something
+// — a budget comparison, an annotation field — reads this and never the expression,
+// and cross-checks the expression only to refuse a bound whose two halves disagree.
+//
+// The zero value is GrowthNone, so a Bound nobody filled in asserts no growth class
+// and a consumer reading it fails closed rather than defaulting to a class. A bound
+// that grows must also carry the size it grows in on its Dimension, so a growth
+// class and a dimension are always stated together or not at all.
+type Growth int
+
+const (
+	// GrowthNone asserts no growth class. It is the zero Growth, so an unfilled
+	// or unrecognized value states nothing comparable rather than reading as a
+	// constant.
+	GrowthNone Growth = iota
+	// GrowthConstant is a bound that grows with no input size: Θ(1). The setup of
+	// a target and the constant work it performs are what it covers, and nothing
+	// in it scales with an input.
+	GrowthConstant
+	// GrowthLinear is a bound that grows with one input size: Θ(1 + symbol), where
+	// the symbol is the one the bound carries on its Dimension. The bound keeps the
+	// setup visible by adding it to the size instead of simplifying to Θ(symbol),
+	// so it is also a true statement about a zero-length input.
+	GrowthLinear
+)

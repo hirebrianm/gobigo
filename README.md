@@ -10,14 +10,17 @@ declarations, expressions, function calls, branches, and loops contribute to tha
 
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
-> **Project status:** Milestone M1.6, part 1 complete. This section is the current status reference for the project.
+> **Project status:** Milestone M2, part 2 — simple linear slice traversal — delivered; milestone M2 is still in
+> progress. This section is the current status reference for the project.
 >
 > The `gobigo` CLI implements `analyze`, `explain`, `check`, `annotate`, `strip`, `help`, and `version`. The analysis
-> is time-only and single-file: a supported bound is `Θ(1)`, anything else is reported unknown with its reason, and no
-> space measure, case distinction, or optimization advice is reported. The first increment of loop analysis adds one
-> frequency and nothing else: `gobigo explain` states exactly how many times the body of a bounded range loop is
-> entered per entry into that loop, over that declaration's own slice parameter. It is not composed into any bound, so
-> the loop's time and the enclosing declaration's stay unknown.
+> is time-only and single-file: a supported tight bound is `Θ(1)`, and one growing bound is proved — `Θ(1 + n)`, where
+> n is the length of the slice a range loop traverses, for such a loop whose body is straight-line fixed-width scalar
+> work, and for the declaration that holds exactly that loop and nothing the loop's bound does not already cover.
+> Anything else is reported unknown with its reason, and no space measure, case distinction, or optimization advice is
+> reported. `gobigo explain` also states exactly how many times the body of a bounded range loop is entered per entry
+> into that loop, over that declaration's own slice parameter. The count is a separate fact from the bound and never
+> becomes one on its own.
 >
 > Also implemented: the local QA workflow and continuous integration, the source annotation specification
 > ([docs/annotations.md](docs/annotations.md)), deterministic target selection with read-only source loading,
@@ -27,10 +30,11 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 > previews print, the per-file orchestration that drives selection through to preview or publication, the first
 > conservative constant-time analysis engine, the mapping that turns its classifications into the annotation
 > requests the refresh lifecycle places, at all five specification detail levels: `summary`, `blocks`, `statements`,
-> `expressions`, and `educational`, and the read-only complexity budget evaluator `check` uses. They live in the
-> internal packages `internal/targets`, `internal/source`, `internal/syntax`, `internal/annotate`, `internal/writeback`,
+> `expressions`, and `educational`, the read-only complexity budget evaluator `check` uses, and the developer
+> exclusions that keep expensive but necessary work out of a budget evaluation. They live in the internal packages
+> `internal/targets`, `internal/source`, `internal/syntax`, `internal/annotate`, `internal/writeback`,
 > `internal/preview`, `internal/workflow`, `internal/analysis`, `internal/annotationplan`, `internal/complexityqa`,
-> and `internal/report`.
+> `internal/exemption`, and `internal/report`.
 >
 > Also delivered as an opt-in trial: `make complexity-check`, an advisory self-check that builds this revision's CLI
 > into a private temporary directory and runs a bare declaration inventory over GoBigO's own source. It is not part
@@ -39,10 +43,10 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 >
 > Not implemented: complexity budgets other than the constant time budget, per-project policy configuration,
 > complexity regression detection across revisions, and enforcement of GoBigO's own source against a selected budget.
-> The advisory self-check inventories declarations only — it selects no budget and enforces no policy. The
-> evaluator supports the over-budget verdict, but the analyzer reports constant-time bounds only, so no run over real
-> source can demonstrate a violation today; that verdict is exercised on synthetic growth facts in the evaluator's own
-> tests. No claim of algorithmic optimality is made anywhere.
+> The advisory self-check inventories declarations only — it selects no budget and enforces no policy, so a bare run
+> demonstrates no violation whatever the bound. With a budget selected, a declaration whose bound is proved to grow
+> with an input size is a proven exceedance and `check` reports needs improvement. No claim of algorithmic optimality
+> is made anywhere.
 >
 > Preview a write command with `--dry-run` before changing source. `analyze`, `explain`, and `check` are read-only;
 > `annotate` and `strip` write only selected, eligible, non-symlink regular files. The analysis examples under
@@ -204,11 +208,11 @@ budget: it removes the unit from evaluation, changes nothing the analysis report
 bound from the exclusion. See
 [Excluding expensive but necessary work](#excluding-expensive-but-necessary-work).
 
-The analyzer reports constant-time bounds only, so it cannot yet demonstrate a bound larger than a constant from
-real source. The evaluator's comparison contract supports the over-budget verdict, and that verdict is tested on
-synthetic growth facts rather than on invented analyzer output. Actual budget violations therefore await an analyzer
-that reports larger bounds; a loop, an opaque call, an arbitrary bound expression, or missing evidence is never read
-as a violation.
+One growing bound is proved today: `Θ(1 + n)`, where n is the length of the slice a range loop traverses, for such a
+loop whose body is straight-line fixed-width scalar work, and for the declaration that holds exactly that loop and
+nothing the loop's bound does not already cover. Under the constant time budget a declaration whose bound is proved
+to grow with an input size is a proven exceedance and the run reports needs improvement. A loop, an opaque call, an
+arbitrary bound expression, or missing evidence is never read as a violation — only a proved bound can be.
 
 Policy configuration and complexity regression detection — comparing a revision against an earlier one — will follow
 incrementally. GoBigO's own source is inventoried by the opt-in advisory trial `make complexity-check`
@@ -808,9 +812,10 @@ file contains. `Report.Results` is deterministic in discovery order, and each `R
 incomplete parse or a missing file root fails with an error and produces no results.
 
 **Bounds carry their evidence.** Each `Result.Time` is a `Bound` with a `Kind` (`Unknown` as the zero value, `Theta`
-for a constant tight bound), an expression, a certainty (`unknown`, `established`, or `conditional`), the evidence and
-reason supporting it, and any explicit assumptions. A result is never supported without a reason, and an unsupported
-result always says what it is ignorant of.
+for a tight bound), a typed growth class and the input size it grows in (`GrowthNone` as the zero value, so an
+unfilled bound asserts no growth and fails closed), an expression, a certainty (`unknown`, `established`, or
+`conditional`), the evidence and reason supporting it, and any explicit assumptions. A result is never supported
+without a reason, and an unsupported result always says what it is ignorant of.
 
 **Single-file evidence, recorded honestly.** The engine type-checks the file alone with `go/types`, which resolves the
 names discovery could not — so `len` is told apart from a shadowing declaration in the same file. No importer is
@@ -883,9 +888,10 @@ suppressed here.
 
 **Nothing is invented.** Every bound, reason, and assumption in a request is the analysis's own, carried through
 unchanged. An unknown is an explicit unknown carrying the analysis's explanation, never a constant and never an
-omission; time is per entry into the target, so no request states a cumulative estimate, an iteration count, or a
-space measure. A failed analysis is an error with no requests, never an empty request set, because an empty set would
-ask the refresh lifecycle to remove the annotations a file already holds.
+omission; time is per entry into the target, so no request states a cumulative estimate or a space measure, and a
+count appears only where the analysis established one: a proved linear range carries its `Input size` and its
+`Iterations` field, and nothing else does. A failed analysis is an error with no requests, never an empty request
+set, because an empty set would ask the refresh lifecycle to remove the annotations a file already holds.
 
 #### An actual example
 
@@ -946,6 +952,41 @@ mapping produces for the last statement above — same source, same run, nothing
 time per execution. At `educational` the same block also carries the evidence behind the bound and the reason field
 behind the target's own.
 
+For a proved linear bound the mapping emits the v1 size and count fields beside the bound. This is the real
+`--dry-run` diff for the canonical sum at the default `statements` level, with the Go indentation shown as spaces and
+a blank context line shown without the diff's leading space: `Input size` is the block-only field and precedes
+`Time`, and the loop's `Iterations` is the count the analysis established for that very loop, after `Time`:
+
+```diff
+--- a/sum.go
++++ b/sum.go
+@@ -1,10 +1,24 @@
+ package demo
+
++// gobigo:begin
++// gobigo| Function: Sum
++// gobigo| Input size: n = len(values)
++// gobigo| Time: Θ(1 + n)
++// gobigo:end:sep
++
+ // Sum adds a slice.
+ func Sum(values []int) int {
++        // gobigo Time: Θ(1)
+         total := 0
++        // gobigo:begin
++        // gobigo| Input size: n = len(values)
++        // gobigo| Time: Θ(1 + n)
++        // gobigo| Iterations: n (per execution)
++        // gobigo:end
+         for _, v := range values {
++                // gobigo Time: Θ(1)
+                 total += v
+         }
++        // gobigo Time: Θ(1)
+         return total
+ }
+```
+
 ### Public read-only analysis
 
 Milestone M1.5 part 1 delivered the read-only half of the user-facing tool with `gobigo analyze TARGET...` and
@@ -966,8 +1007,9 @@ nothing is swallowed.
 
 **Analyze summarizes, explain explains.** `analyze` reports the named functions and methods in discovery order, each
 with its physical source position, its inclusive time per invocation, and — for a result the rules do not support —
-the specific reason, or for a supported bound, the condition it rests on. A supported tight bound is rendered `Θ(1)`;
-nothing else is rendered as a constant, and no space, probabilistic, or case claim is invented.
+the specific reason, or for a supported bound, the condition it rests on. A supported tight bound is rendered `Θ(1)`,
+and the one proved growing bound is rendered `Θ(1 + n)` with the size it grows in and the scope it is measured over;
+nothing else is rendered as a bound, and no space, probabilistic, or case claim is invented.
 `explain` adds the per-execution result of every statement and expression, reports known children inside constructs
 the rules do not support, gives each function literal its own scope rather than folding it into the enclosing
 declaration, and shows the evidence and assumptions behind each result.
@@ -997,11 +1039,13 @@ length rather than a `len` call in the source, a value at function entry, or a c
 symbol `n` unless the ranged parameter is itself named `n`, in which case it is stated in `m` and the definition is
 `m = len(n)` — one letter never names two quantities at once. The symbol is carried on the count as its own fact and
 is the same one the definition, the evidence, and the rendered sentence all use. Every match is made through
-`go/types` object and type identity, never by name or by position arithmetic on rendered source. Nothing composes the
-count: no bound is multiplied by it, no inclusive time is claimed from it, and the loop's own time and the enclosing
-declaration's bound stay unknown until a later increment establishes that composition. The analyzer's `Result.Trips`
-carries the count as a typed record — its scope, its input dimension, its certainty, and its evidence — so a consumer
-reads the fact without reparsing prose.
+`go/types` object and type identity, never by name or by position arithmetic on rendered source. The count never
+becomes a bound on its own: no bound is multiplied by it. Where the loop qualifies for the linear proof — exactly one
+direct, fully proved range whose body statements each carry an established, unconditional `Θ(1)` bound with real
+evidence — the loop's inclusive time is proved `Θ(1 + n)` per entry into it, and the enclosing declaration lifts that
+bound under a narrow composition; everywhere else the count stands alone, and the loop's time and the enclosing
+declaration's bound stay unknown. The analyzer's `Result.Trips` carries the count as a typed record — its scope, its
+input dimension, its certainty, and its evidence — so a consumer reads the fact without reparsing prose.
 
 **The single-file model is stated once, and its consequences at the file.** Every report opens with the model that
 bounds it: bounds are inclusive, per invocation of a function or closure and per execution of a statement or
@@ -1079,22 +1123,53 @@ reported on their own, with the evidence and the assumption behind the condition
 
 Neither run touched the file.
 
-And this is the real `gobigo explain` output for the canonical sum, where the loop's body count is established and the
-loop's cost still is not:
+And this is the real `gobigo explain` output for the canonical sum, where the loop qualifies for the linear proof and
+the declaration lifts it:
 
 ```text
-  func Sum, line 4: unknown
-    Sum is not a supported constant-time function: the inclusive cost of a range loop is
-    not composed
+  func Sum, line 4: Θ(1 + n)
+    the body holds exactly one range loop, whose inclusive cost is Θ(1 + n) per entry
+    into it; every other direct statement is a constant-time straight-line operation,
+    nothing in the body can skip the loop or change the length it counts, so the
+    inclusive cost per invocation is Θ(1 + n) where n = len(values)
+    size: n = len(values), measured over one invocation of the declaration
+    because:
+        the body holds exactly one range loop and the rules proved that loop's inclusive
+        cost linear, so it accounts for the whole of the growth in the bound
+        every other direct statement of the body is a straight-line fixed-width scalar
+        operation with an established unconditional Θ(1) bound and real evidence, so
+        each adds a constant per invocation
+        the loop is a direct statement of the body reached without any branch, return,
+        call, or control transfer, so no invocation skips it and no invocation enters it
+        twice
+        no statement outside the loop reads or writes the slice parameter the loop
+        ranges over, so the length that parameter held at function entry is the length n
+        counted at range entry, and values is that same parameter
+        the checker reported no problem anywhere in the declaration, so its evidence is
+        complete rather than partly missing
     statement, line 5:2: Θ(1)
       short declaration of supported scalar values
       because: every initializer is a supported fixed-width scalar operation
-    statement, line 6:2: unknown
-      the inclusive cost of a range loop is not established; composing the loop's trip
-      count with the cost of its body is not performed here
+    statement, line 6:2: Θ(1 + n)
+      the inclusive cost per entry into this loop is Θ(1 + n): one fixed setup, n range
+      control steps, and one Θ(1) body entry per step, where n is the length the ranged
+      slice held at range entry
+      size: n = len(values), measured over one execution of the target
       body entries: exactly n per entry into this loop, where n = len(values) is the
                     length the slice held at range entry, and a nil or empty slice gives
                     zero
+      because:
+          the exact body count is established for this very loop, so it enters its body
+          exactly n times per entry into it and zero times over a nil or empty slice
+          every statement of the body carries an established unconditional Θ(1) bound
+          with real evidence and no assumption, so each of those entries costs a fixed
+          number of machine steps
+          the loop's setup is one fixed number of steps performed once per entry into
+          the loop, and it is counted even when the slice is empty, which is what the 1
+          in the bound is
+          range control costs one fixed number of steps per body entry in the
+          source-level abstract model, so the n control steps and the n body entries are
+          the size in the bound
     statement, line 7:3: Θ(1)
       simple assignment of supported scalar values
       because:
@@ -1105,10 +1180,12 @@ loop's cost still is not:
       because: every returned expression is a supported fixed-width scalar operation
 ```
 
-The `body entries` line is the only place a frequency appears, and the declaration above it is still unknown: the
-sentence says exactly how many times the body is entered per entry into the loop, defines the size it counts in, and
-states what an empty slice gives. Nothing about time follows from it, and composing it with the body's cost is a
-separate result no run has yet.
+Every time claim here names its size and its scope: the declaration's bound is measured over one invocation of it,
+the loop's over one entry into the loop, and both state that n is `len(values)` at the relevant moment. The `body
+entries` line remains a frequency separate from the bound — it says exactly how many times the body is entered per
+entry into the loop, and a nil or empty slice gives zero — and the bound composes it only because the proof is
+complete: exactly one direct range loop whose body statements each carry an established, unconditional `Θ(1)` bound
+with real evidence.
 
 A file the checker reports two problems in shows the two presentations at the file. This is the real end of the
 `analyze` report for one:
@@ -1153,18 +1230,24 @@ baseline: the budget is named on the command line and nowhere else.
 line, its name with its receiver type where it has one — so two methods that share a name are told apart — and the
 bound the analysis established. A declaration within the budget carries no reason, because its bound already says what
 happened; one that is not a fit carries the analysis's own specific cause, so `len(s)` names the shadowing assumption
-its bound rests on and an unsupported construct names itself. The run then states the budget it applied, the
-per-verdict counts with the split of the inconclusive declarations into established, conditional, and unknown, how many
-files could not be evaluated, and its outcome. Unknown and no-budget-selected are different statements, and both are
-reported on a bare check. Findings go to standard output and diagnostics to standard error; the single-file model is
+its bound rests on and an unsupported construct names itself. A bound that grows states the size it grows in and the
+scope it is measured over beneath it, with no budget selected as well as with one. The run then states the budget it
+applied, the per-verdict counts with the split of the inconclusive declarations into established, conditional, and
+unknown, how many files could not be evaluated, the tally of the individually assessed statements when a declaration was
+partially checked, and its outcome. Unknown and no-budget-selected are different statements, and both are reported on a
+bare check. Findings go to standard output and diagnostics to standard error; the single-file model is
 stated once per invocation rather than per declaration, and a file's evidence gap is stated once at that file.
 
 **Fail closed, and never read text as a decision.** A declaration passes only when its bound is exactly the closed
 typed constant case: the tight relation `Θ`, the expression exactly `"1"`, a certainty that is established, real
 evidence, and no assumption. A missing, unknown, conditional, inconsistent, or incomparable bound is inconclusive; a
 conditional or unknown bound is never counted as a pass, and a bound that claims to be established while still
-carrying the assumption its certainty would have rested on is inconsistent and yields no fact either. An expression is
-never parsed for an input-size symbol, and no reason or diagnostic prose is consulted for a decision.
+carrying the assumption its certainty would have rested on is inconsistent and yields no fact either. A growing bound
+passes the same test on its own fields: its dimension must name a real parameter, carry the one approved symbol for
+that name, and define that size as exactly that parameter's length, and its expression must state that same symbol —
+so a contradictory dimension, a size defined by something other than the parameter it names, or a dimension beside a
+constant bound yields no fact. An expression is never parsed for an input-size symbol, and no reason or diagnostic
+prose is consulted for a decision.
 
 **A gap is not a pass, and never erases a finding.** A file that cannot be loaded, does not parse completely, or
 cannot be analyzed is reported on standard error, fails the run, and keeps the findings the files that did load
@@ -1181,10 +1264,12 @@ determine whether a package is valid: the file may be genuinely invalid, or the 
 evidence cannot resolve, and the report claims neither. A proven violation outranks a knowledge gap, and a runtime,
 usage, or stream failure outranks all outcomes.
 
-This release supports a constant time budget and the analyzer supports a constant time bound, so `check` cannot
-demonstrate a budget violation from real source today. The comparator's over-budget verdict is real and tested, on
-synthetic growth facts in `internal/complexityqa`'s tests, which are not analyzer output; a violation found in real
-source awaits an analyzer that reports larger bounds.
+One growing bound is proved today: `Θ(1 + n)`, for an eligible range loop over the declaration's own fixed-width
+scalar slice parameter and for the declaration that holds exactly that loop and nothing the loop's bound does not
+already cover. Under this budget a declaration whose bound is proved to grow with an input size is a proven
+exceedance, and the run reports needs improvement. The comparator's over-budget verdict is unchanged and still never
+fires on a fabricated or missing bound: a loop, an opaque call, an arbitrary bound expression, or missing evidence is
+not read as a violation — only a proved bound is.
 
 #### An actual budget report
 
@@ -1204,6 +1289,19 @@ budget: constant time O(1) per invocation, selected with --max-time=constant
 evaluated 1 declaration: 0 within, 0 over, 1 inconclusive (0 established, 0 conditional, 1 unknown)
 0 files could not be evaluated, 0 with a type-checking gap
 outcome: inconclusive
+```
+
+And over the canonical sum the same command reports a proven exceedance: the finding names the declaration, its
+physical position, the bound, the size it grows in and the scope it is measured over, the budget, and the outcome:
+
+```text
+  sum.go: func Sum, line 4: Θ(1 + n)
+      n = len(values), measured over one invocation of the declaration
+      exceeds the O(1) per invocation budget selected with --max-time=constant
+budget: constant time O(1) per invocation, selected with --max-time=constant
+evaluated 1 declaration: 0 within, 1 over, 0 inconclusive (1 established, 0 conditional, 0 unknown)
+0 files could not be evaluated, 0 with a type-checking gap
+outcome: needs improvement
 ```
 
 The same command over a file whose only declaration is an established constant passes, and because the bound already
@@ -1333,6 +1431,31 @@ When every statement the check assessed is within the budget, the run passes and
 coverage)`. That labels what was certified — the statements assessed, not the declaration they sit in. A selection
 every part of which is excluded by directive has nothing to evaluate, so it is inconclusive and exits 3.
 
+An assessed statement proven over the budget is labeled on its own line, and the statements are tallied apart from the
+declarations. This is the real output of the same command over the canonical sum with only its initializer excluded, so
+the proved loop stays assessed: the statement names its physical line, its bound, the size that bound grows in and the
+scope it is measured over, and the budget it exceeds, and `0 over` among the declarations cannot be read as though
+nothing in the run exceeded the budget:
+
+```text
+  sum.go: func Sum, line 4: partial coverage, 1 statement excluded by directive, 2
+  statements assessed, declaration bound Θ(1 + n)
+      n = len(values), measured over one invocation of the declaration
+      excluded line 6 by directive: the initializer is a fixed store
+      line 7: Θ(1 + n), n = len(values), measured over one execution of the statement,
+      exceeds the O(1) per invocation budget selected with --max-time=constant
+      line 10: Θ(1)
+budget: constant time O(1) per invocation, selected with --max-time=constant
+evaluated 0 declarations: 0 within, 0 over, 0 inconclusive (0 established, 0 conditional, 0 unknown)
+0 files could not be evaluated, 0 with a type-checking gap
+0 declarations excluded by directive, 1 declaration partially checked: 1 statement excluded, 2 statements assessed
+assessed 2 statements: 1 within, 1 over, 0 inconclusive, 0 missing
+outcome: needs improvement
+```
+
+The two tallies are statements and declarations, not two views of one count: a partially checked declaration reaches no
+whole-declaration verdict, so it is counted in neither the first line's verdicts nor the second's.
+
 A comment that is directive-shaped but is not a valid directive — no reason, a space after `//`, sharing its line with
 code, detached from its target, ambiguous above two statements on one line or above a statement that shares a line with
 another direct statement, overlapping the other exclusion of its declaration, nested, or stated twice for the same
@@ -1436,8 +1559,9 @@ demo.go: would change
 
 `annotate` currently emits only the supported time classifications the analysis engine can establish from one file,
 and renders an unknown result as an explicit unknown rather than as a bound. It does not invent space measures,
-iteration counts, best/worst/expected cases, optimization advice, or bounds for opaque calls and unresolved imports.
-Use `gobigo explain` when the full statement and expression evidence matters.
+best/worst/expected cases, optimization advice, or bounds for opaque calls and unresolved imports; the one count it
+emits is the body count the analysis established for a proved linear range. Use `gobigo explain` when the full
+statement and expression evidence matters.
 
 ### Continuous integration
 

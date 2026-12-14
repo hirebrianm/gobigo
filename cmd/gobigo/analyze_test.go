@@ -13,8 +13,9 @@ import (
 )
 
 // mixed is the fixture the declaration-level expectations are reasoned against.
-// It holds a supported constant declaration, a conditional one, an unsupported
-// loop, and two methods that share a name and differ only by receiver type.
+// It holds a supported constant declaration, a conditional one, a declaration
+// whose bound grows with an input size, and two methods that share a name and
+// differ only by receiver type.
 const mixed = `package demo
 
 // Length reports a slice length.
@@ -138,7 +139,7 @@ func TestAnalyzeSummarizesDeclarations(t *testing.T) {
 	}{
 		{name: "supported tight bound", anchor: "func Length", want: fmt.Sprintf("  func Length, line %d: Θ(1) (conditional)", lineOf(t, mixed, "func Length"))},
 		{name: "unsupported construct", anchor: "func Width", want: fmt.Sprintf("  func Width, line %d: unknown", lineOf(t, mixed, "func Width"))},
-		{name: "unsupported loop", anchor: "func Total", want: fmt.Sprintf("  func Total, line %d: unknown", lineOf(t, mixed, "func Total"))},
+		{name: "growing bound", anchor: "func Total", want: fmt.Sprintf("  func Total, line %d: Θ(1 + n)", lineOf(t, mixed, "func Total"))},
 	}
 	for _, tt := range tests {
 		if !strings.Contains(stdout, tt.want) {
@@ -147,13 +148,13 @@ func TestAnalyzeSummarizesDeclarations(t *testing.T) {
 	}
 	flat := flatten(stdout)
 	for _, want := range []string{
-		// The specific reason of an unsupported result, and the condition the
-		// supported one rests on. A loop's reason names the loop construct only:
-		// the trip count is a separate fact, stated under "body entries" by
-		// explain, and no cost conclusion is drawn from one.
-		"the inclusive cost of a range loop is not composed",
+		// The specific reason of an unsupported result, the condition the
+		// supported one rests on, and the size a growing bound is stated in with
+		// the scope it is measured over. A bound of Θ(1 + n) names a letter, and
+		// the letter is not a size until the report says whose length it is.
 		"conditional execution is not supported",
 		"conditional on: the predeclared name is not shadowed",
+		"size: n = len(xs), measured over one invocation of the declaration",
 		// The model, stated once for the run.
 		"Bounds are inclusive",
 	} {
@@ -1067,9 +1068,10 @@ func Guarded(values []int) int {
 // Reasoning: the count is stated at the range statement it belongs to, in the
 // parameter's own name, and scoped to one entry into that loop. It says what n is
 // and what an empty slice gives, because a bare "n body executions per values"
-// reads as a cost claim. It is a frequency and not a bound, so the statement's own
-// line and the declaration above it are both still unknown, and the reason each
-// carries says so rather than quoting a count.
+// reads as a cost claim. The count and the bound are separate facts and both are
+// reported here: the loop's own line carries the Θ(1 + n) the rules established for
+// it, and the size line under it names the parameter that n is the length of, so
+// neither fact is left to be recovered from the other.
 func TestExplainReportsABodyCountForASupportedLoop(t *testing.T) {
 	workspace(t, map[string]string{"demo.go": loopTripFixture})
 	stdout, stderr, code := execute(t, "explain", "demo.go")
@@ -1086,7 +1088,7 @@ func TestExplainReportsABodyCountForASupportedLoop(t *testing.T) {
 	// The count sits under the range statement it was established for, and nowhere
 	// else. A range statement is reported as the statement it is, so the entry
 	// names that kind and the loop's own position.
-	countedLine := fmt.Sprintf("statement, line %d:2: unknown",
+	countedLine := fmt.Sprintf("statement, line %d:2: Θ(1 + n)",
 		lineOf(t, loopTripFixture, "for _, v := range values {"))
 	if !strings.Contains(stdout, countedLine) {
 		t.Errorf("stdout does not report the loop at its physical position:\n%s", stdout)
@@ -1097,9 +1099,10 @@ func TestExplainReportsABodyCountForASupportedLoop(t *testing.T) {
 	if index := strings.Index(stdout, countedLine); index < 0 || !strings.Contains(stdout[index:], "body entries:") {
 		t.Errorf("the count is not stated under its own loop:\n%s", stdout)
 	}
-	// A frequency never becomes a bound: the loop and its declaration stay unknown.
-	if !strings.Contains(flat, "the inclusive cost of a range loop is not composed") {
-		t.Errorf("the declaration does not say why it is unknown:\n%s", stdout)
+	// The loop's bound and its size are both stated where the loop is reported, and
+	// the size names the parameter rather than leaving the letter to be resolved.
+	if !strings.Contains(flat, "size: n = len(values), measured over one execution of the target") {
+		t.Errorf("the loop does not state the size its bound grows in:\n%s", stdout)
 	}
 	if strings.Contains(flat, "Θ(n)") || strings.Contains(flat, "Θ(values)") {
 		t.Errorf("the count was rendered as a bound:\n%s", stdout)

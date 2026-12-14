@@ -27,20 +27,21 @@
 // statement about the cost of the target for any input, which for a
 // constant-time operation makes the case distinction vacuous.
 //
-// # Loop trip counts
+// # Loop trip counts and linear time
 //
-// A recognized range loop carries an exact body count in Result.Trips, alongside
-// and never merged into its Time: exactly n body entries per entry into that
-// loop, where n is the length the ranged slice held at range entry, and zero for
-// a nil or empty slice. The two measure different things, and nothing multiplies
-// a bound by a count: a loop's inclusive cost per entry into the enclosing
-// function stays unknown, and so does that function's own bound, until a later
-// increment composes them.
+// A recognized range loop carries an exact body count in Result.Trips and, when
+// the rules can also bound it, an inclusive time of Θ(1 + n) in Result.Time:
+// exactly n body entries per entry into that loop, where n is the length the
+// ranged slice held at range entry, and zero for a nil or empty slice. The count
+// is a frequency and the bound is a cost, and the bound is never inferred from
+// the count alone: it additionally requires an established, unconditional,
+// evidenced Θ(1) bound for every statement of the body, each counted once per
+// execution and never double counted with the range control that enters it.
 //
-// The size the count is stated in is the symbol n, and a count that needs it
-// carries that symbol on its Dimension. n yields when the ranged parameter is
-// itself named n, so a declaration over a parameter n is stated in m: one letter
-// never names two different quantities at once.
+// The size both facts are stated in is the symbol n, carried on the count's
+// Dimension and on the bound's. n yields when the ranged parameter is itself
+// named n, so a declaration over a parameter n is stated in m: one letter never
+// names two different quantities at once.
 //
 // A count belongs to a range statement that is a direct statement of the body of
 // one non-generic function declaration or method, over that declaration's own
@@ -57,6 +58,21 @@
 // type it points at, and that type's own type parameters are what decides it, so
 // `func (b *Box[T])` states no count exactly as `func (b Box[T])` does while
 // `func (p *Plain)` states one.
+//
+// A loop keeps its count even when its time cannot be proved, and a loop whose
+// time is proved keeps its count too. A loop that the rules proved linear lifts
+// its bound to the enclosing named declaration only under one narrow composition:
+// exactly one direct proven loop in the body, every other direct statement a
+// straight-line fixed-width scalar operation with an established unconditional
+// Θ(1) bound and real evidence, at most one ordinary return and only as the
+// body's last statement, and no statement outside the loop reading or writing
+// the slice the loop ranges over — so nothing can skip the loop, end the
+// invocation early, or change the length it counted. A second loop, an opaque
+// call, a conditional, an index, a division, a variable shift, a mixed or
+// unknown shape, or a declaration the checker reported a problem in all keep the
+// declaration unknown even where the loop itself has a per-entry result. No rule
+// anywhere sums a growing bound into a constant: a supported child that grows
+// makes its parent unknown rather than Θ(1), in every context.
 //
 // # Cost model
 //
@@ -195,18 +211,31 @@ func (c Certainty) String() string {
 
 // Bound is one time classification.
 //
-// The zero Bound asserts nothing: Kind is Unknown and Expression is empty. A
-// supported bound carries Kind Theta, Expression "1", and a certainty of
-// CertaintyEstablished or CertaintyConditional. Nothing else is supported yet,
-// because this package classifies constant-time operations only.
+// The zero Bound asserts nothing: Kind is Unknown, Growth is GrowthNone, and
+// Expression is empty. A supported bound carries Kind Theta, one of the growth
+// classes this package implements, the matching Expression, and a certainty of
+// CertaintyEstablished or CertaintyConditional.
 type Bound struct {
 	// Kind is the asymptotic relation asserted. Unknown asserts nothing.
 	Kind Kind
 	// Expression is the bounded function of the input sizes, in the
-	// specification's notation: "1" for a constant bound, empty when Kind is
-	// Unknown. This package supports no input-size symbol yet, so "1" is the
-	// only expression a supported bound can carry.
+	// specification's notation: "1" for a bound that grows with no input size,
+	// "1 + n" for one that grows in the input size its Dimension names, and empty
+	// when Kind is Unknown. It is what a reader reads and never what a consumer
+	// decides on: Growth carries the class and Dimension carries the size, and
+	// Expression is cross-checked against them only to refuse a bound whose own
+	// halves disagree.
 	Expression string
+	// Growth is the kind of growth the bound asserts in an input size. It is the
+	// typed class a consumer decides on, and its zero value asserts nothing, so a
+	// bound carrying no growth class carries no fact.
+	Growth Growth
+	// Dimension is the input size a growing bound is stated in: the parameter its
+	// length is, the symbol the bound is written in, and the definition tying the
+	// two together. It is zero for a bound that grows with no input size, and a
+	// bound asserting GrowthLinear without one carries no fact, because a size
+	// named nowhere is a size no reader can find.
+	Dimension Dimension
 	// Certainty is how much evidence supports the bound.
 	Certainty Certainty
 	// Evidence names the rules that produced the bound, one clause per rule
@@ -315,15 +344,20 @@ type Trips struct {
 	Evidence []string
 }
 
-// Dimension is the input size a body count is stated in terms of.
+// Dimension is one input size: the parameter its length is, the symbol it is stated
+// in, and the definition tying the two together.
+//
+// A count and a growing bound are both stated in a size, and both carry this record
+// so every place either is rendered names the same quantity. The zero Dimension
+// names no size, which is what a bound that grows with no input size carries.
 type Dimension struct {
 	// Name is the parameter name in the analyzed source whose length the size is,
 	// which is what lets a reader find the size in the code.
 	Name string
-	// Symbol is the size symbol the count is stated in, which is carried rather
-	// than re-derived so that every place a count is rendered refers to the same
-	// letter. It is "n" unless the parameter itself is named n, in which case it is
-	// "m" and no letter names two quantities at once.
+	// Symbol is the size symbol the count and the bound are stated in, which is
+	// carried rather than re-derived so that every place either is rendered refers
+	// to the same letter. It is "n" unless the parameter itself is named n, in
+	// which case it is "m" and no letter names two quantities at once.
 	Symbol string
 	// Definition states the size in the specification's notation, as
 	// "n = len(values)". The length it denotes is the one the slice held when the
