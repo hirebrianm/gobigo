@@ -584,6 +584,15 @@ Consequences the analyzer must respect:
   setup. The reports identify the loop by physical line and use its input dimension. A local proof survives even if
   the enclosing declaration has an unknown bound. These totals never enter a budget comparison or add to the
   loop's inclusive bound.
+- **Conditional increment.** The range body can consist of a single `if v > 0 { count++ }` with no initializer
+  or `else`. The left operand must resolve to the fresh signed integer range value, the right operand must be
+  the literal `0`, and the operator must be `==`, `!=`, `<`, `<=`, `>` or `>=`. The counter must be a local
+  integer declared before the loop. The usual range header and declaration checks still apply.
+  The range costs `Θ(1 + n)`. The `if` costs `Θ(1)` each time and reports `Evaluations: n (per execution)`
+  and `Cumulative time: Θ(n)`. The increment costs `Θ(1)` when reached. It reports
+  `Executions: 0 to n (per execution)` and `Cumulative time: O(n)`. Both counts cover one range traversal
+  and both are zero for an empty slice. The comparison has no separate annotation. Only the declaration's
+  inclusive time can determine its budget verdict.
 - **Nested slice ranges.** The outer range must be a direct statement of a non-generic function or method.
   Its body must consist of a single range over a different slice parameter. Both slices must have fixed-width
   scalar elements. Each header may omit its iteration variables or declare fresh ones. The inner body must

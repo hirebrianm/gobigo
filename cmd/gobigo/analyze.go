@@ -469,9 +469,34 @@ func cumulativeWork(cumulative *analysis.Cumulative, kind analysis.TargetKind) s
 	case analysis.CumulativeNested:
 		return nestedCumulativeWork(cumulative)
 	}
+	if cumulative.Over == analysis.CumulativeConditional {
+		return conditionalBlockCumulativeWork(cumulative)
+	}
+	// The guarded increment is named by the one pair of typed fields that say it, a
+	// range record whose relation is not tight. No other combination of fields reaches
+	// that sentence, and no rendered figure is read to route it.
+	if cumulative.Over == analysis.CumulativeRange && cumulative.Kind == analysis.BigO {
+		return guardedIncrementCumulativeWork(cumulative)
+	}
 	return fmt.Sprintf("%s(%s) over %s, the range statement at line %d: this statement costs Θ(1) per execution "+
 		"and executes exactly %s times per entry into that loop, where %s is the length the slice held at range "+
 		"entry, so at a zero size it executes zero times and performs zero cumulative work",
+		cumulative.Kind, cumulative.Expression, cumulative.Scope, cumulative.Loop, cumulative.Count,
+		cumulative.Dimension.Definition)
+}
+
+// conditionalBlockCumulativeWork counts one comparison per element.
+func conditionalBlockCumulativeWork(cumulative *analysis.Cumulative) string {
+	return fmt.Sprintf("%s(%s) over %s at line %d. The condition runs exactly %s times, "+
+		"once per element, where %s at range entry. Empty input gives zero evaluations.",
+		cumulative.Kind, cumulative.Expression, cumulative.Scope, cumulative.Loop, cumulative.Count,
+		cumulative.Dimension.Definition)
+}
+
+// guardedIncrementCumulativeWork reports a range of counts and an upper bound.
+func guardedIncrementCumulativeWork(cumulative *analysis.Cumulative) string {
+	return fmt.Sprintf("%s(%s) over %s at line %d. The increment runs %s times depending on "+
+		"the values, where %s at range entry. Empty input gives zero increments.",
 		cumulative.Kind, cumulative.Expression, cumulative.Scope, cumulative.Loop, cumulative.Count,
 		cumulative.Dimension.Definition)
 }

@@ -1,0 +1,608 @@
+package analysis_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/hirebrianm/gobigo/internal/analysis"
+)
+
+// countPositive is the reference shape: one conditional increment inside one slice
+// range, with the counter declared before the loop.
+const countPositive = `package demo
+
+func CountPositive(values []int) int {
+	count := 0
+	for _, v := range values {
+		if v > 0 {
+			count++
+		}
+	}
+	return count
+}
+`
+
+// TestConditionalIncrementIsProved covers the reference shape end to end.
+//
+// The range and the declaration keep the ordinary proved form, the block keeps its own
+// Θ(1), and the two figures that the data decides are stated only as cumulative records:
+// the block is evaluated exactly n times for Θ(n), and the guarded increment runs a span
+// of 0 to n for an upper bound of O(n). The condition expression carries no record of
+// its own, because the block already reports that count.
+//
+// The span is the whole of the data dependence. An empty input evaluates the block not
+// at all and runs the increment not at all, an all-positive input runs it n times, and a
+// mixed input lands somewhere inside the span, so no input needs an assumption the file
+// could not settle and every proved figure is unconditional.
+func TestConditionalIncrementIsProved(t *testing.T) {
+	report, _ := analyzeSource(t, countPositive)
+	const symbol = "n"
+	const definition = "n = len(values)"
+
+	loop := resultAt(t, report, countPositive, "for _, v := range values {")
+	if !loop.Supported() || loop.Time.Growth != analysis.GrowthLinear || loop.Time.Expression != "1 + n" {
+		t.Fatalf("the range states %s, want the proved linear bound", describeBound(loop))
+	}
+	if got := loop.Time.Dimension.Definition; got != definition {
+		t.Errorf("the range's size is %q, want %q", got, definition)
+	}
+	if loop.Trips == nil {
+		t.Fatal("the range states no count of its own")
+	}
+	if loop.Trips.Scope != "per entry into this loop" ||
+		loop.Trips.Certainty != analysis.CertaintyEstablished ||
+		loop.Trips.Dimension != loop.Time.Dimension {
+		t.Errorf("the range states the wrong count of its own: %+v", loop.Trips)
+	}
+	if len(loop.Trips.Evidence) == 0 {
+		t.Error("the range's count carries no evidence")
+	}
+
+	declaration := resultAt(t, report, countPositive, "func CountPositive")
+	if !declaration.Supported() || declaration.Time.Expression != "1 + n" {
+		t.Errorf("the declaration states %s, want the lifted bound", describeBound(declaration))
+	}
+
+	block := resultAt(t, report, countPositive, "if v > 0 {")
+	if !block.Supported() || block.Time.Growth != analysis.GrowthConstant || block.Time.Expression != "1" {
+		t.Errorf("the block states %s, want its own Θ(1)", describeBound(block))
+	}
+	if block.Cumulative == nil {
+		t.Fatal("the block carries no cumulative record")
+	}
+	checkConditionalRecord(t, block.Cumulative, analysis.CumulativeConditional, analysis.Theta, symbol,
+		symbol, loop)
+
+	increment := resultAt(t, report, countPositive, "count++")
+	if !increment.Supported() || increment.Time.Expression != "1" {
+		t.Errorf("the increment states %s, want its own Θ(1)", describeBound(increment))
+	}
+	if increment.Cumulative == nil {
+		t.Fatal("the increment carries no cumulative record")
+	}
+	// The relation is the typed one and the expression is only the symbol, so a
+	// consumer reads an upper bound without ever parsing a rendered "O(".
+	checkConditionalRecord(t, increment.Cumulative, analysis.CumulativeRange, analysis.BigO, symbol,
+		"0 to "+symbol, loop)
+
+	// The condition is one expression and not a second target: the block already
+	// reports how often it was evaluated.
+	condition := resultAt(t, report, countPositive, "v > 0")
+	if condition.Cumulative != nil {
+		t.Errorf("the condition carries a cumulative record: %+v", *condition.Cumulative)
+	}
+
+	records := 0
+	for _, result := range report.Results {
+		if result.Cumulative == nil {
+			continue
+		}
+		records++
+		if len(result.Time.Assumptions) > 0 {
+			t.Errorf("%s line %d lists an assumption: %v", result.Kind,
+				result.Target.Range.Start.Line, result.Time.Assumptions)
+		}
+		// A cumulative figure is never a Bound, so the only relation a budget could
+		// ever read is the proved Θ(1 + n), and never the O(n) the data leaves open.
+		if result.Time.Kind == analysis.BigO {
+			t.Errorf("%s line %d states an upper bound as its time", result.Kind,
+				result.Target.Range.Start.Line)
+		}
+	}
+	if records != 2 {
+		t.Errorf("%d results carry a cumulative record, want the block and the increment", records)
+	}
+}
+
+// TestConditionalAcceptsEveryComparison covers the six operators the rule admits, each
+// one stated with the same figures the reference shape states.
+//
+// The comparison only decides which elements satisfy the condition, and neither figure
+// depends on which those are, so all six earn the same two records.
+func TestConditionalAcceptsEveryComparison(t *testing.T) {
+	for _, operator := range []string{">", ">=", "<", "<=", "==", "!="} {
+		t.Run(operator, func(t *testing.T) {
+			src := strings.Replace(countPositive, "if v > 0 {", "if v "+operator+" 0 {", 1)
+			report, _ := analyzeSource(t, src)
+			loop := resultAt(t, report, src, "for _, v := range values {")
+			if !loop.Supported() || loop.Time.Expression != "1 + n" {
+				t.Fatalf("the range states %s, want the proved linear bound", describeBound(loop))
+			}
+			block := resultAt(t, report, src, "if v "+operator+" 0 {")
+			if block.Cumulative == nil {
+				t.Fatal("the block carries no cumulative record")
+			}
+			checkConditionalRecord(t, block.Cumulative, analysis.CumulativeConditional, analysis.Theta, "n", "n", loop)
+			increment := resultAt(t, report, src, "count++")
+			checkConditionalRecord(t, increment.Cumulative, analysis.CumulativeRange, analysis.BigO, "n", "0 to n", loop)
+		})
+	}
+}
+
+// countPositiveValues is the reference shape's own body, written as ordinary Go and run
+// for real, so a proved figure can be checked against an execution and not only against
+// the analysis that produced it.
+func countPositiveValues(values []int) int {
+	count := 0
+	for _, v := range values {
+		if v > 0 {
+			count++
+		}
+	}
+	return count
+}
+
+// countPositiveFigures runs that same body with the two figures it already computes made
+// visible. Nothing but those two counters differs from countPositiveValues, and the test
+// below holds the counter, the counted increments and that body's own return to one
+// another, so neither figure can drift away from the code it describes.
+func countPositiveFigures(values []int) (evaluations, increments, counter int) {
+	for _, v := range values {
+		evaluations++
+		if v > 0 {
+			counter++
+			increments++
+		}
+	}
+	return evaluations, increments, counter
+}
+
+// TestConditionalFiguresMatchRealExecutions ties both proved figures to what the
+// algorithm actually does over empty, all-positive, never-positive and mixed input.
+//
+// The block's figure is the exact count of its evaluations, and every input runs exactly
+// one evaluation per element. The increment's figure is a span from zero to that same
+// length, and each input lands inside it: never at all over empty input or an input with
+// no positive element, every time over an all-positive input, and somewhere between over
+// a mixed one. The counts below are handwritten from the fixtures, not read from the run.
+func TestConditionalFiguresMatchRealExecutions(t *testing.T) {
+	report, _ := analyzeSource(t, countPositive)
+	block := resultAt(t, report, countPositive, "if v > 0 {")
+	increment := resultAt(t, report, countPositive, "count++")
+	if block.Cumulative == nil || increment.Cumulative == nil {
+		t.Fatal("the shape carries no cumulative record")
+	}
+	if block.Cumulative.Kind != analysis.Theta || block.Cumulative.Count != "n" {
+		t.Errorf("the block states %v with count %q, want an exact Θ with the length",
+			block.Cumulative.Kind, block.Cumulative.Count)
+	}
+	if increment.Cumulative.Kind != analysis.BigO || increment.Cumulative.Count != "0 to n" {
+		t.Errorf("the increment states %v with count %q, want a span from zero to the length",
+			increment.Cumulative.Kind, increment.Cumulative.Count)
+	}
+	// The symbol both counts are written in is the length of the slice, which is what
+	// ties a real run below to the figures the report states.
+	if got := block.Cumulative.Dimension.Definition; got != "n = len(values)" {
+		t.Errorf("the records measure %q, want the length of the slice", got)
+	}
+	cases := []struct {
+		name        string
+		values      []int
+		evaluations int
+		increments  int
+	}{
+		{"empty", []int{}, 0, 0},
+		{"none positive", []int{-3, -1, 0}, 3, 0},
+		{"all positive", []int{2, 4, 6}, 3, 3},
+		{"mixed", []int{-2, 0, 5, 1, -7}, 5, 2},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			evaluations, increments, counter := countPositiveFigures(testCase.values)
+			if evaluations != testCase.evaluations || evaluations != len(testCase.values) {
+				t.Errorf("%d evaluations, want the %d the fixture states and the length it holds",
+					evaluations, testCase.evaluations)
+			}
+			if increments != testCase.increments || counter != increments {
+				t.Errorf("%d increments and a counter of %d, want the %d the fixture states",
+					increments, counter, testCase.increments)
+			}
+			// The increment's proved count is the span from zero to the length, and a
+			// real run has to land inside it.
+			if increments < 0 || increments > len(testCase.values) {
+				t.Errorf("%d increments fall outside the span 0 to %d", increments, len(testCase.values))
+			}
+			if got := countPositiveValues(testCase.values); got != counter {
+				t.Errorf("the body returned %d, want the counter's %d", got, counter)
+			}
+		})
+	}
+}
+
+// TestConditionalCounterIsLocalOnly covers the destinations the rule refuses: anything
+// that is not one local integer counter the enclosing declaration declared before the
+// loop.
+//
+// Every one of them leaves the range unproved, because the range's own count and time
+// rest on the body completing and an if does not, so the refusal is total rather than a
+// narrower claim.
+func TestConditionalCounterIsLocalOnly(t *testing.T) {
+	cases := map[string]string{
+		"a package-level counter": `package demo
+
+var count int
+
+func CountPositive(values []int) int {
+	for _, v := range values {
+		if v > 0 {
+			count++
+		}
+	}
+	return count
+}
+`,
+		"a parameter counter": `package demo
+
+func CountPositive(values []int, count int) int {
+	for _, v := range values {
+		if v > 0 {
+			count++
+		}
+	}
+	return count
+}
+`,
+		"a counter that is the range variable": `package demo
+
+func CountPositive(values []int) int {
+	for _, count := range values {
+		if count > 0 {
+			count++
+		}
+	}
+	return count
+}
+`,
+		"an index destination": `package demo
+
+func CountPositive(values []int, counts []int) int {
+	for _, v := range values {
+		if v > 0 {
+			counts[0]++
+		}
+	}
+	return counts[0]
+}
+`,
+	}
+	for name, src := range cases {
+		t.Run(name, func(t *testing.T) {
+			report, _ := analyzeSource(t, src)
+			checkUnproved(t, report)
+		})
+	}
+}
+
+// TestConditionalShapeRefusals covers the shapes that are not the reference one.
+//
+// Each fixture changes exactly one thing about the body, and each leaves the range and
+// the declaration unproved with no cumulative record anywhere in the file. A declined
+// declaration, a skip and a partial rule are untouched by all of them.
+func TestConditionalShapeRefusals(t *testing.T) {
+	cases := map[string]string{
+		"an else clause": `package demo
+
+func CountPositive(values []int) int {
+	count := 0
+	for _, v := range values {
+		if v > 0 {
+			count++
+		} else {
+			count--
+		}
+	}
+	return count
+}
+`,
+		"a second body statement": `package demo
+
+func CountPositive(values []int) int {
+	count := 0
+	for _, v := range values {
+		if v > 0 {
+			count++
+		}
+		count += 1
+	}
+	return count
+}
+`,
+		"the key compared instead of the value": `package demo
+
+func CountPositive(values []int) int {
+	count := 0
+	for i, v := range values {
+		if i > 0 {
+			count++
+		}
+	}
+	return count
+}
+`,
+		"a header with no range value": `package demo
+
+func CountPositive(values []int) int {
+	count := 0
+	for i := range values {
+		if i > 0 {
+			count++
+		}
+	}
+	return count
+}
+`,
+		"an unsigned element": `package demo
+
+func CountPositive(values []uint) int {
+	count := 0
+	for _, v := range values {
+		if v > 0 {
+			count++
+		}
+	}
+	return count
+}
+`,
+		"a decrement": `package demo
+
+func CountPositive(values []int) int {
+	count := 0
+	for _, v := range values {
+		if v > 0 {
+			count--
+		}
+	}
+	return count
+}
+`,
+		"an unrelated operand": `package demo
+
+func CountPositive(values []int) int {
+	count := 0
+	other := 0
+	for _, v := range values {
+		if other > 0 {
+			count++
+		}
+	}
+	return count
+}
+`,
+		"a division in the condition": `package demo
+
+func CountPositive(values []int) int {
+	count := 0
+	for _, v := range values {
+		if v/2 > 0 {
+			count++
+		}
+	}
+	return count
+}
+`,
+		"a nested pair": `package demo
+
+func CountPositive(values []int, others []int) int {
+	count := 0
+	for _, v := range values {
+		for _, w := range others {
+			if w > 0 {
+				count++
+			}
+		}
+	}
+	return count
+}
+`,
+		"a nonzero threshold": `package demo
+
+func CountPositive(values []int) int {
+	count := 0
+	for _, v := range values {
+		if v > 1 {
+			count++
+		}
+	}
+	return count
+}
+`,
+		"a compound assignment": `package demo
+
+func CountPositive(values []int) int {
+	count := 0
+	for _, v := range values {
+		if v > 0 {
+			count += 1
+		}
+	}
+	return count
+}
+`,
+		"a call in the condition": `package demo
+
+func CountPositive(values []int) int {
+	count := 0
+	for _, v := range values {
+		if positive(v) {
+			count++
+		}
+	}
+	return count
+}
+
+func positive(v int) bool { return v > 0 }
+`,
+		"an early exit in the body": `package demo
+
+func CountPositive(values []int) int {
+	count := 0
+	for _, v := range values {
+		if v == 0 {
+			continue
+		}
+	}
+	return count
+}
+`,
+	}
+	for name, src := range cases {
+		t.Run(name, func(t *testing.T) {
+			report, _ := analyzeSource(t, src)
+			checkUnproved(t, report)
+		})
+	}
+}
+
+// TestConditionalIncrementRefusesALift covers a proof that survives its surroundings.
+//
+// The range keeps its count, its bound and both records even though the declaration
+// cannot be lifted, because the local proof does not depend on what the body holds
+// outside the loop.
+func TestConditionalIncrementRefusesALift(t *testing.T) {
+	const src = `package demo
+
+func CountPositive(values []int) int {
+	count := 0
+	for _, v := range values {
+		if v > 0 {
+			count++
+		}
+	}
+	count += helper(count)
+	return count
+}
+
+func helper(x int) int { return x }
+`
+	report, _ := analyzeSource(t, src)
+	declaration := resultAt(t, report, src, "func CountPositive")
+	if declaration.Supported() {
+		t.Errorf("the declaration states %s, want it unsupported", describeBound(declaration))
+	}
+	loop := resultAt(t, report, src, "for _, v := range values {")
+	if !loop.Supported() || loop.Time.Expression != "1 + n" {
+		t.Errorf("the range states %s, want the proved bound", describeBound(loop))
+	}
+	block := resultAt(t, report, src, "if v > 0 {")
+	if block.Cumulative == nil {
+		t.Error("the block lost its record with the lift")
+	}
+	increment := resultAt(t, report, src, "count++")
+	if increment.Cumulative == nil || increment.Cumulative.Kind != analysis.BigO {
+		t.Errorf("the increment lost its upper bound with the lift: %+v", increment.Cumulative)
+	}
+}
+
+// TestConditionalIncrementChoosesItsOwnSymbol covers the one collision the rule has to
+// answer: a parameter that already owns the default symbol.
+//
+// The range's count, its bound, and both cumulative records are stated in the symbol the
+// collision rule picked, so one letter never names two quantities in one annotation.
+func TestConditionalIncrementChoosesItsOwnSymbol(t *testing.T) {
+	const src = `package demo
+
+func CountPositive(n []int) int {
+	count := 0
+	for _, v := range n {
+		if v > 0 {
+			count++
+		}
+	}
+	return count
+}
+`
+	report, _ := analyzeSource(t, src)
+	loop := resultAt(t, report, src, "for _, v := range n {")
+	if loop.Time.Dimension.Symbol != "m" || loop.Time.Dimension.Definition != "m = len(n)" {
+		t.Fatalf("the range's size is %+v, want the non-default symbol", loop.Time.Dimension)
+	}
+	for _, anchor := range []string{"if v > 0 {", "count++"} {
+		result := resultAt(t, report, src, anchor)
+		if result.Cumulative == nil {
+			t.Fatalf("%s carries no record", anchor)
+		}
+		if got := result.Cumulative.Dimension.Symbol; got != "m" {
+			t.Errorf("%s states its work in %q, want the same symbol the range uses", anchor, got)
+		}
+		if got := result.Cumulative.Expression; got != "m" {
+			t.Errorf("%s states its expression as %q, want only the symbol", anchor, got)
+		}
+	}
+	if declaration := resultAt(t, report, src, "func CountPositive"); declaration.Time.Dimension.Symbol != "m" {
+		t.Errorf("the declaration states its size as %+v", declaration.Time.Dimension)
+	}
+}
+
+// checkConditionalRecord asserts one cumulative record of the conditional shape.
+func checkConditionalRecord(t *testing.T, record *analysis.Cumulative,
+	over analysis.CumulativeLoop, kind analysis.Kind, symbol, count string, loop analysis.Result) {
+	t.Helper()
+	if record.Over != over {
+		t.Errorf("over = %v, want %v", record.Over, over)
+	}
+	if record.Kind != kind {
+		t.Errorf("kind = %v, want %v", record.Kind, kind)
+	}
+	if record.Expression != symbol {
+		t.Errorf("expression = %q, want only the symbol %q", record.Expression, symbol)
+	}
+	if record.Count != count {
+		t.Errorf("count = %q, want %q", record.Count, count)
+	}
+	if record.Certainty != analysis.CertaintyEstablished {
+		t.Errorf("certainty = %v, want established", record.Certainty)
+	}
+	if record.Scope != "one entry into the enclosing range loop" {
+		t.Errorf("scope = %q", record.Scope)
+	}
+	if want := loop.Target.Range.Start.Line; record.Loop != want {
+		t.Errorf("the record names the loop at line %d, want the enclosing one at line %d", record.Loop, want)
+	}
+	if record.Dimension != loop.Time.Dimension {
+		t.Errorf("dimension %+v differs from the range's %+v", record.Dimension, loop.Time.Dimension)
+	}
+	if len(record.Evidence) == 0 {
+		t.Error("the record carries no evidence")
+	}
+	for _, clause := range record.Evidence {
+		if strings.TrimSpace(clause) == "" {
+			t.Error("the record carries a blank evidence clause")
+		}
+	}
+}
+
+// checkUnproved asserts a refusal is total: nothing in the file states a bound that
+// grows, and no result carries a cumulative record.
+func checkUnproved(t *testing.T, report analysis.Report) {
+	t.Helper()
+	for _, result := range report.Results {
+		if result.Supported() && result.Time.Growth != analysis.GrowthConstant {
+			t.Errorf("%s line %d states %s, want only constants", result.Kind,
+				result.Target.Range.Start.Line, describeBound(result))
+		}
+		if result.Cumulative != nil {
+			t.Errorf("%s line %d carries a record: %+v", result.Kind,
+				result.Target.Range.Start.Line, *result.Cumulative)
+		}
+	}
+}

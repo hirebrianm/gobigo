@@ -25,8 +25,8 @@ declarations, expressions, function calls, branches, and loops contribute to tha
 
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
-> **Project status** — M2 loop analysis is in progress. Part 11 records the cumulative work each inner body
-> statement of a proved pair of nested slice ranges performs over one entry into the outer range.
+> **Project status** — M2 loop analysis is in progress. Part 12 distinguishes condition evaluations
+> from increments that depend on the data.
 >
 > The `gobigo` CLI implements `analyze`, `explain`, `check`, `annotate`, `strip`, `help`, and `version`. Analysis
 > covers time in a single file. It reports `Θ(1)` for supported constant work and explains any unknowns.
@@ -46,6 +46,9 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 > means zero additions. For nested ranges, each inner body statement costs `Θ(1)` each time and `Θ(n·m)`
 > across one entry into the outer range. That total is zero when either slice is empty, even though an
 > empty inner slice still leaves `n` inner loop setups.
+>
+> For `for _, v := range values { if v > 0 { count++ } }`, the condition runs exactly `n` times.
+> The increment runs once per positive value, from zero to `n` times. The loop costs `Θ(1 + n)`.
 >
 > For `for n > 1 { n /= 2 }` or its `n = n / 2` equivalent, eight gives three assignments and four comparisons.
 > At one or below, only the last comparison runs. Annotations give the assignment's `Θ(1)` cost per execution
@@ -1128,6 +1131,57 @@ Here is the default `statements` preview for `pairs.go`, with tabs expanded and 
 The addition keeps its `Θ(1)` bound and carries the pair's cumulative work, naming both sizes at outer entry with
 `Θ(n·m)` cumulative time and `n·m` total executions.
 
+For `positive.go`, the `if` counts evaluations and the increment counts matches.
+This is the default `statements` preview with tabs expanded and trailing spaces omitted.
+
+```diff
+--- a/positive.go
++++ b/positive.go
+@@ -1,11 +1,36 @@
+ package demo
+
++// gobigo:begin
++// gobigo| Function: CountPositive
++// gobigo| Input size: n = len(values)
++// gobigo| Time: Θ(1 + n)
++// gobigo:end:sep
++
+ func CountPositive(values []int) int {
++       // gobigo Time: Θ(1)
+        count := 0
++       // gobigo:begin
++       // gobigo| Input size: n = len(values)
++       // gobigo| Time: Θ(1 + n)
++       // gobigo| Iterations: n (per execution)
++       // gobigo:end
+        for _, v := range values {
++               // gobigo:begin
++               // gobigo| Input size: n = len(values) at range entry
++               // gobigo| Time: Θ(1)
++               // gobigo| Cumulative time: Θ(n)
++               // gobigo| Evaluations: n (per execution)
++               // gobigo:end
+                if v > 0 {
++                       // gobigo:begin
++                       // gobigo| Input size: n = len(values) at range entry
++                       // gobigo| Time: Θ(1)
++                       // gobigo| Cumulative time: O(n)
++                       // gobigo| Executions: 0 to n (per execution)
++                       // gobigo:end
+                        count++
+                }
+        }
++       // gobigo Time: Θ(1)
+        return count
+ }
+```
+
+The two counts differ in kind. `Evaluations` is the exact number of times the block ran its condition over one entry
+into the range, which the loop's proved body count fixes, and its figure is the tight `Θ(n)`. `Executions` is the
+span the guarded statement covers, because which elements satisfy the condition is a property of the data, so its
+figure is the upper bound `O(n)` and no exact count is claimed. The condition is an expression and not a target, so
+it carries no annotation of its own.
+
 ### Public read-only analysis
 
 Milestone M1.5 part 1 delivered the read-only half of the user-facing tool with `gobigo analyze TARGET...` and
@@ -1164,14 +1218,20 @@ never a separate kind of target.
 **A body statement's cumulative work is a separate optional fact too.** Where a loop's time is proved, each direct
 statement of its body carries `Result.Cumulative` — the loop's physical line, the kind of loop that holds it, the
 scope of one entry into it, the very dimension the loop's count and bound carry, the relation and growth it adds up
-to, the exact number of runs, and the evidence — which `explain` renders under `cumulative work`. The growth and the
+to, the number of runs, and the evidence — which `explain` renders under `cumulative work`. The growth and the
 count are separate facts and a record carries both. It is not a `Bound`: it is a total over one entry and never an
 inclusive time, so it cannot be read as one or compared with a per-invocation budget.
 
-The count is established only for a range statement that is a direct statement of the body of one non-generic
+For a guarded increment, the `if` records `n` evaluations and `Θ(n)` cumulative work. The increment
+records a count of `0 to n` and an upper bound of `O(n)`. The range body must be a single `if` without
+an initializer or `else`. Compare the fresh signed integer range value with literal `0` using
+`==`, `!=`, `<`, `<=`, `>` or `>=`. The only guarded statement must increment a local integer
+counter declared before the loop.
+
+The straight-line range rule requires a direct statement in a non-generic
 function declaration or method, over that declaration's own slice parameter of fixed-width scalar elements, with a
 header that declares fresh iteration variables, and every statement of the body on an allowlist of straight-line
-fixed-width scalar operations that complete. Everything else states no count: a loop inside a function literal, a
+fixed-width scalar operations that complete. That rule excludes a loop inside a function literal, a
 conditional, a nested block, or another loop; a generic function or a method with a generic receiver, the pointer form
 included — `func (b *Box[T])` is unwrapped to the type it points at and judged on that type's own type parameters, while
 `func (p *Plain)` is admitted; a header that
@@ -1579,6 +1639,48 @@ The body statement carries the pair's cumulative work over one entry into the ou
 
 For lengths 3 and 5, the inner range runs three times and its body runs fifteen times. If the second slice is
 empty, the range still runs three times and the body never executes, and the bound is `Θ(1 + n)`.
+
+For this example, save the function in `positive.go` after `package demo` and a blank line.
+The first excerpt shows the function bound from `gobigo analyze positive.go`.
+
+```go
+func CountPositive(values []int) int {
+    count := 0
+    for _, v := range values {
+        if v > 0 {
+            count++
+        }
+    }
+    return count
+}
+```
+
+```text
+  func CountPositive, line 3: Θ(1 + n)
+    size: n = len(values), measured over one invocation of the declaration
+```
+
+The following excerpts from `gobigo explain positive.go` show the condition and its guarded increment.
+
+```text
+    statement, line 6:3: Θ(1)
+      one comparison and at most one increment, each costing Θ(1)
+      cumulative work: Θ(n) over one entry into the enclosing range loop at line 5. The
+                       condition runs exactly n times, once per element, where n =
+                       len(values) at range entry. Empty input gives zero evaluations.
+```
+
+```text
+    statement, line 7:4: Θ(1)
+      ++ updates one fixed-width scalar value
+      cumulative work: O(n) over one entry into the enclosing range loop at line 5. The
+                       increment runs 0 to n times depending on the values, where n =
+                       len(values) at range entry. Empty input gives zero increments.
+```
+
+For `[-2, 0, 5, 1, -7]` the condition runs five times and the increment runs twice. For an empty slice
+both counts are zero. The constant budget check uses the function's `Θ(1 + n)` bound, so it reports
+an exceedance even though the increment can run zero times.
 
 A file the checker reports two problems in shows the two presentations at the file. This is the real end of the
 `analyze` report for one:

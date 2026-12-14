@@ -180,6 +180,13 @@ What the analysis reports today:
   cumulative work, Θ(n·m) over one entry into the outer range, with the exact
   count n·m and zero executions when either slice is empty.
 
+  A range with only "if v > 0 { count++ }" takes Θ(1 + n). The condition
+  runs n times. The increment runs 0 to n times depending on the values.
+  Both counts are zero for an empty slice. The comparison must use a fresh
+  signed integer range value on the left and the literal 0 on the right,
+  with ==, !=, <, <=, > or >=. The if must have no initializer or else,
+  and the integer counter must be local and declared before the loop.
+
 Evidence is single-file: each file is type-checked on its own with no importer
 installed, so no import is loaded. Work that depends on an import has no bound
 and stays unknown; only a bound that rests on a predeclared name is reported

@@ -1077,6 +1077,101 @@ func TestNestedRangeAnnotationsCarryBothSizes(t *testing.T) {
 	}
 }
 
+// TestConditionalIncrementAnnotationsStateBothFigures covers the two annotations the
+// conditional increment produces, and the one it does not.
+//
+// The block is the whole body, so one entry into the loop evaluates it exactly n times
+// and its figure is tight: Θ(n), reported under `Evaluations` because what was counted
+// is evaluations. The guarded statement runs a number of times the data decides, so its
+// figure is an upper bound of O(n) and its count is the span, reported under
+// `Executions`. The condition is one expression and not a target, so it carries neither
+// figure: the block already reports how often it ran. Both blocks state the size the
+// enclosing range measured, dated at range entry.
+func TestConditionalIncrementAnnotationsStateBothFigures(t *testing.T) {
+	const src = "package demo\n" +
+		"\n" +
+		"// CountPositive counts the positive elements of a slice.\n" +
+		"func CountPositive(values []int) int {\n" +
+		"\tcount := 0\n" +
+		"\tfor _, v := range values {\n" +
+		"\t\tif v > 0 {\n" +
+		"\t\t\tcount++\n" +
+		"\t\t}\n" +
+		"\t}\n" +
+		"\treturn count\n" +
+		"}\n"
+
+	_, file := load(t, "positive.go", src)
+	result := plan(t, file, annotationplan.Statements)
+
+	const size = "n = len(values) at range entry"
+	checkRequests(t, result.Requests, []wantRequest{
+		{line: 4, block: true, separator: true, fields: [][2]string{
+			{"Function", "CountPositive"},
+			{"Input size", "n = len(values)"},
+			{"Time", "Θ(1 + n)"}},
+		},
+		{line: 5, block: false, separator: false, fields: [][2]string{
+			{"Time", "Θ(1)"}},
+		},
+		{line: 6, block: true, separator: false, fields: [][2]string{
+			{"Input size", "n = len(values)"},
+			{"Time", "Θ(1 + n)"},
+			{"Iterations", "n (per execution)"}},
+		},
+		{line: 7, block: true, separator: false, fields: [][2]string{
+			{"Input size", size},
+			{"Time", "Θ(1)"},
+			{"Cumulative time", "Θ(n)"},
+			{"Evaluations", "n (per execution)"}},
+		},
+		{line: 8, block: true, separator: false, fields: [][2]string{
+			{"Input size", size},
+			{"Time", "Θ(1)"},
+			{"Cumulative time", "O(n)"},
+			{"Executions", "0 to n (per execution)"}},
+		},
+		{line: 11, block: false, separator: false, fields: [][2]string{
+			{"Time", "Θ(1)"}},
+		},
+	})
+	requireExactNodes(t, file, result.Requests)
+
+	for _, tc := range []struct {
+		name string
+		line int
+		want string
+	}{
+		{
+			name: "the block states the evaluations its condition performed",
+			line: 7,
+			want: "// gobigo:begin\n" +
+				"// gobigo| Input size: n = len(values) at range entry\n" +
+				"// gobigo| Time: Θ(1)\n" +
+				"// gobigo| Cumulative time: Θ(n)\n" +
+				"// gobigo| Evaluations: n (per execution)\n" +
+				"// gobigo:end\n",
+		},
+		{
+			name: "the guarded statement states the span its executions cover",
+			line: 8,
+			want: "// gobigo:begin\n" +
+				"// gobigo| Input size: n = len(values) at range entry\n" +
+				"// gobigo| Time: Θ(1)\n" +
+				"// gobigo| Cumulative time: O(n)\n" +
+				"// gobigo| Executions: 0 to n (per execution)\n" +
+				"// gobigo:end\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := targetAt(t, result.Requests, tc.line)
+			if got := strings.Join(render(t, request), "\n") + "\n"; got != tc.want {
+				t.Errorf("the annotation for line %d renders as:\n%s\nwant:\n%s", tc.line, got, tc.want)
+			}
+		})
+	}
+}
+
 // hasLabel reports whether any field carries the given label.
 func hasLabel(fields []annotate.Field, label string) bool {
 	for _, field := range fields {

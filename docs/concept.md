@@ -347,7 +347,7 @@ and `gobigo strip` are implemented, along with `help` and `version`. `check` eva
 Part 2 adds the `//gobigo:skip-check <reason>` exemption directive. The milestone also ships the advisory self-check
 trial, `make complexity-check`, described under section 2.1.
 
-M2 has delivered eleven increments. For supported slice traversals and integer-halving loops the analyzer establishes
+M2 has delivered twelve increments. For supported slice traversals and integer-halving loops the analyzer establishes
 exact counts, proves inclusive bounds from operation costs, and reports cumulative work over one loop entry.
 A declaration receives the loop's bound only when the proof covers the whole invocation. The eighth adds the three
 exact counts of one pair of nested slice ranges. The ninth proves that pair's inclusive time, `Θ(1 + n·(m + 1))`,
@@ -355,7 +355,9 @@ and applies it to the enclosing declaration when all surrounding work is straigh
 scalar work that touches neither slice. The tenth publishes that proof's result for the inner range alone,
 `Θ(1 + m)` per outer iteration over `m` iterations. The eleventh records the cumulative work each direct statement of
 that pair's inner body performs over one entry into the outer range, `Θ(n·m)` over `n·m` executions, scoped to one
-execution of the pair rather than the lifetime of the invocation.
+execution of the pair rather than the lifetime of the invocation. Part 12 covers the conditional increment in section 8.
+The condition runs exactly `n` times. The increment runs between zero and `n` times depending on the data,
+which gives an upper bound of `O(n)` on its cumulative work.
 
 | Milestone | Deliverable and acceptance criteria |
 | --- | --- |
@@ -363,7 +365,7 @@ execution of the pair rather than the lifetime of the invocation.
 | M1: Reversible source annotation | Discover Go functions and statements; emit previewable annotations for a small set of known constant-time operations; strip exactly those annotations; report unsupported constructs. Demonstrate byte-for-byte restoration and idempotency. |
 | M1.5: Public analysis and reversible annotation | Expose the analyzer as `gobigo analyze` and `gobigo explain` over the shared target selection: explicit files, directories, recursive patterns, overlapping mixes, and standalone files, reported deterministically with physical positions, explicit diagnostics, and exit statuses that separate an analysis with limited evidence from a failure. Both are read-only by construction: no source, module file, or build state is touched. Delivered in part 1; part 2 adds `gobigo annotate` and `gobigo strip`, which preview their change with `--dry-run` and write only selected, eligible, non-symlink regular files. |
 | M1.6: Complexity QA | Add the read-only `check` command: single-file, package, and recursive evaluation; pass, needs-improvement, and inconclusive outcomes; actionable findings with deterministic reports and meaningful exit statuses; Makefile and CI integration. Scheduled after the first working analyzer. Delivered in part 1 with the constant time budget of `O(1)` per invocation, selected explicitly with `--max-time=constant`, and independent of the required QA workflow. Part 2 adds the `//gobigo:skip-check <reason>` exemption directive, which excludes expensive but necessary work from budget evaluation at the granularity of one declaration or one direct statement, with partial-coverage reporting and no inference of a bound from an exclusion. The advisory self-check trial delivered with this milestone is `make complexity-check`: a bare, unbudgeted inventory of GoBigO's own declarations behind an opt-in target and an allowed-to-fail CI job on both platforms. It enforces no policy and gates nothing; broader cross-project adoption and enforcement are M7 work. |
-| M2: Loop analysis | Delivered through part 11. Prove linear slice traversals, logarithmic integer-halving loops, and the inclusive time of one pair of nested slice ranges over two independent parameters. Report exact counts separately from inclusive and cumulative time. See [the annotation specification](annotations.md), sections 3.7, 7.4 and 7.5. Remaining work includes indexed loop cost, further independent dimensions and conditional execution counts, verified with reference fixtures. |
+| M2: Loop analysis | Delivered through part 12. Prove linear slice traversals, logarithmic integer-halving loops, the inclusive time of one pair of nested slice ranges over two independent parameters, and one conditional increment inside one slice range. Report exact counts separately from inclusive and cumulative time. See [the annotation specification](annotations.md), sections 3.7, 7.4 and 7.5. Remaining work includes indexed loop cost, further independent dimensions and conditional execution counts beyond that one shape, verified with reference fixtures. |
 | M3: Space analysis | Distinguish fixed storage, input-dependent allocations, output, auxiliary memory, and cumulative allocation. Model simple slices, maps, and allocation lifetimes conservatively. |
 | M4: Calls and composition | Resolve supported built-ins and standard-library operations; propagate supported function costs and expose uncertainty at opaque or unresolved calls. |
 | M5: Recursion and richer bounds | Support selected recurrences, stack-depth analysis, dependent loop bounds, and justified best/worst/amortized results. |

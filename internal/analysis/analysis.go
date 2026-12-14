@@ -234,6 +234,15 @@ const (
 	// Theta is a tight bound: the target's cost is bounded above and below by
 	// constant multiples of Expression.
 	Theta
+	// BigO is an upper bound alone: the target's cost is bounded above by a constant
+	// multiple of Expression and possibly below by less. It is the relation a figure
+	// whose count the data decides adds up to, where claiming a tight bound would
+	// claim a fact the file cannot establish.
+	//
+	// Only a Cumulative ever carries it. A Bound stays Θ or unknown, so an upper
+	// bound can never be read as a time classification, composed into an inclusive
+	// time, or compared in a budget verdict.
+	BigO
 )
 
 // String renders the kind as its asymptotic notation, so a message can name a
@@ -242,6 +251,8 @@ func (k Kind) String() string {
 	switch k {
 	case Theta:
 		return "Θ"
+	case BigO:
+		return "O"
 	default:
 		return "unknown"
 	}
@@ -432,6 +443,12 @@ const (
 	// CumulativeNested is a direct statement of the inner body of a proved pair of
 	// nested slice ranges, counted over one entry into the outer range.
 	CumulativeNested
+	// CumulativeConditional is the one conditional block that is the whole body of a
+	// proved range loop. Its count is not the number of times the block ran but the
+	// number of times it was evaluated, which the loop's own proved body count fixes,
+	// so the record is told apart from an ordinary range body statement rather than
+	// inferred from its figure.
+	CumulativeConditional
 )
 
 // String names the kind of loop the work is counted over, so a message can name it
@@ -444,6 +461,8 @@ func (k CumulativeLoop) String() string {
 		return "halving"
 	case CumulativeNested:
 		return "outer range"
+	case CumulativeConditional:
+		return "conditional block"
 	default:
 		return "unknown"
 	}
@@ -475,17 +494,20 @@ type Cumulative struct {
 	// size Dimension carries, so a consumer that reads it fails closed to a single
 	// size rather than defaulting to a second one.
 	InnerDimension Dimension
-	// Kind is the asymptotic relation the cumulative work asserts, and it is Theta
-	// wherever a record exists.
+	// Kind is the asymptotic relation the cumulative work asserts. It is Theta
+	// wherever the count is exact, and BigO for the one record whose count the data
+	// decides, which states an upper bound and never a tight one.
 	Kind Kind
 	// Expression is the asymptotic growth the cumulative work adds up to, stated in
 	// the input size, with no setup term of the loop's own. It is not the count:
 	// the two are different facts and a record carries both.
 	Expression string
-	// Count is the exact number of times the operation runs over one entry into that
-	// loop, which is a proved frequency and not a growth. A range body statement runs
-	// the dimension's symbol times, a halving loop's assignment its body count, and
-	// its guard its evaluation count.
+	// Count is the number of times the operation runs over one entry into that loop.
+	// It is a proved frequency and not a growth, so it is either one figure or the
+	// span a data-dependent count covers. A range body statement runs the dimension's
+	// symbol times, a halving loop's assignment its body count, its guard its
+	// evaluation count, and a conditional block's increment its span from zero to
+	// that symbol.
 	Count string
 	// Certainty is how much evidence supports the record. It is never conditional:
 	// a rule that leaves a precondition unsettled states nothing.

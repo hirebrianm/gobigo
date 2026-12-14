@@ -246,7 +246,7 @@ func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 		annotation.Fields = append(annotation.Fields,
 			annotate.Field{Label: "Cumulative time",
 				Value: cumulative.Kind.String() + "(" + cumulative.Expression + ")"},
-			annotate.Field{Label: "Executions",
+			annotate.Field{Label: cumulativeCountLabel(cumulative),
 				Value: cumulative.Count + " (" + cumulativeCountScope(cumulative) + ")"})
 	}
 	if conditional {
@@ -287,7 +287,8 @@ func cumulativeWork(result analysis.Result) *analysis.Cumulative {
 		return nil
 	}
 	switch cumulative.Over {
-	case analysis.CumulativeRange, analysis.CumulativeHalving, analysis.CumulativeNested:
+	case analysis.CumulativeRange, analysis.CumulativeHalving, analysis.CumulativeNested,
+		analysis.CumulativeConditional:
 		return cumulative
 	}
 	return nil
@@ -322,6 +323,18 @@ func cumulativeSize(cumulative *analysis.Cumulative) string {
 	default:
 		return cumulative.Dimension.Definition + " at range entry"
 	}
+}
+
+// cumulativeCountLabel names the field a cumulative count belongs under. A conditional
+// block's count is the number of times its condition was evaluated, which the vocabulary
+// keeps under `Evaluations`, and every other record counts the executions of the
+// operation it belongs to, which the vocabulary keeps under `Executions`. The record's
+// own kind says which, so no rendered figure is read to decide.
+func cumulativeCountLabel(cumulative *analysis.Cumulative) string {
+	if cumulative.Over == analysis.CumulativeConditional {
+		return "Evaluations"
+	}
+	return "Executions"
 }
 
 // cumulativeCountScope states the scope qualifier an Executions field carries. A

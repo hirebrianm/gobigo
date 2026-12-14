@@ -516,8 +516,15 @@ func TestUnsupportedBoundsAreNeverAPass(t *testing.T) {
 	mixedEvidence.Evidence = []string{"a real rule", " "}
 	partialEvidence := constant()
 	partialEvidence.Evidence = []string{"", "a real rule"}
+	// An upper bound is the relation a data-dependent cumulative figure carries beside
+	// Θ, and no bound the analysis ever states carries it. Were one to reach the
+	// adapter it would have to fail closed, because an upper bound is not a tight
+	// result and a budget that read it as one would compare the wrong quantity.
+	upperBound := linear()
+	upperBound.Kind = analysis.BigO
 
 	cases := map[string]analysis.Bound{
+		"an upper bound relation":                              upperBound,
 		"the zero bound":                                       unknown(),
 		"a bound of unknown kind":                              {Expression: "1", Certainty: analysis.CertaintyEstablished, Evidence: []string{"a rule"}},
 		"a bound with no evidence":                             {Kind: analysis.Theta, Expression: "1", Certainty: analysis.CertaintyEstablished},

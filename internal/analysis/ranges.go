@@ -51,6 +51,13 @@ const (
 // A nested pair records both frequencies on the outer statement. Its time
 // also requires a separate proof of constant work in the inner body.
 func (a *analyzer) classifyRange(loop *ast.RangeStmt) classification {
+	// The one conditional increment inside a proved range body is recognized before
+	// anything else, because the ordinary path refuses the very if that rule accounts
+	// for: a conditional body statement does not complete the traversal, so the loop
+	// would report no count and no time for the shape this proof does establish.
+	if shape, ok := a.conditionalFacts(loop); ok {
+		return a.conditionalRange(shape)
+	}
 	trips, state, ok := a.rangeFacts(loop)
 	class := classification{reason: rangeLoopReason, cause: rangeLoopCause, trips: trips}
 	if fact, inner, nested := a.nestedFacts(loop); nested {
@@ -271,6 +278,27 @@ func dimensionSymbolFor(parameterName string) string {
 // traversalOf gathers everything the trip-count rule needs for one loop, and refuses
 // the loop at the first fact the rules cannot establish.
 func (a *analyzer) traversalOf(loop *ast.RangeStmt) (traversal, bool) {
+	state, ok := a.traversalHeader(loop)
+	if !ok {
+		return traversal{}, false
+	}
+	if !a.bodyCompletes(state.loop.Body, &state) {
+		return traversal{}, false
+	}
+	if a.declarationHasProblems(state.declaration) {
+		return traversal{}, false
+	}
+	return state, true
+}
+
+// traversalHeader gathers the shape facts every rule about one range loop rests on:
+// the enclosing declaration, a header that declares its own iteration variables, the
+// slice parameter the loop ranges over, and the objects the header binds.
+//
+// It stops before asking what the body does, so a rule that accounts for a body the
+// straight-line allowlist refuses can rest on the same facts the trip count does and
+// add only its own question about the body.
+func (a *analyzer) traversalHeader(loop *ast.RangeStmt) (traversal, bool) {
 	declaration, ok := a.directDeclaration(loop, loop.Body)
 	if !ok || !declaresFreshVariables(loop) {
 		return traversal{}, false
@@ -281,12 +309,6 @@ func (a *analyzer) traversalOf(loop *ast.RangeStmt) (traversal, bool) {
 	}
 	state := traversal{declaration: declaration, loop: loop, parameter: parameter}
 	if !a.collectRangedVariables(loop, &state) {
-		return traversal{}, false
-	}
-	if !a.bodyCompletes(loop.Body, &state) {
-		return traversal{}, false
-	}
-	if a.declarationHasProblems(declaration) {
 		return traversal{}, false
 	}
 	return state, true

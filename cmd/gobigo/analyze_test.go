@@ -1202,6 +1202,76 @@ func TestExplainStatesABodyStatementsCumulativeWork(t *testing.T) {
 	}
 }
 
+// TestExplainStatesTheTwoFiguresOfAConditionalIncrement covers the CLI presentation of
+// the work a conditional increment states over one entry into its range.
+//
+// Reasoning: the block is the whole body, so its figure counts evaluations and is tight,
+// and a zero size evaluates it not at all. The guarded statement runs a number of times
+// the data decides, so its figure is an upper bound and its count is the span from zero
+// to the size, with no exact count claimed. Each sentence is read from the one entry that
+// carries it, so a figure rendered under the other target cannot satisfy either check.
+// Both name the enclosing range by its own physical line, and both are stated twice and
+// twice only in the report — once under the block and once under the guarded statement.
+func TestExplainStatesTheTwoFiguresOfAConditionalIncrement(t *testing.T) {
+	const src = `package demo
+
+func CountPositive(values []int) int {
+	count := 0
+	for _, v := range values {
+		if v > 0 {
+			count++
+		}
+	}
+	return count
+}
+`
+	workspace(t, map[string]string{"demo.go": src})
+	stdout, stderr, code := execute(t, "explain", "demo.go")
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	loop := lineOf(t, src, "for _, v := range values {")
+	block := flatten(entryOf(t, stdout, fmt.Sprintf("statement, line %d:3:", lineOf(t, src, "if v > 0 {"))))
+	want := flatten(fmt.Sprintf("cumulative work: Θ(n) over one entry into the enclosing range loop at line %d. "+
+		"The condition runs exactly n times, once per element, where n = len(values) at range entry. "+
+		"Empty input gives zero evaluations.", loop))
+	if !strings.Contains(block, want) {
+		t.Errorf("the block's entry does not state its work %q:\n%s", want, block)
+	}
+	guarded := flatten(entryOf(t, stdout, fmt.Sprintf("statement, line %d:4:", lineOf(t, src, "count++"))))
+	wantGuarded := flatten(fmt.Sprintf("cumulative work: O(n) over one entry into the enclosing range loop at line %d. "+
+		"The increment runs 0 to n times depending on the values, where n = len(values) at range entry. "+
+		"Empty input gives zero increments.", loop))
+	if !strings.Contains(guarded, wantGuarded) {
+		t.Errorf("the guarded statement's entry does not state its work %q:\n%s", wantGuarded, guarded)
+	}
+	if count := strings.Count(stdout, "cumulative work:"); count != 2 {
+		t.Errorf("cumulative work is stated %d times, want once per figure:\n%s", count, stdout)
+	}
+	// The upper bound belongs to a cumulative record and to no time claim, so the
+	// declaration and the range both still state the proved Θ(1 + n) and nothing in
+	// the report states O(n) as a bound.
+	if !strings.Contains(stdout, "func CountPositive, line 3: Θ(1 + n)") {
+		t.Errorf("the declaration lost its proved bound:\n%s", stdout)
+	}
+	summary, _, summaryCode := execute(t, "analyze", "demo.go")
+	if summaryCode != exitSuccess {
+		t.Fatalf("analyze exit code = %d, want %d", summaryCode, exitSuccess)
+	}
+	if strings.Contains(summary, "cumulative work:") || strings.Contains(summary, "O(n)") {
+		t.Errorf("the summary reports a figure it does not state:\n%s", summary)
+	}
+	// The budget reads the declaration's own proved bound and never the cumulative
+	// upper bound, which is not a time classification and cannot enter a verdict.
+	checkOut, _, checkCode := execute(t, "check", "--max-time=constant", "demo.go")
+	if checkCode != 2 || !strings.Contains(checkOut, "outcome: needs improvement") {
+		t.Fatalf("check exit code = %d, want %d:\n%s", checkCode, 2, checkOut)
+	}
+	if !strings.Contains(checkOut, "func CountPositive, line 3: Θ(1 + n)") {
+		t.Errorf("the budget evaluated something other than the proved bound:\n%s", checkOut)
+	}
+}
+
 // TestExplainStatesTheCountInAnotherSymbolWhenTheParameterIsNamedN covers the
 // dimension symbol as the CLI renders it.
 //
