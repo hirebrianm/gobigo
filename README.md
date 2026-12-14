@@ -10,7 +10,7 @@ declarations, expressions, function calls, branches, and loops contribute to tha
 
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
-> **Project status:** Milestone M2, part 2 — simple linear slice traversal — delivered; milestone M2 is still in
+> **Project status:** Milestone M2, part 3 — a body statement's cumulative work — delivered; milestone M2 is still in
 > progress. This section is the current status reference for the project.
 >
 > The `gobigo` CLI implements `analyze`, `explain`, `check`, `annotate`, `strip`, `help`, and `version`. The analysis
@@ -21,6 +21,13 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 > reported. `gobigo explain` also states exactly how many times the body of a bounded range loop is entered per entry
 > into that loop, over that declaration's own slice parameter. The count is a separate fact from the bound and never
 > becomes one on its own.
+>
+> Each direct statement of such a proved body additionally carries the cumulative work it performs over **one** entry
+> into that loop: its own `Θ(1)` per execution taken over the exactly known number of executions that entry performs,
+> so `total += v` is `Θ(n)`, and zero work over a zero-length slice. It is a second quantity about the same statement,
+> not a replacement for its bound: the statement stays `Θ(1)` per execution, the loop keeps `Θ(1 + n)` with its setup
+> and control included, nothing is summed into either twice, and nothing is claimed about how many times the enclosing
+> invocation reaches the loop.
 >
 > Also implemented: the local QA workflow and continuous integration, the source annotation specification
 > ([docs/annotations.md](docs/annotations.md)), deterministic target selection with read-only source loading,
@@ -888,9 +895,11 @@ suppressed here.
 
 **Nothing is invented.** Every bound, reason, and assumption in a request is the analysis's own, carried through
 unchanged. An unknown is an explicit unknown carrying the analysis's explanation, never a constant and never an
-omission; time is per entry into the target, so no request states a cumulative estimate or a space measure, and a
-count appears only where the analysis established one: a proved linear range carries its `Input size` and its
-`Iterations` field, and nothing else does. A failed analysis is an error with no requests, never an empty request
+omission; time is per entry into the target, so no request states an estimated cumulative figure, a space measure, or
+a case qualifier, and a count appears only where the analysis established one. Two places carry one: a proved linear
+range carries its `Input size` and its `Iterations` field, and a direct statement of that loop's body carries the size
+taken at range entry, its own `Time`, and the `Cumulative time` and `Executions` the analysis established for it over
+one entry into the loop. Nothing else does. A failed analysis is an error with no requests, never an empty request
 set, because an empty set would ask the refresh lifecycle to remove the annotations a file already holds.
 
 #### An actual example
@@ -960,7 +969,7 @@ a blank context line shown without the diff's leading space: `Input size` is the
 ```diff
 --- a/sum.go
 +++ b/sum.go
-@@ -1,10 +1,24 @@
+@@ -1,10 +1,29 @@
  package demo
 
 +// gobigo:begin
@@ -979,13 +988,26 @@ a blank context line shown without the diff's leading space: `Input size` is the
 +        // gobigo| Iterations: n (per execution)
 +        // gobigo:end
          for _, v := range values {
-+                // gobigo Time: Θ(1)
++                // gobigo:begin
++                // gobigo| Input size: n = len(values) at range entry
++                // gobigo| Time: Θ(1)
++                // gobigo| Cumulative time: Θ(n)
++                // gobigo| Executions: n (per execution)
++                // gobigo:end
                  total += v
          }
 +        // gobigo Time: Θ(1)
          return total
  }
 ```
+
+The body statement is the one target that carries the work of one entry rather than a bound that grows: `Input size`
+names the size the enclosing loop is stated in and says when it was taken — at range entry — and `Cumulative time` and
+`Executions` are the two facts the analysis established for that statement over that one entry. `Executions` carries
+the mandatory scope qualifier `per execution`, which for this field means per execution of the enclosing range, as
+[the annotation specification](docs/annotations.md) defines it; the statement's own cost stays `Time: Θ(1)` and is
+never restated as the cumulative figure. No physical line number appears in a generated annotation, and a statement
+outside a proved body carries none of these fields.
 
 ### Public read-only analysis
 
@@ -1018,6 +1040,12 @@ declaration, and shows the evidence and assumptions behind each result.
 times the body of a bounded range loop is entered per entry into that loop, and `explain` states it under `body
 entries`. A range statement is reported as the statement it is; the count is an optional extra fact on that result,
 never a separate kind of target.
+
+**A body statement's cumulative work is a separate optional fact too.** Where a loop's time is proved, each direct
+statement of its body carries `Result.Cumulative` — the loop's physical line, the scope of one entry into it, the very
+dimension the loop's count and bound carry, the relation and expression `Θ(symbol)`, and the evidence — which
+`explain` renders under `cumulative work`. It is not a `Bound`: it is a total over one entry and never an inclusive
+time, so it cannot be read as one or compared with a per-invocation budget.
 
 The count is established only for a range statement that is a direct statement of the body of one non-generic
 function declaration or method, over that declaration's own slice parameter of fixed-width scalar elements, with a
@@ -1172,6 +1200,12 @@ the declaration lifts it:
           the size in the bound
     statement, line 7:3: Θ(1)
       simple assignment of supported scalar values
+      cumulative work: Θ(n) over one entry into the enclosing range loop, the range
+                       statement at line 6: this statement costs Θ(1) per execution and
+                       executes exactly n times per entry into that loop, where n =
+                       len(values) is the length the slice held at range entry, so at a
+                       zero size it executes zero times and performs zero cumulative
+                       work
       because:
           every right-hand side is a supported fixed-width scalar operation
           every destination is storage of a fixed width
@@ -1186,6 +1220,13 @@ entries` line remains a frequency separate from the bound — it says exactly ho
 entry into the loop, and a nil or empty slice gives zero — and the bound composes it only because the proof is
 complete: exactly one direct range loop whose body statements each carry an established, unconditional `Θ(1)` bound
 with real evidence.
+
+The body statement carries a third fact, `cumulative work`: `Θ(n)` over one entry into the loop that holds it, which
+the report names by its own physical line. It is that statement's `Θ(1)` per execution taken over the count of one
+entry, so a zero-length slice executes it zero times and performs zero work, and it is neither the statement's bound
+nor a part of the loop's or the declaration's — nothing is summed into either twice. It says nothing about how many
+times the enclosing invocation reaches the loop, which is a question this analysis does not answer. No other result
+here carries one: not the declaration, not the loop, not the statements outside the body.
 
 A file the checker reports two problems in shows the two presentations at the file. This is the real end of the
 `analyze` report for one:
@@ -1635,7 +1676,7 @@ Implemented commands:
 | `gobigo --help`, `gobigo -h`, `gobigo help` | Print help to standard output; exit status 0. |
 | `gobigo --version`, `gobigo -v`, `gobigo version` | Print the version to standard output; exit status 0. |
 | `gobigo analyze TARGET...` | Report the time complexity of the named functions and methods; read-only; exit status 0, or 1 on an invalid invocation or target, a load, parse, or analysis failure, or an output write failure. |
-| `gobigo explain TARGET...` | Report the same results statement by statement and expression by expression, with the evidence behind them and a bounded range loop's exact body count; read-only; same exit statuses. |
+| `gobigo explain TARGET...` | Report the same results statement by statement and expression by expression, with the evidence behind them, a bounded range loop's exact body count, and the cumulative work of a direct statement of its body; read-only; same exit statuses. |
 | `gobigo check [--max-time=constant] TARGET...` | Report the named declarations and evaluate them against an explicitly selected budget; read-only; exit 0 on a pass, 2 on a proven budget violation, 3 when inconclusive, or 1 on an invalid invocation or target, an attempted exclusion that is not a valid directive, a load, parse, analysis, or output failure. |
 | `gobigo annotate [--dry-run] [--detail=LEVEL] TARGET...` | Insert or refresh supported GoBigO annotations at `summary`, `blocks`, `statements` (default), `expressions`, or `educational` detail; dry-run diffs go to stdout and all status, including the model note, to stderr. |
 | `gobigo strip [--dry-run] TARGET...` | Remove validated GoBigO-owned annotation units without analyzing; dry-run diffs go to stdout and all status to stderr. |

@@ -321,9 +321,11 @@ section 3.5 — a supported tight bound as `Θ(1)`, or, for the one proved growi
 grows in and the scope it is measured over, a conditional bound tagged and its assumptions listed, and an unsupported
 result as `unknown` with its reason. `gobigo annotate` maps those results into the annotation record at the selected
 detail level, and `gobigo strip` removes the resulting owned annotations. No command reports a field the analysis did
-not produce: no space measure, no invented count — the one count any command renders is the body count the analysis
-established for a proved linear range — and no case qualifier. The terminal report is concise by construction: a run
-states its result counts and a bounded set of examples rather than repeating one message per line, and `gobigo explain`
+not produce: no space measure, no invented count — the only counts any command renders are the ones the analysis
+established for a proved linear range, its body count and the execution count and cumulative time of a direct
+statement of its body over one entry into that loop — and no case qualifier. The terminal report is concise by
+construction: a run states its result counts and a bounded set of examples rather than repeating one message per
+line, and `gobigo explain`
 remains the command that lists every result. `gobigo check` consumes the same model read-only against the one budget a
 caller can select, `--max-time=constant`: a declaration passes only in the closed constant case — a tight bound whose
 expression is exactly `1`, with real evidence and no assumption — and a bound proved to grow with an input size, in
@@ -542,6 +544,20 @@ Consequences the analyzer must respect:
   and `Iterations` fields the proof establishes.
   Every other loop states its count, or nothing, and its time and the enclosing function's bound stay unknown; no
   annotation field is emitted from a count alone.
+- **Cumulative time is the count taken over one entry, and it is not an inclusive time.** The third increment reports
+  it for a direct statement of a proved body: `Cumulative time` is that statement's established `Θ(1)` per execution
+  carried over the exactly known number of executions one entry into the loop performs — `Θ(n)` for the accumulator
+  `total += v`, and zero where the size is zero, because a nil or empty slice executes the statement not at all.
+  `Executions` carries the same count with its mandatory scope qualifier, and **for this field `per execution` means
+  per execution of the enclosing range**: the statement runs once per body entry, so its count over one entry into
+  the loop is the loop's own body count. `Input size` names the size the enclosing loop is stated in and says when it
+  was taken, `at range entry`, because the length a statement's figure rests on is the one the slice held when that
+  loop was entered. No physical line number appears in a generated annotation; the terminal report names the loop by
+  its own position. The statement's `Time` stays its own `Θ(1)`, the loop keeps `Θ(1 + n)` with its setup and range
+  control included, and the enclosing declaration keeps its own bound, so no cost is counted twice. A cumulative
+  total is scoped to one entry into that loop and says nothing about how many times the enclosing invocation reaches
+  it; nothing outside a proved body — no other statement, no expression, no declaration, no unproved loop — carries
+  any of these fields.
 - **Dependent bounds are not input-value dependent.** For the triangular pattern `for j := i + 1; j < n`, the
   inner iteration count is `n - i - 1` and the total is `n(n-1)/2 = Θ(n²)`. Both depend only on `n`, not on the
   input values. What *is* input-value dependent is the execution count of a conditional statement inside the

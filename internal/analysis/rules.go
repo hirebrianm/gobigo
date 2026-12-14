@@ -37,6 +37,12 @@ type classification struct {
 	// or nil for every target the rules do not count. It rides along with the
 	// classification and is never composed into a bound.
 	trips *Trips
+	// cumulative is the work one direct statement of a proved range body performs
+	// over one entry into that loop, or nil for every statement the rules do not
+	// place inside one. The rules that establish it run where the loop is proved,
+	// not here, so this is filled in by the caller that holds the statement and
+	// its loop together.
+	cumulative *Cumulative
 }
 
 // supported reports whether the classification carries a supported bound.

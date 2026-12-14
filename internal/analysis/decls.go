@@ -82,7 +82,12 @@ func (a *analyzer) recordStatement(stmt ast.Stmt) {
 		return
 	}
 	if discovered := a.nodes[stmt]; discovered != nil {
-		a.add(discovered, TargetStatement, "", a.classifyStatement(stmt))
+		classified := a.classifyStatement(stmt)
+		// The enclosing loop is visited before this statement, so a record for a
+		// direct statement of a proved body is already here. It rides along beside
+		// the classification and changes none of it.
+		classified.cumulative = a.cumulative[stmt]
+		a.add(discovered, TargetStatement, "", classified)
 	}
 }
 

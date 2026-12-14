@@ -38,8 +38,9 @@ Implemented commands:
   analyze TARGET...   Report the time complexity of the named functions and
                       methods, each with its physical source position.
   explain TARGET...   Report the same results statement by statement and
-                      expression by expression, with the evidence behind them
-                      and a bounded range loop's exact body count.
+                      expression by expression, with the evidence behind them,
+                      a bounded range loop's exact body count, and the
+                      cumulative work of its body statements.
   check TARGET...     Report the same declarations and evaluate them against an
                       explicitly selected complexity budget.
   annotate TARGET...  Insert or refresh GoBigO complexity annotations.
@@ -108,6 +109,17 @@ What the analysis reports today:
   count, and neither does one inside a function literal, a conditional, or
   another loop, one over storage the declaration does not own, or one in a
   declaration the checker reported a problem in.
+
+  explain also states the cumulative work of a direct statement of such a loop's
+  body, as "cumulative work: Θ(n) over one entry into the enclosing range loop,
+  the range statement at line 7: this statement costs Θ(1) per execution and
+  executes exactly n times per entry into that loop, where n = len(values) is the
+  length the slice held at range entry, so at a zero size it executes zero times
+  and performs zero cumulative work". That figure is one statement's own cost
+  taken over the count of one entry into the loop, named by the loop's own
+  physical line: it does not replace the statement's Θ(1), is not added to the
+  loop's Θ(1 + n) or to the declaration's bound, and says nothing about how many
+  times the enclosing declaration reaches the loop. Nothing else gains one.
 
 Evidence is single-file: each file is type-checked on its own with no importer
 installed, so no import is loaded. Work that depends on an import has no bound

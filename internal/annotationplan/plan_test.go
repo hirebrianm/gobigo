@@ -580,8 +580,11 @@ func TestSerializationUsesTheOwnedGrammar(t *testing.T) {
 // holds exactly that loop both carry Θ(1 + n) in n = len(values). Input size is a
 // block-only field, so both targets render as blocks rather than compact lines. The
 // count belongs to the loop alone — an enclosing declaration's block states the
-// target's own bound and no iteration count of a statement inside it — and the
-// statements beside the loop are established constants that carry no size at all.
+// target's own bound and no iteration count of a statement inside it. The statement the
+// loop's body holds is the one target that carries the work of that one entry instead:
+// the size taken at range entry, its own Θ(1), and the cumulative time and execution
+// count the analysis established for it over one entry into the loop. The statements
+// beside the loop are established constants outside that body and carry none of them.
 func TestLinearAnnotationsCarrySizeAndCount(t *testing.T) {
 	const src = "package demo\n" +
 		"\n" +
@@ -611,8 +614,11 @@ func TestLinearAnnotationsCarrySizeAndCount(t *testing.T) {
 			{"Time", "Θ(1 + n)"},
 			{"Iterations", "n (per execution)"}},
 		},
-		{line: 7, block: false, separator: false, fields: [][2]string{
-			{"Time", "Θ(1)"}},
+		{line: 7, block: true, separator: false, fields: [][2]string{
+			{"Input size", "n = len(values) at range entry"},
+			{"Time", "Θ(1)"},
+			{"Cumulative time", "Θ(n)"},
+			{"Executions", "n (per execution)"}},
 		},
 		{line: 9, block: false, separator: false, fields: [][2]string{
 			{"Time", "Θ(1)"}},
@@ -621,8 +627,9 @@ func TestLinearAnnotationsCarrySizeAndCount(t *testing.T) {
 	requireExactNodes(t, file, result.Requests)
 
 	// The rendered lines, verbatim: the size precedes the bound it explains, the
-	// count follows it on the loop alone, and both forms stay inside the owned
-	// grammar the serializer defines.
+	// count follows it on the loop alone, the body statement's three extra fields
+	// follow in canonical order, and every form stays inside the owned grammar the
+	// serializer defines.
 	cases := []struct {
 		name string
 		line int
@@ -646,6 +653,16 @@ func TestLinearAnnotationsCarrySizeAndCount(t *testing.T) {
 				"// gobigo| Iterations: n (per execution)\n" +
 				"// gobigo:end\n",
 		},
+		{
+			name: "the body statement states its own bound and the work of one entry",
+			line: 7,
+			want: "// gobigo:begin\n" +
+				"// gobigo| Input size: n = len(values) at range entry\n" +
+				"// gobigo| Time: Θ(1)\n" +
+				"// gobigo| Cumulative time: Θ(n)\n" +
+				"// gobigo| Executions: n (per execution)\n" +
+				"// gobigo:end\n",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -654,6 +671,66 @@ func TestLinearAnnotationsCarrySizeAndCount(t *testing.T) {
 				t.Errorf("the annotation for line %d renders as:\n%s\nwant:\n%s", tc.line, got, tc.want)
 			}
 		})
+	}
+}
+
+// TestBodyWorkAnnotationsStayScopedToOneLoop covers two proved loops in one body and
+// one loop the rules did not prove.
+//
+// Reasoning: each of the two loops is proved over its own parameter, so each body
+// statement carries the size of the loop that holds it — the same symbol n, but two
+// different definitions, and an annotation that mixed them up would state a size the
+// statement is not counted in. The guarded loop is not proved at all, so its body
+// statement is the ordinary compact constant it always was: no size, no cumulative
+// time, and no execution count.
+func TestBodyWorkAnnotationsStayScopedToOneLoop(t *testing.T) {
+	const src = "package demo\n" +
+		"\n" +
+		"func Both(values []int, other []int) int {\n" +
+		"\tfirst := 0\n" +
+		"\tsecond := 0\n" +
+		"\tfor _, v := range values {\n" +
+		"\t\tfirst += v\n" +
+		"\t}\n" +
+		"\tfor _, v := range other {\n" +
+		"\t\tsecond += v\n" +
+		"\t}\n" +
+		"\treturn first + second\n" +
+		"}\n" +
+		"\n" +
+		"// Guarded stops early, so nothing about its body is proved.\n" +
+		"func Guarded(values []int) int {\n" +
+		"\ttotal := 0\n" +
+		"\tfor _, v := range values {\n" +
+		"\t\tif v == 0 {\n" +
+		"\t\t\tcontinue\n" +
+		"\t\t}\n" +
+		"\t\ttotal += v\n" +
+		"\t}\n" +
+		"\treturn total\n" +
+		"}\n"
+
+	_, file := load(t, "both.go", src)
+	result := plan(t, file, annotationplan.Statements)
+
+	for _, want := range []struct {
+		line int
+		want string
+	}{
+		{line: 7, want: "Input size: n = len(values) at range entry | Time: Θ(1) | Cumulative time: Θ(n) | " +
+			"Executions: n (per execution)"},
+		{line: 10, want: "Input size: n = len(other) at range entry | Time: Θ(1) | Cumulative time: Θ(n) | " +
+			"Executions: n (per execution)"},
+		{line: 22, want: "Time: Θ(1)"},
+	} {
+		request := targetAt(t, result.Requests, want.line)
+		if got := describeFields(request.Annotation.Fields); got != want.want {
+			t.Errorf("the annotation for line %d states %q, want %q", want.line, got, want.want)
+		}
+		if want.line != 22 && !request.Annotation.Block {
+			t.Errorf("the annotation for line %d is compact, want the block a size field requires",
+				want.line)
+		}
 	}
 }
 

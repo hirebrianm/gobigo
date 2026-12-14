@@ -60,6 +60,7 @@ func (a *analyzer) classifyRange(loop *ast.RangeStmt) classification {
 	class.bound = bound.bound
 	class.reason = bound.reason
 	class.cause = linearLoopCause
+	a.recordBodyWork(loop, state)
 	return class
 }
 
@@ -179,6 +180,54 @@ func linearTimeEvidence(symbol string) []string {
 			"counted even when the slice is empty, which is what the 1 in the bound is",
 		"range control costs one fixed number of steps per body entry in the source-level abstract model, " +
 			"so the " + symbol + " control steps and the " + symbol + " body entries are the size in the bound",
+	}
+}
+
+// recordBodyWork records the cumulative work of every direct statement of one proved
+// range body, keyed by each statement's own node.
+//
+// A record is this statement's own Θ(1) per execution carried over the exactly known
+// number of executions one entry into the loop performs, which is the count the same
+// proof established. rangeTime has already required that Θ(1) bound of every statement
+// of the body — established, unconditional, evidenced, and free of assumption — so the
+// shape it records is settled by the time the proof stands, and no statement here is
+// asked a second question. Nothing is recomposed: the statement keeps its own per
+// execution Time, the loop keeps its own Θ(1 + symbol) including setup and control, and
+// the enclosing declaration keeps its own bound, so no cost is counted twice.
+//
+// The enclosing loop is necessarily a discovered node here: the traversal that reached
+// this proof was built from that node's own record, so its physical position is the
+// position to name the loop by, and no source is rescanned to find it.
+func (a *analyzer) recordBodyWork(loop *ast.RangeStmt, state traversal) {
+	dimension := state.dimension()
+	for _, statement := range loop.Body.List {
+		a.cumulative[statement] = &Cumulative{
+			Loop:       a.nodes[loop].Range.Start.Line,
+			Scope:      cumulativeScope,
+			Dimension:  dimension,
+			Kind:       Theta,
+			Expression: dimension.Symbol,
+			Certainty:  CertaintyEstablished,
+			Evidence:   cumulativeEvidence(dimension.Symbol),
+		}
+	}
+}
+
+// cumulativeScope is what one cumulative record's work is measured over.
+const cumulativeScope = "one entry into the enclosing range loop"
+
+// cumulativeEvidence names the facts that establish one statement's cumulative work
+// over one entry into its loop, one clause per fact.
+func cumulativeEvidence(symbol string) []string {
+	return []string{
+		"the enclosing range loop is proved linear, so the exact number of times it enters its body per entry " +
+			"into it is established for that very loop",
+		"each iteration executes this direct body statement once, for a total of " + symbol +
+			" executions per entry into the loop, and none for an empty or nil slice",
+		"the statement's own inclusive time is an established unconditional Θ(1) bound with real evidence and " +
+			"no assumption, so one execution costs a fixed number of machine steps",
+		"the cumulative work is those per-execution costs taken over the count one entry performs, so it is " +
+			"Θ(" + symbol + ") and zero where the size is zero",
 	}
 }
 

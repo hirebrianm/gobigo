@@ -1104,8 +1104,16 @@ func TestExplainReportsABodyCountForASupportedLoop(t *testing.T) {
 	if !strings.Contains(flat, "size: n = len(values), measured over one execution of the target") {
 		t.Errorf("the loop does not state the size its bound grows in:\n%s", stdout)
 	}
-	if strings.Contains(flat, "Θ(n)") || strings.Contains(flat, "Θ(values)") {
-		t.Errorf("the count was rendered as a bound:\n%s", stdout)
+	// The count is not a bound, and the loop's own report says so: no Θ(n) appears
+	// anywhere in the section the count belongs to. The one Θ(n) the report does hold
+	// is the cumulative work of the body statement, which is a claim about a different
+	// target and is checked on its own below.
+	loopReport := stdout[strings.Index(stdout, countedLine):]
+	if next := strings.Index(loopReport[len(countedLine):], "\n    statement, line"); next >= 0 {
+		loopReport = loopReport[:len(countedLine)+next]
+	}
+	if strings.Contains(loopReport, "Θ(n)") || strings.Contains(loopReport, "Θ(values)") {
+		t.Errorf("the count was rendered as a bound:\n%s", loopReport)
 	}
 	// The refused loop states no count at all, rather than a zero: it is reported
 	// as unknown, and the only count in the report is the other loop's.
@@ -1113,6 +1121,58 @@ func TestExplainReportsABodyCountForASupportedLoop(t *testing.T) {
 		lineOf(t, loopTripFixture, "for _, v := range values {\n\t\tif v == 0 {"))
 	if !strings.Contains(stdout, guarded) {
 		t.Errorf("the guarded loop is not reported as unknown:\n%s", stdout)
+	}
+}
+
+// TestExplainStatesABodyStatementsCumulativeWork covers the CLI presentation of the
+// work one direct statement of a proved body performs over one entry into that loop.
+//
+// Reasoning: the report states three facts together and none of them stands for
+// another — the cumulative bound, the exact number of executions one entry into the
+// loop performs with the size defined at range entry, and what a zero size means, which
+// is zero executions and zero work. The statement's own Θ(1) is named in the same
+// breath, because the cumulative figure is that cost taken over the count and not a
+// replacement for it, and the loop is named by its own physical line so the entry the
+// figure is measured over is one a reader can find. Nothing in it claims anything about
+// how many times the enclosing declaration reaches the loop.
+func TestExplainStatesABodyStatementsCumulativeWork(t *testing.T) {
+	workspace(t, map[string]string{"demo.go": loopTripFixture})
+	stdout, stderr, code := execute(t, "explain", "demo.go")
+
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	flat := flatten(stdout)
+	body := lineOf(t, loopTripFixture, "total += v")
+	stated := flatten(fmt.Sprintf("cumulative work: Θ(n) over one entry into the enclosing range loop, the "+
+		"range statement at line %d: this statement costs Θ(1) per execution and executes exactly n times "+
+		"per entry into that loop, where n = len(values) is the length the slice held at range entry, so "+
+		"at a zero size it executes zero times and performs zero cumulative work",
+		lineOf(t, loopTripFixture, "for _, v := range values {")))
+	if !strings.Contains(flat, stated) {
+		t.Errorf("stdout does not state the cumulative work %q:\n%s", stated, stdout)
+	}
+	// The figure belongs to the statement it was established for and to no other:
+	// exactly one in the whole report, under the body statement's own entry.
+	if count := strings.Count(stdout, "cumulative work:"); count != 1 {
+		t.Errorf("the cumulative work is stated %d times, want once:\n%s", count, stdout)
+	}
+	statement := fmt.Sprintf("statement, line %d:3: Θ(1)", body)
+	if index := strings.Index(stdout, statement); index < 0 ||
+		!strings.Contains(stdout[index:], "cumulative work:") {
+		t.Errorf("the cumulative work is not stated under its own statement:\n%s", stdout)
+	}
+	// The guarded loop's body is not proved, so nothing in the report states work for
+	// it and the summary command states none of it either.
+	if strings.Contains(stdout, "len(other)") {
+		t.Errorf("the report states a size the fixture does not have:\n%s", stdout)
+	}
+	summary, summaryErr, summaryCode := execute(t, "analyze", "demo.go")
+	if summaryCode != exitSuccess {
+		t.Fatalf("analyze exit code = %d, want %d (stderr %q)", summaryCode, exitSuccess, summaryErr)
+	}
+	if strings.Contains(summary, "cumulative work:") {
+		t.Errorf("the summary reports a cumulative figure:\n%s", summary)
 	}
 }
 

@@ -244,6 +244,9 @@ func (r *runner) result(res analysis.Result, depth int) {
 	if res.Trips != nil {
 		text += block(body, "body entries", []string{bodyEntries(res)})
 	}
+	if res.Cumulative != nil {
+		text += block(body, "cumulative work", []string{cumulativeWork(res.Cumulative)})
+	}
 	if res.Supported() && r.detail {
 		text += block(body, "because", res.Time.Evidence)
 	}
@@ -377,6 +380,26 @@ func bodyEntries(res analysis.Result) string {
 	dimension := res.Trips.Dimension
 	return fmt.Sprintf("exactly %s %s, where %s is the length the slice held at range entry, and a nil or "+
 		"empty slice gives zero", dimension.Symbol, res.Trips.Scope, dimension.Definition)
+}
+
+// cumulativeWork states one body statement's cumulative work over one entry into the
+// range loop that holds it.
+//
+// Three facts are stated together and none of them stands for another: the cumulative
+// bound, the exact number of executions one entry into that loop performs, and what
+// happens at a zero size, where the statement executes not at all and performs no
+// work. The statement's own Θ(1) is named too, because the cumulative figure is not a
+// replacement for it — it is that cost taken over the count — and the loop is named by
+// its own physical line, so the entry the figure is measured over is one a reader can
+// find in the file. Nothing here says how often the enclosing declaration reaches the
+// loop, which is a different question this analysis does not answer.
+func cumulativeWork(cumulative *analysis.Cumulative) string {
+	dimension := cumulative.Dimension
+	return fmt.Sprintf("%s(%s) over %s, the range statement at line %d: this statement costs Θ(1) per execution "+
+		"and executes exactly %s times per entry into that loop, where %s is the length the slice held at range "+
+		"entry, so at a zero size it executes zero times and performs zero cumulative work",
+		cumulative.Kind, cumulative.Expression, cumulative.Scope, cumulative.Loop, dimension.Symbol,
+		dimension.Definition)
 }
 
 // label names the construct a result describes. A declaration is named by its

@@ -23,6 +23,10 @@ type analyzer struct {
 	// expressions memoizes the classification of each expression, for the same
 	// reason.
 	expressions map[ast.Expr]classification
+	// cumulative records the per-entry work of each direct statement of a proved
+	// range body, keyed by that statement's own node. A statement belongs to at
+	// most one loop body, so one key holds one fact.
+	cumulative map[ast.Stmt]*Cumulative
 	// results accumulates the report's results in discovery order.
 	results []Result
 }
@@ -58,6 +62,7 @@ func Analyze(file syntax.File) (Report, error) {
 		nodes:       map[ast.Node]*syntax.Node{},
 		statements:  map[ast.Stmt]classification{},
 		expressions: map[ast.Expr]classification{},
+		cumulative:  map[ast.Stmt]*Cumulative{},
 	}
 	a.index(file.Nodes)
 	a.evidence = collectEvidence(parsed, fset)
@@ -112,12 +117,13 @@ func (a *analyzer) add(node *syntax.Node, kind TargetKind, name string, class cl
 			"its cost is not classified")
 	}
 	a.results = append(a.results, Result{
-		Target: node,
-		Kind:   kind,
-		Name:   name,
-		Time:   class.bound,
-		Reason: class.reason,
-		Trips:  class.trips,
+		Target:     node,
+		Kind:       kind,
+		Name:       name,
+		Time:       class.bound,
+		Reason:     class.reason,
+		Trips:      class.trips,
+		Cumulative: class.cumulative,
 	})
 }
 

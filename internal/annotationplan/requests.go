@@ -165,6 +165,11 @@ func foldsExpressions(level Detail) bool { return level.width() >= widthExpressi
 //   - A bound that grows with an input size. The `Input size` field names that size
 //     and is a block-only field, so a Θ(1 + n) target carries the definition beside
 //     its bound rather than a letter a reader has no way to resolve.
+//   - Cumulative work over one entry into an enclosing range. A direct statement of a
+//     proved body carries the size its loop is stated in, its own `Time`, and the
+//     `Cumulative time` and `Executions` the analysis established for it over that
+//     one entry. The size field is block-only and names the range-entry scope, and no
+//     physical line number appears in any of it.
 //
 // An unknown bound states the analysis's explanation inside its value, which is how
 // specification section 2.3 renders it, rather than leaving a bare unknown that says
@@ -179,14 +184,25 @@ func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 	// a bound that merely renders like a growing one gains no size field.
 	growing := bound.Growth == analysis.GrowthLinear && bound.Dimension.Symbol != "" &&
 		bound.Dimension.Definition != ""
+	// cumulative is the work a direct statement of a proved range body performs over
+	// one entry into that loop. Its own size is the enclosing loop's, not the
+	// statement's Θ(1) bound's, which carries none.
+	cumulative := result.Cumulative
 
-	annotation := annotate.Annotation{Block: kind == targetDecl || conditional || growing}
+	annotation := annotate.Annotation{Block: kind == targetDecl || conditional || growing || cumulative != nil}
 	if label, name := symbolLabel(result); label != "" {
 		annotation.Fields = append(annotation.Fields, annotate.Field{Label: label, Value: name})
 	}
-	if growing {
+	switch {
+	case growing:
 		annotation.Fields = append(annotation.Fields,
 			annotate.Field{Label: "Input size", Value: bound.Dimension.Definition})
+	case cumulative != nil:
+		// The size is the one the enclosing loop's count and bound are stated in, so
+		// the field says which moment it was taken at: the length the slice held when
+		// that loop was entered, not when this target was.
+		annotation.Fields = append(annotation.Fields,
+			annotate.Field{Label: "Input size", Value: cumulative.Dimension.Definition + " at range entry"})
 	}
 	annotation.Fields = append(annotation.Fields, annotate.Field{Label: "Time", Value: boundValue(result)})
 	if growing && isRange(result.Target.Node) {
@@ -197,6 +213,18 @@ func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 		// iteration count of a statement inside it.
 		annotation.Fields = append(annotation.Fields,
 			annotate.Field{Label: "Iterations", Value: bound.Dimension.Symbol + " (per execution)"})
+	}
+	if cumulative != nil {
+		// The statement's own per-execution bound stays in `Time` above and is not
+		// restated here: what these two add is the count over one entry into the
+		// enclosing range and the total that count produces. `per execution` on
+		// `Executions` means per execution of that enclosing range, as section 3.7
+		// defines it.
+		annotation.Fields = append(annotation.Fields,
+			annotate.Field{Label: "Cumulative time",
+				Value: cumulative.Kind.String() + "(" + cumulative.Expression + ")"},
+			annotate.Field{Label: "Executions",
+				Value: cumulative.Dimension.Symbol + " (per execution)"})
 	}
 	if conditional {
 		annotation.Fields = append(annotation.Fields,

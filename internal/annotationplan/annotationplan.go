@@ -64,9 +64,12 @@
 //
 // Time is reported per entry into the target — per execution of a statement or
 // per invocation of a declaration, as internal/analysis documents — so no request
-// here states a cumulative estimate, an iteration count, or a space measure.
-// Nothing is inferred that the analysis did not report: no missing time case, no
-// input-size symbol, no count, and no space claim.
+// here states an estimated count, a space measure, or a case qualifier. The two
+// counts the analysis does establish are carried as their own fields and never folded
+// into a bound: a proved linear range states its body count, and a direct statement of
+// such a body states the executions and the cumulative time it performs over one entry
+// into that loop. Nothing else is inferred that the analysis did not report: no
+// missing time case and no input-size symbol beyond those two.
 package annotationplan
 
 import (

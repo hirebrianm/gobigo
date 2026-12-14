@@ -59,6 +59,26 @@
 // `func (b *Box[T])` states no count exactly as `func (b Box[T])` does while
 // `func (p *Plain)` states one.
 //
+// # Cumulative work of a body statement
+//
+// A direct statement of the body of one such proved loop also carries Result.Cumulative:
+// the work it performs in total over one entry into that loop. It is that statement's
+// own Θ(1) per execution taken over the exactly known number of executions one entry
+// performs, so it is Θ(n) in the same size and symbol the loop's count and bound are
+// stated in, and it is zero where the size is zero — a nil or empty slice executes the
+// statement not at all.
+//
+// It is a second quantity about the same statement and never a replacement for its
+// Time, which stays the per-execution bound. Nothing is summed twice: the statement's
+// bound is unchanged, the loop's Θ(1 + n) still includes its setup and its range
+// control and is not recomposed from these records, and the declaration's bound is
+// composed as usual. A Cumulative is deliberately not a Bound, so it can never be read
+// as an inclusive time or compared with a per-invocation budget. It says nothing about
+// how many times the enclosing declaration reaches the loop.
+//
+// Nothing else carries one: not a statement outside a proved body, not an expression,
+// not a declaration or a closure, and not a loop the rules did not prove.
+//
 // A loop keeps its count even when its time cannot be proved, and a loop whose
 // time is proved keeps its count too. A loop that the rules proved linear lifts
 // its bound to the enclosing named declaration only under one narrow composition:
@@ -322,6 +342,52 @@ type Result struct {
 	// It is a frequency and not a cost: no bound is multiplied by it, and no bound
 	// in this package is derived from it.
 	Trips *Trips
+	// Cumulative is the work this statement performs in total over one entry into
+	// the range loop that holds it, or nil for every statement the rules do not
+	// place inside such a loop. It is a second quantity about the same statement
+	// and never a replacement for Time, which stays the statement's own per
+	// execution bound: nothing here is summed into the enclosing loop's or
+	// declaration's bound, and nothing in a Cumulative is a budget input.
+	Cumulative *Cumulative
+}
+
+// Cumulative is one established cumulative work of one direct statement of the body
+// of a range loop the rules proved linear.
+//
+// It is the total cost the statement performs over one entry into that loop — its
+// own Θ(1) per execution, times the exactly known number of executions that entry
+// performs. It is a statement about one entry and about nothing else: it says nothing
+// about how many times the enclosing invocation reaches the loop, which is why it
+// neither adds to the loop's bound nor to the declaration's, and it is deliberately
+// not a Bound, because a cumulative total is not an inclusive time and must never
+// reach a comparison against a per-invocation budget.
+//
+// A nil Cumulative on a Result states no cumulative work, which is the case for
+// every statement the rules do not place in a proved range body.
+type Cumulative struct {
+	// Loop is the physical line the enclosing range statement starts at, which is
+	// how a report names the loop this work is counted over. It is the loop's own
+	// position, read from the syntax tree, and no source is rescanned to find it.
+	Loop int
+	// Scope states what the cumulative work is measured over: always one entry
+	// into the enclosing range loop.
+	Scope string
+	// Dimension is the input size the work is stated in, and it is the very record
+	// the enclosing loop's count and bound carry, so one letter names one size
+	// everywhere it is rendered.
+	Dimension Dimension
+	// Kind is the asymptotic relation the cumulative work asserts, and it is Theta
+	// wherever a record exists.
+	Kind Kind
+	// Expression is the bounded function of the input size the cumulative work is
+	// stated in: the dimension's own symbol, with no setup term, because at a zero
+	// size the statement executes zero times and performs no work at all.
+	Expression string
+	// Certainty is how much evidence supports the record. It is never conditional:
+	// a rule that leaves a precondition unsettled states nothing.
+	Certainty Certainty
+	// Evidence names the facts that establish the record, one clause per fact.
+	Evidence []string
 }
 
 // Trips is one established body count of one range statement.
