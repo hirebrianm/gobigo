@@ -48,6 +48,11 @@ type classification struct {
 	// entry into it, or nil for every loop the rules do not recognize. Like Trips
 	// it rides along with the classification and is never composed into a bound.
 	halving *Halving
+	// nested is the pair of exact frequencies one recognized pair of nested range
+	// loops states, or nil for every statement the rules do not recognize. It
+	// belongs to the outer range statement alone, and like Trips it is never
+	// composed into a bound.
+	nested *NestedRanges
 }
 
 // supported reports whether the classification carries a supported bound.

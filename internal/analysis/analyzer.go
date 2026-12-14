@@ -119,14 +119,15 @@ func (a *analyzer) add(node *syntax.Node, kind TargetKind, name string, class cl
 			"its cost is not classified")
 	}
 	a.results = append(a.results, Result{
-		Target:     node,
-		Kind:       kind,
-		Name:       name,
-		Time:       class.bound,
-		Reason:     class.reason,
-		Trips:      class.trips,
-		Cumulative: class.cumulative,
-		Halving:    class.halving,
+		Target:       node,
+		Kind:         kind,
+		Name:         name,
+		Time:         class.bound,
+		Reason:       class.reason,
+		Trips:        class.trips,
+		Cumulative:   class.cumulative,
+		Halving:      class.halving,
+		NestedRanges: class.nested,
 	})
 }
 

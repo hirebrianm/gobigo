@@ -247,6 +247,9 @@ func (r *runner) result(res analysis.Result, depth int) {
 	if res.Halving != nil {
 		text += block(body, "halving counts", []string{halvingCounts(res.Halving)})
 	}
+	if res.NestedRanges != nil && r.detail {
+		text += block(body, "nested counts", []string{nestedCounts(res.NestedRanges)})
+	}
 	if res.Cumulative != nil {
 		text += block(body, "cumulative work", []string{cumulativeWork(res.Cumulative, res.Kind)})
 	}
@@ -404,6 +407,18 @@ func halvingCounts(halving *analysis.Halving) string {
 		"statement before the loop may already have changed, so a value at or below one enters the body zero "+
 		"times and evaluates the condition once; neither count is a bound or a time claim",
 		halving.Body, halving.Guards, halving.Scope, dimension.Definition, dimension.Name)
+}
+
+// nestedCounts distinguishes entering the inner loop from running its body.
+func nestedCounts(nested *analysis.NestedRanges) string {
+	outer := nested.Outer
+	inner := nested.Inner
+	return fmt.Sprintf("At outer entry %s and %s. The inner range at line %d is entered %s times %s. "+
+		"Its body runs exactly %s times per entry and %s·%s times in total. "+
+		"An empty outer slice gives zero inner entries. An empty inner slice gives %s entries "+
+		"and zero body executions. These counts alone establish no time bound.",
+		outer.Definition, inner.Definition, nested.InnerLine, outer.Symbol, nested.Scope,
+		inner.Symbol, outer.Symbol, inner.Symbol, outer.Symbol)
 }
 
 // cumulativeWork states one operation's cumulative work over one entry into the loop

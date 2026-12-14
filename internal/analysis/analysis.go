@@ -134,6 +134,14 @@
 // inside either, not a declaration, and not a sibling statement. A loop the declaration
 // lift refuses keeps both records exactly as a proved one does.
 //
+// # Exact counts for nested slice ranges
+//
+// When an outer range directly contains a single inner range, Result.NestedRanges
+// can record both slice lengths at outer entry. For lengths n and m the outer
+// iterations enter the inner loop n times. Each entry runs its body m times,
+// giving n·m executions in all. The sizes are independent even when the caller
+// supplies the same slice twice. These frequencies alone establish no time bound.
+//
 // # Cost model
 //
 // The model is the Go runtime's own arithmetic and memory-access cost for the
@@ -395,6 +403,12 @@ type Result struct {
 	// for every statement the rules do not recognize as one. It belongs to the
 	// loop statement alone and is nil everywhere else.
 	Halving *Halving
+	// NestedRanges is the pair of exact frequencies one recognized pair of nested
+	// range loops states, or nil for every statement the rules do not recognize.
+	// It belongs to the outer range statement alone: the inner loop is a statement
+	// of the outer body and carries no count of its own here. Like Trips and
+	// Halving it is a frequency and never a bound.
+	NestedRanges *NestedRanges
 }
 
 // CumulativeLoop is the kind of enclosing loop one Cumulative is counted over.
@@ -528,6 +542,30 @@ type Halving struct {
 	// loop, written as a formula over the same symbol. It is one more than Body,
 	// for the evaluation that fails and ends the loop.
 	Guards string
+	// Certainty is how much evidence supports the counts. It is never conditional:
+	// a rule that leaves a precondition unsettled states no counts at all.
+	Certainty Certainty
+	// Evidence names the facts that establish the counts, one clause per fact.
+	Evidence []string
+}
+
+// NestedRanges describes one entry into a proved pair of slice ranges.
+// Only the outer statement carries this record. The inner body's total count
+// is the product of the two lengths, so it needs no separate field.
+type NestedRanges struct {
+	// Scope states what the counts are measured against: always one entry into the
+	// outer loop this result belongs to.
+	Scope string
+	// Outer is the input size the outer loop's own count is stated in, which is the
+	// length the outer slice held at entry into the outer loop.
+	Outer Dimension
+	// Inner is the input size the inner loop's per-entry count is stated in, which
+	// is the length the inner slice held at the same entry.
+	Inner Dimension
+	// InnerLine is the physical line the inner range statement starts at, which is
+	// how a report names the inner loop of the pair. It is the statement's own
+	// position, read from the syntax tree, and no source is rescanned to find it.
+	InnerLine int
 	// Certainty is how much evidence supports the counts. It is never conditional:
 	// a rule that leaves a precondition unsettled states no counts at all.
 	Certainty Certainty

@@ -25,8 +25,8 @@ declarations, expressions, function calls, branches, and loops contribute to tha
 
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
-> **Project status** — M2 loop analysis is in progress. Part 7 adds exact execution counts and cumulative time
-> to annotations on proved integer-halving assignments.
+> **Project status** — M2 loop analysis is in progress. Part 8 adds exact counts for nested slice ranges
+> to `gobigo explain`.
 >
 > The `gobigo` CLI implements `analyze`, `explain`, `check`, `annotate`, `strip`, `help`, and `version`. The analysis
 > is time-only and single-file: a supported tight bound is `Θ(1)`, and two growing bounds are proved. The first is
@@ -55,6 +55,9 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 > The loop reports both counts. Use `gobigo explain` for the comparison's cumulative work and the proof.
 > The analyzer proves the loop's time from the costs of both operations. A function-wide proof additionally
 > requires the loop to come first, followed by at most a return of the parameter or an integer literal.
+>
+> For supported nested ranges over two slice parameters, `explain` reports the number of entries into the
+> inner loop and the number of executions of its body. The two lengths can differ.
 >
 > Also implemented: the local QA workflow and continuous integration, the source annotation specification
 > ([docs/annotations.md](docs/annotations.md)), deterministic target selection with read-only source loading,
@@ -1205,6 +1208,17 @@ operation. Both cost `Θ(1)` each time they run. The figures cover one entry int
 The assignment's annotation includes `Cumulative time` and `Executions`. The comparison's cumulative time
 appears only in `explain`. Neither total adds cost to the loop or its enclosing declaration.
 
+**Nested slice ranges.** For an outer slice of length `n` and an inner slice of length `m`, the inner loop
+is entered `n` times. Its body runs `m` times per entry and `n·m` times in total. The outer statement carries
+`Result.NestedRanges` with both dimensions measured at outer entry. The first two symbols in `n, m, p, q`
+that differ from both parameter names identify these dimensions.
+
+The outer range must appear directly in a non-generic function or method. Its only body statement must be a
+range over a different slice parameter. Both slices must have fixed-width scalar elements. Iteration variables
+must be fresh or omitted. The inner body must complete without changing either slice or writing to iteration
+variables. Calls, indexing, division, early exits and branches fall outside this rule. See
+[the annotation specification](docs/annotations.md) for details.
+
 **The single-file model is stated once, and its consequences at the file.** Every report opens with the model that
 bounds it: bounds are inclusive, per invocation of a function or closure and per execution of a statement or
 expression, and files are checked in isolation. What that could not establish for a particular file — the imports it
@@ -1450,6 +1464,35 @@ A preceding reassignment or a second loop can prevent a function-wide proof whil
 
 For `Halve(8)`, the assignment takes `n` from 8 to 4 to 2 to 1. The fourth comparison ends the loop. For
 `Halve(1)`, only that final comparison runs. This is why the two `cumulative work` lines differ.
+
+For two nested slice ranges, `gobigo explain` reports counts on the outer statement.
+
+```go
+func Pairs(xs, ys []int) int {
+    total := 0
+    for _, x := range xs {
+        for _, y := range ys {
+            total += x + y
+        }
+    }
+    return total
+}
+```
+
+```text
+    statement, line 5:2: unknown
+      the inclusive cost of a range loop is not established; composing the loop's trip
+      count with the cost of its body is not performed here
+      nested counts: At outer entry n = len(xs) and m = len(ys). The inner range at line
+                     6 is entered n times per entry into this loop. Its body runs
+                     exactly m times per entry and n·m times in total. An empty outer
+                     slice gives zero inner entries. An empty inner slice gives n
+                     entries and zero body executions. These counts alone establish no
+                     time bound.
+```
+
+For lengths 3 and 5, the inner range runs three times and its body runs fifteen times. If the second slice is
+empty, the range still runs three times and the body never executes. The time bound remains unknown.
 
 A file the checker reports two problems in shows the two presentations at the file. This is the real end of the
 `analyze` report for one:

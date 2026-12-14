@@ -40,8 +40,9 @@ Implemented commands:
   explain TARGET...   Report the same results statement by statement and
                       expression by expression, with the evidence behind them,
                       a bounded range loop's exact body count, the exact body
-                      and guard counts of an integer-halving loop, and the
-                      cumulative work of a proved loop's body statements.
+                      and guard counts of an integer-halving loop, the exact
+                      counts of a pair of nested ranges, and the cumulative work
+                      of a proved loop's body statements.
   check TARGET...     Report the same declarations and evaluate them against an
                       explicitly selected complexity budget.
   annotate TARGET...  Insert or refresh GoBigO complexity annotations.
@@ -164,6 +165,11 @@ What the analysis reports today:
   assignment, Θ(log₂ N), and the comparison, Θ(1 + log₂ N), over one loop
   entry. Both cost Θ(1) per execution. At n = 8 the assignment runs three
   times and the comparison runs four times, including the final failed test.
+
+  For supported nested ranges over two slice parameters, explain shows
+  nested counts on the outer statement. With lengths n and m at outer entry,
+  the inner loop is entered n times. Its body runs m times per entry and
+  n·m times in total. The sizes can differ. The time bound stays unknown.
 
 Evidence is single-file: each file is type-checked on its own with no importer
 installed, so no import is loaded. Work that depends on an import has no bound

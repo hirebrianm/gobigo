@@ -592,6 +592,13 @@ Consequences the analyzer must respect:
   setup. The reports identify the loop by physical line and use its input dimension. A local proof survives even if
   the enclosing declaration has an unknown bound. These totals never enter a budget comparison or add to the
   loop's inclusive bound.
+- **Nested slice ranges.** The outer range must be a direct statement of a non-generic function or method.
+  Its body must consist of a single range over a different slice parameter. Both slices must have fixed-width
+  scalar elements. Each header may omit its iteration variables or declare fresh ones. The inner body must
+  satisfy the straight-line completion rules and may write to neither slice nor either loop's iteration variables.
+  Both lengths are measured at outer entry. The allowed operations preserve the inner length. The outer statement
+  carries `Result.NestedRanges`, and `explain` reports the counts described in section 7.5. This rule emits no
+  annotation fields and establishes no time bound.
 - **Dependent bounds are not input-value dependent.** For the triangular pattern `for j := i + 1; j < n`, the
   inner iteration count is `n - i - 1` and the total is `n(n-1)/2 = Θ(n²)`. Both depend only on `n`, not on the
   input values. What *is* input-value dependent is the execution count of a conditional statement inside the
@@ -1430,6 +1437,10 @@ This contrasts with the **dependent** triangular pattern `for j := i + 1; j < n`
 is `n - i - 1` and whose total is `n(n-1)/2 = Θ(n²)`. Both depend only on `n`, not on the input values. What
 is input-value dependent is the execution count of a conditional statement *inside* that body — the README's
 `CountEqualPairs` example illustrates exactly that distinction.
+
+The current implementation covers the **counts** for the corresponding pair of slice ranges. It reports
+`n` inner loop entries, `m` executions of the inner body per entry and `n·m` executions in total. It reports
+no explicit condition count for a range. The indexed example and cost bounds above remain proposed.
 
 ### 7.6 Slice allocation and copying
 

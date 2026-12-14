@@ -1503,3 +1503,119 @@ func TestExplainStatesBothHalvingCounts(t *testing.T) {
 		}
 	}
 }
+
+// nestedFixture is the pair of nested ranges over two independent slice parameters the
+// nested counts are reasoned against.
+const nestedFixture = `package demo
+
+func Pairs(xs, ys []int) int {
+	total := 0
+	for _, x := range xs {
+		for _, y := range ys {
+			total += x + y
+		}
+	}
+	return total
+}
+`
+
+// TestExplainStatesTheThreeCountsOfANestedPair covers the CLI presentation of one pair of
+// nested ranges.
+//
+// Reasoning: three counts and one section, because they are three different facts about
+// one entry into the outer loop, and each has to say what it counts. Entering the inner
+// range and executing its body are different events, so the section separates the n inner
+// entries from the m body executions per entry and the n·m in total, and names the entry
+// both sizes are read at. The inner loop is named by its own physical line, and the
+// section says plainly that these are frequencies and not costs, because a product of two
+// lengths invites a bound and none is claimed here. Each assertion reads one entry of the
+// report, so a later entry of another role cannot satisfy it.
+func TestExplainStatesTheThreeCountsOfANestedPair(t *testing.T) {
+	workspace(t, map[string]string{"demo.go": nestedFixture})
+	stdout, stderr, code := execute(t, "explain", "demo.go")
+
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	outer := fmt.Sprintf("statement, line %d:2: unknown", lineOf(t, nestedFixture, "for _, x := range xs {"))
+	entry := flatten(entryOf(t, stdout, outer))
+	if !strings.HasPrefix(entry, outer+" ") {
+		t.Fatalf("stdout reports no unknown entry for the outer range:\n%s", stdout)
+	}
+	innerLine := lineOf(t, nestedFixture, "for _, y := range ys {")
+	if !strings.HasPrefix(entry, outer+" the inclusive cost of a range loop") {
+		t.Fatalf("the counts are not stated under the outer range:\n%s", entry)
+	}
+	for _, want := range []string{
+		"nested counts: At outer entry n = len(xs) and m = len(ys)",
+		fmt.Sprintf("inner range at line %d is entered n times per entry into this loop", innerLine),
+		"Its body runs exactly m times per entry and n·m times in total",
+		"empty outer slice gives zero inner entries",
+		"empty inner slice gives n entries and zero body executions",
+		"counts alone establish no time bound",
+	} {
+		if !strings.Contains(entry, want) {
+			t.Errorf("the nested counts do not state %q:\n%s", want, entry)
+		}
+	}
+	if count := strings.Count(stdout, "nested counts:"); count != 1 {
+		t.Errorf("the nested counts are stated %d times, want once:\n%s", count, stdout)
+	}
+	// Nothing is promoted: the inner range and the declaration state nothing of their
+	// own, and no bound is rendered from the two lengths.
+	inner := fmt.Sprintf("statement, line %d:3:", innerLine)
+	if entry := entryOf(t, stdout, inner); strings.Contains(entry, "nested counts:") {
+		t.Errorf("the inner range states the pair's counts as well:\n%s", entry)
+	}
+	if strings.Contains(stdout, "Θ(n·m)") || strings.Contains(stdout, "Θ(n m)") {
+		t.Errorf("a frequency was rendered as a bound:\n%s", stdout)
+	}
+	if !strings.Contains(stdout, "func Pairs, line 3: unknown") {
+		t.Errorf("the declaration is not reported unknown:\n%s", stdout)
+	}
+	summary, summaryErr, summaryCode := execute(t, "analyze", "demo.go")
+	if summaryCode != exitSuccess {
+		t.Fatalf("analyze exit code = %d, want %d (stderr %q)", summaryCode, exitSuccess, summaryErr)
+	}
+	if strings.Contains(summary, "nested counts:") {
+		t.Errorf("the summary reports the counts:\n%s", summary)
+	}
+}
+
+// TestExplainStatesANestedPairInFreeSymbols covers the symbol choice as the CLI renders
+// it.
+//
+// Reasoning: the default symbols belong to the count of a single range, so a pair whose
+// two parameters are themselves named n and m has to be stated in the next two symbols
+// that are free. The rendered definitions name the parameters inside the len calls, which
+// is the only place a parameter's own name belongs, and no letter names two sizes.
+func TestExplainStatesANestedPairInFreeSymbols(t *testing.T) {
+	const src = `package demo
+
+func Pairs(n, m []int) int {
+	total := 0
+	for _, x := range n {
+		for _, y := range m {
+			total += x + y
+		}
+	}
+	return total
+}
+`
+	workspace(t, map[string]string{"demo.go": src})
+	stdout, stderr, code := execute(t, "explain", "demo.go")
+
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	entry := flatten(entryOf(t, stdout, "statement, line 5:2:"))
+	for _, want := range []string{
+		"is entered p times per entry into this loop",
+		"Its body runs exactly q times per entry and p·q times in total",
+		"At outer entry p = len(n) and q = len(m)",
+	} {
+		if !strings.Contains(entry, want) {
+			t.Errorf("the nested counts do not state %q:\n%s", want, entry)
+		}
+	}
+}
