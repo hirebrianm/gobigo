@@ -143,6 +143,8 @@ advisory-self-check:
       set -e
       work=$(mktemp -d)
       trap 'rm -rf "$work"' EXIT
+      # Use explicit byte ranges for LF and printable ASCII. BusyBox tr on
+      # Alpine can interpret [:print:] as literal characters.
       status=0
       if make complexity-check > "$work/report.log" 2>&1; then :; else status=$?; fi
       echo "--- advisory self-check summary ---"
@@ -155,7 +157,7 @@ advisory-self-check:
         # command such as `::warning::`. The sed stage prepends a literal
         # prefix to every diagnostic line so no untrusted line starts at
         # column one.
-        tail -n 40 "$work/report.log" | LC_ALL=C tr -c '[:print:]\n' '?' | sed 's/^/trial log: /'
+        tail -n 40 "$work/report.log" | LC_ALL=C tr -c '\012\040-\176' '?' | sed 's/^/trial log: /'
         exit "$status"
       fi
       # Only the summary lines the target and the command define are kept, and
@@ -163,7 +165,7 @@ advisory-self-check:
       # retains printable ones. LC_ALL=C keeps the filter byte-oriented: a UTF-8
       # locale makes `tr` reject an invalid byte instead of replacing it.
       grep -E '^(Advisory status [0-3]:|evaluated [0-9]+ declarations|budget: none selected$|outcome: (pass|needs improvement|inconclusive)$)' "$work/report.log" \
-        | LC_ALL=C tr -c '[:print:]\n' '?' || true
+        | LC_ALL=C tr -c '\012\040-\176' '?' || true
       echo "--- limitations ---"
       echo "No budget is selected, so this inventories declarations and enforces no policy: no"
       echo "declaration is certified, and a bare run demonstrates no budget violation whatever the"
