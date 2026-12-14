@@ -43,16 +43,11 @@
 // named n, so a declaration over a parameter n is stated in m: one letter never
 // names two different quantities at once.
 //
-// A count belongs to a range statement that is a direct statement of the body of
-// one non-generic function declaration or method, over that declaration's own
-// slice parameter of fixed-width scalar elements, with a header that declares
-// fresh iteration variables and a body on the allowlist of operations that
-// complete. Everything else states no count, however plain its body looks: a
-// loop inside a function literal, a conditional, a nested block, or another
-// loop, a generic declaration or a method with a generic receiver, a header that
-// assigns to existing storage, or a declaration the checker reported a problem
-// anywhere in. The other declarations of the file are reasoned about on their
-// own.
+// A single range must directly belong to a non-generic function or method,
+// traverse its own slice parameter of fixed-width scalars, and use fresh or
+// omitted iteration variables. The body must pass the completion checks.
+// Generic receivers, failed type checks and nested statements are excluded
+// from this rule. The separate nested rule below handles an inner range.
 //
 // A pointer receiver is not a way past that last refusal. It is unwrapped to the
 // type it points at, and that type's own type parameters are what decides it, so
@@ -141,8 +136,13 @@
 // unconditional constant cost, each inner traversal costs Θ(1 + m). The outer
 // range therefore costs Θ(1 + n·(m + 1)), including setup for empty slices.
 //
-// A declaration may inherit this bound under the same straight-line rules as
-// a single range. The inner range has no separate time result yet.
+// The same proof gives the inner range its own result: Θ(1 + m) per outer iteration,
+// with a body count of exactly m scoped to that one iteration. The size is stated in
+// the pair's own symbol and measured at outer entry, so it survives a declaration the
+// lift refuses and disappears where the inclusive time is unproved.
+//
+// A declaration may inherit the pair's bound under the same straight-line rules as
+// a single range.
 //
 // # Cost model
 //
@@ -492,16 +492,21 @@ type Cumulative struct {
 	Evidence []string
 }
 
+// NestedInnerScope scopes the inner body count to one outer iteration.
+const NestedInnerScope = "per outer iteration"
+
 // Trips is one established body count of one range statement.
 //
 // A count is a statement about how many times one loop's body is entered per entry
-// into that loop. It is not a bound: it carries no asymptotic kind, and it is no
+// into that loop, or per one outer iteration for the inner range of a proved pair.
+// Scope says which. It is not a bound: it carries no asymptotic kind, and it is no
 // claim about the cost of the loop, of the function around it, or of the work its
 // body performs.
 type Trips struct {
-	// Scope states what the count is measured against. It is always the single
-	// entry into the loop this result belongs to, which is what keeps a loop
-	// inside another loop's body from having its count read as a total.
+	// Scope states what the count is measured against: the single entry into the
+	// loop this result belongs to, or, for the inner range of a proved pair, one
+	// outer iteration. Either way the scope is what keeps a count from reading as a
+	// total, and NestedInnerScope is the one value a consumer compares against.
 	Scope string
 	// Dimension is the input size the count is stated in terms of.
 	Dimension Dimension

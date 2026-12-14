@@ -591,8 +591,9 @@ Consequences the analyzer must respect:
   Both lengths are measured at outer entry. The outer statement carries the exact counts in
   `Result.NestedRanges`. The inclusive bound `Θ(1 + n·(m + 1))` also requires an unconditional, evidenced
   `Θ(1)` bound on each direct inner statement. The annotation names both lengths in one `Input size` field.
-  The outer loop states `n` iterations per execution. The inner range has no separate time or iteration
-  field derived from the pair. Section 7.5 shows the generated annotations.
+  The outer loop states `n` iterations per execution. For the inner range the same proof gives
+  `Θ(1 + m)` and `m` iterations per outer iteration. Both use the inner symbol chosen for the pair.
+  If that proof fails, the inner range stays unknown. Section 7.5 shows the generated annotations.
 - **Dependent bounds are not input-value dependent.** For the triangular pattern `for j := i + 1; j < n`, the
   inner iteration count is `n - i - 1` and the total is `n(n-1)/2 = Θ(n²)`. Both depend only on `n`, not on the
   input values. What *is* input-value dependent is the execution count of a conditional statement inside the
@@ -1437,6 +1438,9 @@ For **slice ranges**, `explain` reports the exact counts on the outer statement.
 traversals, `m` inner iterations per traversal and `n·m` inner body executions. A range has no explicit
 condition count. Each inner traversal pays for setup, including when `m = 0`.
 
+The inner range costs `Θ(1 + m)` per traversal. Its `Iterations` field counts `m` iterations per outer
+iteration, with `m` measured at outer entry.
+
 The function inherits the outer bound when it reaches the pair once and all surrounding work consists of
 straight-line, constant-time scalar operations that touch neither slice. Reassigning either slice beforehand
 prevents this function-wide proof. The local bound still describes the lengths at outer entry.
@@ -1461,8 +1465,9 @@ func Pairs(xs, ys []int) int {
     // gobigo:end
     for _, x := range xs {
         // gobigo:begin
-        // gobigo| Time: unknown (the inclusive cost of a range loop is not established; composing the
-        // gobigo+ loop's trip count with the cost of its body is not performed here)
+        // gobigo| Input size: m = len(ys) at outer range entry
+        // gobigo| Time: Θ(1 + m)
+        // gobigo| Iterations: m (per outer iteration)
         // gobigo:end
         for _, y := range ys {
             // gobigo Time: Θ(1)

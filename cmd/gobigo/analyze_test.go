@@ -1521,7 +1521,8 @@ func Pairs(xs, ys []int) int {
 `
 
 // TestExplainStatesTheThreeCountsOfANestedPair covers the CLI presentation of one pair of
-// nested ranges, and the bound the same proof establishes for it and its declaration.
+// nested ranges, and the bounds the same proof establishes for it, its inner range and its
+// declaration.
 //
 // Reasoning: three counts and one section, because they are three different facts about
 // one entry into the outer loop, and each has to say what it counts. Entering the inner
@@ -1531,9 +1532,11 @@ func Pairs(xs, ys []int) int {
 //
 // The counts stay frequencies, but the same proof establishes an inclusive time over both
 // lengths, so the outer range and the declaration each carry Θ(1 + n·(m + 1)) and name
-// both sizes in one size field. The bound is never the body count alone, which is what
-// the assertion against Θ(n·m) holds. Each assertion reads one entry of the report, so a
-// later entry of another role cannot satisfy it.
+// both sizes in one size field. The inner range carries the Θ(1 + m) that traversal costs
+// and the count scoped per outer iteration, so each of the three states its own scope and
+// none borrows another's. The bound is never the body count alone, which is what the
+// assertion against Θ(n·m) holds. Each assertion reads one entry of the report, so a later
+// entry of another role cannot satisfy it.
 func TestExplainStatesTheThreeCountsOfANestedPair(t *testing.T) {
 	workspace(t, map[string]string{"demo.go": nestedFixture})
 	stdout, stderr, code := execute(t, "explain", "demo.go")
@@ -1567,15 +1570,25 @@ func TestExplainStatesTheThreeCountsOfANestedPair(t *testing.T) {
 	if count := strings.Count(stdout, "nested counts:"); count != 1 {
 		t.Errorf("the nested counts are stated %d times, want once:\n%s", count, stdout)
 	}
-	// The inner range states nothing of the pair's own, which belongs to the outer
-	// statement alone, and keeps the ordinary unknown a loop inside another loop reports.
-	inner := fmt.Sprintf("statement, line %d:3: unknown", innerLine)
+	// The inner range states what the same proof establishes for it: its own Θ(1 + m)
+	// and the count that proof gives it, scoped per outer iteration. The pair's record
+	// stays on the outer statement alone.
+	inner := fmt.Sprintf("statement, line %d:3: Θ(1 + m)", innerLine)
 	innerEntry := flatten(entryOf(t, stdout, inner))
+	if !strings.HasPrefix(innerEntry, inner+" the inclusive cost per outer iteration of the inner range") {
+		t.Errorf("the inner range states no bound of its own:\n%s", innerEntry)
+	}
+	for _, want := range []string{
+		"size: m = len(ys), measured over one execution of the target",
+		"body entries: exactly m per outer iteration, where m = len(ys) is the length the slice held " +
+			"at outer range entry, and a nil or empty slice gives zero",
+	} {
+		if !strings.Contains(innerEntry, want) {
+			t.Errorf("the inner entry does not state %q:\n%s", want, innerEntry)
+		}
+	}
 	if strings.Contains(innerEntry, "nested counts:") {
 		t.Errorf("the inner range states the pair's counts as well:\n%s", innerEntry)
-	}
-	if !strings.HasPrefix(innerEntry, inner+" the inclusive cost of a range loop") {
-		t.Errorf("the inner range reports no bound of its own:\n%s", innerEntry)
 	}
 	if strings.Contains(stdout, "Θ(n·m)") || strings.Contains(stdout, "Θ(n m)") {
 		t.Errorf("the bound was reduced to the body count:\n%s", stdout)

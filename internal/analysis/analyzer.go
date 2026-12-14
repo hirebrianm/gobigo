@@ -18,7 +18,8 @@ type analyzer struct {
 	nodes map[ast.Node]*syntax.Node
 	// statements memoizes the classification of each statement, so a body is
 	// composed once whether it is reached through a declaration or through the
-	// traversal.
+	// traversal. The inner range of a proved pair also holds an entry the outer
+	// proof wrote, which is why that range is never classified a second time.
 	statements map[ast.Stmt]classification
 	// expressions memoizes the classification of each expression, for the same
 	// reason.

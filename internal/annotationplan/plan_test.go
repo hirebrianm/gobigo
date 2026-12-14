@@ -994,7 +994,9 @@ func TestNestedRangeAnnotationsCarryBothSizes(t *testing.T) {
 			{"Iterations", "n (per execution)"}},
 		},
 		{line: 7, block: true, separator: false, fields: [][2]string{
-			{"Time", "unknown (" + reasonRange + ")"}},
+			{"Input size", "m = len(ys) at outer range entry"},
+			{"Time", "Θ(1 + m)"},
+			{"Iterations", "m (per outer iteration)"}},
 		},
 		{line: 8, block: false, separator: false, fields: [][2]string{
 			{"Time", "Θ(1)"}},

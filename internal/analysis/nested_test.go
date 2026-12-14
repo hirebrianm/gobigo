@@ -118,6 +118,17 @@ func TestNestedRangesAreEstablishedForOnePair(t *testing.T) {
 			inner:      inner,
 			dimensions: dimensions{"xs", "ys", "n", "m"},
 		},
+		// The body sits on the inner header's own line, so one result shares that line
+		// with the inner range and states nothing of its own.
+		"the inner body shares the inner header's line": {
+			options: []nestedFixtureOption{
+				replace("\t\tfor _, y := range ys {\n\t\t\ttotal += x + y\n\t\t}\n",
+					"\t\tfor _, y := range ys { total += x + y }\n"),
+			},
+			outer:      canonical,
+			inner:      inner,
+			dimensions: dimensions{"xs", "ys", "n", "m"},
+		},
 		"headers that name no iteration variable": {
 			options: []nestedFixtureOption{
 				replace(canonical, "for range xs {"),
@@ -170,7 +181,165 @@ func TestNestedRangesAreEstablishedForOnePair(t *testing.T) {
 			if fact.Outer.Symbol == fact.Inner.Symbol {
 				t.Errorf("both dimensions are stated in %q", fact.Outer.Symbol)
 			}
-			checkNothingElseStatesCounts(t, report, outer.Target.Range.Start.Line)
+			checkNothingElseStatesCounts(t, src, report, outer.Target.Range.Start.Line, testCase.inner)
+		})
+	}
+}
+
+// TestNestedInnerRangeStatesItsOwnTime checks the inner dimension and
+// per-outer-iteration count, including when the declaration stays unknown.
+func TestNestedInnerRangeStatesItsOwnTime(t *testing.T) {
+	const canonical = "for _, x := range xs {"
+	const inner = "for _, y := range ys {"
+
+	cases := map[string]struct {
+		options []nestedFixtureOption
+		outer   string
+		inner   string
+		dimensions
+		lifts bool
+	}{
+		"the canonical pair": {
+			outer: canonical, inner: inner,
+			dimensions: dimensions{"xs", "ys", "n", "m"}, lifts: true,
+		},
+		"a parameter that owns the single-range symbol": {
+			options: []nestedFixtureOption{replace("ys []int", "m []int"), replace("ys", "m")},
+			outer:   canonical, inner: "for _, y := range m {",
+			dimensions: dimensions{"xs", "m", "n", "p"}, lifts: true,
+		},
+		"both parameters own the single-range symbol": {
+			options: []nestedFixtureOption{
+				replace("xs, ys []int", "n, m []int"), replace("xs", "n"), replace("ys", "m"),
+			},
+			outer: "for _, x := range n {", inner: "for _, y := range m {",
+			dimensions: dimensions{"n", "m", "p", "q"}, lifts: true,
+		},
+		// The headers name no variable, because a declared one the body never reads is
+		// not valid Go. The empty body still pays range control on all m iterations.
+		// The shape a zero-length inner slice still traverses. The bound keeps its
+		// setup, so it holds at m = 0 and never reads as Θ(m), and the count says zero
+		// body entries there.
+		"an empty inner body": {
+			options: []nestedFixtureOption{
+				replace(canonical, "for range xs {"),
+				replace(inner, "for range ys {"),
+				replace("\t\t\ttotal += x + y\n", ""),
+			},
+			outer: "for range xs {", inner: "for range ys {",
+			dimensions: dimensions{"xs", "ys", "n", "m"}, lifts: true,
+		},
+		"a declaration the lift refuses": {
+			options: []nestedFixtureOption{replace("\treturn total", "\treturn 1 % total")},
+			outer:   canonical, inner: inner,
+			dimensions: dimensions{"xs", "ys", "n", "m"},
+		},
+	}
+	for name, testCase := range cases {
+		t.Run(name, func(t *testing.T) {
+			src := nestedFixture(testCase.options...)
+			report, _ := analyzeSource(t, src)
+			inner := resultAt(t, report, src, testCase.inner)
+			if inner.Trips == nil {
+				t.Fatal("the inner range states no body count")
+			}
+			if inner.Trips.Scope != "per outer iteration" {
+				t.Errorf("scope = %q, want the outer iteration", inner.Trips.Scope)
+			}
+			if inner.Trips.Dimension != testCase.of(false) {
+				t.Errorf("dimension = %+v, want the pair's inner one", inner.Trips.Dimension)
+			}
+			if inner.Trips.Certainty != analysis.CertaintyEstablished || len(inner.Trips.Evidence) == 0 {
+				t.Errorf("the count is not established with real evidence: %+v", inner.Trips)
+			}
+			for _, entry := range inner.Trips.Evidence {
+				if strings.TrimSpace(entry) == "" {
+					t.Errorf("an evidence entry is blank in %v", inner.Trips.Evidence)
+				}
+			}
+			symbol := testCase.innerSym
+			if inner.Time.Growth != analysis.GrowthLinear || inner.Time.Expression != "1 + "+symbol {
+				t.Fatalf("the inner range proves growth %d: %s", inner.Time.Growth, describeBound(inner))
+			}
+			if inner.Time.Dimension != inner.Trips.Dimension || inner.Time.InnerDimension.Symbol != "" {
+				t.Errorf("the bound states %+v inside %+v", inner.Time.Dimension, inner.Trips.Dimension)
+			}
+			if inner.Time.Certainty != analysis.CertaintyEstablished || len(inner.Time.Evidence) == 0 {
+				t.Errorf("the bound is not established with real evidence: %+v", inner.Time)
+			}
+			if inner.NestedRanges != nil {
+				t.Errorf("the inner range states the pair's record: %+v", *inner.NestedRanges)
+			}
+			if fact := resultAt(t, report, src, testCase.outer).NestedRanges; fact == nil ||
+				fact.Inner != inner.Trips.Dimension {
+				t.Error("the pair's inner size is not the count the inner range states")
+			}
+			declaration := onlyFunction(t, report)
+			if !testCase.lifts {
+				if declaration.Supported() {
+					t.Errorf("the refused lift reports a bound: %s", describeBound(*declaration))
+				}
+				return
+			}
+			if declaration.Time.Growth != analysis.GrowthNestedRanges {
+				t.Errorf("the declaration states growth %d: %s", declaration.Time.Growth,
+					describeBound(*declaration))
+			}
+		})
+	}
+}
+
+// TestNestedInnerRangeStatesNothingWithoutTheProof covers the inner statement where the
+// pair's inclusive time is not proved: the ordinary unknown, with no count and no bound.
+//
+// Reasoning: the count is published by the same proof that proves the pair's time, so a
+// shape that leaves the inclusive time unproved states nothing about the inner range
+// either. Each fixture adds exactly one thing that leaves an inner body execution
+// uncosted, and none of them may publish a count on a sibling statement.
+func TestNestedInnerRangeStatesNothingWithoutTheProof(t *testing.T) {
+	const inner = "for _, y := range ys {"
+
+	cases := map[string]struct {
+		options []nestedFixtureOption
+	}{
+		"the inner body calls a function": {
+			options: []nestedFixtureOption{
+				replace("total += x + y", "total += helper(x + y)"),
+				replace("\treturn total\n}", "\treturn total\n}\n\nfunc helper(x int) int { return x }"),
+			},
+		},
+		"the inner body divides": {
+			options: []nestedFixtureOption{replace("total += x + y", "total += x / y")},
+		},
+		"the inner body indexes": {
+			options: []nestedFixtureOption{replace("total += x + y", "total += xs[0] + y")},
+		},
+		"the inner body reads a package-level variable": {
+			options: []nestedFixtureOption{
+				replace("package demo\n", "package demo\n\nvar scale = 2\n"),
+				replace("total += x + y", "total += x*scale + y"),
+			},
+		},
+		"a loop beside the pair shares no count": {
+			options: []nestedFixtureOption{
+				before("\ttotal := 0", "other := 0"),
+				before("\tfor _, x := range xs {", "for _, z := range other {\n\t\t_ = z\n\t}"),
+			},
+		},
+	}
+	for name, testCase := range cases {
+		t.Run(name, func(t *testing.T) {
+			src := nestedFixture(testCase.options...)
+			report, _ := analyzeSource(t, src)
+			for _, result := range report.Results {
+				if result.Trips != nil && result.Trips.Scope == "per outer iteration" {
+					t.Errorf("an unproved pair publishes %+v at line %d",
+						*result.Trips, result.Target.Range.Start.Line)
+				}
+			}
+			if inner := resultAt(t, report, src, inner); inner.Trips != nil || inner.Supported() {
+				t.Errorf("the inner range states count %+v or bound %s", inner.Trips, describeBound(inner))
+			}
 		})
 	}
 }
@@ -521,18 +690,35 @@ func resultAt(t *testing.T, report analysis.Report, src, anchor string) analysis
 	return analysis.Result{}
 }
 
-// checkNothingElseStatesCounts asserts the absences every positive case owes: the counts
-// belong to the outer statement alone, the inner loop states no count of its own, no
-// cumulative record appears anywhere in the file, and the outer loop states no body count
-// of its own.
-func checkNothingElseStatesCounts(t *testing.T, report analysis.Report, outerLine int) {
+// checkNothingElseStatesCounts asserts the absences every positive case owes: the pair's
+// record belongs to the outer statement alone, the only body count in the file is the one
+// the inner range states over an outer iteration, and no halving or cumulative record
+// appears anywhere, so the outer loop states no body count of its own.
+//
+// The inner target is matched by line and column, because another statement may share the
+// inner range's line, and every result owes every check rather than the inner one being
+// excused from the halving and cumulative absences.
+func checkNothingElseStatesCounts(t *testing.T, src string, report analysis.Report, outerLine int,
+	inner string) {
 	t.Helper()
+	innerLine, innerColumn := positionOf(t, src, inner)
 	for _, result := range report.Results {
-		if result.NestedRanges != nil && result.Target.Range.Start.Line != outerLine {
-			t.Errorf("a second result states nested counts at line %d", result.Target.Range.Start.Line)
+		line, column := result.Target.Range.Start.Line, result.Target.Range.Start.Column
+		if result.NestedRanges != nil && line != outerLine {
+			t.Errorf("a second result states nested counts at line %d", line)
 		}
-		if result.Trips != nil || result.Halving != nil || result.Cumulative != nil {
-			t.Errorf("a result states another kind of count at line %d", result.Target.Range.Start.Line)
+		if result.Halving != nil || result.Cumulative != nil {
+			t.Errorf("a result states a halving or cumulative count at line %d column %d", line, column)
+		}
+		if result.Trips == nil {
+			continue
+		}
+		if line != innerLine || column != innerColumn {
+			t.Errorf("a second result states a body count at line %d column %d", line, column)
+			continue
+		}
+		if result.Trips.Scope != "per outer iteration" {
+			t.Errorf("the inner range states %+v instead of its own count", *result.Trips)
 		}
 	}
 }

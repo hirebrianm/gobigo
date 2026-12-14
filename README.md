@@ -25,7 +25,8 @@ declarations, expressions, function calls, branches, and loops contribute to tha
 
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
-> **Project status** — M2 loop analysis is in progress. Part 9 adds time bounds for nested slice ranges.
+> **Project status** — M2 loop analysis is in progress. Part 10 publishes the inner range's own time and
+> iteration count for a proved pair of nested slice ranges.
 >
 > The `gobigo` CLI implements `analyze`, `explain`, `check`, `annotate`, `strip`, `help`, and `version`. Analysis
 > covers time in a single file. It reports `Θ(1)` for supported constant work and explains any unknowns.
@@ -1078,12 +1079,13 @@ is annotated with whatever the ordinary composition established for it.
 
 For nested ranges, the declaration and outer loop share a single `Input size` field per annotation.
 The loop measures both lengths at outer entry. Its `Iterations` field counts outer iterations only.
+The inner range measures its own length at that same entry and counts its own iterations.
 Here is the default `statements` preview for `pairs.go`, with tabs expanded and trailing spaces omitted.
 
 ```diff
 --- a/pairs.go
 +++ b/pairs.go
-@@ -1,11 +1,29 @@
+@@ -1,11 +1,30 @@
  package demo
 
 +// gobigo:begin
@@ -1102,8 +1104,9 @@ Here is the default `statements` preview for `pairs.go`, with tabs expanded and 
 +       // gobigo:end
         for _, x := range xs {
 +               // gobigo:begin
-+               // gobigo| Time: unknown (the inclusive cost of a range loop is not established; composing the
-+               // gobigo+ loop's trip count with the cost of its body is not performed here)
++               // gobigo| Input size: m = len(ys) at outer range entry
++               // gobigo| Time: Θ(1 + m)
++               // gobigo| Iterations: m (per outer iteration)
 +               // gobigo:end
                 for _, y := range ys {
 +                       // gobigo Time: Θ(1)
@@ -1115,7 +1118,7 @@ Here is the default `statements` preview for `pairs.go`, with tabs expanded and 
  }
 ```
 
-The inner range has no separate time result yet. The addition has a per-execution bound only.
+The addition has a per-execution bound only.
 
 ### Public read-only analysis
 
@@ -1242,6 +1245,11 @@ that differ from both parameter names identify these dimensions.
 When every direct statement of the inner body has an unconditional `Θ(1)` bound, each inner traversal
 costs `Θ(1 + m)`. Even an empty body still incurs range control for all `m` iterations. Including outer
 setup and the `n` traversals gives `Θ(1 + n·(m + 1))`. The two sizes may differ.
+
+That same proof reports the inner range's own time and count, in the pair's symbol rather than the one a
+single range picks. The inner statement carries `Θ(1 + m)` and `Iterations: m (per outer iteration)`, with
+its size measured at outer range entry. A pair the proof refuses leaves the inner range unknown, and no
+cumulative record belongs to it.
 
 The outer range must appear directly in a non-generic function or method. Its only body statement must be a
 range over a different slice parameter. Both slices must have fixed-width scalar elements. Iteration variables
@@ -1535,6 +1543,18 @@ func Pairs(xs, ys []int) int {
           each direct inner statement has an unconditional Θ(1) cost per execution
           each inner traversal pays for setup and m range steps, even with an empty body
           the outer range pays for setup and enters the inner range n times
+```
+
+The same proof gives the inner range its own entry.
+
+```text
+    statement, line 6:3: Θ(1 + m)
+      the inclusive cost per outer iteration of the inner range is Θ(1 + m): one fixed
+      setup and m range control steps, where m is the length the inner slice held at
+      outer range entry
+      size: m = len(ys), measured over one execution of the target
+      body entries: exactly m per outer iteration, where m = len(ys) is the length the
+                    slice held at outer range entry, and a nil or empty slice gives zero
 ```
 
 For lengths 3 and 5, the inner range runs three times and its body runs fifteen times. If the second slice is

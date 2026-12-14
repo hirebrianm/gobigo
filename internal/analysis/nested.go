@@ -70,6 +70,9 @@ func (a *analyzer) nestedFacts(outer *ast.RangeStmt) (NestedRanges, *ast.RangeSt
 
 // nestedTime checks the cost of each statement separately from the count proof.
 // An empty body still incurs range control on every iteration.
+//
+// The walker visits the outer range first. Store the inner result by AST
+// identity only after every statement passes the constant-work check.
 func (a *analyzer) nestedTime(fact NestedRanges, innerRange *ast.RangeStmt) (classification, bool) {
 	for _, statement := range innerRange.Body.List {
 		if !constantPerExecution(a.classifyStatement(statement)) {
@@ -77,11 +80,47 @@ func (a *analyzer) nestedTime(fact NestedRanges, innerRange *ast.RangeStmt) (cla
 		}
 	}
 	outer, inner := fact.Outer, fact.Inner
+	innerClass := linear(nestedInnerEvidence(inner.Symbol), inner, nestedInnerReason(inner))
+	innerClass.cause = nestedInnerCause
+	innerClass.trips = &Trips{
+		Scope:     NestedInnerScope,
+		Dimension: inner,
+		Certainty: CertaintyEstablished,
+		Evidence:  nestedInnerTripsEvidence(inner.Symbol),
+	}
+	a.statements[innerRange] = innerClass
 	return nestedRanges(
 		nestedTimeEvidence(outer.Symbol, inner.Symbol),
 		outer, inner, nestedTimeReason(outer, inner),
 	), true
 }
+
+// nestedInnerReason describes a single traversal using the length at outer entry.
+func nestedInnerReason(inner Dimension) string {
+	return "the inclusive cost per outer iteration of the inner range is Θ(1 + " + inner.Symbol +
+		"): one fixed setup and " + inner.Symbol + " range control steps, where " + inner.Symbol +
+		" is the length the inner slice held at outer range entry"
+}
+
+// nestedInnerEvidence names the facts that establish that inclusive time.
+func nestedInnerEvidence(symbol string) []string {
+	return []string{
+		"each direct inner statement has an unconditional Θ(1) cost",
+		"each traversal incurs setup even on an empty slice, then " + symbol + " range steps",
+	}
+}
+
+// nestedInnerTripsEvidence explains the frequency independently of cost.
+func nestedInnerTripsEvidence(symbol string) []string {
+	return []string{
+		"each outer iteration enters the inner range once",
+		"each traversal runs the body once per element, exactly " + symbol + " times",
+	}
+}
+
+// nestedInnerCause is the root cause an enclosing operation reports in place of the inner
+// range's whole reason, once its inclusive cost is proved.
+const nestedInnerCause = "the inclusive cost of the inner range of a proved pair grows with the inner slice"
 
 // nestedDeclarationReason explains why a local bound covers the whole invocation.
 func nestedDeclarationReason(outer, inner Dimension) string {

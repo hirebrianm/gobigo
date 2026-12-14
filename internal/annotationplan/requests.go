@@ -215,7 +215,7 @@ func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 			annotate.Field{Label: "Input size", Value: halving.Dimension.Definition + " at loop entry"})
 	case growing:
 		annotation.Fields = append(annotation.Fields,
-			annotate.Field{Label: "Input size", Value: growingSize(bound, kind)})
+			annotate.Field{Label: "Input size", Value: growingSize(result, kind)})
 	case cumulative != nil:
 		annotation.Fields = append(annotation.Fields,
 			annotate.Field{Label: "Input size", Value: cumulativeSize(cumulative)})
@@ -232,15 +232,9 @@ func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 	}
 	if growing && isRange(result.Target.Node) &&
 		(bound.Growth == analysis.GrowthLinear || bound.Growth == analysis.GrowthNestedRanges) {
-		// The body count of the very loop this annotation is about, stated in the
-		// size the bound is stated in and scoped to one execution of the target. It
-		// is a frequency and not a bound, and only the loop's own annotation carries
-		// it: an enclosing declaration's block states the target's own bound and no
-		// iteration count of a statement inside it. A nested pair states its outer
-		// length and nothing else, because the inner length counts per outer iteration
-		// and no field here scopes a figure that way.
+		// Only the inner range counts iterations per outer iteration.
 		annotation.Fields = append(annotation.Fields,
-			annotate.Field{Label: "Iterations", Value: bound.Dimension.Symbol + " (per execution)"})
+			annotate.Field{Label: "Iterations", Value: iterationCount(result)})
 	}
 	if cumulative != nil {
 		// The operation's own per-execution bound stays in `Time` above and is not
@@ -268,6 +262,20 @@ func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 	return annotation
 }
 
+// iterationCount preserves the scope of the range being annotated.
+func iterationCount(result analysis.Result) string {
+	count := result.Time.Dimension.Symbol + " (per execution)"
+	if innerScoped(result) {
+		count = result.Trips.Dimension.Symbol + " (" + analysis.NestedInnerScope + ")"
+	}
+	return count
+}
+
+// innerScoped reports whether the pair supplied this inner range's count.
+func innerScoped(result analysis.Result) bool {
+	return result.Trips != nil && result.Trips.Scope == analysis.NestedInnerScope
+}
+
 // cumulativeWork selects the two kinds of proved body work that annotations
 // can display. targetKind has already excluded expression targets, including
 // the halving guard. Its count appears on the loop as Evaluations.
@@ -283,16 +291,14 @@ func cumulativeWork(result analysis.Result) *analysis.Cumulative {
 	return nil
 }
 
-// growingSize states the input size one growing bound is stated in, with the moment both
-// of its sizes were taken when the bound grows in two.
-//
-// A pair of nested slice ranges has an outer length and an inner length, and a bound over
-// both names neither with one letter, so both definitions are stated together. A
-// declaration states its sizes as the invocation's own, while a statement states them as
-// the moment its loop measured them, because a statement before the loop could in principle
-// have changed a length and the bound is about the ones the loop counted.
-func growingSize(bound analysis.Bound, kind target) string {
+// growingSize dates both nested lengths at outer entry. The declaration
+// uses invocation inputs, and the inner loop needs only the second size.
+func growingSize(result analysis.Result, kind target) string {
+	bound := result.Time
 	if bound.Growth != analysis.GrowthNestedRanges || bound.InnerDimension.Definition == "" {
+		if innerScoped(result) {
+			return bound.Dimension.Definition + " at outer range entry"
+		}
 		return bound.Dimension.Definition
 	}
 	sizes := bound.Dimension.Definition + " and " + bound.InnerDimension.Definition

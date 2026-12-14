@@ -391,10 +391,26 @@ func entry(res analysis.Result) string {
 // Dimension: it is n unless the source already uses n for the parameter itself, in
 // which case it is m. Nothing here decides the symbol, and none of it reads a
 // definition's text to recover one.
+//
+// The moment the size was taken is the scope's own. One count belongs to a single entry
+// into the loop it counts, while the inner range of a proved pair is counted per outer
+// iteration, and each says where its size was measured rather than naming an entry of
+// its own here.
 func bodyEntries(res analysis.Result) string {
 	dimension := res.Trips.Dimension
-	return fmt.Sprintf("exactly %s %s, where %s is the length the slice held at range entry, and a nil or "+
-		"empty slice gives zero", dimension.Symbol, res.Trips.Scope, dimension.Definition)
+	return fmt.Sprintf("exactly %s %s, where %s is the length the slice held at %s, and a nil or "+
+		"empty slice gives zero", dimension.Symbol, res.Trips.Scope, dimension.Definition,
+		entryMoment(res.Trips.Scope))
+}
+
+// entryMoment states when a body count's size was measured, from the scope that count is
+// measured against. A count over a single entry into its own loop names that entry, and
+// one the outer proof established for the inner range of a pair names the outer entry.
+func entryMoment(scope string) string {
+	if scope == analysis.NestedInnerScope {
+		return "outer range entry"
+	}
+	return "range entry"
 }
 
 // halvingCounts states one recognized halving loop's two exact counts.

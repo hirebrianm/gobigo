@@ -171,10 +171,12 @@ What the analysis reports today:
   nested counts on the outer statement. With lengths n and m at outer entry,
   the inner loop is entered n times. Its body runs m times per entry and
   n·m times in total. With proved constant work per inner statement,
-  the outer range costs Θ(1 + n·(m + 1)). An empty outer slice costs Θ(1).
-  An empty inner slice still costs Θ(1 + n) across the outer traversal.
-  The function has the same bound if it reaches the pair once and all other
-  work is straight-line, constant-time scalar work touching neither slice.
+  the outer range costs Θ(1 + n·(m + 1)) and the inner range its own
+  Θ(1 + m), whose body count is "exactly m per outer iteration". An empty
+  outer slice costs Θ(1). An empty inner slice still costs Θ(1 + n) across
+  the outer traversal. The function has the same bound if it reaches the pair
+  once and all other work is straight-line, constant-time scalar work
+  touching neither slice.
 
 Evidence is single-file: each file is type-checked on its own with no importer
 installed, so no import is loaded. Work that depends on an import has no bound
