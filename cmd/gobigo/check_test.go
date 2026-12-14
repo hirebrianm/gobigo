@@ -542,7 +542,9 @@ func TestCheckLeavesConditionalAndUnknownInconclusive(t *testing.T) {
 		"Θ(1) (conditional)",
 		"conditional bound, not established",
 		"shadowed",
-		"loops are not supported",
+		// A range loop's reason names the loop construct's own cost, never the
+		// number of times its body executes: a trip count is not a bound.
+		"the inclusive cost of a range loop is not composed",
 		"conditional execution is not supported",
 	} {
 		if !strings.Contains(flat, want) {

@@ -27,6 +27,37 @@
 // statement about the cost of the target for any input, which for a
 // constant-time operation makes the case distinction vacuous.
 //
+// # Loop trip counts
+//
+// A recognized range loop carries an exact body count in Result.Trips, alongside
+// and never merged into its Time: exactly n body entries per entry into that
+// loop, where n is the length the ranged slice held at range entry, and zero for
+// a nil or empty slice. The two measure different things, and nothing multiplies
+// a bound by a count: a loop's inclusive cost per entry into the enclosing
+// function stays unknown, and so does that function's own bound, until a later
+// increment composes them.
+//
+// The size the count is stated in is the symbol n, and a count that needs it
+// carries that symbol on its Dimension. n yields when the ranged parameter is
+// itself named n, so a declaration over a parameter n is stated in m: one letter
+// never names two different quantities at once.
+//
+// A count belongs to a range statement that is a direct statement of the body of
+// one non-generic function declaration or method, over that declaration's own
+// slice parameter of fixed-width scalar elements, with a header that declares
+// fresh iteration variables and a body on the allowlist of operations that
+// complete. Everything else states no count, however plain its body looks: a
+// loop inside a function literal, a conditional, a nested block, or another
+// loop, a generic declaration or a method with a generic receiver, a header that
+// assigns to existing storage, or a declaration the checker reported a problem
+// anywhere in. The other declarations of the file are reasoned about on their
+// own.
+//
+// A pointer receiver is not a way past that last refusal. It is unwrapped to the
+// type it points at, and that type's own type parameters are what decides it, so
+// `func (b *Box[T])` states no count exactly as `func (b Box[T])` does while
+// `func (p *Plain)` states one.
+//
 // # Cost model
 //
 // The model is the Go runtime's own arithmetic and memory-access cost for the
@@ -257,6 +288,47 @@ type Result struct {
 	// exactly which construct is unsupported and why. It is never empty, so no
 	// result can be read without its justification.
 	Reason string
+	// Trips is the exact number of times a recognized range statement's body is
+	// entered per entry into it, or nil for every target the rules do not count.
+	// It is a frequency and not a cost: no bound is multiplied by it, and no bound
+	// in this package is derived from it.
+	Trips *Trips
+}
+
+// Trips is one established body count of one range statement.
+//
+// A count is a statement about how many times one loop's body is entered per entry
+// into that loop. It is not a bound: it carries no asymptotic kind, and it is no
+// claim about the cost of the loop, of the function around it, or of the work its
+// body performs.
+type Trips struct {
+	// Scope states what the count is measured against. It is always the single
+	// entry into the loop this result belongs to, which is what keeps a loop
+	// inside another loop's body from having its count read as a total.
+	Scope string
+	// Dimension is the input size the count is stated in terms of.
+	Dimension Dimension
+	// Certainty is how much evidence supports the count. It is never conditional:
+	// a rule that leaves a precondition unsettled states no count at all.
+	Certainty Certainty
+	// Evidence names the facts that establish the count, one clause per fact.
+	Evidence []string
+}
+
+// Dimension is the input size a body count is stated in terms of.
+type Dimension struct {
+	// Name is the parameter name in the analyzed source whose length the size is,
+	// which is what lets a reader find the size in the code.
+	Name string
+	// Symbol is the size symbol the count is stated in, which is carried rather
+	// than re-derived so that every place a count is rendered refers to the same
+	// letter. It is "n" unless the parameter itself is named n, in which case it is
+	// "m" and no letter names two quantities at once.
+	Symbol string
+	// Definition states the size in the specification's notation, as
+	// "n = len(values)". The length it denotes is the one the slice held when the
+	// loop was entered, not a call the source makes. Its left-hand side is Symbol.
+	Definition string
 }
 
 // Supported reports whether the result carries a supported bound.

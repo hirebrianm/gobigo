@@ -14,7 +14,10 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 >
 > The `gobigo` CLI implements `analyze`, `explain`, `check`, `annotate`, `strip`, `help`, and `version`. The analysis
 > is time-only and single-file: a supported bound is `Θ(1)`, anything else is reported unknown with its reason, and no
-> space measure, iteration count, case distinction, or optimization advice is reported.
+> space measure, case distinction, or optimization advice is reported. The first increment of loop analysis adds one
+> frequency and nothing else: `gobigo explain` states exactly how many times the body of a bounded range loop is
+> entered per entry into that loop, over that declaration's own slice parameter. It is not composed into any bound, so
+> the loop's time and the enclosing declaration's stay unknown.
 >
 > Also implemented: the local QA workflow and continuous integration, the source annotation specification
 > ([docs/annotations.md](docs/annotations.md)), deterministic target selection with read-only source loading,
@@ -964,10 +967,41 @@ nothing is swallowed.
 **Analyze summarizes, explain explains.** `analyze` reports the named functions and methods in discovery order, each
 with its physical source position, its inclusive time per invocation, and — for a result the rules do not support —
 the specific reason, or for a supported bound, the condition it rests on. A supported tight bound is rendered `Θ(1)`;
-nothing else is rendered as a constant, and no space, count, loop, probabilistic, or case claim is invented.
+nothing else is rendered as a constant, and no space, probabilistic, or case claim is invented.
 `explain` adds the per-execution result of every statement and expression, reports known children inside constructs
 the rules do not support, gives each function literal its own scope rather than folding it into the enclosing
 declaration, and shows the evidence and assumptions behind each result.
+
+**A loop's body count is a frequency, not a bound.** The first increment of loop analysis counts exactly how many
+times the body of a bounded range loop is entered per entry into that loop, and `explain` states it under `body
+entries`. A range statement is reported as the statement it is; the count is an optional extra fact on that result,
+never a separate kind of target.
+
+The count is established only for a range statement that is a direct statement of the body of one non-generic
+function declaration or method, over that declaration's own slice parameter of fixed-width scalar elements, with a
+header that declares fresh iteration variables, and every statement of the body on an allowlist of straight-line
+fixed-width scalar operations that complete. Everything else states no count: a loop inside a function literal, a
+conditional, a nested block, or another loop; a generic function or a method with a generic receiver, the pointer form
+included — `func (b *Box[T])` is unwrapped to the type it points at and judged on that type's own type parameters, while
+`func (p *Plain)` is admitted; a header that
+assigns to existing storage; a body that could end early, block, panic, or divide — a `return`, `break`, `continue`,
+`goto`, a call, a `defer`, a `go`, an index, a dereference, division, a remainder, a shift; a store into the loop's own
+iteration variables or into storage the declaration does not own; a range over an array, a pointer, a map, a string,
+a channel, an integer, a function, or a type parameter; a slice whose elements are not fixed-width scalars, such as
+`[]string` or `[]any`; a ranged expression that is a local, a field, a package-level slice, a call result, or a
+shadowed name; and any declaration the checker reported a problem anywhere in, which is refused for that declaration
+alone while the file's other declarations are reasoned about on their own.
+
+The size is the length the slice held at range entry, so a nil or empty slice gives zero, and it is the parameter's
+length rather than a `len` call in the source, a value at function entry, or a cumulative cost. It is stated in the
+symbol `n` unless the ranged parameter is itself named `n`, in which case it is stated in `m` and the definition is
+`m = len(n)` — one letter never names two quantities at once. The symbol is carried on the count as its own fact and
+is the same one the definition, the evidence, and the rendered sentence all use. Every match is made through
+`go/types` object and type identity, never by name or by position arithmetic on rendered source. Nothing composes the
+count: no bound is multiplied by it, no inclusive time is claimed from it, and the loop's own time and the enclosing
+declaration's bound stay unknown until a later increment establishes that composition. The analyzer's `Result.Trips`
+carries the count as a typed record — its scope, its input dimension, its certainty, and its evidence — so a consumer
+reads the fact without reparsing prose.
 
 **The single-file model is stated once, and its consequences at the file.** Every report opens with the model that
 bounds it: bounds are inclusive, per invocation of a function or closure and per execution of a statement or
@@ -1044,6 +1078,37 @@ reported on their own, with the evidence and the assumption behind the condition
 ```
 
 Neither run touched the file.
+
+And this is the real `gobigo explain` output for the canonical sum, where the loop's body count is established and the
+loop's cost still is not:
+
+```text
+  func Sum, line 4: unknown
+    Sum is not a supported constant-time function: the inclusive cost of a range loop is
+    not composed
+    statement, line 5:2: Θ(1)
+      short declaration of supported scalar values
+      because: every initializer is a supported fixed-width scalar operation
+    statement, line 6:2: unknown
+      the inclusive cost of a range loop is not established; composing the loop's trip
+      count with the cost of its body is not performed here
+      body entries: exactly n per entry into this loop, where n = len(values) is the
+                    length the slice held at range entry, and a nil or empty slice gives
+                    zero
+    statement, line 7:3: Θ(1)
+      simple assignment of supported scalar values
+      because:
+          every right-hand side is a supported fixed-width scalar operation
+          every destination is storage of a fixed width
+    statement, line 9:2: Θ(1)
+      return of supported scalar values
+      because: every returned expression is a supported fixed-width scalar operation
+```
+
+The `body entries` line is the only place a frequency appears, and the declaration above it is still unknown: the
+sentence says exactly how many times the body is entered per entry into the loop, defines the size it counts in, and
+states what an empty slice gives. Nothing about time follows from it, and composing it with the body's cost is a
+separate result no run has yet.
 
 A file the checker reports two problems in shows the two presentations at the file. This is the real end of the
 `analyze` report for one:
@@ -1446,7 +1511,7 @@ Implemented commands:
 | `gobigo --help`, `gobigo -h`, `gobigo help` | Print help to standard output; exit status 0. |
 | `gobigo --version`, `gobigo -v`, `gobigo version` | Print the version to standard output; exit status 0. |
 | `gobigo analyze TARGET...` | Report the time complexity of the named functions and methods; read-only; exit status 0, or 1 on an invalid invocation or target, a load, parse, or analysis failure, or an output write failure. |
-| `gobigo explain TARGET...` | Report the same results statement by statement and expression by expression, with the evidence behind them; read-only; same exit statuses. |
+| `gobigo explain TARGET...` | Report the same results statement by statement and expression by expression, with the evidence behind them and a bounded range loop's exact body count; read-only; same exit statuses. |
 | `gobigo check [--max-time=constant] TARGET...` | Report the named declarations and evaluate them against an explicitly selected budget; read-only; exit 0 on a pass, 2 on a proven budget violation, 3 when inconclusive, or 1 on an invalid invocation or target, an attempted exclusion that is not a valid directive, a load, parse, analysis, or output failure. |
 | `gobigo annotate [--dry-run] [--detail=LEVEL] TARGET...` | Insert or refresh supported GoBigO annotations at `summary`, `blocks`, `statements` (default), `expressions`, or `educational` detail; dry-run diffs go to stdout and all status, including the model note, to stderr. |
 | `gobigo strip [--dry-run] TARGET...` | Remove validated GoBigO-owned annotation units without analyzing; dry-run diffs go to stdout and all status to stderr. |

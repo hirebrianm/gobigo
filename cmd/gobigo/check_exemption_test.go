@@ -298,6 +298,59 @@ func TestTwoMarkedStatementsEachKeepTheirOwnExemption(t *testing.T) {
 	requireTreeUnchanged(t, root, before)
 }
 
+// unmarkedRange is one of two direct range statements of a single body, the first
+// excluded by a directive and the second not. Both traverse the declaration's own
+// parameter, so both are reported as the statements they are, and the second must be
+// assessed on its own result rather than read as absent.
+const unmarkedRange = `package demo
+
+// Walk traverses a slice twice, the first traversal excluded.
+func Walk(rows []int) int {
+	//gobigo:skip-check the first traversal is required by the export format
+	for range rows {
+	}
+	for range rows {
+	}
+	return 1
+}
+`
+
+// TestAnUnmarkedRangeStatementIsStillAssessed covers the regression a distinct
+// statement kind would cause. A scoped check matches a directive's statements to the
+// analysis by the kind the analysis reports them under, so a range statement reported
+// under another kind is not found, and the statement the developer did not exclude
+// would then be reported as missing instead of assessed.
+//
+// Reasoning: the excluded traversal is reported as excluded with its own reason, the
+// unmarked one is assessed on the result the analysis established for it, and neither
+// is stated as having no result. The declaration stays undecided, because a statement
+// bound the analysis does not establish is not a fit for the budget.
+func TestAnUnmarkedRangeStatementIsStillAssessed(t *testing.T) {
+	root := workspace(t, map[string]string{"demo.go": unmarkedRange})
+	before := snapshotTree(t, root)
+	stdout, stderr, code := execute(t, "check", "--max-time="+budgetToken, "demo.go")
+
+	if code == exitSuccess {
+		t.Fatalf("an unestablished statement bound passed the budget (stderr %q)", stderr)
+	}
+	flat := flatten(stdout)
+	for _, want := range []string{
+		"partial coverage, 1 statement excluded by directive, 2 statements assessed",
+		"excluded line " + strconv.Itoa(lineOf(t, unmarkedRange, "for range rows {")) +
+			" by directive: the first traversal is required by the export format",
+		"the inclusive cost of a range loop is not established",
+		"line " + strconv.Itoa(lineOf(t, unmarkedRange, "return 1")) + ": Θ(1)",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("stdout does not contain %q:\n%s", want, stdout)
+		}
+	}
+	if strings.Contains(flat, "no result reported") {
+		t.Errorf("an assessed statement was reported as missing:\n%s", stdout)
+	}
+	requireTreeUnchanged(t, root, before)
+}
+
 // TestACarriageReturnInsideTheTokenGrantsNoExemption covers the spelling the parser
 // does not retain: go/parser drops a carriage return embedded in a comment, so a
 // directive split by one would read as valid if the parser's text were the

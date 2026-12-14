@@ -238,6 +238,9 @@ func (r *runner) result(res analysis.Result, depth int) {
 	if !res.Supported() || r.detail {
 		text += block(body, "", []string{res.Reason})
 	}
+	if res.Trips != nil {
+		text += block(body, "body entries", []string{bodyEntries(res)})
+	}
 	if res.Supported() && r.detail {
 		text += block(body, "because", res.Time.Evidence)
 	}
@@ -311,6 +314,25 @@ func entry(res analysis.Result) string {
 		position += fmt.Sprintf(":%d", start.Column)
 	}
 	return report.Escape(label(res)) + position + ": " + report.Bound(res.Time)
+}
+
+// bodyEntries states one range statement's established body count.
+//
+// The sentence states the count and what it counts against, and defines the size it
+// is stated in, because "n body executions per values" reads as a cost claim and is
+// not one: the size is the length the slice held when the loop was entered, a nil or
+// empty slice gives zero, and no time follows from any of it. Only an established
+// count is rendered — a loop the rules did not count carries no Trips at all, and its
+// reason already says what is unsupported about it.
+//
+// The symbol both halves of the sentence use is the analysis's own, carried on the
+// Dimension: it is n unless the source already uses n for the parameter itself, in
+// which case it is m. Nothing here decides the symbol, and none of it reads a
+// definition's text to recover one.
+func bodyEntries(res analysis.Result) string {
+	dimension := res.Trips.Dimension
+	return fmt.Sprintf("exactly %s %s, where %s is the length the slice held at range entry, and a nil or "+
+		"empty slice gives zero", dimension.Symbol, res.Trips.Scope, dimension.Definition)
 }
 
 // label names the construct a result describes. A declaration is named by its

@@ -1,0 +1,548 @@
+package analysis
+
+import (
+	"go/ast"
+	"go/token"
+	"go/types"
+)
+
+// rangeLoopReason is the reason a range loop reports about its own cost.
+//
+// It names the loop construct only. A trip count, where one is established, is
+// reported separately on the result, so this sentence never speaks for it: how many
+// times a body executes and what the loop costs are different facts, and only the
+// latter is a bound.
+const rangeLoopReason = "the inclusive cost of a range loop is not established; composing the loop's trip " +
+	"count with the cost of its body is not performed here"
+
+// rangeLoopCause is the root cause an enclosing operation reports in place of the
+// loop's whole reason.
+const rangeLoopCause = "the inclusive cost of a range loop is not composed"
+
+// The symbol a body count is stated in.
+//
+// A count has to name the size it counts in, and that name must not collide with the
+// source: `n` is the symbol used by default, and `m` takes over when the ranged
+// parameter is itself named `n`, so a definition never reads as though one letter
+// named two different quantities. The choice is made once, here, and carried on the
+// Dimension the count reports, so the symbol in the definition and the symbol the
+// count is stated in are the same fact and cannot drift apart.
+const (
+	// tripsSymbol is the size symbol a body count is stated in.
+	tripsSymbol = "n"
+	// occupiedTripsSymbol replaces it when the ranged parameter already owns it.
+	occupiedTripsSymbol = "m"
+)
+
+// classifyRange classifies one range loop as the construct it is, and reports the
+// exact number of times its body is entered per entry into it when the rules
+// recognize the shape.
+//
+// The two are independent. The count is never multiplied into a bound, and the
+// enclosing declaration stays unknown: the cost of a body per execution and the
+// number of times it is entered do not add up to anything this analysis can sum yet.
+func (a *analyzer) classifyRange(loop *ast.RangeStmt) classification {
+	return classification{
+		reason: rangeLoopReason,
+		cause:  rangeLoopCause,
+		trips:  a.rangeTrips(loop),
+	}
+}
+
+// traversal is what one range loop's trip-count rule is allowed to refer to.
+//
+// It is built once per loop from the checker's own objects and from the enclosing
+// declaration itself, so every decision below is about objects and sites rather than
+// about names or rendered text.
+type traversal struct {
+	// declaration is the function declaration whose own body holds the loop as a
+	// direct statement.
+	declaration *ast.FuncDecl
+	// parameter is the slice parameter the loop ranges over.
+	parameter *types.Var
+	// ranged holds the loop's own iteration variables, which the body may read but
+	// may not store into.
+	ranged []*types.Var
+}
+
+// rangeTrips establishes the exact number of times a range loop's body is entered
+// per entry into that loop, or nil when no rule supports the shape.
+//
+// The count is the slice's length, evaluated once at range entry. Go evaluates the
+// range expression a single time, so the length the traversal runs over is the length
+// the slice descriptor held when the loop was entered — not the length any other read
+// of that slice in the file held, and not a value the loop itself can change, since a
+// body has no way to reach the descriptor it ranges over.
+func (a *analyzer) rangeTrips(loop *ast.RangeStmt) *Trips {
+	state, ok := a.traversalOf(loop)
+	if !ok {
+		return nil
+	}
+	name := state.parameter.Name()
+	symbol := dimensionSymbolFor(name)
+	return &Trips{
+		Scope:     "per entry into this loop",
+		Dimension: Dimension{Name: name, Symbol: symbol, Definition: symbol + " = len(" + name + ")"},
+		Certainty: CertaintyEstablished,
+		Evidence: []string{
+			"the loop is a direct statement of a non-generic function declaration's own body, so every " +
+				"statement of that body belongs to one invocation and none of them is shared",
+			"the ranged expression is that declaration's own slice parameter of fixed-width scalar elements, " +
+				"matched by the checker's own object identity and never by name",
+			"Go evaluates the range expression once, so " + symbol + " is the length the slice held at range " +
+				"entry, and a nil or empty slice gives zero",
+			"every statement of the body is on the allowlist of straight-line fixed-width scalar operations " +
+				"that complete, so no path leaves the traversal early",
+			"the checker reported no problem anywhere in the enclosing declaration, so its evidence is " +
+				"complete rather than partly missing",
+		},
+	}
+}
+
+// dimensionSymbolFor returns the size symbol a body count over a parameter of the
+// given name is stated in.
+//
+// The default symbol is the one a body count is written in, and it yields when the
+// source already uses that name for the parameter itself: `func F(n []int)` would
+// otherwise define n as the length of n while the loop's own body reads n as the
+// slice. The definition is built from the returned symbol and the parameter's own
+// name, so the two halves of the sentence always name the same quantity.
+func dimensionSymbolFor(parameterName string) string {
+	if parameterName == tripsSymbol {
+		return occupiedTripsSymbol
+	}
+	return tripsSymbol
+}
+
+// traversalOf gathers everything the trip-count rule needs for one loop, and refuses
+// the loop at the first fact the rules cannot establish.
+func (a *analyzer) traversalOf(loop *ast.RangeStmt) (traversal, bool) {
+	declaration, ok := a.rangeDeclaration(loop)
+	if !ok || !declaresFreshVariables(loop) {
+		return traversal{}, false
+	}
+	parameter, ok := a.rangeParameter(loop, declaration)
+	if !ok {
+		return traversal{}, false
+	}
+	state := traversal{declaration: declaration, parameter: parameter}
+	if !a.collectRangedVariables(loop, &state) {
+		return traversal{}, false
+	}
+	if !a.bodyCompletes(loop.Body, &state) {
+		return traversal{}, false
+	}
+	if a.declarationHasProblems(declaration) {
+		return traversal{}, false
+	}
+	return state, true
+}
+
+// rangeDeclaration returns the function declaration whose own body holds a loop as a
+// direct statement, and whether that declaration states a trip count at all.
+//
+// The loop belongs to the declaration when discovery's own record says both that the
+// innermost function enclosing the loop is a function declaration and that the node
+// immediately enclosing the loop is that declaration's own body. Those two identities
+// are what refuse everything else: a loop inside a function literal is enclosed by the
+// literal and not by the declaration, and a loop inside a conditional, a nested block,
+// or another loop is a statement of that inner block rather than of the body. No
+// enclosing file is rescanned to reach the answer.
+//
+// A generic declaration is refused for both of its forms. Its own type parameters make
+// its cost depend on type arguments this analysis does not see, and a receiver that
+// mentions a type parameter makes a method generic in the same way even when its
+// signature lists none.
+func (a *analyzer) rangeDeclaration(loop *ast.RangeStmt) (*ast.FuncDecl, bool) {
+	if loop.Body == nil {
+		return nil, false
+	}
+	discovered := a.nodes[loop]
+	if discovered == nil || discovered.Func == nil || discovered.Parent == nil {
+		return nil, false
+	}
+	declaration, ok := discovered.Func.Node.(*ast.FuncDecl)
+	if !ok || discovered.Parent.Node != declaration.Body {
+		return nil, false
+	}
+	if declaration.Type.TypeParams != nil || a.isGenericReceiver(declaration.Recv) {
+		return nil, false
+	}
+	return declaration, true
+}
+
+// isGenericReceiver reports whether a method's receiver is generic, and therefore
+// whether the declaration states a trip count at all.
+//
+// The question is asked of the resolved type, not of the source spelling: only a
+// receiver that resolves to an ordinary named type — one that declares no type
+// parameters of its own — is admitted. Everything else is generic or unknown, which
+// is how `func (b *Box[T])` and `func (b Box[T])` are refused for what `func (b box)`
+// and `func (b *box)` are not, however each is spelled. A receiver the checker typed
+// nothing for is refused with the rest of the unresolved evidence, because the
+// declaration's genericity is then unknown and a count is a claim.
+func (a *analyzer) isGenericReceiver(receiver *ast.FieldList) bool {
+	if receiver == nil {
+		return false
+	}
+	for _, field := range receiver.List {
+		if !a.receiverIsOrdinary(field.Type) {
+			return true
+		}
+	}
+	return false
+}
+
+// receiverIsOrdinary reports whether a receiver type expression resolves to an
+// ordinary named type: one that declares no type parameters of its own.
+//
+// A pointer is unwrapped once, which is how the pointer form of a receiver is put on
+// the same footing as the value form rather than skipped past: `func (b *Box[T])`
+// resolves to a pointer to a named type that declares one type parameter, and that is
+// a generic receiver exactly as `func (b Box[T])` is.
+//
+// Admitting the shape is a positive test, not the absence of a known generic. A type
+// parameter, a doubly indirect pointer, an array, a struct, and an interface are not
+// receivers a method may have, so they resolve to something this test does not admit
+// and are refused along with everything the checker typed nothing for.
+func (a *analyzer) receiverIsOrdinary(expr ast.Expr) bool {
+	if expr == nil {
+		return false
+	}
+	resolved := types.Unalias(a.evidence.typeOf(expr))
+	pointer, ok := resolved.(*types.Pointer)
+	if ok {
+		resolved = types.Unalias(pointer.Elem())
+	}
+	named, ok := resolved.(*types.Named)
+	return ok && named.Obj().Pkg() != nil && named.TypeParams().Len() == 0
+}
+
+// declaresFreshVariables reports whether a loop's header declares its own iteration
+// variables rather than assigning to storage that already exists.
+//
+// A bare `for range` header names no variable at all, and an ordinary `:=` header
+// declares fresh ones per entry. An `=` header writes into storage the enclosing
+// declaration owns, so the body can reach and change what the traversal reads, and it
+// names no variable this rule could name either.
+func declaresFreshVariables(loop *ast.RangeStmt) bool {
+	if loop.Key == nil && loop.Value == nil {
+		return true
+	}
+	return loop.Tok == token.DEFINE
+}
+
+// rangeParameter returns the slice parameter a loop ranges over, and the checker's own
+// object for it.
+//
+// The match is by identity, in both directions. The expression the loop ranges over
+// must denote a variable, and that variable must be the very object the declaration's
+// parameter list declares for one of its names: a local, a field, a package-level
+// variable, a call result, a selector, and a shadowed name are all different objects
+// and are all refused.
+//
+// The parameter must also be a slice whose elements are fixed-width scalars. The
+// element's width is part of the shape the rule describes whether or not the body ever
+// reads an element, and an unresolved or invalid element type states no width, so it
+// is refused with everything else.
+func (a *analyzer) rangeParameter(loop *ast.RangeStmt, declaration *ast.FuncDecl) (*types.Var, bool) {
+	ident, ok := loop.X.(*ast.Ident)
+	if !ok {
+		return nil, false
+	}
+	variable, ok := a.evidence.object(ident).(*types.Var)
+	if !ok {
+		return nil, false
+	}
+	parameter := a.declaredParameter(declaration, variable)
+	if parameter == nil {
+		return nil, false
+	}
+	slice, ok := underlyingOf(parameter.Type()).(*types.Slice)
+	if !ok || !isFixedWidthScalar(slice.Elem()) {
+		return nil, false
+	}
+	return parameter, true
+}
+
+// declaredParameter returns the parameter of a declaration that denotes one object,
+// or nil when no parameter of it does.
+//
+// Every name in the parameter list is resolved through the checker's own definitions
+// and compared by object identity with the object the loop's expression denotes, so a
+// parameter that shares a name with something else is not thereby mistaken for it.
+func (a *analyzer) declaredParameter(declaration *ast.FuncDecl, variable *types.Var) *types.Var {
+	for _, field := range declaration.Type.Params.List {
+		for _, name := range field.Names {
+			if declared, ok := a.evidence.defs[name].(*types.Var); ok && declared == variable {
+				return declared
+			}
+		}
+	}
+	return nil
+}
+
+// collectRangedVariables records the loop's own iteration variables, which the body
+// may read but may not store into.
+//
+// A blank identifier declares no storage and is skipped. A header shape this rule
+// accepts always names its variables plainly, so anything else is refused rather than
+// reasoned about.
+func (a *analyzer) collectRangedVariables(loop *ast.RangeStmt, state *traversal) bool {
+	for _, expr := range []ast.Expr{loop.Key, loop.Value} {
+		if expr == nil {
+			// No iteration variable is declared for this half of the header.
+			continue
+		}
+		ident, ok := expr.(*ast.Ident)
+		if !ok {
+			return false
+		}
+		if ident.Name == "_" {
+			continue
+		}
+		variable, ok := a.evidence.object(ident).(*types.Var)
+		if !ok {
+			return false
+		}
+		state.ranged = append(state.ranged, variable)
+	}
+	return true
+}
+
+// bodyCompletes reports whether every statement of a loop body runs to completion.
+//
+// An empty body completes trivially: nothing in it can end the traversal early, and
+// the count is a statement about the traversal, not about the work it does. Every
+// other shape is refused by omission.
+func (a *analyzer) bodyCompletes(body *ast.BlockStmt, state *traversal) bool {
+	if body == nil {
+		return false
+	}
+	for _, statement := range body.List {
+		if !a.statementCompletes(statement, state) {
+			return false
+		}
+	}
+	return true
+}
+
+// statementCompletes reports whether one body statement is on the allowlist of
+// straight-line operations that cannot end a traversal early.
+//
+// Everything else is refused by omission rather than by check: a conditional, a
+// return, a break, a continue, a goto, a label, a call, a defer, a go statement, a
+// channel operation, a send, a select, a switch, a type assertion, a nested loop, and
+// a declaration all fall to the default, because each either ends the traversal on
+// some path or performs work the rules do not cover.
+func (a *analyzer) statementCompletes(statement ast.Stmt, state *traversal) bool {
+	switch node := statement.(type) {
+	case *ast.AssignStmt:
+		return a.assignmentCompletes(node, state)
+	case *ast.IncDecStmt:
+		return a.incrementDestination(node.X, state)
+	case *ast.ExprStmt:
+		return a.operandIsScalar(node.X, state)
+	default:
+		return false
+	}
+}
+
+// isAccumulatingAssign reports whether an assignment token stores a computed value
+// into existing or fresh scalar storage.
+//
+// A compound assignment is included because the increment forms are on the allowlist
+// and `total += v` is the canonical accumulator; every other token — a range or
+// channel receive, a multi-value assignment — is refused by this test.
+func isAccumulatingAssign(tok token.Token) bool {
+	switch tok {
+	case token.DEFINE, token.ASSIGN, token.ADD_ASSIGN:
+		return true
+	default:
+		return false
+	}
+}
+
+// assignmentCompletes reports whether a simple assignment or short declaration keeps
+// the traversal running.
+func (a *analyzer) assignmentCompletes(assign *ast.AssignStmt, state *traversal) bool {
+	if !isAccumulatingAssign(assign.Tok) {
+		return false
+	}
+	for _, target := range assign.Lhs {
+		if !a.storeIsAllowed(target, state) {
+			return false
+		}
+	}
+	for _, value := range assign.Rhs {
+		if !a.operandIsScalar(value, state) {
+			return false
+		}
+	}
+	return true
+}
+
+// incrementDestination reports whether an increment or decrement writes to storage the
+// traversal is independent of.
+//
+// The target is classified as the destination it is and not as an operand: a shape the
+// rules justify no store for is refused here as well, whatever it reads like when it is
+// evaluated. On top of that the target must be local fixed-width scalar storage that is
+// not one of the loop's own iteration variables.
+func (a *analyzer) incrementDestination(target ast.Expr, state *traversal) bool {
+	if !a.destination(target).supported() {
+		return false
+	}
+	return a.storeIsAllowed(target, state)
+}
+
+// storeIsAllowed reports whether a statement's target is fixed-width storage the body
+// owns and not one of the loop's own iteration variables.
+func (a *analyzer) storeIsAllowed(target ast.Expr, state *traversal) bool {
+	if a.isRangedVariable(target, state) {
+		return false
+	}
+	return a.isKnownVariable(target, state)
+}
+
+// isRangedVariable reports whether an expression refers to one of the loop's own
+// iteration variables.
+//
+// The comparison is between the objects the checker resolved, not between names, so a
+// distinct variable that happens to share an iteration variable's name is a different
+// object and is accepted.
+func (a *analyzer) isRangedVariable(expr ast.Expr, state *traversal) bool {
+	ident, ok := expr.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	variable, _ := a.evidence.object(ident).(*types.Var)
+	if variable == nil {
+		return false
+	}
+	for _, ranged := range state.ranged {
+		if variable == ranged {
+			return true
+		}
+	}
+	return false
+}
+
+// isKnownVariable reports whether an expression refers only to fixed-width storage the
+// rules recognize: declared inside the enclosing declaration, and never the slice
+// parameter the loop ranges over.
+//
+// Only an identifier is a reference here. A selector, an index, a dereference, a call,
+// and every other shape are refused, because each performs work or reaches storage the
+// allowlist does not cover.
+func (a *analyzer) isKnownVariable(expr ast.Expr, state *traversal) bool {
+	ident, ok := expr.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	variable, ok := a.evidence.object(ident).(*types.Var)
+	if !ok || variable == state.parameter || !isFixedWidthScalar(variable.Type()) {
+		return false
+	}
+	return a.isDeclaredInside(variable, state)
+}
+
+// isDeclaredInside reports whether an object is declared inside the enclosing
+// declaration's own span.
+//
+// The test compares the object's own declaration position with the declaration's own
+// first and last position. Both are token positions from the one file set this analysis
+// built, and positions inside a file set are ordered and disjoint per file, so a
+// position between those two bounds belongs to that declaration and to nothing in any
+// other file. No offset is computed from rendered source and no file is rescanned.
+//
+// A package-level variable is refused: it is declared outside every function and may be
+// shared, so nothing an increment does to it is established here.
+func (a *analyzer) isDeclaredInside(variable *types.Var, state *traversal) bool {
+	position := variable.Pos()
+	declaration := state.declaration
+	if position == token.NoPos || !position.IsValid() || declaration == nil {
+		return false
+	}
+	return position >= declaration.Pos() && position < declaration.End()
+}
+
+// declarationHasProblems reports whether the checker reported a problem anywhere inside
+// one declaration.
+//
+// The count a loop states rests on the whole declaration type-checking: a problem in a
+// signature, a parameter, or another statement can leave the evidence for this loop
+// partly missing, and a count is a claim, so it is refused rather than narrowed. A
+// problem in a sibling declaration does not reach here, so the healthy functions of a
+// file are reasoned about on their own.
+func (a *analyzer) declarationHasProblems(declaration *ast.FuncDecl) bool {
+	if !a.evidence.illTyped || len(a.evidence.problems) == 0 {
+		return false
+	}
+	discovered := a.nodes[declaration]
+	if discovered == nil || !discovered.Range.Valid() {
+		return true
+	}
+	for _, problem := range a.evidence.problems {
+		if !problem.Position.Valid() {
+			return true
+		}
+		if problem.Position.Offset >= discovered.Range.Start.Offset &&
+			problem.Position.Offset < discovered.Range.End.Offset {
+			return true
+		}
+	}
+	return false
+}
+
+// operandIsScalar reports whether an expression is straight-line fixed-width scalar
+// work over storage the rules recognize.
+//
+// Division, remainder, and every shift are refused: an operation the rules classify as
+// constant per execution can still panic, so it may not complete the iteration. A call,
+// a conversion, an index, a dereference, a selector, a composite literal, and a
+// function value are refused by the same test — none of them is on the allowlist.
+func (a *analyzer) operandIsScalar(expr ast.Expr, state *traversal) bool {
+	switch node := expr.(type) {
+	case *ast.Ident:
+		return a.isKnownVariable(node, state)
+	case *ast.BasicLit:
+		return isNumericLiteral(node)
+	case *ast.BinaryExpr:
+		return a.binaryCompletes(node, state)
+	case *ast.UnaryExpr:
+		return isScalarUnary(node.Op) && a.operandIsScalar(node.X, state)
+	case *ast.ParenExpr:
+		return a.operandIsScalar(node.X, state)
+	default:
+		return false
+	}
+}
+
+// isNumericLiteral reports whether a literal is a fixed-width numeric or rune constant.
+// A string literal is not one: it is not numeric, and the rules classify no string
+// operation.
+func isNumericLiteral(literal *ast.BasicLit) bool {
+	switch literal.Kind {
+	case token.INT, token.FLOAT, token.IMAG, token.CHAR:
+		return true
+	default:
+		return false
+	}
+}
+
+// binaryCompletes reports whether a binary expression is fixed-width scalar arithmetic
+// or comparison over storage the rules recognize.
+func (a *analyzer) binaryCompletes(binary *ast.BinaryExpr, state *traversal) bool {
+	if !isComparison(binary.Op) && !isArithmetic(binary.Op) {
+		return false
+	}
+	switch binary.Op {
+	case token.QUO, token.REM, token.SHL, token.SHR:
+		return false
+	}
+	if !a.operandIsScalar(binary.X, state) || !a.operandIsScalar(binary.Y, state) {
+		return false
+	}
+	return a.resolvedScalar(binary) && a.sameWidthClass(binary.X, binary.Y)
+}

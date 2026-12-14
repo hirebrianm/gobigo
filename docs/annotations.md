@@ -522,6 +522,15 @@ Consequences the analyzer must respect:
 - **Unconditional traversal is deterministic; conditional execution is not.** A loop whose body always runs has
   an exact trip count. A loop or branch whose body runs conditionally has an input-dependent execution count:
   report it as a bound with its case, or as an exact range, and never as a single exact number.
+- **A body count is a frequency and never a bound.** The `Iterations` field counts body entries and carries its
+  mandatory scope qualifier; the `Time` field of the same loop is a separate result about cost. The first increment of
+  loop analysis establishes one such count — exactly how many times the body of a range statement is entered per entry
+  into that loop, where `n` is the length the ranged slice held at range entry and a nil or empty slice gives zero —
+  and reports it without composing it into any bound. The count is established only for a range statement that is a
+  direct statement of the body of one non-generic function declaration or method, over that declaration's own slice
+  parameter of fixed-width scalar elements; everything else states none. The loop's own time and the enclosing
+  function's bound stay unknown until the composition between a body count and a per-execution body cost is
+  established, and no annotation field is emitted from a count alone.
 - **Dependent bounds are not input-value dependent.** For the triangular pattern `for j := i + 1; j < n`, the
   inner iteration count is `n - i - 1` and the total is `n(n-1)/2 = Θ(n²)`. Both depend only on `n`, not on the
   input values. What *is* input-value dependent is the execution count of a conditional statement inside the

@@ -1,6 +1,7 @@
 package analysis_test
 
 import (
+	"go/ast"
 	"strings"
 	"testing"
 
@@ -274,10 +275,12 @@ func Max[T int | float64](a, b T) T {
 
 // TestLoopWithConstantCostBody covers a loop whose body is supported.
 //
-// Reasoning: the loop's trip count depends on a bound this analysis does not
-// evaluate, so the loop and the function are unknown. But the statements inside
+// Reasoning: the loop's inclusive cost is not composed, so the loop and the
+// function are unknown. Its trip count is a separate fact and is established
+// here, because the ranged expression is the enclosing function's own slice
+// parameter and every statement of the body completes. The statements inside
 // the body are constant per execution, and that question is independent of how
-// many times the loop runs, so they keep their own results.
+// many times the loop runs, so they keep their own results and no count.
 func TestLoopWithConstantCostBody(t *testing.T) {
 	const src = `package demo
 
@@ -292,12 +295,12 @@ func Total(xs []int) int {
 	report, _ := analyzeSource(t, src)
 	checkResults(t, report, src, []want{
 		{kind: analysis.TargetFunction, name: "Total", anchor: "func Total",
-			bound: boundUnknown, reason: "loops are not supported"},
+			bound: boundUnknown, reason: "the inclusive cost of a range loop is not composed"},
 		{kind: analysis.TargetStatement, anchor: "count := 0",
 			bound: establishedBound, certainty: analysis.CertaintyEstablished,
 			reason: "short declaration"},
 		{kind: analysis.TargetStatement, anchor: "for _, x := range xs {",
-			bound: boundUnknown, reason: "loops are not supported"},
+			bound: boundUnknown, reason: "the inclusive cost of a range loop is not established"},
 		{kind: analysis.TargetStatement, anchor: "count += x",
 			bound: establishedBound, certainty: analysis.CertaintyEstablished,
 			reason: "assignment"},
@@ -305,6 +308,39 @@ func Total(xs []int) int {
 			bound: establishedBound, certainty: analysis.CertaintyEstablished,
 			reason: "return"},
 	})
+	// The count belongs to the range statement alone: it is reported under the
+	// statement kind the loop is, it says what it counts against, and no other
+	// result in the file carries one.
+	loops := 0
+	for _, result := range report.Results {
+		_, isRange := result.Target.Node.(*ast.RangeStmt)
+		if result.Trips == nil {
+			if isRange {
+				t.Errorf("the recognized loop at line %d carries no count", result.Target.Range.Start.Line)
+			}
+			continue
+		}
+		if !isRange {
+			t.Errorf("the %s at line %d carries a count", result.Kind, result.Target.Range.Start.Line)
+			continue
+		}
+		loops++
+		if result.Kind != analysis.TargetStatement {
+			t.Errorf("the loop is reported as %v, want statement", result.Kind)
+		}
+		if result.Trips.Scope != "per entry into this loop" ||
+			result.Trips.Dimension.Name != "xs" ||
+			result.Trips.Dimension.Definition != "n = len(xs)" ||
+			result.Trips.Certainty != analysis.CertaintyEstablished {
+			t.Errorf("count = %+v", *result.Trips)
+		}
+		if len(result.Trips.Evidence) == 0 {
+			t.Errorf("the count carries no evidence")
+		}
+	}
+	if loops != 1 {
+		t.Errorf("%d counts reported, want 1", loops)
+	}
 }
 
 // TestClosuresAreClassifiedSeparately covers a closure and its enclosing

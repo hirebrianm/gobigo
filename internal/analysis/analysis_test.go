@@ -589,3 +589,803 @@ func parseFixture(t *testing.T, src string) (*ast.File, error) {
 	t.Helper()
 	return parser.ParseFile(token.NewFileSet(), fixturePath, src, parser.SkipObjectResolution)
 }
+
+// TestTripCountsAreEstablishedForSupportedRangeLoops covers the positive cases of
+// the loop rule and the fact that a count belongs to one loop only.
+//
+// Reasoning: each fixture ranges directly over a parameter of the function that
+// holds it, and every statement of its body either completes or is a store of a
+// computed scalar, so no path ends the traversal early. An empty body is the
+// trivial case of the same rule: nothing in it can end the traversal either. The
+// count is therefore
+// the length that parameter held at range entry — established, scoped to one
+// entry into the loop, and stated in the parameter's own name. The last two
+// functions hold two loops each, which is what proves the fact is per loop entry and
+// not per file: both are established, each in its own dimension, and neither is
+// reported for the other or summed.
+//
+// The parameter named n is the other half of that: the size symbol a count is stated
+// in is n, but not when the source already uses n for the parameter itself, so that
+// count is stated in m. The symbol is asserted separately from the definition, and
+// the definition is expected to open with the same symbol, because a definition that
+// named n = len(n) would be defining a letter by the very thing it means.
+func TestTripCountsAreEstablishedForSupportedRangeLoops(t *testing.T) {
+	const src = `package demo
+
+func Sum(values []int) int {
+	total := 0
+	for _, v := range values {
+		total += v
+	}
+	return total
+}
+
+func Count(xs []int) int {
+	count := 0
+	for range xs {
+		count++
+	}
+	return count
+}
+
+func Empty(items []int) {
+	for range items {
+	}
+}
+
+func Index(xs []int, delta int) int {
+	count := 0
+	for i, v := range xs {
+		count += i + v + delta
+	}
+	return count
+}
+
+type ids []int
+
+func Named(values ids) int {
+	total := 0
+	for _, v := range values {
+		total += v
+	}
+	return total
+}
+
+func Two(a []int, b []int) int {
+	first := 0
+	for _, v := range a {
+		first += v
+	}
+	second := 0
+	for _, v := range b {
+		second += v
+	}
+	return first + second
+}
+
+func NamedN(n []int) int {
+	total := 0
+	for _, v := range n {
+		total += v
+	}
+	return total
+}
+`
+	report, _ := analyzeSource(t, src)
+	for _, want := range []struct {
+		anchor string
+		name   string
+	}{
+		{"for _, v := range values {", "values"},
+		{"for range xs {", "xs"},
+		{"for range items {", "items"},
+		{"for i, v := range xs {", "xs"},
+		{"for _, v := range values {\n\t\ttotal += v\n\t}\n\treturn total\n}\n\nfunc Two", "values"},
+		{"for _, v := range a {", "a"},
+		{"for _, v := range b {", "b"},
+		{"for _, v := range n {", "n"},
+	} {
+		result := findLoop(t, report, src, want.anchor)
+		if result.Trips == nil {
+			t.Errorf("%s: the loop carries no trip count", want.anchor)
+			continue
+		}
+		if got := result.Trips.Dimension.Name; got != want.name {
+			t.Errorf("%s: dimension = %q, want %q", want.anchor, got, want.name)
+		}
+		symbol := "n"
+		if want.name == "n" {
+			symbol = "m"
+		}
+		if got := result.Trips.Dimension.Symbol; got != symbol {
+			t.Errorf("%s: symbol = %q, want %q", want.anchor, got, symbol)
+		}
+		if got := result.Trips.Dimension.Definition; got != symbol+" = len("+want.name+")" {
+			t.Errorf("%s: definition = %q", want.anchor, got)
+		}
+		if result.Trips.Scope != "per entry into this loop" {
+			t.Errorf("%s: scope = %q", want.anchor, result.Trips.Scope)
+		}
+		if result.Trips.Certainty != analysis.CertaintyEstablished {
+			t.Errorf("%s: certainty = %v, want established", want.anchor, result.Trips.Certainty)
+		}
+		if len(result.Trips.Evidence) == 0 {
+			t.Errorf("%s: the trip count carries no evidence", want.anchor)
+		}
+		// The count is a frequency, so the loop's own bound stays unknown.
+		if result.Supported() {
+			t.Errorf("%s: the loop reports a cost composed from its trip count", want.anchor)
+		}
+	}
+}
+
+// findLoop resolves a source anchor to the range statement's result.
+//
+// A range statement is reported as the statement kind it is, so the lookup names that
+// kind and finds the loop by its own source anchor.
+func findLoop(t *testing.T, report analysis.Report, src, anchor string) analysis.Result {
+	t.Helper()
+	result := findResult(t, report, src, analysis.TargetStatement, anchor)
+	if result == nil {
+		t.Fatalf("no statement result begins with %q", anchor)
+	}
+	return *result
+}
+
+// TestTripCountsAreRefusedForUnsupportedEvidence covers the negatives.
+//
+// Reasoning: every fixture below is a range loop whose shape, body, or enclosing
+// declaration the rule does not cover, so each reports no count. The list is
+// deliberately broad because the rule's conservatism is its acceptance criterion: a
+// count is refused for a ranged expression that is not one of the enclosing
+// declaration's own slice parameters, for every container that is not a slice, for a
+// slice whose elements are not fixed-width scalars, for a body that could end early,
+// block, panic, or write to the loop's own iteration variables, for a header that
+// assigns to existing storage, for a store into storage the declaration does not own,
+// and for a variable that merely shares a name.
+//
+// The scope refusals are the ones that are not about the loop's own shape at all: a
+// loop inside a function literal, inside a conditional, or inside another loop is not
+// a direct statement of the enclosing declaration's body; a generic function and a
+// method with a generic receiver state nothing however plain the loop looks; and a
+// declaration the checker reported a problem anywhere in has evidence this analysis
+// cannot call complete, which refuses the count for the whole declaration and not
+// only for the faulty statement.
+//
+// The identity cases are the rest: a shadowing local is a distinct object from the
+// parameter it is named after, and a closure's parameter is not the enclosing
+// function's, so neither may be read as the other's.
+func TestTripCountsAreRefusedForUnsupportedEvidence(t *testing.T) {
+	const src = `package demo
+
+func OverLocal(values []int) int {
+	slice := values[:2]
+	total := 0
+	for _, v := range slice {
+		total += v
+	}
+	return total
+}
+
+func OverCall(values []int) int {
+	total := 0
+	for _, v := range copyOf(values) {
+		total += v
+	}
+	return total
+}
+
+func copyOf(values []int) []int { return values }
+
+func OverField(box box) int {
+	total := 0
+	for _, v := range box.items {
+		total += v
+	}
+	return total
+}
+
+type box struct{ items []int }
+
+func OverArray(values [4]int) int {
+	total := 0
+	for _, v := range values {
+		total += v
+	}
+	return total
+}
+
+func OverPointer(values *[4]int) int {
+	total := 0
+	for _, v := range values {
+		total += v
+	}
+	return total
+}
+
+func OverMap(values map[int]int) int {
+	total := 0
+	for _, v := range values {
+		total += v
+	}
+	return total
+}
+
+func OverString(values string) int {
+	total := 0
+	for _, v := range values {
+		total += int(v)
+	}
+	return total
+}
+
+func OverChan(values chan int) int {
+	total := 0
+	for range values {
+		total++
+	}
+	return total
+}
+
+func OverInteger(values int) int {
+	total := 0
+	for range values {
+		total++
+	}
+	return total
+}
+
+func OverFunc(values func()) int {
+	total := 0
+	for range values {
+		total++
+	}
+	return total
+}
+
+func OverPackage() int {
+	total := 0
+	for _, v := range shared {
+		total += v
+	}
+	return total
+}
+
+var shared = []int{1, 2}
+
+func AssignHeader(values []int) int {
+	total := 0
+	for _, total = range values {
+		total += 1
+	}
+	return total
+}
+
+func Shadowed(values []int) int {
+	total := 0
+	for _, total := range values {
+		total += 1
+	}
+	return total
+}
+
+func EarlyReturn(values []int) int {
+	total := 0
+	for _, v := range values {
+		if v == 0 {
+			return total
+		}
+		total += v
+	}
+	return total
+}
+
+func EarlyBreak(values []int) int {
+	total := 0
+	for _, v := range values {
+		if v == 0 {
+			break
+		}
+		total += v
+	}
+	return total
+}
+
+func CallsInBody(values []int) int {
+	total := 0
+	for _, v := range values {
+		total += copyOf(v[:1])[0]
+	}
+	return total
+}
+
+func IndexesInBody(values []int) int {
+	total := 0
+	for i, v := range values {
+		total += values[i] + v
+	}
+	return total
+}
+
+func DividesInBody(values []int) int {
+	total := 0
+	for _, v := range values {
+		total += v / 2
+	}
+	return total
+}
+
+func ShiftsInBody(values []int) int {
+	total := 0
+	for _, v := range values {
+		total += v << 1
+	}
+	return total
+}
+
+func NestedLoops(outer []int, inner []int) int {
+	total := 0
+	for _, o := range outer {
+		for _, i := range inner {
+			total += o + i
+			if total > 0 {
+				continue
+			}
+		}
+	}
+	return total
+}
+
+func ClosuresInBody(values []int) int {
+	total := 0
+	for _, v := range values {
+		run := func() int { return v }
+		total += run()
+	}
+	return total
+}
+
+func InClosure(values []int) int {
+	total := 0
+	run := func(more []int) int {
+		sum := 0
+		for _, v := range more {
+			if v == 0 {
+				continue
+			}
+			sum += v
+		}
+		return sum
+	}
+	total = run(values)
+	return total
+}
+
+func ClosureBody(values []int) int {
+	total := 0
+	run := func(more []int) int {
+		sum := 0
+		for _, v := range more {
+			sum += v
+		}
+		return sum
+	}
+	total = run(values)
+	return total
+}
+
+func Generic[T any](values []int) int {
+	total := 0
+	for _, v := range values {
+		total += v
+	}
+	return total
+}
+
+func IllTyped(values []int) int {
+	total := 0
+	for _, v := range values {
+		total += missing
+	}
+	return total
+}
+
+func WritesIntoIterationVariable(xs []int) {
+	for _, v := range xs {
+		v--
+	}
+}
+
+func OverStrings(xs []string) int {
+	total := 0
+	for range xs {
+		total++
+	}
+	return total
+}
+
+func OverInterfaces(xs []any) int {
+	total := 0
+	for range xs {
+		total++
+	}
+	return total
+}
+
+func OverUnresolved(xs []Missing) int {
+	total := 0
+	for range xs {
+		total++
+	}
+	return total
+}
+
+func Nested(xs []int) int {
+	inner := 0
+	for range xs {
+		for range xs {
+			inner++
+		}
+	}
+	return inner
+}
+
+func InConditional(xs []int) int {
+	total := 0
+	if len(xs) > 0 {
+		for range xs {
+			total++
+		}
+	}
+	return total
+}
+
+func InLiteral(xs []int) int {
+	total := 0
+	_ = func() int {
+		count := 0
+		for range xs {
+			count++
+		}
+		return count
+	}
+	return total
+}
+
+type generic[T any] struct{}
+
+func (b generic[T]) Walk(xs []int) int {
+	total := 0
+	for range xs {
+		total++
+	}
+	return total
+}
+
+func AssignmentForm(xs []int) int {
+	index := 0
+	for index = range xs {
+		_ = index
+	}
+	return index
+}
+
+func EvidenceGap(xs []int) int {
+	total := 0
+	for range xs {
+		total++
+	}
+	var broken int = "bad"
+	_ = broken
+	return total
+}
+
+func GlobalCount(xs []int) int {
+	for range xs {
+		shared2++
+	}
+	return shared2
+}
+
+var shared2 int
+`
+	report, _ := analyzeSource(t, src)
+	loops := 0
+	for _, result := range report.Results {
+		if _, isRange := result.Target.Node.(*ast.RangeStmt); !isRange {
+			continue
+		}
+		loops++
+		if result.Trips != nil {
+			t.Errorf("the loop at line %d states a trip count it does not support: %+v",
+				result.Target.Range.Start.Line, *result.Trips)
+		}
+	}
+	if loops != 38 {
+		t.Errorf("%d loop results were reported; the fixture holds 38 loops", loops)
+	}
+	// The closure's own loop is refused, and so is the closure's parameter: the
+	// count is never inferred for a different function.
+	for _, result := range report.Results {
+		if result.Kind == analysis.TargetClosure && result.Trips != nil {
+			t.Errorf("the closure at line %d states a trip count", result.Target.Range.Start.Line)
+		}
+	}
+}
+
+// TestTripCountsAreRefusedForGenericReceivers covers the receiver refusal on its own.
+//
+// Reasoning: the rule counts a loop in a non-generic declaration, and a pointer
+// receiver over a generic type is exactly as generic as the value form — the checker
+// resolves `func (b *Box[T])` to a pointer to a type that declares a type parameter,
+// so the declaration's cost depends on type arguments this analysis never sees. Each
+// method below holds a loop of the very shape the rule does prove, and no count is
+// stated for any of them.
+//
+// The positive case is the same rule with the pointer kept: `func (b *Plain)` resolves
+// to a pointer to an ordinary named type, which is the receiver form the rule admits,
+// so its loop is counted. The point of pairing the two in one file is that the
+// pointer is not what is being refused, and the unwrapping is what tells the generic
+// from the ordinary rather than a blanket refusal of pointers.
+func TestTripCountsAreRefusedForGenericReceivers(t *testing.T) {
+	const src = `package demo
+
+type Box[T any] struct{}
+
+func (b *Box[T]) Walk(xs []int) int {
+	total := 0
+	for _, v := range xs {
+		total += v + 1
+	}
+	return total
+}
+
+type Pair[T, U any] struct{}
+
+func (b *Pair[T, U]) Walk(xs []int) int {
+	total := 0
+	for _, v := range xs {
+		total += v + 2
+	}
+	return total
+}
+
+type BoxByValue[T any] struct{}
+
+func (b BoxByValue[T]) Walk(xs []int) int {
+	total := 0
+	for _, v := range xs {
+		total += v + 3
+	}
+	return total
+}
+
+type Plain struct{}
+
+func (p *Plain) Walk(xs []int) int {
+	total := 0
+	for _, v := range xs {
+		total += v + 4
+	}
+	return total
+}
+`
+	report, _ := analyzeSource(t, src)
+	// Every loop in the fixture is of the shape the rule proves, so the only thing
+	// that can separate them is the receiver: the three generic ones state no count
+	// and the ordinary pointer receiver does. Each loop is resolved by the literal
+	// that makes its own body distinct, because all four range over a parameter of
+	// the same name.
+	for _, want := range []struct {
+		anchor string
+		count  bool
+	}{
+		{"total += v + 1", false},
+		{"total += v + 2", false},
+		{"total += v + 3", false},
+		{"total += v + 4", true},
+	} {
+		// Each anchor sits in the loop's own body, and the loop is the statement
+		// whose range holds it: the four bodies differ only in the constant they
+		// add, which is what makes each one its own loop and nothing else.
+		loop := enclosingLoop(t, report, src, want.anchor)
+		if loop.Trips == nil {
+			if want.count {
+				t.Errorf("%s: the ordinary pointer receiver's loop carries no count", want.anchor)
+			}
+			continue
+		}
+		if !want.count {
+			t.Errorf("%s: the loop states a trip count its generic receiver does not support: %+v",
+				want.anchor, *loop.Trips)
+			continue
+		}
+		if loop.Trips.Dimension.Name != "xs" || loop.Trips.Dimension.Symbol != "n" ||
+			loop.Trips.Dimension.Definition != "n = len(xs)" {
+			t.Errorf("%s: count = %+v", want.anchor, *loop.Trips)
+		}
+	}
+}
+
+// enclosingLoop returns the range statement whose physical range holds a source
+// anchor.
+//
+// The lookup is by position rather than by text: an anchor inside a body belongs to
+// the loop that encloses it, which is what a fixture holding several loops of the
+// same shape needs. A result whose range does not hold the anchor is not that
+// loop's.
+func enclosingLoop(t *testing.T, report analysis.Report, src, anchor string) analysis.Result {
+	t.Helper()
+	line, _ := positionOf(t, src, anchor)
+	for _, result := range report.Results {
+		if _, isRange := result.Target.Node.(*ast.RangeStmt); !isRange {
+			continue
+		}
+		if result.Target.Range.Start.Line < line && line <= result.Target.Range.End.Line {
+			return result
+		}
+	}
+	t.Fatalf("no range statement holds the anchor %q", anchor)
+	return analysis.Result{}
+}
+
+// TestTripCountSymbolYieldsWhenTheParameterIsNamedN covers the dimension symbol.
+//
+// Reasoning: a body count is stated in the size symbol n, so a parameter that is
+// itself named n has to be stated in a different one — otherwise `func F(n []int)`
+// would report a definition that says n is the length of n, while the loop's body
+// reads n as the slice. The count therefore carries m, the definition is built from
+// that carried symbol and the parameter's own name, and the evidence that names the
+// length uses the same letter as the definition rather than the default one.
+func TestTripCountSymbolYieldsWhenTheParameterIsNamedN(t *testing.T) {
+	const src = `package demo
+
+func F(n []int) int {
+	total := 0
+	for _, v := range n {
+		total += v
+	}
+	return total
+}
+`
+	report, _ := analyzeSource(t, src)
+	loop := findLoop(t, report, src, "for _, v := range n {")
+	if loop.Trips == nil {
+		t.Fatal("the loop carries no count")
+	}
+	dimension := loop.Trips.Dimension
+	if dimension.Name != "n" || dimension.Symbol != "m" || dimension.Definition != "m = len(n)" {
+		t.Errorf("dimension = %q %q %q, want n, m, m = len(n)",
+			dimension.Name, dimension.Symbol, dimension.Definition)
+	}
+	// The evidence states the same fact as the definition, in the same symbol, and
+	// the default symbol does not appear anywhere it could be mistaken for the size.
+	found := false
+	for _, clause := range loop.Trips.Evidence {
+		if strings.Contains(clause, "m is the length the slice held at range entry") {
+			found = true
+		}
+		if strings.Contains(clause, "n is the length the slice held at range entry") {
+			t.Errorf("the evidence states the default symbol while the definition states m: %q", clause)
+		}
+	}
+	if !found {
+		t.Error("the evidence never names the size symbol the definition uses")
+	}
+}
+
+// TestTripCountsAreIndependentOfBounds covers the rule that a frequency is never
+// folded into a bound.
+//
+// Reasoning: the loop's Time and the enclosing declaration's Time are both unknown
+// in the supported fixture, which is the whole point of the separation: the count
+// says how many times the body runs, and nothing in this increment composes that
+// with the cost of the body. A report that turned the count into a bound would make
+// the two indistinguishable.
+func TestTripCountsAreIndependentOfBounds(t *testing.T) {
+	const src = `package demo
+
+func Sum(values []int) int {
+	total := 0
+	for _, v := range values {
+		total += v
+	}
+	return total
+}
+`
+	report, _ := analyzeSource(t, src)
+	counted := 0
+	for _, result := range report.Results {
+		if result.Trips == nil {
+			continue
+		}
+		counted++
+		if result.Supported() {
+			t.Errorf("the %v at line %d carries a supported bound alongside its count",
+				result.Kind, result.Target.Range.Start.Line)
+		}
+		if result.Trips.Scope != "per entry into this loop" ||
+			result.Trips.Dimension.Definition != "n = len(values)" {
+			t.Errorf("count = %+v", *result.Trips)
+		}
+	}
+	if counted != 1 {
+		t.Errorf("%d counts reported, want 1", counted)
+	}
+	// The accumulator's own per-execution result is the ordinary assignment result,
+	// unchanged by the count that sits above it.
+	assignment := findResult(t, report, src, analysis.TargetStatement, "total += v")
+	if assignment == nil {
+		t.Fatal("no result for the accumulating statement")
+	}
+	if got := describeBound(*assignment); got != establishedBound {
+		t.Errorf("total += v reports %s, want %s", got, establishedBound)
+	}
+	if assignment.Trips != nil {
+		t.Errorf("the assignment carries a count, which belongs to the loop")
+	}
+	for _, name := range []string{"Sum"} {
+		result := findResult(t, report, src, analysis.TargetFunction, "func "+name)
+		if result == nil {
+			t.Fatalf("no result for %s", name)
+		}
+		if result.Supported() {
+			t.Errorf("%s reports a supported bound: %s", name, describeBound(*result))
+		}
+		if result.Trips != nil {
+			t.Errorf("%s carries a count, which belongs to the loop", name)
+		}
+	}
+}
+
+// TestTripCountsAreReasonedPerDeclaration covers the file's other declarations.
+//
+// Reasoning: the checker reports a problem inside Broken, and that is exactly the
+// evidence this rule refuses to state a count on. Healthy sits in the same file and
+// holds a loop of the same supported shape with no fault anywhere in it, so its count
+// stands: the refusal is scoped to the declaration the problem is in rather than to
+// the file, and a count is reasoned about one declaration at a time.
+func TestTripCountsAreReasonedPerDeclaration(t *testing.T) {
+	const src = `package demo
+
+func Broken(xs []int) {
+	for _, x := range xs {
+		_ = x
+	}
+	var broken int = "bad"
+	_ = broken
+}
+
+func Healthy(xs []int) int {
+	total := 0
+	for _, x := range xs {
+		total += x
+	}
+	return total
+}
+`
+	report, _ := analyzeSource(t, src)
+	if !report.IllTyped {
+		t.Fatal("the fixture is not ill typed, so it proves nothing about a faulty declaration")
+	}
+	counted := 0
+	for _, result := range report.Results {
+		if result.Trips == nil {
+			continue
+		}
+		counted++
+	}
+	if counted != 1 {
+		t.Errorf("%d counts reported, want the healthy declaration's loop alone", counted)
+	}
+	// The one count is the healthy loop's, resolved by its own source anchor rather
+	// than by a line number.
+	healthy := findLoop(t, report, src, "for _, x := range xs {\n\t\ttotal += x")
+	if healthy.Trips == nil {
+		t.Error("the healthy declaration's loop carries no count")
+	}
+	broken := findLoop(t, report, src, "for _, x := range xs {\n\t\t_ = x")
+	if broken.Trips != nil {
+		t.Error("the faulty declaration's loop carries a count")
+	}
+}

@@ -33,6 +33,10 @@ type classification struct {
 	// assumptions are preconditions the bound depends on that this file cannot
 	// verify. Non-empty forces CertaintyConditional.
 	assumptions []string
+	// trips is the exact number of body entries of a recognized range statement,
+	// or nil for every target the rules do not count. It rides along with the
+	// classification and is never composed into a bound.
+	trips *Trips
 }
 
 // supported reports whether the classification carries a supported bound.
@@ -211,7 +215,9 @@ func (a *analyzer) classifyStatementOnce(stmt ast.Stmt) classification {
 	case *ast.IfStmt:
 		return unknown("conditional execution is not supported; how many times a branch runs depends on " +
 			"the condition's value, which this analysis does not evaluate")
-	case *ast.ForStmt, *ast.RangeStmt:
+	case *ast.RangeStmt:
+		return a.classifyRange(node)
+	case *ast.ForStmt:
 		return unknown("loops are not supported; the number of iterations depends on a bound this analysis " +
 			"does not evaluate")
 	case *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:

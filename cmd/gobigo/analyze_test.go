@@ -148,8 +148,10 @@ func TestAnalyzeSummarizesDeclarations(t *testing.T) {
 	flat := flatten(stdout)
 	for _, want := range []string{
 		// The specific reason of an unsupported result, and the condition the
-		// supported one rests on.
-		"loops are not supported",
+		// supported one rests on. A loop's reason names the loop construct only:
+		// the trip count is a separate fact, stated under "body entries" by
+		// explain, and no cost conclusion is drawn from one.
+		"the inclusive cost of a range loop is not composed",
 		"conditional execution is not supported",
 		"conditional on: the predeclared name is not shadowed",
 		// The model, stated once for the run.
@@ -1029,5 +1031,199 @@ func TestUnimplementedCommandsStayUnknown(t *testing.T) {
 		if !strings.Contains(stderr, "unknown command") && !strings.Contains(stderr, "unsupported time budget") {
 			t.Errorf("%v: stderr = %q, want an unknown command or an unsupported budget", args, stderr)
 		}
+	}
+}
+
+// loopTripFixture is the canonical shape the loop rule proves, plus one loop the
+// rule refuses. Every position below is resolved against this fixture rather than
+// hard-coded, so an expectation names the construct it is about.
+const loopTripFixture = `package demo
+
+// Sum adds a slice.
+func Sum(values []int) int {
+	total := 0
+	for _, v := range values {
+		total += v
+	}
+	return total
+}
+
+// Guarded stops early, so its body count is not established.
+func Guarded(values []int) int {
+	total := 0
+	for _, v := range values {
+		if v == 0 {
+			continue
+		}
+		total += v
+	}
+	return total
+}
+`
+
+// TestExplainReportsABodyCountForASupportedLoop covers the CLI presentation of the
+// loop frequency, on a disposable file in a temporary workspace.
+//
+// Reasoning: the count is stated at the range statement it belongs to, in the
+// parameter's own name, and scoped to one entry into that loop. It says what n is
+// and what an empty slice gives, because a bare "n body executions per values"
+// reads as a cost claim. It is a frequency and not a bound, so the statement's own
+// line and the declaration above it are both still unknown, and the reason each
+// carries says so rather than quoting a count.
+func TestExplainReportsABodyCountForASupportedLoop(t *testing.T) {
+	workspace(t, map[string]string{"demo.go": loopTripFixture})
+	stdout, stderr, code := execute(t, "explain", "demo.go")
+
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	flat := flatten(stdout)
+	counted := "body entries: exactly n per entry into this loop, where n = len(values) is the length " +
+		"the slice held at range entry, and a nil or empty slice gives zero"
+	if !strings.Contains(flat, counted) {
+		t.Errorf("stdout does not state the count %q:\n%s", counted, stdout)
+	}
+	// The count sits under the range statement it was established for, and nowhere
+	// else. A range statement is reported as the statement it is, so the entry
+	// names that kind and the loop's own position.
+	countedLine := fmt.Sprintf("statement, line %d:2: unknown",
+		lineOf(t, loopTripFixture, "for _, v := range values {"))
+	if !strings.Contains(stdout, countedLine) {
+		t.Errorf("stdout does not report the loop at its physical position:\n%s", stdout)
+	}
+	if count := strings.Count(stdout, "body entries:"); count != 1 {
+		t.Errorf("the count is stated %d times, want once:\n%s", count, stdout)
+	}
+	if index := strings.Index(stdout, countedLine); index < 0 || !strings.Contains(stdout[index:], "body entries:") {
+		t.Errorf("the count is not stated under its own loop:\n%s", stdout)
+	}
+	// A frequency never becomes a bound: the loop and its declaration stay unknown.
+	if !strings.Contains(flat, "the inclusive cost of a range loop is not composed") {
+		t.Errorf("the declaration does not say why it is unknown:\n%s", stdout)
+	}
+	if strings.Contains(flat, "Θ(n)") || strings.Contains(flat, "Θ(values)") {
+		t.Errorf("the count was rendered as a bound:\n%s", stdout)
+	}
+	// The refused loop states no count at all, rather than a zero: it is reported
+	// as unknown, and the only count in the report is the other loop's.
+	guarded := fmt.Sprintf("statement, line %d:2: unknown",
+		lineOf(t, loopTripFixture, "for _, v := range values {\n\t\tif v == 0 {"))
+	if !strings.Contains(stdout, guarded) {
+		t.Errorf("the guarded loop is not reported as unknown:\n%s", stdout)
+	}
+}
+
+// TestExplainStatesTheCountInAnotherSymbolWhenTheParameterIsNamedN covers the
+// dimension symbol as the CLI renders it.
+//
+// Reasoning: the count is stated in the size symbol n, so a parameter that is itself
+// named n has to be stated in another one. `func F(n []int)` reported "exactly n ...
+// where n = len(n)", which defined a letter by the very quantity the loop's body uses
+// that letter for. The rendered sentence now names m in both places it speaks of the
+// size, and n appears nowhere in it as a size: the parameter's own name survives only
+// inside the len call, which is the one place the source's own name belongs.
+func TestExplainStatesTheCountInAnotherSymbolWhenTheParameterIsNamedN(t *testing.T) {
+	const src = `package demo
+
+func F(n []int) int {
+	total := 0
+	for _, v := range n {
+		total += v
+	}
+	return total
+}
+`
+	workspace(t, map[string]string{"demo.go": src})
+	stdout, stderr, code := execute(t, "explain", "demo.go")
+
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	flat := flatten(stdout)
+	stated := "body entries: exactly m per entry into this loop, where m = len(n) is the length " +
+		"the slice held at range entry, and a nil or empty slice gives zero"
+	if !strings.Contains(flat, stated) {
+		t.Errorf("stdout does not state the count %q:\n%s", stated, stdout)
+	}
+	if strings.Contains(flat, "exactly n ") || strings.Contains(flat, "where n = ") {
+		t.Errorf("the count is stated in the symbol the parameter already owns:\n%s", stdout)
+	}
+	// The parameter's own name is what the size is the length of, so it is still
+	// reported as the dimension; the symbol and the name are different facts.
+	if !strings.Contains(flat, "len(n)") {
+		t.Errorf("the definition does not name the ranged parameter:\n%s", stdout)
+	}
+}
+
+// TestAnalyzeDoesNotReportTripCounts covers the summary command's boundary: a
+// frequency belongs to the detailed report, and the summary states declarations
+// only.
+func TestAnalyzeDoesNotReportTripCounts(t *testing.T) {
+	workspace(t, map[string]string{"demo.go": loopTripFixture})
+	stdout, stderr, code := execute(t, "analyze", "demo.go")
+
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	if strings.Contains(stdout, "body entries:") {
+		t.Errorf("the summary reports a body count:\n%s", stdout)
+	}
+	if !strings.Contains(stdout, "func Sum,") {
+		t.Errorf("the summary does not report the declaration:\n%s", stdout)
+	}
+}
+
+// TestTripCountMutationIsRefusedWhenPromotedUnsafe covers the unsafe promotion the
+// loop rule must not make.
+//
+// Reasoning: the same body proves a count when it only accumulates, and proves
+// nothing once one statement can end the traversal. The mutated copy below adds a
+// conditional to the supported fixture, so the count must disappear entirely rather
+// than survive as a lower bound or as a zero. The mutation lives in this test's own
+// disposable workspace; no repository file is touched.
+func TestTripCountMutationIsRefusedWhenPromotedUnsafe(t *testing.T) {
+	const mutation = "\t\tif v == 0 {\n\t\t\tcontinue\n\t\t}\n"
+	mutated := strings.Replace(loopTripFixture, "\t\ttotal += v\n", mutation+"\t\ttotal += v\n", 1)
+	if mutated == loopTripFixture {
+		t.Fatal("the mutation did not apply to the fixture")
+	}
+	workspace(t, map[string]string{"demo.go": mutated})
+	stdout, stderr, code := execute(t, "explain", "demo.go")
+
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	if strings.Contains(stdout, "body entries:") {
+		t.Errorf("a body that can end early still states a body count:\n%s", stdout)
+	}
+	if !strings.Contains(stdout, "conditional execution is not supported") {
+		t.Errorf("the mutated body is not reported as unsupported:\n%s", stdout)
+	}
+}
+
+// TestTripCountMutationIsLostWhenTheLoopChangesShape covers the lost count the loop
+// rule must not preserve.
+//
+// Reasoning: changing what the loop ranges over — from the function's own slice
+// parameter to a local slice of the same type — removes the evidence the count
+// rests on, so the count must be lost rather than carried over from the shape it
+// was established for. The mutation lives in this test's own disposable workspace.
+func TestTripCountMutationIsLostWhenTheLoopChangesShape(t *testing.T) {
+	const replacement = "\tlocal := values[:1]\n\tfor _, v := range local {\n"
+	mutated := strings.Replace(loopTripFixture, "\tfor _, v := range values {\n", replacement, 1)
+	if mutated == loopTripFixture {
+		t.Fatal("the mutation did not apply to the fixture")
+	}
+	workspace(t, map[string]string{"demo.go": mutated})
+	stdout, stderr, code := execute(t, "explain", "demo.go")
+
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	if strings.Contains(stdout, "body entries:") {
+		t.Errorf("a loop over a local still states the parameter's body count:\n%s", stdout)
+	}
+	if !strings.Contains(stdout, "func Sum,") {
+		t.Errorf("the mutated declaration is not reported:\n%s", stdout)
 	}
 }

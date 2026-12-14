@@ -37,7 +37,8 @@ Implemented commands:
   analyze TARGET...   Report the time complexity of the named functions and
                       methods, each with its physical source position.
   explain TARGET...   Report the same results statement by statement and
-                      expression by expression, with the evidence behind them.
+                      expression by expression, with the evidence behind them
+                      and a bounded range loop's exact body count.
   check TARGET...     Report the same declarations and evaluate them against an
                       explicitly selected complexity budget.
   annotate TARGET...  Insert or refresh GoBigO complexity annotations.
@@ -84,8 +85,22 @@ What the analysis reports today:
   operations the rules cover, and anything else is reported unknown with its
   specific reason. Loops, branches, strings, conversions, generic functions,
   opaque calls, and unresolved imports have no bound yet. No space measure,
-  iteration count, best/worst/expected case, or optimization advice is
-  reported.
+  best/worst/expected case, or optimization advice is reported.
+
+  explain adds one frequency, as "body entries: exactly n per entry into this
+  loop, where n = len(values) is the length the slice held at range entry, and
+  a nil or empty slice gives zero". The size is stated in the symbol n unless
+  the ranged parameter is itself named n, in which case both the count and its
+  definition use m instead, as in "exactly m ... where m = len(n)". It is a
+  count and not a bound: no cost is composed from it, and the loop's own time
+  and the time of the function around it stay unknown. A count is stated only for a range statement that is a direct
+  statement of one non-generic function declaration's own body, over that
+  declaration's own slice parameter of fixed-width scalar elements, with a body
+  on the allowlist of operations that complete. A loop that could end early,
+  block, panic, divide, or write to the loop's own variables states no count,
+  and neither does one inside a function literal, a conditional, or another
+  loop, one over storage the declaration does not own, or one in a declaration
+  the checker reported a problem in.
 
 Evidence is single-file: each file is type-checked on its own with no importer
 installed, so no import is loaded. Work that depends on an import has no bound

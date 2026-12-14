@@ -25,11 +25,14 @@ const (
 	reasonTypeDecl = "a package-level type declaration introduces a type; no run-time execution is reported for it"
 	reasonVarDecl  = "a package-level var declaration is evaluated during initialization, outside the " +
 		"per-invocation and per-execution scopes this package reports"
-	reasonLoop = "loops are not supported; the number of iterations depends on a bound this analysis " +
+	reasonFor = "loops are not supported; the number of iterations depends on a bound this analysis " +
 		"does not evaluate"
+	reasonRange = "the inclusive cost of a range loop is not established; composing the loop's trip count " +
+		"with the cost of its body is not performed here"
+	causeRange   = "the inclusive cost of a range loop is not composed"
 	reasonBranch = "conditional execution is not supported; how many times a branch runs depends on the " +
 		"condition's value, which this analysis does not evaluate"
-	reasonWalk       = "Walk is not a supported constant-time function: " + reasonLoop + "; " + reasonBranch
+	reasonWalk       = "Walk is not a supported constant-time function: " + reasonFor + "; " + reasonBranch
 	reasonUnresolved = "call through Println is not resolved to a supported operation"
 	assumptionLen    = "the predeclared name is not shadowed by a declaration in another file of the same " +
 		"package, which this analysis cannot read"
@@ -182,7 +185,7 @@ func blocksWants() []wantRequest {
 		{line: 21, block: true, separator: true, fields: [][2]string{
 			{"Function", "Walk"}, {"Time", "unknown (" + reasonWalk + ")"}},
 		},
-		{line: 24, block: true, fields: [][2]string{{"Time", "unknown (" + reasonLoop + ")"}}},
+		{line: 24, block: true, fields: [][2]string{{"Time", "unknown (" + reasonFor + ")"}}},
 		{line: 27, block: true, fields: [][2]string{{"Time", "unknown (" + reasonBranch + ")"}}},
 	}
 }
@@ -266,10 +269,12 @@ func TestUnknownControlFlowKeepsKnownBodyWork(t *testing.T) {
 	checkRequests(t, result.Requests, []wantRequest{
 		{line: 3, block: true, separator: true, fields: [][2]string{
 			{"Function", "Sum"},
-			{"Time", "unknown (Sum is not a supported constant-time function: " + reasonLoop + ")"},
+			// The declaration frames the loop's root cause rather than repeating
+			// the loop's whole explanation.
+			{"Time", "unknown (Sum is not a supported constant-time function: " + causeRange + ")"},
 		}},
 		{line: 4, fields: [][2]string{{"Time", "Θ(1)"}}},
-		{line: 5, block: true, fields: [][2]string{{"Time", "unknown (" + reasonLoop + ")"}}},
+		{line: 5, block: true, fields: [][2]string{{"Time", "unknown (" + reasonRange + ")"}}},
 		{line: 6, fields: [][2]string{{"Time", "Θ(1)"}}},
 		{line: 8, fields: [][2]string{{"Time", "Θ(1)"}}},
 	})

@@ -117,6 +117,7 @@ func (a *analyzer) add(node *syntax.Node, kind TargetKind, name string, class cl
 		Name:   name,
 		Time:   class.bound,
 		Reason: class.reason,
+		Trips:  class.trips,
 	})
 }
 
