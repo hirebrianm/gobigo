@@ -94,6 +94,58 @@ func TestComposeTriangularRefusesCountsAlone(t *testing.T) {
 	}
 }
 
+// TestComposeTriangularGatesGuidanceOnCohesiveFact covers the gate that ties the advisory
+// guidance to a coherent proof.
+//
+// Reasoning: the guidance is built only where the triangular proof has established the
+// conditional time and a coherent exact comparison count. A fact whose counts or evidence do
+// not hold together withholds the guidance, while the bound and every other pre-M6 result are
+// preserved untouched, so the gate never changes the time, space or count semantics of a
+// declaration the rules still lift.
+func TestComposeTriangularGatesGuidanceOnCohesiveFact(t *testing.T) {
+	declaration, loop := parsePair(t)
+	coherent := Triangular{
+		Scope:           triangularScope,
+		Size:            Dimension{Name: "values", Symbol: "n", Definition: "n = len(values)"},
+		Outer:           "i",
+		Inner:           "j",
+		OuterIterations: "n",
+		InnerIterations: triangularInnerCount("n", "i"),
+		PairIterations:  triangularPairCount("n"),
+		Certainty:       CertaintyConditional,
+		Assumptions:     []string{triangularAssumption},
+		Evidence:        []string{"the size is read once from len of the parameter into a local declared before both loops"},
+	}
+	bound := triangularBound(triangularTimeEvidence("n"), triangularLoopReason("n"), coherent).bound
+	a := &analyzer{statements: map[ast.Stmt]classification{}}
+
+	a.statements[loop] = classification{bound: bound, triangular: &coherent}
+	lifted, ok := a.composeTriangular(declaration)
+	if !ok {
+		t.Fatal("the coherent fact lifted nothing")
+	}
+	if lifted.optimization == nil {
+		t.Error("the coherent fact built no guidance")
+	}
+	if lifted.bound.Expression != bound.Expression || lifted.bound.Dimension != bound.Dimension {
+		t.Error("the coherent lift changed the proved bound")
+	}
+
+	withheld := coherent
+	withheld.Evidence = nil
+	a.statements[loop] = classification{bound: bound, triangular: &withheld}
+	lifted, ok = a.composeTriangular(declaration)
+	if !ok {
+		t.Fatal("the bound still lifted when the evidence was withheld")
+	}
+	if lifted.optimization != nil {
+		t.Error("guidance was built from a fact with no evidence")
+	}
+	if lifted.bound.Expression != bound.Expression || lifted.bound.Dimension != bound.Dimension {
+		t.Error("withholding guidance changed the proved bound")
+	}
+}
+
 // TestComposeTriangularRefusesSecondSizeInUnitCost covers the cost gate the composition
 // asks of every constant operation of the pattern.
 //

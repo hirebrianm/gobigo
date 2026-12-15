@@ -240,6 +240,14 @@
 // work per pair lead to the inclusive time of the outer loop. It requires
 // both proofs and uses the size and index names from the source.
 //
+// # Advice for counting equal pairs
+//
+// A verified pairwise scan can carry Result.Optimization on its
+// declaration. The advice describes a one-pass frequency map, its
+// storage and the assumptions behind its expected time. Only explain
+// and educational annotations show it. It changes neither the time
+// nor the budget verdict of the original scan.
+//
 // # Two conditional cases of a first-match scan
 //
 // The declaration
@@ -635,6 +643,9 @@ type Result struct {
 	// that is absent, malformed, off a target kind it cannot describe, or
 	// contradicted by a supported bound.
 	Amortized *Amortized
+	// Optimization describes an alternative for the pairwise scan.
+	// Consumers use OptimizationAdvice to verify its scope.
+	Optimization *Optimization
 	// Space holds per-invocation logical storage. Nil means unknown.
 	Space *Space
 }

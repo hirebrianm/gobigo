@@ -288,6 +288,12 @@ func (r *runner) result(res analysis.Result, depth int) {
 	if res.Supported() && res.Time.Certainty == analysis.CertaintyConditional {
 		text += block(body, "conditional on", res.Time.Assumptions)
 	}
+	// Explain shows the alternative separately from the original costs.
+	if guidance := res.OptimizationAdvice(); guidance != nil && r.detail {
+		text += block(body, "improvement", []string{guidance.Improvement})
+		text += block(body, "trade-off", []string{guidance.Tradeoff})
+		text += block(body, "prerequisites", []string{guidance.Prerequisites})
+	}
 	if res.Space != nil && res.Space.Supported() {
 		text += r.space(res, body)
 	}

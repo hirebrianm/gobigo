@@ -163,10 +163,17 @@ func (a *analyzer) composeTriangular(declaration *ast.FuncDecl) (classification,
 	}
 	bound := class.bound
 	bound.Evidence = triangularDeclarationEvidence(fact.Size.Symbol)
+	// Advice requires a separate check of the comparison counts.
+	var guidance *Optimization
+	if triangularFactCohesive(fact) {
+		built := optimizationGuidance(*fact, declaration)
+		guidance = &built
+	}
 	return classification{
-		bound:       bound,
-		reason:      triangularDeclarationReason(fact.Size.Symbol),
-		assumptions: bound.Assumptions,
+		bound:        bound,
+		reason:       triangularDeclarationReason(fact.Size.Symbol),
+		assumptions:  bound.Assumptions,
+		optimization: guidance,
 	}, true
 }
 

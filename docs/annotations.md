@@ -156,7 +156,7 @@ annotated and which form is used:
 | `blocks` | Summary block. | Compact annotations at control structures. |
 | `statements` (default) | Summary block. | Compact annotations at each supported statement. |
 | `expressions` | Summary block, plus subexpression fields. | Compact annotations; a statement with subexpression results becomes a block. |
-| `educational` | As `expressions`, plus reasoning fields. | As `expressions`, plus reasoning fields. |
+| `educational` | As `expressions`, plus reasoning and applicable guidance. | As `expressions`, plus reasoning and applicable guidance. |
 
 The default level is `statements`: compact one-line annotations for everyday development, with block summaries
 for declarations.
@@ -1217,8 +1217,9 @@ analysis proceeds on what is supported and reports the gap:
 
 ## 7. Examples
 
-The examples use the placement and ownership rules above. Section 7.1 and sections 7.4 and 7.5 include current
-annotations. Examples with loop storage, case distinctions or optimization guidance illustrate proposed output.
+The examples use the placement and ownership rules above. Sections 7.3, 7.5 and 7.7
+distinguish the supported search cases, loop counts and optimization guidance from
+proposed output.
 The cost model counts logical input size and treats fixed-width scalars as constant storage.
 
 Code examples are rendered with four-space indentation for readability. Real Go source is conventionally
@@ -1702,7 +1703,21 @@ garbage-collection prediction.
 
 ### 7.7 Map-based optimization and time-space trade-off
 
-The supported frequency map holds one logical entry per distinct key. Each new key increases
+**Advice on the original scan.** For the [equal-pair scan](../README.md#example), `explain`
+shows the suggestion once on the declaration. At `educational` detail, the declaration block
+adds three fields after `Reason`.
+
+| Field | What it explains |
+| --- | --- |
+| `Improvement` | Counting earlier occurrences in one pass can avoid the pairwise comparisons. |
+| `Trade-off` | A fresh table uses one logical entry per distinct value. |
+| `Prerequisites` | The caller needs only the count, memory is available and the hashing model applies. |
+
+The suggested time is an expectation under the stated model. The original scan keeps its
+own time, assumptions and budget result. No executable code changes.
+
+**Analysis of the map implementation.** The frequency map holds one logical entry per distinct key.
+Each new key increases
 the live entry count, duplicates update an existing entry and the loop never deletes a key.
 For `d` distinct keys, peak working storage is `Θ(1 + d)`. The constant covers the frame,
 map header and counter, even with empty input. The returned integer takes `Θ(1)` space.

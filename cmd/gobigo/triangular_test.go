@@ -65,8 +65,13 @@ const (
 )
 
 // triangularFields are the fields the declaration's block carries, in order. The
-// educational level folds the reasoning into the same block and adds nothing else.
+// educational level folds the reasoning into the same block and adds the advisory
+// optimization guidance on top of it, and nothing else.
 var triangularFields = []string{"Function", "Input size", "Time", "Assumptions"}
+
+// triangularGuidanceFields are the advisory fields the educational level adds to the
+// declaration's block after the reasoning, in the order the serializer places them.
+var triangularGuidanceFields = []string{"Improvement", "Trade-off", "Prerequisites"}
 
 // pairUnknown is the bound the two targets whose own time was never proved keep, and the
 // explanation their counts make in place of one. It denies no count, because the same block
@@ -326,6 +331,7 @@ func TestDependentLoopAnnotationsAtEveryDetail(t *testing.T) {
 			want := slices.Clone(triangularFields)
 			if detail == "educational" {
 				want = append(want, "Reason")
+				want = append(want, triangularGuidanceFields...)
 			}
 			if got := annotationLabels(block); !slices.Equal(got, want) {
 				t.Errorf("the declaration block carries %v, want %v:\n%s", got, want, block)
@@ -595,6 +601,8 @@ func TestHelpDescribesTheProjectedCounts(t *testing.T) {
 		"The constant budget stays inconclusive because len could be shadowed",
 		"The derivation sums the comparisons and adds the loop overhead",
 		"annotate --detail=educational to put both equations in a single Bound field on the outer loop",
+		"a one-pass frequency map and its memory cost",
+		"Go promises no worst-case map bound",
 	} {
 		if !strings.Contains(flatten(usage), want) {
 			t.Errorf("usage does not contain %q", want)

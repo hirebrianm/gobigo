@@ -222,6 +222,9 @@ What the analysis reports today:
   The derivation sums the comparisons and adds the loop overhead.
   Use annotate --detail=educational to put both equations in a single
   Bound field on the outer loop.
+  For this function, explain and educational annotations describe
+  a one-pass frequency map and its memory cost. Expected linear time
+  depends on the hashing model. Go promises no worst-case map bound.
   Use annotate --detail=blocks to see the counts on the loops and
   comparison. The statements level also shows the range of executions
   for the increment. Each total covers one entire outer traversal.

@@ -144,6 +144,7 @@ func (a *analyzer) add(node *syntax.Node, kind TargetKind, name string, class cl
 		Triangular:   class.triangular,
 		Search:       class.search,
 		Amortized:    class.amortized,
+		Optimization: class.optimization,
 		Space:        class.space,
 	})
 }

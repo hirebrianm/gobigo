@@ -405,8 +405,11 @@ in total. This gives Θ(1) amortized per operation. For `n ≤ 0` there is no av
 remains inconclusive because no single-execution time follows from this average.
 
 M6 is in progress. For the [equal-pair example](../README.md#example), `explain` and
-educational annotations show how the comparison count and fixed work per pair lead to
-quadratic time. A count without a time proof does not receive this derivation.
+educational annotations derive the quadratic cost on the outer loop and describe a
+one-pass alternative on the function. The suggestion requires both the exact comparison
+count and the time proof. The map's expected time depends on a hashing model.
+[Section 7.7](annotations.md#77-map-based-optimization-and-time-space-trade-off) separates
+that advice from the storage bounds GoBigO reports on the map implementation.
 
 | Milestone | Deliverable and acceptance criteria |
 | --- | --- |

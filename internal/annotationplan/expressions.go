@@ -117,6 +117,10 @@ func foldExpressions(file syntax.File, report analysis.Report, requests []annota
 				requests[index].Annotation.Fields = append(requests[index].Annotation.Fields, field)
 				requests[index].Annotation.Block = true
 			}
+			if fields, ok := guidanceFields(sources[index]); ok {
+				requests[index].Annotation.Fields = append(requests[index].Annotation.Fields, fields...)
+				requests[index].Annotation.Block = true
+			}
 		}
 	}
 	return omissions
@@ -262,6 +266,19 @@ func derivationField(result analysis.Result) (annotate.Field, bool) {
 		return annotate.Field{}, false
 	}
 	return annotate.Field{Label: "Bound", Value: strings.Join(lines, ", and ")}, true
+}
+
+// The educational block places each part of the suggestion after Reason.
+func guidanceFields(result analysis.Result) ([]annotate.Field, bool) {
+	guidance := result.OptimizationAdvice()
+	if guidance == nil {
+		return nil, false
+	}
+	return []annotate.Field{
+		{Label: "Improvement", Value: guidance.Improvement},
+		{Label: "Trade-off", Value: guidance.Tradeoff},
+		{Label: "Prerequisites", Value: guidance.Prerequisites},
+	}, true
 }
 
 // limitationsFor is the concise field a target carries when some of the expression

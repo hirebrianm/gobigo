@@ -35,7 +35,8 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 >
 > The `gobigo` CLI implements `analyze`, `explain`, `check`, `annotate`, `strip`, `help`, and `version`. Analysis
 > covers time and logical storage within a single file. It reports `Θ(1)` for supported constant work and explains any unknowns.
-> Optimization advice and estimates based on an input distribution remain outside the current scope.
+> For the equal-pair scan, `explain` and educational annotations also describe a one-pass
+> alternative and its memory cost. GoBigO never rewrites executable code.
 >
 > - **Single slice range** — `Θ(1 + n)` for `n` body executions, where `n` is the slice length at entry.
 > - **Integer halving** — `Θ(1 + log₂ N)` for `⌊log₂ N⌋` assignments and one more comparison, where
@@ -204,7 +205,12 @@ no separate time bounds.
 
 `check --max-time=constant` stays inconclusive because it cannot verify the assumption about `len`.
 
-A frequency-map approach can avoid enumerating the pairs:
+**When would a frequency map help?** If you only need the count and can afford additional
+memory, `explain` and `annotate --detail=educational` suggest counting earlier occurrences.
+For example, the three copies of `7` in `[7, 2, 7, 7]` contribute zero, one and two pairs.
+Reading the frequency before incrementing it counts each matching pair once.
+
+Here is the alternative implementation for comparison.
 
 ```go
 func CountEqualPairs(values []int) int {
@@ -220,12 +226,14 @@ func CountEqualPairs(values []int) int {
 }
 ```
 
-Under a **uniform hashing cost model**, the frequency map takes expected `O(n)` time.
-Go places no constant-time guarantee on map operations, so GoBigO leaves time unknown.
-The storage estimate relies on a simpler observation. Each distinct key adds one logical
-entry, and duplicates reuse that entry. For `d` distinct keys, additional space is
-`Θ(1 + d)` and the returned count takes `Θ(1)` space, assuming built-in `make` and successful
-allocation.
+The pairwise scan uses constant working storage. The map stores one entry for each of the
+`d` distinct values, taking `Θ(1 + d)` additional space if `make` is the built-in and allocation
+succeeds. Both return zero for empty or nil input. Both counters can overflow.
+
+The map takes expected `O(1 + n)` time under uniform hashing and expected amortized constant
+map operations. Go provides no worst-case guarantee for those operations. GoBigO describes
+this trade-off on the original function. When you analyze the [map implementation](#logical-storage)
+itself, GoBigO reports conditional storage and leaves its time unknown.
 
 ## Planned capabilities
 
@@ -337,7 +345,7 @@ Annotation detail levels:
 | `blocks` | Summary block. | Compact annotations at control structures. |
 | `statements` | Summary block. | Compact annotations at each supported statement. |
 | `expressions` | Summary block, plus subexpression fields. | Compact annotations; a statement with subexpression results becomes a block. |
-| `educational` | As `expressions`, plus reasoning fields. | As `expressions`, plus reasoning fields. |
+| `educational` | As `expressions`, plus reasoning and applicable guidance. | As `expressions`, plus reasoning and applicable guidance. |
 
 Additional capabilities under consideration include machine-readable reports, complexity comparisons between
 revisions, editor integrations, complexity regression checks, and interactive exercises. They are not part of the
@@ -2600,7 +2608,8 @@ demo.go: would change
 `annotate` marks unsupported time bounds as unknown. Scalar function summaries include additional
 and output space. The slice sum also includes total space. The slice clone's summary includes the input
 size and both assumptions alongside its three conditional measures.
-The analyzer omits unsupported cases and optimization advice.
+Only the educational level adds frequency-map advice to the recognized
+[equal-pair scan](#example). Other functions receive no such suggestion.
 A proved linear range states its
 `Iterations`, a recognized halving loop states its `Iterations` and `Evaluations`, and a direct statement of a
 proved body states the `Executions` and `Cumulative time` of that one entry. A halving loop's comparison keeps its own
