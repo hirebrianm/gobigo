@@ -321,8 +321,10 @@ Conditional results list their assumptions. Unknown results include a reason. `e
 evidence, exact counts and any cumulative work described in section 3.7.
 
 For supported scalar functions, `analyze` and `explain` report `Θ(1)` additional space and `Θ(1)` output
-space per invocation. At every detail level, `annotate` places both fields in the declaration summary
-in the order specified by section 2.8. Incomplete storage evidence leaves both fields out.
+space per invocation. The canonical slice sum of section 7.1 adds a third measure, total logical space
+`Θ(1 + n)`, which counts its `n` input elements once beside that constant. At every detail level, `annotate`
+places the proved measures in the declaration summary in the order specified by section 2.8. Incomplete
+storage evidence leaves every measure out, and no statement, loop or expression carries one.
 
 `annotate` renders these results at the selected detail level. `strip` removes owned annotations.
 Neither command invents counts, case qualifiers or space measurements. Their terminal summaries
@@ -1193,9 +1195,9 @@ analysis proceeds on what is supported and reports the gap:
 
 ## 7. Examples
 
-The examples use the placement and ownership rules above. Sections 7.4 and 7.5 include current
-loop annotations. Examples with loop storage, case distinctions or optimization guidance illustrate
-proposed output. The cost model counts logical input size and treats fixed-width scalars as constant storage.
+The examples use the placement and ownership rules above. Section 7.1 and sections 7.4 and 7.5 include current
+annotations. Examples with loop storage, case distinctions or optimization guidance illustrate proposed output.
+The cost model counts logical input size and treats fixed-width scalars as constant storage.
 
 Code examples are rendered with four-space indentation for readability. Real Go source is conventionally
 tab-indented, and the verification fixtures behind section 7.1 used tabs; indentation is irrelevant to the
@@ -1227,32 +1229,37 @@ package demo
 // gobigo:begin
 // gobigo| Function: Sum
 // gobigo| Input size: n = len(values)
-// gobigo| Time (worst): Θ(n)
-// gobigo| Iterations: n (total)
+// gobigo| Time: Θ(1 + n)
 // gobigo| Additional space: Θ(1)
 // gobigo| Output space: Θ(1)
-// gobigo| Total space: Θ(n) (counting logical input storage)
-// gobigo| Reason: the range loop body executes exactly n times.
-// gobigo+ Each execution is Θ(1), so the traversal is Θ(n).
+// gobigo| Total space: Θ(1 + n)
 // gobigo:end:sep
 
 // Sum adds every element of values and returns the total.
 func Sum(values []int) int {
-    // gobigo Time: Θ(1) | Additional space: Θ(1)
+    // gobigo Time: Θ(1)
     total := 0
-    // gobigo Time: Θ(n) | Iterations: n (total)
+    // gobigo:begin
+    // gobigo| Input size: n = len(values)
+    // gobigo| Time: Θ(1 + n)
+    // gobigo| Iterations: n (per execution)
+    // gobigo:end
     for _, v := range values {
-        // gobigo Time: Θ(1) | Cumulative time: Θ(n) (total)
+        // gobigo:begin
+        // gobigo| Input size: n = len(values) at range entry
+        // gobigo| Time: Θ(1)
+        // gobigo| Cumulative time: Θ(n)
+        // gobigo| Executions: n (per execution)
+        // gobigo:end
         total += v
     }
-    // gobigo Time: Θ(1) | Output space: Θ(1)
+    // gobigo Time: Θ(1)
     return total
 }
 ```
 
-**Stripped.** `strip` removes exactly the byte ranges `annotate` inserted: the block's eleven owned lines —
-its last being `// gobigo:end:sep` — plus the separator line that marker declares, and each of the four
-compact lines. Nothing else is touched, so the result is byte-identical to **Before**:
+**Stripped.** `strip` removes the declaration summary, its separator, the two statement blocks and
+the two compact annotations. The original source is restored byte for byte.
 
 ```go
 package demo
@@ -1267,16 +1274,11 @@ func Sum(values []int) int {
 }
 ```
 
-This example was verified independently with disposable workspace fixtures: the annotated bytes were run
-through a throwaway implementation of the section 5.2 removal rules and compared to the original with
-SHA-256, for LF, CRLF, missing final newline, UTF-8 BOM, and mixed line endings. All five matched. The same
-fixtures confirmed that `go/parser` reports the identical `Doc` association before and after annotation, and
-that `gofmt -s` reports no change to the annotated file.
-
-Reading the example: `Sum` traverses every element unconditionally, so its worst case is `Θ(n)`. The body
-statement `total += v` is `Θ(1)` per execution with cumulative `Θ(n)` over the loop, because the range body
-executes exactly `n` times. The returned `int` is the output; the accumulator and loop variables are the only
-working storage, giving auxiliary `Θ(1)`.
+The example uses the default `statements` level. The loop executes `n` additions, each costing
+`Θ(1)`. Including loop setup gives `Θ(1 + n)` time. The accumulator, range state and current
+element take constant working storage. The returned integer occupies constant output space.
+Total logical space is `Θ(1 + n)` because the input contributes `n` elements. Spare capacity
+does not count. A nil or empty slice still requires the fixed working storage and result.
 
 ### 7.2 Constant-time declarations and assignments
 
@@ -1667,7 +1669,7 @@ Mapping the diagram onto the code: `SEL` is `internal/targets` over `internal/pa
 `internal/annotate`, the `PREV` diff is `internal/preview`, and `WR` and `SWR` are `internal/writeback`.
 `internal/workflow` is the loop that walks the selected paths through them and collects the per-file report.
 `internal/analysis` produces the time and storage bounds. `internal/annotationplan` maps supported
-time bounds, sizes, counts and scalar storage measures into annotations.
+time bounds, sizes, counts and declaration storage measures into annotations.
 The public `annotate` and `strip` commands use the same workflow for previews and writes.
 
 ### 8.1 Lifecycle diagram

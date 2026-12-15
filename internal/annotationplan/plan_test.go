@@ -693,6 +693,10 @@ func TestSerializationUsesTheOwnedGrammar(t *testing.T) {
 // the size taken at range entry, its own Θ(1), and the cumulative time and execution
 // count the analysis established for it over one entry into the loop. The statements
 // beside the loop are established constants outside that body and carry none of them.
+//
+// Sum is also the canonical slice sum, so its storage rules prove three measures and
+// its summary alone carries them, after the size and the bound. The loop, the body
+// statement, and the two constants beside them carry no storage field.
 func TestLinearAnnotationsCarrySizeAndCount(t *testing.T) {
 	const src = "package demo\n" +
 		"\n" +
@@ -712,7 +716,10 @@ func TestLinearAnnotationsCarrySizeAndCount(t *testing.T) {
 		{line: 4, block: true, separator: true, fields: [][2]string{
 			{"Function", "Sum"},
 			{"Input size", "n = len(values)"},
-			{"Time", "Θ(1 + n)"}},
+			{"Time", "Θ(1 + n)"},
+			{"Additional space", "Θ(1)"},
+			{"Output space", "Θ(1)"},
+			{"Total space", "Θ(1 + n)"}},
 		},
 		{line: 5, block: false, separator: false, fields: [][2]string{
 			{"Time", "Θ(1)"}},
@@ -744,12 +751,15 @@ func TestLinearAnnotationsCarrySizeAndCount(t *testing.T) {
 		want string
 	}{
 		{
-			name: "the declaration summary is a separated block carrying the size",
+			name: "the declaration summary is a separated block carrying the size and the three measures",
 			line: 4,
 			want: "// gobigo:begin\n" +
 				"// gobigo| Function: Sum\n" +
 				"// gobigo| Input size: n = len(values)\n" +
 				"// gobigo| Time: Θ(1 + n)\n" +
+				"// gobigo| Additional space: Θ(1)\n" +
+				"// gobigo| Output space: Θ(1)\n" +
+				"// gobigo| Total space: Θ(1 + n)\n" +
 				"// gobigo:end:sep\n",
 		},
 		{

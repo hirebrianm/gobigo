@@ -179,8 +179,9 @@ func foldsExpressions(level Detail) bool { return level.width() >= widthExpressi
 //     loop already reports its `Evaluations`.
 //
 // A declaration the storage rules proved also carries `Additional space` and
-// `Output space`, after its time and frequency fields and before its assumptions.
-// A declaration is always a block, so the two change no form here.
+// `Output space`, and the canonical slice sum carries `Total space` after them,
+// all after its time and frequency fields and before its assumptions. A
+// declaration is always a block, so these change no form here.
 //
 // An unknown bound states the analysis's explanation inside its value, which is how
 // specification section 2.3 renders it, rather than leaving a bare unknown that says
@@ -455,15 +456,24 @@ func measureValue(bound analysis.Bound) string {
 }
 
 // spaceFields uses the same evidence checks as the CLI and preserves v1 field order.
+//
+// Total space follows the two constant measures only where the analysis proved an
+// input measure, which is the case for the canonical slice sum and not for the
+// scalar shape. Every detail level carries the same declaration summary, so the
+// field appears at each of them or at none.
 func spaceFields(result analysis.Result) []annotate.Field {
 	space := result.Space
 	if result.Kind != analysis.TargetFunction || space == nil || !space.Supported() {
 		return nil
 	}
-	return []annotate.Field{
+	fields := []annotate.Field{
 		{Label: "Additional space", Value: measureValue(space.Additional)},
 		{Label: "Output space", Value: measureValue(space.Output)},
 	}
+	if space.Total != nil {
+		fields = append(fields, annotate.Field{Label: "Total space", Value: measureValue(*space.Total)})
+	}
+	return fields
 }
 
 // join renders a list as one field value. A field value is a single line, so the

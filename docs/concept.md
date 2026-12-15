@@ -357,11 +357,10 @@ built-in `len`. In a separate single-range example, a conditional increment runs
 so its cumulative cost has an upper bound of `O(n)`. Other indexed forms, additional dimensions,
 arbitrary predicates and dependent bounds remain unsupported.
 
-M3 is in progress. For straight-line scalar functions with one unnamed scalar result, `analyze` and
-`explain` report additional and output space of `Θ(1)` per invocation, and `annotate` renders both into
-that declaration's summary block. Each measure requires a storage proof independent of time, and no field
-is rendered for a measure the rules do not prove. Input-dependent storage, allocation lifetimes and space
-for statements, expressions, closures, loops and methods remain open.
+M3 is in progress. Supported scalar functions and the [slice sum](annotations.md#71-round-trip-before-annotated-stripped)
+report `Θ(1)` additional and output space per invocation. The sum also reports `Θ(1 + n)` total logical
+space, counting the existing input elements once. The CLI and annotation summaries use the same
+storage proof. Input-dependent allocations and object lifetimes remain open.
 
 | Milestone | Deliverable and acceptance criteria |
 | --- | --- |

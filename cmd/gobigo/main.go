@@ -27,7 +27,7 @@ const (
 const usage = `gobigo - understand algorithmic complexity in Go source code.
 
 GoBigO analyzes the time complexity of Go code and reports logical storage
-for supported scalar functions. analyze, explain, and check are read-only.
+for supported declarations. analyze, explain, and check are read-only.
 annotate and strip may write only selected, eligible Go files; use --dry-run to
 preview a write command without changing anything. No command builds or executes
 analyzed code.
@@ -35,8 +35,8 @@ analyzed code.
 Implemented commands:
   analyze TARGET...   Report the time complexity of the named functions and
                       methods, each with its physical source position, and the
-                      additional and output space of every declaration the
-                      storage rules prove.
+                      space measures of every declaration the storage rules
+                      prove.
   explain TARGET...   Report the same results statement by statement and
                       expression by expression, with the evidence behind them,
                       a bounded range loop's exact body count, the exact body
@@ -94,7 +94,9 @@ What the analysis reports today:
   For supported scalar functions, analyze and explain also report
   additional space and output space, each Θ(1) per invocation. The first
   covers the logical call frame and working storage. The second covers
-  the returned scalar. These estimates do not predict runtime bytes.
+  the returned scalar. The slice sum also reports total space Θ(1 + n).
+  This counts the n input elements once and excludes spare capacity.
+  These estimates do not predict runtime bytes.
   No other space measure is reported. explain shows the storage evidence.
 
   explain adds one frequency, as "body entries: exactly n per entry into this
@@ -265,7 +267,7 @@ func commandUsage(command string) string {
 	// and the two commands differ enough in length that one line would otherwise
 	// run far past it.
 	detail := "the inclusive time bound per invocation of every named function and method, and the\n" +
-		"additional and output space of every declaration the storage rules prove"
+		"space measures of every declaration the storage rules prove"
 	if command == "explain" {
 		detail = "the inclusive time bound of every statement, expression, and function literal,\n" +
 			"together with the evidence and assumptions behind each result and behind each\n" +
@@ -290,8 +292,9 @@ else exits 0 with no report.
 
 Time bounds cover one invocation of a function or closure, or one execution
 of a statement or expression. For supported scalar functions, analyze and
-explain also report additional and output space per invocation. Neither
-command writes, builds or executes the selected source.
+explain also report additional and output space per invocation, and for the
+canonical slice sum a third measure, total space. Neither command writes,
+builds or executes the selected source.
 
 Evidence is single-file: each file is type-checked on its own with no importer
 installed, so no import is loaded. Work that depends on an import has no bound

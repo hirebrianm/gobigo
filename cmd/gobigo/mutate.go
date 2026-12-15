@@ -196,8 +196,9 @@ Exit status:
 func mutationDescription(command string) string {
 	if command == "annotate" {
 		return `Annotate selected Go files with time bounds, loop counts and cumulative
-work where supported. Scalar function summaries include additional and output
-space when both measures are established. Unknown time bounds include a reason.
+work where supported. Function summaries include proved storage measures.
+For a slice sum these include total logical space. Unknown time bounds
+include a reason.
 Conditional bounds retain their assumptions. Each file is analyzed in isolation.
 Running annotate again refreshes existing annotations. Annotation changes
 source positions, so debugger and profiler line attribution may move.`

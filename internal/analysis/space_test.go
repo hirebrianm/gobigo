@@ -190,6 +190,244 @@ func TestSpaceSupportedRefusesIncoherentRecords(t *testing.T) {
 	}
 }
 
+// TestSpaceProvesSliceSum covers the one shape the rules state a third measure for:
+// the canonical slice sum, in which the invocation's storage is its own Θ(1) beside
+// the Θ(n) of the elements the slice already holds.
+//
+// Each case is a renaming of the same shape, and the size it expects is the very one
+// the declaration's time bound carries, so the two measures and the bound name one
+// input size and never two. The leading 1 is what makes the measure true at a length
+// of zero, which no evaluation of a length establishes and no fixture can change.
+func TestSpaceProvesSliceSum(t *testing.T) {
+	tests := []struct {
+		name      string
+		declName  string
+		decl      string
+		dimension analysis.Dimension
+	}{
+		{
+			name: "canonical", declName: "Sum",
+			decl:      "func Sum(values []int) int { total := 0; for _, v := range values { total += v }; return total }",
+			dimension: analysis.Dimension{Name: "values", Symbol: "n", Definition: "n = len(values)"},
+		},
+		{
+			name: "renamed", declName: "Total",
+			decl:      "func Total(xs []int) int { sum := 0; for _, x := range xs { sum += x }; return sum }",
+			dimension: analysis.Dimension{Name: "xs", Symbol: "n", Definition: "n = len(xs)"},
+		},
+		{
+			name: "parameter owns n", declName: "Sum",
+			decl:      "func Sum(n []int) int { total := 0; for _, v := range n { total += v }; return total }",
+			dimension: analysis.Dimension{Name: "n", Symbol: "m", Definition: "m = len(n)"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, "package demo\n\n"+tt.decl)
+			result := declarationOf(t, report, tt.declName)
+			space := result.Space
+			if space == nil {
+				t.Fatalf("the declaration states no space:\n%s", dumpResults(report))
+			}
+			if !space.Supported() {
+				t.Error("the space record is not supported")
+			}
+			if space.Total == nil {
+				t.Fatal("the declaration states no total space")
+			}
+			total := *space.Total
+			if !total.Supported() {
+				t.Error("the total measure is not supported")
+			}
+			if total.Kind != analysis.Theta || total.Expression != "1 + "+tt.dimension.Symbol {
+				t.Errorf("total = %s(%s), want Θ(1 + %s)", total.Kind, total.Expression, tt.dimension.Symbol)
+			}
+			if total.Growth != analysis.GrowthLinear {
+				t.Errorf("total growth = %v, want linear", total.Growth)
+			}
+			if total.Certainty != analysis.CertaintyEstablished {
+				t.Errorf("total certainty = %v, want established", total.Certainty)
+			}
+			if len(total.Assumptions) != 0 {
+				t.Errorf("total carries %d assumptions, want none: %v", len(total.Assumptions), total.Assumptions)
+			}
+			if len(total.Evidence) == 0 {
+				t.Error("the total measure carries no evidence")
+			}
+			if total.Dimension != tt.dimension {
+				t.Errorf("total dimension = %+v, want %+v", total.Dimension, tt.dimension)
+			}
+			if total.InnerDimension.Symbol != "" || total.InnerDimension.Definition != "" {
+				t.Errorf("the total measure states a second size: %+v", total.InnerDimension)
+			}
+			// The size is one size. The bound the declaration reports and the measure
+			// beside it are stated in the same letter over the same parameter.
+			if result.Time.Dimension != tt.dimension {
+				t.Errorf("time dimension = %+v, want %+v", result.Time.Dimension, tt.dimension)
+			}
+			if result.Time.Expression != total.Expression {
+				t.Errorf("time expression = %q, want %q", result.Time.Expression, total.Expression)
+			}
+			wantMeasure(t, "additional space", space.Additional)
+			wantMeasure(t, "output space", space.Output)
+			if space.Scope != analysis.SpaceScope {
+				t.Errorf("scope = %q, want %q", space.Scope, analysis.SpaceScope)
+			}
+			if len(space.Evidence) != 3 {
+				t.Errorf("the space record carries %d evidence entries, want 3: %v",
+					len(space.Evidence), space.Evidence)
+			}
+			for _, entry := range space.Evidence {
+				if strings.TrimSpace(entry) == "" {
+					t.Error("the space evidence holds a blank entry")
+				}
+			}
+		})
+	}
+}
+
+// TestSpaceSumRefusals keeps the third measure on the one shape. Each case is the
+// canonical sum with a single edit, and every one of them states no storage at all,
+// because the shape proof is a precondition of all three measures and not of one.
+func TestSpaceSumRefusals(t *testing.T) {
+	tests := []struct{ name, src string }{
+		{"last value only", "func Sum(values []int) int { t:=0; for _, v:=range values { t=v }; return t }"},
+		{"wrong operator", "func Sum(values []int) int { t:=0; for _, v:=range values { t-=v }; return t }"},
+		{"wrong operand", "func Sum(values []int) int { t:=0; for _, v:=range values { t+=v+1 }; return t }"},
+		{"index only", "func Sum(values []int) int { t:=0; for i:=range values { t+=i }; return t }"},
+		{"named slice type", "type Ints []int\nfunc Sum(values Ints) int { total := 0; for _, v := range values { total += v }; return total }"},
+		{"alias", "type Ints = []int\nfunc Sum(values Ints) int { total := 0; for _, v := range values { total += v }; return total }"},
+		{"second parameter", "func Sum(values []int, limit int) int { total := 0; for _, v := range values { total += v }; return total }"},
+		{"named result", "func Sum(values []int) (total int) { for _, v := range values { total += v }; return }"},
+		{"two results", "func Sum(values []int) (int, int) { total := 0; for _, v := range values { total += v }; return total, total }"},
+		{"other element type", "func Sum(values []int64) int { total := int64(0); for _, v := range values { total += v }; return int(total) }"},
+		{"receiver", "type Box struct{ values []int }\nfunc (b Box) Sum() int { total := 0; for _, v := range b.values { total += v }; return total }"},
+		{"generic", "func Sum[T ~[]int](values T) int { total := 0; for _, v := range values { total += v }; return total }"},
+		{"key-only header", "func Sum(values []int) int { total := 0; for i := range values { total += i }; return total }"},
+		{"assignment header", "func Sum(values []int) int { total := 0; for _, _ = range values { total++ }; return total }"},
+		{"ranged through len", "func Sum(values []int) int { total := 0; for _, v := range values[:len(values)] { total += v }; return total }"},
+		{"ranged global", "var seed = []int{1}\nfunc Sum(values []int) int { total := 0; for _, v := range seed { total += v }; return total }"},
+		{"global accumulator", "var total = 0\nfunc Sum(values []int) int { for _, v := range values { total += v }; return total }"},
+		{"extra statement", "func Sum(values []int) int { total := 0; for _, v := range values { total += v }; total = 0; return total }"},
+		{"var initializer", "func Sum(values []int) int { var total int; for _, v := range values { total += v }; return total }"},
+		{"nonzero initializer", "func Sum(values []int) int { total := 1; for _, v := range values { total += v }; return total }"},
+		{"second loop", "func Sum(values []int) int { total := 0; for _, v := range values { total += v }; for range values { total++ }; return total }"},
+		{"body mutates input", "func Sum(values []int) int { total := 0; for _, v := range values { values[0] = v; total += v }; return total }"},
+		{"shadowed value", "func Sum(values []int) int { total := 0; for _, v := range values { v := v; total += v }; return total }"},
+		{"rebound in body", "func Sum(values []int) int { total := 0; for _, v := range values { total = total + v }; return total }"},
+		{"return of another expression", "func Sum(values []int) int { total := 0; for _, v := range values { total += v }; return total + 0 }"},
+		{"closure in body", "func Sum(values []int) int { total := 0; add := func() { for _, v := range values { total += v } }; add(); return total }"},
+		{"ill-typed", "func Sum(values []int) int { total := 0; for _, v := range values { total += v }; return total + \"s\" }"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, "package demo\n\n"+tt.src)
+			// Only the last case is about a problem the checker reported. The rest are
+			// well typed, so each refuses on its shape and not on missing evidence.
+			if report.IllTyped != (tt.name == "ill-typed") {
+				t.Fatalf("the fixture's type errors are not what this case is about: %v", report.TypeErrors)
+			}
+			for _, result := range report.Results {
+				if result.Space != nil {
+					t.Errorf("the %s result %q states space:\n%s", result.Kind, result.Name, dumpResults(report))
+				}
+			}
+		})
+	}
+}
+
+// TestSpaceSumShapeIsSeparateFromTime covers the separation the third measure rests
+// on. A named slice type still ranges over a slice of fixed-width scalars, so the
+// time rule proves Θ(1 + n) for it, while the storage rule asks for the plain []int
+// spelling and states nothing. A supported growing bound is therefore not a storage
+// claim, in either direction.
+func TestSpaceSumShapeIsSeparateFromTime(t *testing.T) {
+	const src = "package demo\n\ntype Ints []int\n\n" +
+		"// Sum adds a named slice.\n" +
+		"func Sum(values Ints) int {\n" +
+		"\ttotal := 0\n" +
+		"\tfor _, v := range values {\n" +
+		"\t\ttotal += v\n" +
+		"\t}\n" +
+		"\treturn total\n" +
+		"}\n"
+	report, _ := analyzeSource(t, src)
+	result := declarationOf(t, report, "Sum")
+	if got := describeBound(result); got != "Θ(1 + n)/established" {
+		t.Errorf("Sum bound = %s, want Θ(1 + n)/established", got)
+	}
+	if result.Space != nil {
+		t.Errorf("Sum states storage from a supported time:\n%s", dumpResults(report))
+	}
+}
+
+// sumSpace is a record shaped exactly like the one the rules build for the canonical
+// slice sum, so a case below can break one half of it and be sure the rest holds.
+func sumSpace() analysis.Space {
+	space := coherentSpace()
+	total := analysis.Bound{
+		Kind:       analysis.Theta,
+		Expression: "1 + n",
+		Growth:     analysis.GrowthLinear,
+		Dimension:  analysis.Dimension{Name: "values", Symbol: "n", Definition: "n = len(values)"},
+		Certainty:  analysis.CertaintyEstablished,
+		Evidence:   []string{"the n elements the one ranged slice parameter holds"},
+	}
+	space.Total = &total
+	space.Evidence = append(space.Evidence, total.Evidence[0])
+	return space
+}
+
+// TestSpaceSupportedRefusesMalformedTotals checks the same gate over the third
+// measure. Each case breaks exactly one typed half of a record the proof would
+// establish, and none of them may render, so no consumer can print a total space
+// field for a measure the rules did not prove. No case is decided by reading a
+// rendered sentence.
+func TestSpaceSupportedRefusesMalformedTotals(t *testing.T) {
+	cases := []struct {
+		name    string
+		corrupt func(*analysis.Space)
+	}{
+		{"constant growth", func(s *analysis.Space) { s.Total.Growth = analysis.GrowthConstant }},
+		{"no growth", func(s *analysis.Space) { s.Total.Growth = analysis.GrowthNone }},
+		{"simplified expression", func(s *analysis.Space) { s.Total.Expression = "n" }},
+		{"foreign symbol", func(s *analysis.Space) { s.Total.Expression = "1 + m" }},
+		{"empty expression", func(s *analysis.Space) { s.Total.Expression = "" }},
+		{"upper bound", func(s *analysis.Space) { s.Total.Kind = analysis.BigO }},
+		{"unknown kind", func(s *analysis.Space) { s.Total.Kind = analysis.Unknown }},
+		{"colliding symbol", func(s *analysis.Space) {
+			s.Total.Dimension = analysis.Dimension{Name: "n", Symbol: "n", Definition: "n = len(n)"}
+			s.Total.Expression = "1 + n"
+		}},
+		{"foreign definition", func(s *analysis.Space) { s.Total.Dimension.Definition = "n = len(xs)" }},
+		{"unnamed parameter", func(s *analysis.Space) {
+			s.Total.Dimension = analysis.Dimension{Name: "", Symbol: "n", Definition: "n = len()"}
+		}},
+		{"second dimension", func(s *analysis.Space) {
+			s.Total.InnerDimension = analysis.Dimension{Name: "xs", Symbol: "m", Definition: "m = len(xs)"}
+		}},
+		{"conditional certainty", func(s *analysis.Space) { s.Total.Certainty = analysis.CertaintyConditional }},
+		{"assumption", func(s *analysis.Space) { s.Total.Assumptions = []string{"len is the built-in"} }},
+		{"no measure evidence", func(s *analysis.Space) { s.Total.Evidence = nil }},
+		{"blank measure evidence", func(s *analysis.Space) { s.Total.Evidence = []string{" "} }},
+		{"no joint evidence", func(s *analysis.Space) { s.Evidence = nil }},
+		{"foreign scope", func(s *analysis.Space) { s.Scope = "one entry into this loop" }},
+	}
+	coherent := sumSpace()
+	if !coherent.Supported() {
+		t.Fatal("the coherent record reads as unsupported, so the cases below prove nothing")
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			record := sumSpace()
+			tc.corrupt(&record)
+			if record.Supported() {
+				t.Error("the record reads as supported, want it refused")
+			}
+		})
+	}
+}
+
 // TestSpaceIsNotInferredFromConstantTime keeps the two proofs apart. Length reports
 // a supported constant time and states no storage, because its parameter is a slice
 // the storage rules do not admit.

@@ -63,9 +63,10 @@
 // annotations a file already holds.
 //
 // Time covers one execution or invocation. Iterations, evaluations and
-// cumulative work have separate fields and scopes. Scalar function summaries
-// include Additional space and Output space only when the analysis supports
-// both measures. No statement or expression inherits those fields.
+// cumulative work have separate fields and scopes. A declaration summary
+// includes Additional space and Output space only when the analysis supports
+// both measures, and Total space only when it also proves an input measure.
+// No statement or expression inherits those fields.
 package annotationplan
 
 import (

@@ -30,8 +30,8 @@ func (a *analyzer) indexedFacts(loop *ast.ForStmt) (indexedShape, bool) {
 	if len(body) != 3 || body[1] != ast.Stmt(loop) {
 		return indexedShape{}, false
 	}
-	accumulator, ok := a.indexedAccumulator(body[0], declaration, loop)
-	if !ok || !a.indexedResultIsInteger(declaration) || !a.indexedReturn(body[2], accumulator) {
+	accumulator, ok := a.zeroedAccumulator(body[0], declaration, loop)
+	if !ok || !a.resultIsPlainInt(declaration) || !a.returnsAccumulator(body[2], accumulator) {
 		return indexedShape{}, false
 	}
 	outerSlice, innerSlice, ok := a.indexedSlices(declaration)
@@ -187,14 +187,14 @@ func constantGuardCost(class classification) bool {
 	}
 }
 
-// indexedAccumulator checks the declaration's opening statement and returns the object
+// zeroedAccumulator checks the declaration's opening statement and returns the object
 // the fresh local it declares denotes.
 //
 // The accumulator has to be storage the declaration's own body declares ahead of the
-// loop, from the literal zero, so it is a local the pair adds up into rather than one of
+// loop, from the literal zero, so it is a local the loops add up into rather than one of
 // the parameters, one of the loop indices, or something another scope owns.
-func (a *analyzer) indexedAccumulator(statement ast.Stmt, declaration *ast.FuncDecl,
-	loop *ast.ForStmt) (*types.Var, bool) {
+func (a *analyzer) zeroedAccumulator(statement ast.Stmt, declaration *ast.FuncDecl,
+	loop ast.Node) (*types.Var, bool) {
 	assign, ok := statement.(*ast.AssignStmt)
 	if !ok || assign.Tok != token.DEFINE || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
 		return nil, false
@@ -210,9 +210,9 @@ func (a *analyzer) indexedAccumulator(statement ast.Stmt, declaration *ast.FuncD
 	return variable, true
 }
 
-// indexedResultIsInteger reports whether a declaration hands back exactly one unnamed
+// resultIsPlainInt reports whether a declaration hands back exactly one unnamed
 // result written as plain int.
-func (a *analyzer) indexedResultIsInteger(declaration *ast.FuncDecl) bool {
+func (a *analyzer) resultIsPlainInt(declaration *ast.FuncDecl) bool {
 	results := declaration.Type.Results
 	if results == nil || len(results.List) != 1 || len(results.List[0].Names) != 0 {
 		return false
@@ -232,9 +232,9 @@ func isInt(typ types.Type) bool {
 	return ok && basic.Kind() == types.Int
 }
 
-// indexedReturn reports whether one statement is an ordinary return handing back the
+// returnsAccumulator reports whether one statement is an ordinary return handing back the
 // accumulator and nothing else.
-func (a *analyzer) indexedReturn(statement ast.Stmt, accumulator *types.Var) bool {
+func (a *analyzer) returnsAccumulator(statement ast.Stmt, accumulator *types.Var) bool {
 	returnStatement, ok := statement.(*ast.ReturnStmt)
 	if !ok || len(returnStatement.Results) != 1 {
 		return false
@@ -253,7 +253,7 @@ func (a *analyzer) indexedReturn(statement ast.Stmt, accumulator *types.Var) boo
 func (a *analyzer) indexedSlices(declaration *ast.FuncDecl) (*types.Var, *types.Var, bool) {
 	var found [2]*types.Var
 	for _, field := range declaration.Type.Params.List {
-		if !a.indexedPlainIntSlice(field.Type) {
+		if !a.plainIntSlice(field.Type) {
 			return nil, nil, false
 		}
 		for _, name := range field.Names {
@@ -325,8 +325,8 @@ func innerIndexedLoop(body *ast.BlockStmt) (*ast.ForStmt, bool) {
 	return inner, ok
 }
 
-// indexedPlainIntSlice requires both the []int syntax and matching type evidence.
-func (a *analyzer) indexedPlainIntSlice(expr ast.Expr) bool {
+// plainIntSlice requires both the []int syntax and matching type evidence.
+func (a *analyzer) plainIntSlice(expr ast.Expr) bool {
 	slice, ok := expr.(*ast.ArrayType)
 	if !ok || slice.Len != nil || !a.isPlainInt(slice.Elt) {
 		return false

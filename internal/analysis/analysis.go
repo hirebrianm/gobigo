@@ -147,14 +147,14 @@
 //
 // # Logical storage
 //
-// Result.Space records additional and output space per invocation for
-// supported scalar functions. The working storage includes a logical call
-// frame and excludes inputs and the result. The result counts as output.
-// The proof uses the checked signature and the body independently of Time.
-// An absent measure is unknown, and Space.Supported is the one gate the
-// terminal report and the annotation plan both read before rendering either.
-// These estimates do not predict heap usage, stack bytes, compiler decisions
-// or garbage collection.
+// Result.Space distinguishes working storage from output per invocation.
+// Supported scalar functions and the slice sum use a fixed logical frame,
+// fixed-width locals and a single scalar result. The slice sum also reports
+// total space Θ(1 + n), counting the n existing input elements once. Iterating
+// through them needs only one element at a time. Spare capacity is excluded.
+//
+// Space proofs use the signature and body independently of Time. An absent
+// measure is unknown. These estimates do not predict runtime memory usage.
 //
 // # Cost model
 //

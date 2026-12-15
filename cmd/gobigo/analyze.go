@@ -265,6 +265,9 @@ func (r *runner) result(res analysis.Result, depth int) {
 	if res.Space != nil && res.Space.Supported() {
 		text += block(body, "additional space", []string{spaceLine(res.Space.Additional)})
 		text += block(body, "output space", []string{spaceLine(res.Space.Output)})
+		if res.Space.Total != nil {
+			text += block(body, "total space", []string{spaceLine(*res.Space.Total)})
+		}
 		if r.detail {
 			text += block(body, "space evidence", res.Space.Evidence)
 		}

@@ -41,6 +41,8 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 >   assume that `len` is the built-in function. Another file in the package could shadow it.
 > - **Scalar storage** — `Θ(1)` additional space and `Θ(1)` output space for supported scalar functions, reported by
 >   `analyze`, `explain`, and the `annotate` summary block of that declaration alone.
+> - **Slice sum storage** — `Θ(1)` working space and `Θ(1)` output space. Counting the input once gives
+>   `Θ(1 + n)` total logical space.
 >
 > The analyzer checks the body separately before assigning a loop bound. A function can inherit that
 > bound when its other statements do constant work, preserve the inputs and reach the loop exactly once.
@@ -1000,35 +1002,38 @@ a blank context line shown without the diff's leading space: `Input size` is the
 ```diff
 --- a/sum.go
 +++ b/sum.go
-@@ -1,10 +1,29 @@
+@@ -1,10 +1,32 @@
  package demo
 
 +// gobigo:begin
 +// gobigo| Function: Sum
 +// gobigo| Input size: n = len(values)
 +// gobigo| Time: Θ(1 + n)
++// gobigo| Additional space: Θ(1)
++// gobigo| Output space: Θ(1)
++// gobigo| Total space: Θ(1 + n)
 +// gobigo:end:sep
 +
  // Sum adds a slice.
  func Sum(values []int) int {
-+        // gobigo Time: Θ(1)
-         total := 0
++    // gobigo Time: Θ(1)
+     total := 0
++    // gobigo:begin
++    // gobigo| Input size: n = len(values)
++    // gobigo| Time: Θ(1 + n)
++    // gobigo| Iterations: n (per execution)
++    // gobigo:end
+     for _, v := range values {
 +        // gobigo:begin
-+        // gobigo| Input size: n = len(values)
-+        // gobigo| Time: Θ(1 + n)
-+        // gobigo| Iterations: n (per execution)
++        // gobigo| Input size: n = len(values) at range entry
++        // gobigo| Time: Θ(1)
++        // gobigo| Cumulative time: Θ(n)
++        // gobigo| Executions: n (per execution)
 +        // gobigo:end
-         for _, v := range values {
-+                // gobigo:begin
-+                // gobigo| Input size: n = len(values) at range entry
-+                // gobigo| Time: Θ(1)
-+                // gobigo| Cumulative time: Θ(n)
-+                // gobigo| Executions: n (per execution)
-+                // gobigo:end
-                 total += v
-         }
-+        // gobigo Time: Θ(1)
-         return total
+         total += v
+     }
++    // gobigo Time: Θ(1)
+     return total
  }
 ```
 
@@ -1274,6 +1279,13 @@ an explicit return. A function can consist of the return alone. Calls, loops and
 this rule. The estimates describe logical storage. They do not predict heap allocation, stack bytes
 or garbage collection.
 
+**Total space for the canonical slice sum.** The supported function takes one `[]int`, initializes
+a local to zero, adds each value to that local in one range loop and returns the resulting `int`.
+A single accumulator and one element at a time suffice, so working storage stays constant.
+Counting the existing `n` input elements once gives `Θ(1 + n)` total logical space. An empty or nil
+slice still needs the fixed working storage and result. The estimate excludes unused capacity
+and makes no claim about runtime allocations.
+
 **A loop's body count is a frequency, not a bound.** The first increment of loop analysis counts exactly how many
 times the body of a bounded range loop is entered per entry into that loop, and `explain` states it under `body
 entries`. A range statement is reported as the statement it is; the count is an optional extra fact on that result,
@@ -1512,8 +1524,8 @@ func Twice(x int) int {
 }
 ```
 
-Running `gobigo strip twice.go` restores the original file. Functions outside this rule keep their
-time annotations without space fields.
+Running `gobigo strip twice.go` restores the original file. When no storage proof applies, the summary
+retains the time field alone or with other supported time information.
 
 And this is the real `gobigo explain` output for the canonical sum, where the loop qualifies for the linear proof and
 the declaration lifts it:
@@ -1539,6 +1551,13 @@ the declaration lifts it:
         counted at range entry, and values is that same parameter
         the checker reported no problem anywhere in the declaration, so its evidence is
         complete rather than partly missing
+    additional space: Θ(1) per invocation
+    output space: Θ(1) per invocation
+    total space: Θ(1 + n) per invocation
+    space evidence:
+        a fixed logical call frame plus fixed-width locals, excluding inputs and results
+        one fixed-width scalar returned
+        the n input elements count once alongside constant working and output space
     statement, line 5:2: Θ(1)
       short declaration of supported scalar values
       because: every initializer is a supported fixed-width scalar operation
@@ -1591,6 +1610,10 @@ entry, so a zero-length slice executes it zero times and performs zero work, and
 nor a part of the loop's or the declaration's — nothing is summed into either twice. It says nothing about how many
 times the enclosing invocation reaches the loop, which is a question this analysis does not answer. No other result
 here carries one: not the declaration, not the loop, not the statements outside the body.
+
+The declaration carries three storage measures and no other target here does. Additional and output space are the
+two constants, and total space counts the `n` input elements once beside them, stated in the size and symbol the
+bound above already names.
 
 And this is the real `gobigo explain` output for one halving loop, whose shape the proof and its narrow lift are
 stated for: the loop is the declaration's first statement and the closing return hands back the same parameter, so
