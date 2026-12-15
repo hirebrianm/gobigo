@@ -234,10 +234,16 @@ func evidenceText(result analysis.Result) string {
 // rules support.
 //
 // It carries the rules that produced the target's own bound, which is the one part
-// of a supported result the annotation states nowhere else. An unsupported target
-// gets no field: its explanation is already rendered inside its Time value, and
-// repeating the same long sentence twice in one block would say nothing new.
+// of a supported result the annotation states nowhere else. A scan declaration is
+// the one unsupported target that gets it, because what its block states is two
+// cases and the reason behind each is stated nowhere else. Every other unsupported
+// target gets no field: its explanation is already rendered inside its Time value,
+// and repeating the same long sentence twice in one block would say nothing new.
 func reasonFor(result analysis.Result) (annotate.Field, bool) {
+	if cases := result.Cases(); cases != nil {
+		return annotate.Field{Label: "Reason",
+			Value: join([]string{cases.Best.Reason, cases.Worst.Reason})}, true
+	}
 	detail := evidenceText(result)
 	if detail == "" {
 		return annotate.Field{}, false

@@ -1305,44 +1305,48 @@ allocates no retained storage beyond the constant-size result.
 
 ### 7.3 Linear traversal with early return and input-dependent paths
 
-Proposed behavior; not implemented.
+For this exact scan, `annotate --detail=summary` writes the following block. The two case fields
+share one definition of the input size and one assumption about `len`.
 
 ```go
 // gobigo:begin
 // gobigo| Function: FirstIndex
 // gobigo| Input size: n = len(values)
-// gobigo| Time (best): Θ(1)
-// gobigo| Time (worst): Θ(n)
-// gobigo| Iterations: O(n) (total)
-// gobigo| Reason: the scan stops at the first match, so the trip count
-// gobigo+ ranges from 1 to n for nonempty input, and is 0 for empty input.
+// gobigo| Time (best): Θ(1) (conditional)
+// gobigo| Time (worst): Θ(1 + n) (conditional)
+// gobigo| Assumptions: the predeclared len is not shadowed by a declaration in another file of the
+// gobigo+ same package, which this analysis cannot read
 // gobigo:end:sep
 
 func FirstIndex(values []int, target int) int {
-    // gobigo Time: O(n) | Iterations: O(n) (total)
     for i := 0; i < len(values); i++ {
-        // gobigo Time: Θ(1) | Evaluations: O(n) (total)
         if values[i] == target {
-            // gobigo Time: Θ(1) | Executions: 0 or 1 (total)
             return i
         }
     }
-    // gobigo Time: Θ(1)
     return -1
 }
 ```
 
-The scan stops at the first match, so the trip count is input-dependent: best case `Θ(1)` (match at the
-front), worst case `Θ(n)` (match at the end or absent). The `O(n)` upper bound holds for every input. The case
-split is recorded in the function's summary block rather than folded into a single misleading number, and the
-loop's own `Iterations` is reported as the bound `O(n)` rather than as an exact count, because it is not exact.
-The `if` condition is evaluated once per trip, so its `Evaluations` are input-dependent like the trip count —
-between 1 and `n` for nonempty input, and 0 for empty input — and are reported as the bound `O(n) (total)`,
-never as an exact `n`.
+| Input | Comparisons | Loop guard evaluations | Return |
+| --- | --- | --- | --- |
+| Empty slice | 0 | 1 | `-1` |
+| First match at index `k` | `k + 1` | `k + 1` | `k` |
+| No match | `n` | `n + 1` | `-1` |
 
-The `return` inside the loop executes zero or one times per call. That is why its annotation reports
-per-execution time and execution count separately: the two are different claims, and neither implies the
-other.
+For a nonempty slice, a match at the front takes one comparison. A first match at the last
+element and an absent target each require all `n` comparisons. Only the miss reaches the failed
+guard and final return. Every step costs constant time. The leading one in `Θ(1 + n)` accounts
+for fixed work even on an empty slice.
+
+`analyze` and `explain` report the cases on the function. A sibling file could shadow `len`.
+Neither case supplies a single established time for `check --max-time=constant`, so the verdict
+remains inconclusive.
+
+**Planned statement counts.** The loop and equality test would each report a total of zero
+for an empty slice and one to `n` for a nonempty slice. The return inside the loop would
+report zero or one execution in total. These counts are separate from the existing
+per-execution costs and are not emitted for this shape yet.
 
 ### 7.4 Logarithmic iteration
 
@@ -2016,7 +2020,7 @@ the concept document's correctness strategy.
 | MTH-1 | Math accuracy | Fixture with independent nested loops over `a` and `b` of sizes `n` and `m`. | The body's cumulative time is `Θ(n·m)`; the construct's total inclusive time is `Θ(1 + n·(m+1))`; the outer `Iterations` is `n` and the inner `Iterations` is `m (per outer iteration)`; the body's total `Executions` is `n·m`. |
 | MTH-2 | Math accuracy | The same construct with `m = 0`, and with both `n = 0` and `m = 0`. | `Θ(1 + n·(m+1))` evaluates to `Θ(n)` when `m = 0` (not `Θ(0)`), and to `Θ(1)` when both are empty; the body's execution count is reported as `0` in both cases. |
 | MTH-3 | Math accuracy | Triangular loop with a guarded increment. | Annotation counts match section 7.5. The inner loop runs exactly n(n-1)/2 times in total. The increment runs zero to that many times, depending on the values. |
-| MTH-4 | Math accuracy | Fixture whose best case is `Θ(1)` and worst case is `Θ(n)`. | The summary reports `Time (best): Θ(1)` and `Time (worst): Θ(n)` separately; no single unqualified bound is presented as covering both cases. |
+| MTH-4 | Math accuracy | First-match scan in section 7.3. | The summary reports conditional `Time (best): Θ(1)` and `Time (worst): Θ(1 + n)` separately. It omits unqualified time and states the built-in len assumption. |
 | MTH-5 | Math accuracy | Map-based function annotated under the uniform hashing cost model. | Expected-case bounds carry `(conditional)` with the model named in `Assumptions`; map operation costs are reported under `Time (expected)`, never as unqualified worst-case bounds; `Limitations` states that the Go language guarantees no worst-case bound for map operations. |
 | FAIL-1 | Failure handling | Read-only target file; target path that does not exist. | Actionable errors; no partial writes; other selected targets still processed atomically. |
 | FAIL-2 | Failure handling | File modified between analysis and write, simulated for both `annotate` and `strip`. | Write aborted with a conflict report; original bytes preserved; exit status 1. |

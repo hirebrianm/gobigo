@@ -17,9 +17,13 @@
 //     does not include the cost of declaring the function, and it never includes
 //     a nested closure's body unless that body is actually invoked.
 //
-// No best, worst, expected, or amortized case is claimed. Every bound is a
-// statement about the cost of the target for any input, which for a
-// constant-time operation makes the case distinction vacuous.
+// No expected or amortized case is claimed anywhere, and Result.Time is never
+// a case distinction. Every bound there is a statement about the cost of the
+// target for any input, which for a constant-time operation makes the case
+// distinction vacuous. The one place a case is stated at all is the
+// first-match scan below, which carries its best and worst bounds as two
+// separate conditional records beside an unknown single time rather than as
+// one bound of the target.
 //
 // # Loop trip counts and linear time
 //
@@ -234,6 +238,27 @@
 // The loop indices increase to n. Both i + 1 and each post value are at
 // most n, so the indices cannot overflow. Counter overflow affects only
 // the returned value. The inner loop has no separate time proof.
+//
+// # Two conditional cases of a first-match scan
+//
+// The declaration
+//
+//	func FirstIndex(values []int, target int) int {
+//	    for i := 0; i < len(values); i++ {
+//	        if values[i] == target { return i }
+//	    }
+//	    return -1
+//	}
+//
+// carries Result.Search on the declaration alone. A match at the front
+// takes one comparison. A first match at the end and a miss each take n.
+// Only a miss reaches the final return. For an empty slice both cases
+// require one guard and zero comparisons.
+//
+// The tight bounds Θ(1) and Θ(1 + n) assume built-in len. Result.Time
+// remains unknown, so neither case can determine a budget verdict.
+// The rule checks each reference by object identity and requires the
+// exact control flow shown above.
 //
 // # Direct calls to scalar leaves
 //
@@ -573,6 +598,12 @@ type Result struct {
 	// Triangular holds conditional dependent counts on the outer loop of a pair
 	// whose inner length is what the outer index leaves of the same slice.
 	Triangular *Triangular
+	// Search holds the two conditional time cases of one recognized first-match
+	// scan. It belongs to the declaration alone, never to a statement or an
+	// expression inside it, and Result.Time stays unknown beside it. Consumers
+	// read it through Result.Cases, which refuses a record that is absent,
+	// unsound, or contradicted by a supported bound.
+	Search *SearchCases
 	// Space holds per-invocation logical storage. Nil means unknown.
 	Space *Space
 }
@@ -837,6 +868,47 @@ type Triangular struct {
 	Assumptions []string
 	// Evidence names the facts that establish the counts, one clause per fact.
 	Evidence []string
+}
+
+// SearchCases gives tight best and worst times for a first-match scan.
+// Both depend on the same input length and built-in len assumption.
+type SearchCases struct {
+	// Scope states what both bounds are measured against, which is one invocation
+	// of the declaration they belong to.
+	Scope string
+	// Size is the one input size both cases are stated in, the length the slice
+	// parameter held when the declaration was entered.
+	Size Dimension
+	// Best and Worst are the two cases, each a tight bound over the same size.
+	Best  SearchCase
+	Worst SearchCase
+	// Certainty is how much evidence supports the pair. It is conditional, because
+	// the size comes from a built-in this analysis cannot settle for the whole
+	// package.
+	Certainty Certainty
+	// Assumptions lists the one precondition both cases share, which is the only
+	// precondition either depends on.
+	Assumptions []string
+}
+
+// SearchCase describes one extreme over all inputs of a given size.
+type SearchCase struct {
+	// Case names the case in the analysis's own vocabulary, "best" or "worst", so
+	// a consumer reads which case it holds without comparing rendered text.
+	Case string
+	// Kind is the asymptotic relation the case asserts. It is Theta for both,
+	// because each is a tight bound of the case it names.
+	Kind Kind
+	// Growth is the growth class the case asserts, which is what decides the size
+	// its expression is written in.
+	Growth Growth
+	// Expression is the bounded function of the input size, written in the symbol
+	// the pair's Dimension carries.
+	Expression string
+	// Evidence names the facts that establish the case, one clause per fact.
+	Evidence []string
+	// Reason states briefly what the case covers and what it costs.
+	Reason string
 }
 
 // Dimension is one input size: the parameter it is derived from, the symbol it is

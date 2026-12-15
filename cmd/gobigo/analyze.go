@@ -238,9 +238,13 @@ func (r *runner) section(display string, file syntax.File, result analysis.Repor
 // type checker, and block escapes every entry, so nothing here has to.
 func (r *runner) result(res analysis.Result, depth int) {
 	indent := strings.Repeat("  ", depth+1)
-	text := indent + entry(res) + "\n"
+	cases := res.Cases()
+	text := indent + entry(res, cases) + "\n"
 	body := strings.Repeat("  ", depth+2)
-	if !res.Supported() || r.detail {
+	// A scan states its two cases and no single bound, so its generic reason is not
+	// printed beside them: it would repeat in prose what the block below renders, and
+	// a second reason for one target says nothing the first did not.
+	if cases == nil && (!res.Supported() || r.detail) {
 		text += block(body, "", []string{r.reason(res)})
 	}
 	if size := timeSize(res); size != "" {
@@ -260,6 +264,12 @@ func (r *runner) result(res analysis.Result, depth int) {
 	}
 	if res.Triangular != nil && r.detail {
 		text += block(body, "triangular counts", triangularCounts(res.Triangular, res.Supported()))
+	}
+	if cases != nil {
+		text += block(body, "", searchCaseLines(cases))
+		if r.detail {
+			text += block(body, "case evidence", searchCaseEvidence(cases))
+		}
 	}
 	if res.Cumulative != nil {
 		text += block(body, "cumulative work", []string{cumulativeWork(res.Cumulative, res.Kind)})
@@ -439,17 +449,30 @@ func noun(count int, one, many string) string {
 	return many
 }
 
+// searchHeading is what a scan's own line states in place of a bound. The declaration
+// proves none, and "unknown" beside a pair of proved cases would read as though neither
+// case were proved.
+const searchHeading = "two conditional cases"
+
 // entry renders one result as its label, its physical position, and its bound.
 // Every result the analysis reports carries the exact node it classifies, so the
 // position is always the construct's own. The label names declarations by the
 // names the source gave them, so it is escaped like the rest of the report.
-func entry(res analysis.Result) string {
+//
+// A result carrying two conditional cases names them in the bound's place, because a
+// case is not a bound of the declaration and the unknown this rendering would otherwise
+// print is stated in the block below instead.
+func entry(res analysis.Result, cases *analysis.SearchCases) string {
 	start := res.Target.Range.Start
 	position := fmt.Sprintf(", line %d", start.Line)
 	if res.Kind != analysis.TargetFunction {
 		position += fmt.Sprintf(":%d", start.Column)
 	}
-	return report.Escape(label(res)) + position + ": " + report.Bound(res.Time)
+	heading := report.Escape(label(res)) + position + ": "
+	if cases != nil {
+		return heading + searchHeading
+	}
+	return heading + report.Bound(res.Time)
 }
 
 // bodyEntries states one range statement's established body count.
@@ -555,6 +578,53 @@ func triangularCounts(pair *analysis.Triangular, withBound bool) []string {
 	lines := append([]string{"size: " + pair.Size.Definition + ", the length every figure is stated in"}, counts...)
 	for _, assumption := range pair.Assumptions {
 		lines = append(lines, "assuming: "+assumption)
+	}
+	return lines
+}
+
+// searchCaseLines states the two cases of one recognized scan, each on its own line, with
+// the one size and the one precondition both share.
+//
+// Neither case is the cost of the declaration and neither covers the other, so they are
+// stated side by side and nothing here decides which case an input falls in. The size and
+// the assumption come from the record's own fields, so both are stated once.
+func searchCaseLines(cases *analysis.SearchCases) []string {
+	lines := []string{
+		caseLine(cases.Best, cases),
+		caseLine(cases.Worst, cases),
+		"size: " + cases.Size.Definition + ", measured " + cases.Scope,
+	}
+	for _, assumption := range cases.Assumptions {
+		lines = append(lines, "assuming: "+assumption)
+	}
+	return lines
+}
+
+// caseLine renders one case as its bound and the brief explanation the analysis states
+// behind it. The bound goes through the report's own renderer, so a figure is spelled the
+// same way here as everywhere else in the report.
+func caseLine(c analysis.SearchCase, cases *analysis.SearchCases) string {
+	bound := analysis.Bound{
+		Kind:       c.Kind,
+		Growth:     c.Growth,
+		Expression: c.Expression,
+		Certainty:  cases.Certainty,
+	}
+	return c.Case + ": " + report.Bound(bound) + ", " + c.Reason
+}
+
+// searchCaseEvidence states the facts each case rests on, one clause per fact, each named
+// with the case it establishes.
+//
+// The two cases are proved separately and rest on different facts, so the clauses are
+// labelled rather than merged into one list. A case the record holds no evidence for
+// states nothing, which the gate has already refused.
+func searchCaseEvidence(cases *analysis.SearchCases) []string {
+	var lines []string
+	for _, c := range []analysis.SearchCase{cases.Best, cases.Worst} {
+		for _, clause := range c.Evidence {
+			lines = append(lines, c.Case+": "+clause)
+		}
 	}
 	return lines
 }

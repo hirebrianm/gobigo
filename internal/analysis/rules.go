@@ -65,6 +65,11 @@ type classification struct {
 	// to the outer loop statement alone, and like Indexed it is conditional, so it
 	// carries the assumptions its size rests on and is never composed into a bound.
 	triangular *Triangular
+	// search is the pair of conditional time cases one recognized first-match scan
+	// states, or nil for every declaration the rules do not recognize. It belongs
+	// to the declaration alone, rides beside an unknown bound that is never replaced
+	// by one of the cases, and is never composed into anything.
+	search *SearchCases
 	// space is the logical storage one declaration sets aside per invocation, or nil
 	// when the storage rules prove nothing. It is proved independently of the bound
 	// above, so a constant cost never stands for a constant storage.

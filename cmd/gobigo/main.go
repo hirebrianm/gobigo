@@ -225,6 +225,18 @@ What the analysis reports today:
   for the increment. Each total covers one entire outer traversal.
   The constant budget stays inconclusive because len could be shadowed.
 
+  The first-match scan walks a []int from zero and returns the index
+  of the first element equal to the target, or minus one when there is
+  none. Its summary states two tight conditional cases rather than one
+  bound. Best is Θ(1), because a match at the front ends the call after
+  one comparison. Worst is Θ(1 + n), because a match at the last
+  position or none at all compares every element. An empty slice
+  performs the one guard that fails and no comparison. Both cases share
+  the size n = len(values) at entry and assume built-in len, so the
+  constant budget stays inconclusive and no unqualified time is
+  reported. No iteration annotation exists for this shape yet, and no
+  statement inside it changed.
+
   A range with only "if v > 0 { count++ }" takes Θ(1 + n). The condition
   runs n times. The increment runs 0 to n times depending on the values.
   Both counts are zero for an empty slice. The comparison must use a fresh

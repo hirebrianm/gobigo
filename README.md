@@ -28,12 +28,13 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 > **Project status** — M2 loop analysis and M3 space analysis are complete for the examples below.
 > M4 adds slice capacity reads, selected direct calls in the same file and two conditional
 > [math/bits models](#two-modeled-standard-operations). M5 adds
-> [direct halving recursion](#one-halving-recursion) and a conditional time bound for the
-> [equal-pair comparison](#example).
+> [direct halving recursion](#one-halving-recursion), a conditional time bound for the
+> [equal-pair comparison](#example), and two conditional time cases for a
+> [first-match scan](docs/annotations.md#73-linear-traversal-with-early-return-and-input-dependent-paths).
 >
 > The `gobigo` CLI implements `analyze`, `explain`, `check`, `annotate`, `strip`, `help`, and `version`. Analysis
 > covers time and logical storage within a single file. It reports `Θ(1)` for supported constant work and explains any unknowns.
-> Case distinctions and optimization advice remain outside the current scope.
+> Optimization advice and estimates based on an input distribution remain outside the current scope.
 >
 > - **Single slice range** — `Θ(1 + n)` for `n` body executions, where `n` is the slice length at entry.
 > - **Integer halving** — `Θ(1 + log₂ N)` for `⌊log₂ N⌋` assignments and one more comparison, where
@@ -50,6 +51,8 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 >   call on half the input, where `N` is the input value clamped at one.
 > - **Dependent pair of indexed loops** — `Θ(1 + n²) (conditional)` per invocation for the equal-pair
 >   comparison, where `n` is the slice length at entry. The bound assumes `len` is the built-in.
+> - **First-match scan** — best case `Θ(1)` for a match at the front, worst case `Θ(1 + n)`
+>   for a last-position match or an absent target. Both assume built-in `len`.
 > - **Scalar storage** — `Θ(1)` additional space and `Θ(1)` output space for supported scalar functions, reported by
 >   `analyze`, `explain`, and the `annotate` summary block of that declaration alone.
 > - **Slice sum storage** — `Θ(1)` working space and `Θ(1)` output space. Counting the input once gives

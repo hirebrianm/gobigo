@@ -392,7 +392,12 @@ active, including the base case.
 
 For the [triangular traversal](../README.md#example), the function and its outer loop take
 `Θ(1 + n²)` time assuming built-in `len`. Each of the `n·(n - 1)/2` comparisons costs constant
-time whether or not the values match. Other recurrences and case-specific bounds remain open.
+time whether or not the values match.
+
+The [first-match scan](annotations.md#73-linear-traversal-with-early-return-and-input-dependent-paths)
+has separate conditional time bounds. The best case takes Θ(1) and the worst takes Θ(1 + n).
+A match at the front stops the scan immediately. An absent target requires all n comparisons.
+Both cases assume built-in len. The constant-time budget remains inconclusive.
 
 | Milestone | Deliverable and acceptance criteria |
 | --- | --- |

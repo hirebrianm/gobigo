@@ -195,6 +195,12 @@ func (a *analyzer) classifyDeclaration(funcDecl *ast.FuncDecl) classification {
 			return lifted
 		}
 	}
+	// A recognized scan is not lifted. Its two cases are two conditional bounds of
+	// two different inputs, and neither is the cost of the declaration, so the
+	// declaration keeps an unknown single time and the cases ride beside it.
+	if cases, ok := a.searchCase(funcDecl); ok {
+		return cases
+	}
 	composed := a.composeBody(funcDecl.Body.List)
 	if composed.supported() {
 		return composed

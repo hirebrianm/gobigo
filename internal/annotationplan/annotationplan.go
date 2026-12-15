@@ -63,9 +63,13 @@
 // annotations a file already holds.
 //
 // Time covers one execution or invocation. Iterations, evaluations and
-// cumulative work have separate fields and scopes. A declaration summary
-// includes Additional space and Output space only when the analysis supports
-// both measures, and Total space only when it also proves an input measure.
+// cumulative work have separate fields and scopes. A recognized first-match
+// scan is the one declaration whose summary states two cases, `Time (best)`
+// and `Time (worst)`, and no unqualified `Time`, because the analysis proves
+// two conditional bounds of the scan and no single one.
+// A declaration summary includes Additional space and Output space only when the
+// analysis supports both measures, and Total space only when it also proves an
+// input measure.
 // The slice clone, frequency map and temporary buffer include shared
 // conditions. The clone and buffer also report cumulative allocation.
 // No statement or expression inherits those fields.

@@ -1,0 +1,429 @@
+package main
+
+import (
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// scanFixture is the canonical first-match scan. It is the shape the two time cases are
+// proved for and the only declaration in the file, so every figure the CLI states about
+// the scan belongs to it alone.
+const scanFixture = `package demo
+
+func FirstIndex(values []int, target int) int {
+	for i := 0; i < len(values); i++ {
+		if values[i] == target {
+			return i
+		}
+	}
+	return -1
+}
+`
+
+const (
+	// scanReason is why the declaration reports no single time. The check command prints
+	// it beside a bound that renders as unknown, so it names no figure of its own.
+	scanReason = "the scan stops at the first match, so its inclusive time depends on where the target " +
+		"is and is stated as two separate conditional cases rather than as one tight bound"
+
+	// scanBest and scanWorst are the two cases as the report renders them, each with the
+	// explanation behind it. Neither is the cost of the declaration.
+	scanBest = "best: Θ(1) (conditional), a match at the front ends the scan after one comparison, " +
+		"and an empty slice performs no comparison at all"
+	scanWorst = "worst: Θ(1 + n) (conditional), a last-position match or a miss requires a full scan"
+
+	// scanSize is the one quantity both cases are stated in, together with the scope both
+	// are measured over.
+	scanSize = "size: n = len(values), measured per invocation of this declaration"
+
+	// scanLoopReason is the reason the loop keeps, because the scan's cases belong to the
+	// declaration and not to any statement inside it.
+	scanLoopReason = "loops are not supported; the number of iterations depends on a bound this analysis " +
+		"does not evaluate"
+)
+
+// scanFields are the fields the declaration's block carries, in the order they sit in.
+// The educational level folds the reasoning into the same block and adds nothing else.
+var scanFields = []string{"Function", "Input size", "Time (best)", "Time (worst)", "Assumptions"}
+
+// scanAssumption is the one precondition both cases share, as the serializer writes it,
+// with the wrap its own column budget puts in the middle of it.
+const scanAssumption = "// gobigo| Assumptions: the predeclared len is not shadowed by a declaration in " +
+	"another file of the\n// gobigo+ same package, which this analysis cannot read"
+
+// TestExplainStatesTheTwoCasesOfAScan covers how the CLI presents the scan.
+//
+// Reasoning: the declaration has two costs and no single one, so its own line names the
+// two cases in place of a bound and the block below states each once, with the shared size
+// and precondition stated once for both. The generic reason is not printed beside them,
+// because it would repeat in prose what the block renders. No statement inside the body
+// carries a case, because a case is a fact about one invocation of the whole declaration
+// and not about any one target within it.
+func TestExplainStatesTheTwoCasesOfAScan(t *testing.T) {
+	workspace(t, map[string]string{"demo.go": scanFixture})
+	stdout, stderr, code := execute(t, "explain", "demo.go")
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+
+	heading := fmt.Sprintf("func FirstIndex, line %d:", lineOf(t, scanFixture, "func FirstIndex("))
+	own := declarationEntry(stdout, heading)
+	entry := flatten(own)
+	for _, want := range []string{heading + " two conditional cases", scanBest, scanWorst, scanSize} {
+		if !strings.Contains(entry, want) {
+			t.Errorf("the declaration does not state %q:\n%s", want, entry)
+		}
+	}
+	if !strings.Contains(entry, "assuming: "+lenPrecondition) {
+		t.Errorf("the declaration does not state the precondition both cases share:\n%s", entry)
+	}
+
+	// Each case, the size and the precondition are stated once for the whole declaration,
+	// and the unknown bound and the generic reason are not printed a second time beside
+	// the two cases the block already states.
+	for _, once := range []string{"n = len(values)", lenPrecondition, "Θ(1) (conditional)", "Θ(1 + n) (conditional)",
+		"two conditional cases"} {
+		if count := strings.Count(entry, once); count != 1 {
+			t.Errorf("%q is stated %d times inside the entry, want once:\n%s", once, count, entry)
+		}
+	}
+	if strings.Contains(entry, "unknown") || strings.Contains(entry, scanReason) {
+		t.Errorf("the entry restates an unknown bound or a reason beside its two cases:\n%s", entry)
+	}
+	if strings.Contains(entry, "conditional on:") {
+		t.Errorf("the entry restates the precondition the assuming line already carries:\n%s", entry)
+	}
+
+	// Each case opens its own line, which is what keeps the block scannable instead of one
+	// wrapped paragraph.
+	for _, lead := range []string{"best:", "worst:", "size:", "assuming:"} {
+		found := false
+		for _, line := range strings.Split(own, "\n") {
+			if strings.HasPrefix(strings.TrimSpace(line), lead) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("no line of the block opens with %q:\n%s", lead, own)
+		}
+	}
+	// The block wraps, so the count is over the same flattened text the checks above read.
+	if count := strings.Count(flatten(stdout), scanWorst); count != 1 {
+		t.Errorf("the worst case is stated %d times, want once:\n%s", count, stdout)
+	}
+
+	// Each case rests on its own facts, so explain names the facts behind both, each with
+	// the case it establishes. The empty input and the absent match are each accounted for
+	// by the case that covers them, and the two paths of the worst case are told apart,
+	// which is what keeps the pair from reading as one number.
+	evidence := flatten(entryOf(t, stdout, "case evidence:"))
+	for _, want := range []string{
+		"best: every call evaluates the initial loop guard, even for an empty slice",
+		"best: a match at the front needs just one fixed-width comparison",
+		"worst: the index starts at 0 and increases by one up to n without overflowing",
+		"worst: a nonempty slice needs 1 to n comparisons, each with constant work",
+		"worst: a first match at the last position returns its index from inside the loop",
+		"worst: only an absent target reaches the failed guard and returns -1",
+	} {
+		if !strings.Contains(evidence, want) {
+			t.Errorf("the evidence does not state %q:\n%s", want, evidence)
+		}
+	}
+	// Each case opens its own clause, so the label says which of the two a fact
+	// establishes rather than leaving the reader to guess from the sentence.
+	for _, lead := range []string{"best:", "worst:"} {
+		if count := strings.Count(evidence, lead+" "); count < 2 {
+			t.Errorf("the evidence states %d %s clauses, want at least two:\n%s", count, lead, evidence)
+		}
+	}
+
+	// The scan is one invocation of one declaration, so no statement inside it carries a
+	// case. The loop keeps the unknown and the reason the ordinary rules give it, which is
+	// what this milestone leaves untouched.
+	loop := fmt.Sprintf("statement, line %d:%d:",
+		lineOf(t, scanFixture, "for i := 0; i < len(values); i++ {"), columnOf(t, scanFixture, "for i := 0;"))
+	if entry := flatten(entryOf(t, stdout, loop)); !strings.Contains(entry, scanLoopReason) {
+		t.Errorf("the loop lost the reason it still owes:\n%s", entry)
+	} else if strings.Contains(entry, scanBest) {
+		t.Errorf("the loop carries the two cases the declaration states alone:\n%s", entry)
+	}
+}
+
+// declarationEntry returns one declaration's own report lines, stopping at the first
+// nested entry, so a count about a figure inside the declaration is not satisfied by the
+// statements and expressions the explain command reports beneath it.
+func declarationEntry(stdout, heading string) string {
+	lines := strings.Split(stdout, "\n")
+	own := []string{}
+	inside := false
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		indent := len(line) - len(strings.TrimLeft(line, " "))
+		if !inside {
+			if !strings.HasPrefix(trimmed, heading) {
+				continue
+			}
+			inside = true
+			own = append(own, line)
+			continue
+		}
+		if line == "" || len(strings.TrimLeft(line, " ")) <= indent {
+			break
+		}
+		if strings.HasPrefix(trimmed, "statement, line ") || strings.HasPrefix(trimmed, "expression, line ") {
+			break
+		}
+		own = append(own, line)
+	}
+	return strings.Join(own, "\n")
+}
+
+// columnOf returns the one-based column an anchor starts at on its own line, which is how
+// the report names a nested target.
+func columnOf(t *testing.T, source, anchor string) int {
+	t.Helper()
+	offset := strings.Index(source, anchor)
+	if offset < 0 {
+		t.Fatalf("fixture does not contain the anchor %q", anchor)
+	}
+	start := strings.LastIndex(source[:offset], "\n") + 1
+	return offset - start + 1
+}
+
+// TestAnalyzeStatesTheTwoCasesOfAScan covers what the summary command reports.
+//
+// Reasoning: the summary states a declaration and never a statement inside it, so it
+// carries the same two cases the explain command does and nothing else about the scan.
+// The size and the precondition are stated once each, because a summary of one
+// declaration repeats nothing.
+func TestAnalyzeStatesTheTwoCasesOfAScan(t *testing.T) {
+	workspace(t, map[string]string{"demo.go": scanFixture})
+	stdout, _, code := execute(t, "analyze", "demo.go")
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d", code, exitSuccess)
+	}
+	entry := flatten(entryOf(t, stdout, "func FirstIndex,"))
+	for _, want := range []string{"func FirstIndex, line 3: two conditional cases", scanBest, scanWorst, scanSize} {
+		if !strings.Contains(entry, want) {
+			t.Errorf("the summary lacks %q:\n%s", want, entry)
+		}
+	}
+	if !strings.Contains(entry, "assuming: "+lenPrecondition) {
+		t.Errorf("the summary does not state the precondition both cases share:\n%s", entry)
+	}
+	// The summary states no unknown bound and no reason beside the two cases, because a
+	// case is proved and a second statement of the same absence says nothing new.
+	if strings.Contains(entry, "unknown") || strings.Contains(entry, scanReason) {
+		t.Errorf("the summary restates an unknown bound or a reason beside its two cases:\n%s", entry)
+	}
+	// The size and the precondition are shared by both cases and so appear once.
+	for _, once := range []string{"n = len(values)", lenPrecondition} {
+		if count := strings.Count(entry, once); count != 1 {
+			t.Errorf("%q is stated %d times in the summary, want once:\n%s", once, count, entry)
+		}
+	}
+	// The scan's own statements are not targets of a summary, so nothing about the loop,
+	// the guard or the closing return appears here. The evidence behind each case belongs
+	// to explain alone, because a summary states a declaration and never its proof.
+	for _, unwanted := range []string{"statement,", "expression,", "conditional execution", "case evidence:"} {
+		if strings.Contains(stdout, unwanted) {
+			t.Errorf("the summary carries %q:\n%s", unwanted, stdout)
+		}
+	}
+}
+
+// Neither conditional case provides the unconditional bound required by QA.
+func TestScanIsInconclusiveUnderTheConstantBudget(t *testing.T) {
+	workspace(t, map[string]string{"demo.go": scanFixture})
+	stdout, _, code := execute(t, "check", "--max-time=constant", "demo.go")
+	if code != checkInconclusive {
+		t.Fatalf("exit code = %d, want %d:\n%s", code, checkInconclusive, stdout)
+	}
+	report := flatten(stdout)
+	for _, want := range []string{"outcome: inconclusive", "0 over", "1 unknown", scanReason} {
+		if !strings.Contains(report, want) {
+			t.Errorf("the run does not report %q:\n%s", want, stdout)
+		}
+	}
+	// The declaration decides nothing here, so no figure of either case may be printed
+	// beside that verdict: a number there would read as a bound of the declaration.
+	if strings.Contains(report, "Θ") {
+		t.Errorf("the run states a figure for a declaration it decided nothing about:\n%s", stdout)
+	}
+
+	// An exclusion removes the evaluation rather than settling it, so the run then decided
+	// nothing for the same reason it did before.
+	skipped := strings.Replace(scanFixture, "func FirstIndex(",
+		"//gobigo:skip-check needed for the demonstration\nfunc FirstIndex(", 1)
+	workspace(t, map[string]string{"demo.go": skipped})
+	stdout, _, code = execute(t, "check", "--max-time=constant", "demo.go")
+	if code != checkInconclusive {
+		t.Fatalf("excluded exit code = %d, want %d:\n%s", code, checkInconclusive, stdout)
+	}
+	if !strings.Contains(stdout, "excluded by directive") {
+		t.Errorf("the excluded run does not report an inconclusive exclusion:\n%s", stdout)
+	}
+}
+
+// TestScanAnnotationsAtEveryDetail covers the generated annotations at each of the five
+// detail levels and the reversibility of the bytes under the version 1 grammar.
+//
+// Reasoning: the two cases are a fact about the declaration alone, so they sit in its one
+// summary block and nowhere else, and the level adds targets and content elsewhere without
+// changing what that block states. The block carries the two labelled cases and no
+// unqualified time, because the analysis proved two bounds and no single one. Annotating
+// twice changes nothing, and stripping removes exactly what annotate inserted.
+func TestScanAnnotationsAtEveryDetail(t *testing.T) {
+	for _, detail := range detailLevels {
+		t.Run(detail, func(t *testing.T) {
+			root := workspace(t, map[string]string{"demo.go": scanFixture})
+			path := filepath.Join(root, "demo.go")
+
+			if _, stderr, code := execute(t, "annotate", "--detail="+detail, "demo.go"); code != exitSuccess {
+				t.Fatalf("annotate: code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+			}
+			annotated := readFileString(t, path)
+			block := summaryBlock(t, annotated, "// gobigo| Function: FirstIndex\n")
+			want := slices.Clone(scanFields)
+			if detail == "educational" {
+				want = append(want, "Reason")
+			}
+			if got := annotationLabels(block); !slices.Equal(got, want) {
+				t.Errorf("the declaration block carries %v, want %v:\n%s", got, want, block)
+			}
+			for _, once := range []string{
+				"// gobigo| Input size: n = len(values)",
+				"// gobigo| Time (best): Θ(1) (conditional)",
+				"// gobigo| Time (worst): Θ(1 + n) (conditional)",
+				scanAssumption,
+			} {
+				if count := strings.Count(block, once); count != 1 {
+					t.Errorf("%q appears %d times in the declaration block, want once:\n%s", once, count, block)
+				}
+			}
+			// The two cases replace the unqualified time rather than sitting beside it, so
+			// the block states no third claim about the scan.
+			if strings.Contains(block, "// gobigo| Time:") {
+				t.Errorf("the declaration block states an unqualified time beside its two cases:\n%s", block)
+			}
+
+			// The cases belong to the declaration alone, so no target inside the body gains
+			// one, and no case becomes a count, a cumulative figure or an input size of its
+			// own.
+			for _, unwanted := range []string{
+				"// gobigo| Time (best):", "// gobigo| Time (worst):",
+			} {
+				if count := strings.Count(annotated, unwanted); count != 1 {
+					t.Errorf("the file states %d %s fields, want one at every level:\n%s",
+						count, unwanted, annotated)
+				}
+			}
+			if count := strings.Count(annotated, "// gobigo| Input size: n = len(values)"); count != 1 {
+				t.Errorf("the shared size is stated %d times, want once:\n%s", count, annotated)
+			}
+			for _, label := range []string{"Iterations:", "Evaluations:", "Executions:", "Cumulative time:"} {
+				if strings.Contains(annotated, "// gobigo| "+label) {
+					t.Errorf("the file gained a %s field the scan does not annotate:\n%s", label, annotated)
+				}
+			}
+
+			// A second run recognizes what it inserted and changes no byte. A dry run with
+			// nothing to write states that on the diagnostic stream, since stdout carries
+			// only the diff there is.
+			_, stderr, code := execute(t, "annotate", "--dry-run", "--detail="+detail, "demo.go")
+			if code != exitSuccess {
+				t.Fatalf("second annotate: code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+			}
+			if !strings.Contains(stderr, "demo.go: unchanged") {
+				t.Errorf("the second run reports a change:\n%s", stderr)
+			}
+			if got := readFileString(t, path); got != annotated {
+				t.Errorf("the second run rewrote the file:\n%q\nwant\n%q", got, annotated)
+			}
+
+			if _, stderr, code := execute(t, "strip", "demo.go"); code != exitSuccess {
+				t.Fatalf("strip: code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+			}
+			if got := readFileString(t, path); got != scanFixture {
+				t.Errorf("stripping did not restore the source:\n%q\nwant\n%q", got, scanFixture)
+			}
+		})
+	}
+}
+
+// TestScanAnnotationsFollowTheSourceNames covers the names the declaration may use.
+//
+// Reasoning: every reference inside the shape proof is matched by the checker's own object
+// identity, so the size is stated in the source's own parameter name and the two cases
+// follow it. Nothing here is keyed on the name FirstIndex or on the name values.
+func TestScanAnnotationsFollowTheSourceNames(t *testing.T) {
+	const renamed = `package demo
+
+func FindFirst(xs []int, wanted int) int {
+	for position := 0; position < len(xs); position++ {
+		if xs[position] == wanted {
+			return position
+		}
+	}
+	return -1
+}
+`
+	root := workspace(t, map[string]string{"demo.go": renamed})
+	path := filepath.Join(root, "demo.go")
+
+	stdout, _, code := execute(t, "analyze", "demo.go")
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d", code, exitSuccess)
+	}
+	entry := flatten(entryOf(t, stdout, "func FindFirst,"))
+	for _, want := range []string{"n = len(xs)", "Θ(1 + n)"} {
+		if !strings.Contains(entry, want) {
+			t.Errorf("the summary states %q in the renamed declaration:\n%s", want, entry)
+		}
+	}
+	if strings.Contains(entry, "len(values)") {
+		t.Errorf("the summary carries the name of a declaration it is not about:\n%s", entry)
+	}
+
+	if _, stderr, code := execute(t, "annotate", "--detail=summary", "demo.go"); code != exitSuccess {
+		t.Fatalf("annotate: code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	block := summaryBlock(t, readFileString(t, path), "// gobigo| Function: FindFirst\n")
+	if !strings.Contains(block, "// gobigo| Input size: n = len(xs)") ||
+		!strings.Contains(block, "// gobigo| Time (worst): Θ(1 + n) (conditional)") {
+		t.Errorf("the block does not state the renamed size:\n%s", block)
+	}
+
+	if _, stderr, code := execute(t, "strip", "demo.go"); code != exitSuccess {
+		t.Fatalf("strip: code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	if got := readFileString(t, path); got != renamed {
+		t.Errorf("stripping did not restore the source:\n%q\nwant\n%q", got, renamed)
+	}
+}
+
+// TestScanHelpDescribesTheTwoCases covers what the usage text claims about the scan.
+//
+// Reasoning: the usage text is a claim about what the analysis reports today, so it has to
+// name both cases, the one precondition they share, and the fact that no unqualified time
+// and no iteration annotation exists for this shape.
+func TestScanHelpDescribesTheTwoCases(t *testing.T) {
+	// The usage text is wrapped to a column budget, so a phrase is matched past the breaks
+	// it happens to fall across.
+	text := flatten(usage)
+	for _, want := range []string{
+		"first-match scan", "Θ(1)", "Θ(1 + n)", "two tight conditional cases",
+		"An empty slice performs the one guard that fails and no comparison",
+		"the size n = len(values) at entry", "no unqualified time is reported",
+		"No iteration annotation exists for this shape yet",
+		"constant budget stays inconclusive",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("usage does not describe the scan, missing %q", want)
+		}
+	}
+}

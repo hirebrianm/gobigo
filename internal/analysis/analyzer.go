@@ -142,6 +142,7 @@ func (a *analyzer) add(node *syntax.Node, kind TargetKind, name string, class cl
 		NestedRanges: class.nested,
 		Indexed:      class.indexed,
 		Triangular:   class.triangular,
+		Search:       class.search,
 		Space:        class.space,
 	})
 }
