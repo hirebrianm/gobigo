@@ -109,6 +109,10 @@ func foldExpressions(file syntax.File, report analysis.Report, requests []annota
 			requests[index].Annotation.Block = true
 		}
 		if level == Educational {
+			if field, ok := derivationField(sources[index]); ok {
+				requests[index].Annotation.Fields = append(requests[index].Annotation.Fields, field)
+				requests[index].Annotation.Block = true
+			}
 			if field, ok := reasonFor(sources[index]); ok {
 				requests[index].Annotation.Fields = append(requests[index].Annotation.Fields, field)
 				requests[index].Annotation.Block = true
@@ -249,6 +253,15 @@ func reasonFor(result analysis.Result) (annotate.Field, bool) {
 		return annotate.Field{}, false
 	}
 	return annotate.Field{Label: "Reason", Value: detail}, true
+}
+
+// The serializer places the two equations together after subexpression groups.
+func derivationField(result analysis.Result) (annotate.Field, bool) {
+	lines, ok := result.TriangularDerivation()
+	if !ok {
+		return annotate.Field{}, false
+	}
+	return annotate.Field{Label: "Bound", Value: strings.Join(lines, ", and ")}, true
 }
 
 // limitationsFor is the concise field a target carries when some of the expression

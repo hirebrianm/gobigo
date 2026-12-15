@@ -236,6 +236,10 @@
 // most n, so the indices cannot overflow. Counter overflow affects only
 // the returned value. The inner loop has no separate time proof.
 //
+// Result.TriangularDerivation shows how the comparison count and fixed
+// work per pair lead to the inclusive time of the outer loop. It requires
+// both proofs and uses the size and index names from the source.
+//
 // # Two conditional cases of a first-match scan
 //
 // The declaration

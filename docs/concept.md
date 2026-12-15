@@ -404,6 +404,10 @@ traversal as one operation. For `n > 0` the `n` operations in one invocation per
 in total. This gives Θ(1) amortized per operation. For `n ≤ 0` there is no average. The budget
 remains inconclusive because no single-execution time follows from this average.
 
+M6 is in progress. For the [equal-pair example](../README.md#example), `explain` and
+educational annotations show how the comparison count and fixed work per pair lead to
+quadratic time. A count without a time proof does not receive this derivation.
+
 | Milestone | Deliverable and acceptance criteria |
 | --- | --- |
 | M0: Foundation | Establish repositories, project identity, license, Go module, basic CLI, local QA, and CI. Document the annotation ownership format. |

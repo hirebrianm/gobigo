@@ -1534,6 +1534,11 @@ inner traversal has one final failed guard, giving `n - i` guard evaluations for
 The formulas use mathematical integers. The returned counter may overflow without changing
 which pairs are compared.
 
+When both the count and time proofs hold, `explain` gives the
+[derivation](../README.md#example) on the outer loop. At `educational` detail the two
+equations share one `Bound` field after any `Subexpression` groups and before `Assumptions`.
+The sum counts comparisons, including pairs whose values differ. An empty sum is zero.
+
 For **slice ranges**, `explain` reports the exact counts on the outer statement. There are `n` inner
 traversals, `m` inner iterations per traversal and `n·m` inner body executions. A range has no explicit
 condition count. Each inner traversal pays for setup, including when `m = 0`.

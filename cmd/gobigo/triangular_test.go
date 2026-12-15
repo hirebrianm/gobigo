@@ -411,15 +411,15 @@ func TestDependentLoopAnnotationsAtEveryDetail(t *testing.T) {
 	}
 }
 
-// pairFields states the fields one of the pair's four blocks carries, with the two fields
-// the detail level itself adds removed, so the same expectation holds at every level. The
-// subexpression groups and the reasoning are folded into the block by the level and say
-// nothing about the pair's counts.
+// pairFields states the fields one of the pair's four blocks carries, with the fields
+// the detail level itself adds removed, so the same expectation holds at every level.
+// The subexpression groups, the derivation and the reasoning are folded into the block
+// by the level and say nothing about the pair's counts.
 func pairFields(block string) []string {
 	var kept []string
 	for _, field := range blockFields(block) {
 		label, _, _ := strings.Cut(field, ":")
-		if label == "Subexpression" || label == "Reason" {
+		if label == "Subexpression" || label == "Bound" || label == "Reason" {
 			continue
 		}
 		kept = append(kept, field)
@@ -593,6 +593,8 @@ func TestHelpDescribesTheProjectedCounts(t *testing.T) {
 		"statements level also shows the range of executions for the increment",
 		"Each total covers one entire outer traversal",
 		"The constant budget stays inconclusive because len could be shadowed",
+		"The derivation sums the comparisons and adds the loop overhead",
+		"annotate --detail=educational to put both equations in a single Bound field on the outer loop",
 	} {
 		if !strings.Contains(flatten(usage), want) {
 			t.Errorf("usage does not contain %q", want)

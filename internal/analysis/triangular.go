@@ -424,7 +424,7 @@ func (a *analyzer) triangularGuard(body *ast.BlockStmt, parameter *types.Var, ou
 func triangularFact(innerLine int, parameter, size, outerIndex, innerIndex *types.Var) Triangular {
 	symbol := size.Name()
 	outer, inner := outerIndex.Name(), innerIndex.Name()
-	pairs := symbol + "·(" + symbol + " - 1)/2"
+	pairs := triangularPairCount(symbol)
 	return Triangular{
 		Scope:            triangularScope,
 		Size:             triangularDimension(parameter.Name(), symbol),
@@ -434,7 +434,7 @@ func triangularFact(innerLine int, parameter, size, outerIndex, innerIndex *type
 		OuterIterations:  symbol,
 		OuterEvaluations: symbol + " + 1",
 		InnerEntries:     symbol,
-		InnerIterations:  symbol + " - " + outer + " - 1",
+		InnerIterations:  triangularInnerCount(symbol, outer),
 		InnerEvaluations: symbol + " - " + outer,
 		PairIterations:   pairs,
 		PairEvaluations:  symbol + "·(" + symbol + " + 1)/2",
@@ -444,6 +444,18 @@ func triangularFact(innerLine int, parameter, size, outerIndex, innerIndex *type
 		Assumptions:      []string{triangularAssumption},
 		Evidence:         triangularEvidence(symbol, outer),
 	}
+}
+
+// triangularInnerCount states how many iterations the inner loop runs for one value of
+// the outer index: what the outer index leaves of the size.
+func triangularInnerCount(symbol, outer string) string {
+	return symbol + " - " + outer + " - 1"
+}
+
+// triangularPairCount states the comparisons the whole pair performs, summed over the
+// outer index.
+func triangularPairCount(symbol string) string {
+	return symbol + "·(" + symbol + " - 1)/2"
 }
 
 // triangularDimension states the one input size every count is stated in, which is the

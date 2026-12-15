@@ -219,7 +219,9 @@ What the analysis reports today:
   loop compares n·(n - 1)/2 pairs. The guarded increment runs between
   zero and that many times. The outer loop and the function both cost
   Θ(1 + n²) per entry and per invocation under that same assumption.
-  Even when no values match, each pair requires one comparison.
+  The derivation sums the comparisons and adds the loop overhead.
+  Use annotate --detail=educational to put both equations in a single
+  Bound field on the outer loop.
   Use annotate --detail=blocks to see the counts on the loops and
   comparison. The statements level also shows the range of executions
   for the increment. Each total covers one entire outer traversal.

@@ -264,6 +264,11 @@ func (r *runner) result(res analysis.Result, depth int) {
 	}
 	if res.Triangular != nil && r.detail {
 		text += block(body, "triangular counts", triangularCounts(res.Triangular, res.Supported()))
+		// The derivation connects those counts to the proved time beside them, so it
+		// is stated only where both are, which is exactly the result the helper accepts.
+		if derivation, ok := res.TriangularDerivation(); ok {
+			text += block(body, "derivation", derivation)
+		}
 	}
 	if measure := res.AmortizedMeasure(); measure != nil && r.detail {
 		text += block(body, "amortized", amortizedLines(measure))

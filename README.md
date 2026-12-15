@@ -30,7 +30,8 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 > two conditional [math/bits models](#two-modeled-standard-operations). M5 covers
 > [halving recursion](#one-halving-recursion), [dependent loops](#example),
 > [best and worst search times](docs/annotations.md#73-linear-traversal-with-early-return-and-input-dependent-paths)
-> and [amortized time](#amortized-time-for-binary-carries).
+> and [amortized time](#amortized-time-for-binary-carries). M6 is in progress.
+> `explain` now shows how the [pair count leads to quadratic time](#example).
 >
 > The `gobigo` CLI implements `analyze`, `explain`, `check`, `annotate`, `strip`, `help`, and `version`. Analysis
 > covers time and logical storage within a single file. It reports `Θ(1)` for supported constant work and explains any unknowns.
@@ -168,14 +169,9 @@ func CountEqualPairs(values []int) int {
 ```
 
 For each index `i`, the inner loop compares one value with every value to its right.
-The final outer iteration makes no comparison.
-
-```text
-(n-1) + (n-2) + ... + 1 + 0 = n(n-1)/2
-```
-
-`gobigo explain pairs.go` reports these counts on the outer loop. They assume that `len` is the
-built-in function. Another file in the package could shadow it.
+The final outer iteration makes no comparison. Run `gobigo explain pairs.go` to see the
+counts on the outer loop. They assume that `len` is the built-in function. Another
+file in the package could shadow it.
 
 | Operation | Per outer iteration `i` | Over the entire traversal |
 | --- | --- | --- |
@@ -187,9 +183,18 @@ For four elements there are six comparisons and ten inner guard evaluations. Fou
 produce zero increments. Four equal values produce six. The outer guard runs five times either way.
 These are mathematical counts. They make no guarantee that the result fits in an `int`.
 
-Each comparison costs constant time, including the optional increment. Setup and the final
-failed guards add linear overhead. Even an empty slice requires one outer guard. That gives
-`Θ(1 + n²) (conditional)` for one traversal and for the whole function.
+**From comparisons to time.** The two equations in `explain` show how to add up the
+comparisons and account for the rest of the work.
+
+```text
+Σ(0 ≤ i < n) (n - i - 1) = n·(n - 1)/2
+Θ(1 + n + n·(n - 1)/2) = Θ(1 + n²)
+```
+
+The first sum counts every pair once. Each pair costs constant time, whether or not
+the values match. The `n` term covers the outer iterations, including the final failed
+guard of each inner traversal. The `1` covers setup even for an empty slice.
+`annotate --detail=educational` puts both equations in one `Bound` field on the outer loop.
 
 Use `--detail=blocks` to see the counts next to both loops and the comparison.
 With `--detail=statements`, the increment also gets its own block, including
