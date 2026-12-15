@@ -43,10 +43,11 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 >   `analyze`, `explain`, and the `annotate` summary block of that declaration alone.
 > - **Slice sum storage** — `Θ(1)` working space and `Θ(1)` output space. Counting the input once gives
 >   `Θ(1 + n)` total logical space.
-> - **Slice clone storage** — `Θ(1)` additional space, `Θ(n)` output space, and `Θ(n)` cumulative allocation for
->   the slice allocation and copying pattern, reported by `analyze`, `explain`, and the `annotate` summary block
->   of that declaration alone, conditional on `len`, `make` and `copy` being the built-ins and on the allocation
->   succeeding. A sibling file could shadow the built-ins.
+> - **Slice clone storage** — `Θ(1)` additional space, `Θ(n)` output space and `Θ(n)` cumulative allocation.
+> - **Frequency map storage** — `Θ(1 + d)` additional space for `d` distinct keys and `Θ(1)` output space.
+>
+> The clone and map estimates assume that the built-ins resolve as expected and allocations succeed.
+> GoBigO leaves their time bounds unknown.
 >
 > The analyzer checks the body separately before assigning a loop bound. A function can inherit that
 > bound when its other statements do constant work, preserve the inputs and reach the loop exactly once.
@@ -189,13 +190,12 @@ func CountEqualPairs(values []int) int {
 }
 ```
 
-Under a **uniform hashing cost model**, this has expected O(n) time and O(d) auxiliary space, where d is the
-number of distinct input values and d ≤ n. This illustrates the time-space trade-off. It is a cost-model
-assumption, not a language guarantee: the Go specification does not promise constant-time map operations, and a
-real implementation may degenerate. GoBigO reports map costs as **expected** bounds under the named model,
-tagged conditional or estimated rather than established, and never as worst-case bounds — the language
-guarantees no worst-case bound for map operations, so none is invented. The model is named in the annotation's
-`Assumptions` field.
+Under a **uniform hashing cost model**, the frequency map takes expected `O(n)` time.
+Go places no constant-time guarantee on map operations, so GoBigO leaves time unknown.
+The storage estimate relies on a simpler observation. Each distinct key adds one logical
+entry, and duplicates reuse that entry. For `d` distinct keys, additional space is
+`Θ(1 + d)` and the returned count takes `Θ(1)` space, assuming built-in `make` and successful
+allocation.
 
 ## Planned capabilities
 
@@ -1334,6 +1334,51 @@ all three conditional measures and both assumptions. It leaves time unknown and 
 
 The estimate describes logical backing elements. It does not predict heap bytes, spare capacity, or garbage
 collection.
+
+**Conditional storage for the frequency map.** Save this example as `pairs.go`.
+
+```go
+package demo
+
+// CountEqualPairs counts the equal pairs in values.
+func CountEqualPairs(values []int) int {
+    seen := make(map[int]int)
+    count := 0
+    for _, v := range values {
+        count += seen[v]
+        seen[v]++
+    }
+    return count
+}
+```
+
+The map holds one logical entry per distinct value, and duplicates update an existing entry, so the peak is
+`Θ(1 + d)` additional space, where `d` counts the distinct input values and stays between zero and the input
+length. The one returned counter is `Θ(1)` output space. An empty input leaves the constant frame, map header
+and counter alone. The estimate needs no uniform hashing assumption and says nothing about hashing cost. Time
+remains unknown. The following is the real output of `gobigo analyze pairs.go`.
+
+```text
+Note: Bounds are inclusive: per invocation of a function or closure, and per execution
+      of a statement or expression. Files are checked in isolation, so uncovered work
+      stays unknown.
+pairs.go
+  func CountEqualPairs, line 4: unknown
+    CountEqualPairs is not a supported constant-time function: seen holds storage that
+    is not fixed-width; call to make is not a supported operation; the cost of a call
+    belongs to its callee, which this analysis does not read; the inclusive cost of a
+    range loop is not composed
+    size: d = number of distinct values in values, 0 <= d <= len(values), measured over
+          one invocation of the declaration
+    additional space: Θ(1 + d) (conditional) per invocation
+    output space: Θ(1) (conditional) per invocation
+    conditional on:
+        make resolves to the built-in
+        allocation succeeds
+```
+
+The [generated summary](docs/annotations.md#77-map-based-optimization-and-time-space-trade-off)
+lists the size, both measures and their shared assumptions.
 
 **A loop's body count is a frequency, not a bound.** The first increment of loop analysis counts exactly how many
 times the body of a bounded range loop is entered per entry into that loop, and `explain` states it under `body

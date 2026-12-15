@@ -268,20 +268,23 @@ func (r *runner) result(res analysis.Result, depth int) {
 	r.write(r.stdout, text)
 }
 
-// space renders the clone's input size and shared assumptions once.
-// Its time is unknown, so its size comes from the output bound.
+// space renders the declaration's storage measures. A conditional proof, the
+// slice clone or the frequency map, has an unknown time, so the size its
+// measures are stated in and the condition they share come from the proof
+// itself rather than from a bound. The analysis names the one measure carrying
+// that size, and the cumulative allocation label belongs to the clone alone.
 func (r *runner) space(res analysis.Result, body string) string {
 	space := res.Space
-	clone := space.CumulativeAllocation != nil
+	measure := space.ConditionalMeasure()
 	var text string
-	if clone {
-		if size := sizeOf(space.Output, sizeScope(res.Kind)); size != "" {
+	if measure != nil {
+		if size := sizeOf(*measure, sizeScope(res.Kind)); size != "" {
 			text += block(body, "size", []string{size})
 		}
 	}
 	text += block(body, "additional space", []string{spaceLine(space.Additional)})
 	text += block(body, "output space", []string{spaceLine(space.Output)})
-	if clone {
+	if space.CumulativeAllocation != nil {
 		text += block(body, "cumulative allocation", []string{spaceLine(*space.CumulativeAllocation)})
 	}
 	if space.Total != nil {
@@ -290,8 +293,8 @@ func (r *runner) space(res analysis.Result, body string) string {
 	if r.detail {
 		text += block(body, "space evidence", space.Evidence)
 	}
-	if clone {
-		text += block(body, "conditional on", space.Additional.Assumptions)
+	if measure != nil {
+		text += block(body, "conditional on", measure.Assumptions)
 	}
 	return text
 }

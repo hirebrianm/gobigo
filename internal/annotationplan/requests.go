@@ -183,8 +183,8 @@ func foldsExpressions(level Detail) bool { return level.width() >= widthExpressi
 // all after its time and frequency fields and before its assumptions. A
 // declaration is always a block, so these change no form here.
 //
-// A slice clone derives its size and assumptions from storage even
-// when its time is unknown.
+// A slice clone or a frequency map derives its size and assumptions from
+// storage even when its time is unknown.
 //
 // An unknown bound states the analysis's explanation inside its value, which is how
 // specification section 2.3 renders it, rather than leaving a bare unknown that says
@@ -211,14 +211,9 @@ func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 	// entry into it. Its own size is the enclosing loop's, not the operation's Θ(1)
 	// bound's, which carries none.
 	cumulative := cumulativeWork(result)
-	// space is the validated storage record for this declaration, if any.
-	space := declarationSpace(result)
-	// clone is the slice allocation and copying proof: a supported space with
-	// cumulative allocation and unknown time. Decline if time is supported.
-	var clone *analysis.Space
-	if space != nil && space.CumulativeAllocation != nil && !result.Time.Supported() {
-		clone = space
-	}
+	// space is the validated storage record for this declaration, if any, and
+	// conditionalSpace is the one measure a conditional storage proof carries.
+	space, conditionalSpace := declarationSpace(result)
 
 	annotation := annotate.Annotation{Block: kind == targetDecl || conditional || growing || cumulative != nil ||
 		halving != nil}
@@ -238,11 +233,11 @@ func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 	case cumulative != nil:
 		annotation.Fields = append(annotation.Fields,
 			annotate.Field{Label: "Input size", Value: cumulativeSize(cumulative)})
-	case clone != nil:
-		// The declaration's time states nothing, so the size the three conditional
+	case conditionalSpace != nil:
+		// The declaration's time states nothing, so the size the conditional
 		// measures are stated in is the one the storage proof defines.
 		annotation.Fields = append(annotation.Fields,
-			annotate.Field{Label: "Input size", Value: clone.Output.Dimension.Definition})
+			annotate.Field{Label: "Input size", Value: conditionalSpace.Dimension.Definition})
 	}
 	annotation.Fields = append(annotation.Fields, annotate.Field{Label: "Time", Value: boundValue(result)})
 	if halving != nil {
@@ -279,19 +274,19 @@ func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 			annotate.Field{Label: cumulativeCountLabel(cumulative),
 				Value: cumulative.Count + " (" + cumulativeCountScope(cumulative) + ")"})
 	}
-	if fields := spaceFields(space, clone != nil); len(fields) > 0 {
+	if fields := spaceFields(space); len(fields) > 0 {
 		annotation.Fields = append(annotation.Fields, fields...)
 	}
 	switch {
 	case conditional:
 		annotation.Fields = append(annotation.Fields,
 			annotate.Field{Label: "Assumptions", Value: join(bound.Assumptions)})
-	case clone != nil:
+	case conditionalSpace != nil:
 		// The bound asserts nothing, so the condition the storage proof rests on is
-		// what this annotation states. All three measures carry the same list, and it
-		// is stated here once rather than once per measure.
+		// what this annotation states. Every measure carries the same list, and it is
+		// stated here once rather than once per measure.
 		annotation.Fields = append(annotation.Fields,
-			annotate.Field{Label: "Assumptions", Value: join(clone.Output.Assumptions)})
+			annotate.Field{Label: "Assumptions", Value: join(conditionalSpace.Assumptions)})
 	}
 	if !annotation.Block && !fitsCompact(annotation) {
 		annotation.Block = true
@@ -478,34 +473,32 @@ func measureValue(bound analysis.Bound) string {
 	return value
 }
 
-// declarationSpace selects the validated storage record for a function declaration.
-// It returns the space pointer if the target is a function with supported storage,
-// or nil otherwise.
-func declarationSpace(result analysis.Result) *analysis.Space {
+// declarationSpace selects validated storage and any shared conditions.
+// Today's conditional storage rules require unknown time. A supported
+// time bound could have its own size and assumptions, so decline conflicts.
+func declarationSpace(result analysis.Result) (*analysis.Space, *analysis.Bound) {
 	if result.Kind != analysis.TargetFunction {
-		return nil
+		return nil, nil
 	}
 	space := result.Space
 	if space == nil || !space.Supported() {
-		return nil
+		return nil, nil
 	}
-	return space
+	measure := space.ConditionalMeasure()
+	if measure != nil && result.Time.Supported() {
+		return nil, nil
+	}
+	return space, measure
 }
 
 // spaceFields renders the storage measures in v1 field order.
 //
 // Additional and Output come first, then Total if present, then Cumulative
-// allocation if present. The isClone flag skips the conditional check for the
-// slice allocation and copying proof, which is always conditional by design.
-func spaceFields(space *analysis.Space, isClone bool) []annotate.Field {
+// allocation if present. A nil record renders nothing, and every record
+// reaching here is one the analysis already validated as a whole.
+func spaceFields(space *analysis.Space) []annotate.Field {
 	if space == nil {
 		return nil
-	}
-	if !isClone {
-		if space.Additional.Certainty == analysis.CertaintyConditional ||
-			space.Output.Certainty == analysis.CertaintyConditional {
-			return nil
-		}
 	}
 	fields := []annotate.Field{
 		{Label: "Additional space", Value: measureValue(space.Additional)},

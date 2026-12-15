@@ -199,7 +199,9 @@ func mutationDescription(command string) string {
 work where supported. Function summaries include proved storage measures.
 For a slice sum these include total logical space. For a slice clone, the
 summary includes the size, three conditional storage measures and both
-assumptions. Unknown time bounds include a reason.
+assumptions. For a frequency map, the summary includes the size, two
+conditional storage measures and both assumptions. Unknown time bounds
+include a reason.
 Conditional bounds retain their assumptions. Each file is analyzed in isolation.
 Running annotate again refreshes existing annotations. Annotation changes
 source positions, so debugger and profiler line attribution may move.`

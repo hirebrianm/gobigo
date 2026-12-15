@@ -99,9 +99,13 @@ What the analysis reports today:
   The slice allocation and copying pattern reports Θ(1) additional space,
   Θ(n) output space, and Θ(n) cumulative allocation per invocation, all
   conditional on len, make and copy being the built-ins and on the
-  allocation succeeding. Total space stays unknown. These estimates do not
-  predict runtime bytes. No other space measure is reported. explain shows
-  the storage evidence.
+  allocation succeeding. Total space stays unknown.
+  The frequency map pattern reports Θ(1 + d) additional space and Θ(1)
+  output space per invocation, where d counts the distinct values in the
+  input, conditional on make being the built-in and on the allocation
+  succeeding. Time stays unknown for both conditional patterns.
+  These estimates do not predict runtime bytes. No other space measure is
+  reported. explain shows the storage evidence.
 
   explain adds one frequency, as "body entries: exactly n per entry into this
   loop, where n = len(values) is the length the slice held at range entry, and

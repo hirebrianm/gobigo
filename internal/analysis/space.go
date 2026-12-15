@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"slices"
 )
 
 // SpaceScope applies to all storage measures on a declaration.
@@ -20,7 +21,9 @@ const (
 // Space records logical storage over one invocation. The scalar and slice
 // sum rules both separate working storage from the returned value, and the
 // slice sum alone reports total space. The slice allocation and copying rule
-// alone reports a cumulative allocation. Missing measures are unknown.
+// alone reports a cumulative allocation. The frequency map rule reports two
+// conditional measures, a linear one over the distinct-key count beside a
+// constant output. Missing measures are unknown.
 type Space struct {
 	// Additional is the logical storage the invocation sets aside beyond its
 	// inputs and its result.
@@ -40,6 +43,21 @@ type Space struct {
 	Evidence []string
 }
 
+// ConditionalMeasure returns the bound that supplies the size and shared
+// assumptions for conditional storage. Unconditional and invalid records return nil.
+func (s *Space) ConditionalMeasure() *Bound {
+	if s == nil || !s.Supported() {
+		return nil
+	}
+	if s.CumulativeAllocation != nil {
+		return &s.Output
+	}
+	if s.Total == nil && s.Additional.Certainty == CertaintyConditional {
+		return &s.Additional
+	}
+	return nil
+}
+
 // Supported checks all measures together so a partial or mixed record cannot render.
 func (s Space) Supported() bool {
 	if s.Scope != SpaceScope || !hasEvidence(s.Evidence) {
@@ -48,7 +66,7 @@ func (s Space) Supported() bool {
 	if s.CumulativeAllocation != nil {
 		return s.cloneSupported()
 	}
-	return s.scalarOrSumSupported()
+	return s.scalarOrSumSupported() || s.mapSupported()
 }
 
 // cloneSupported validates the slice-clone record as one complete proof: a
@@ -72,9 +90,11 @@ func (s Space) cloneSupported() bool {
 }
 
 // scalarOrSumSupported admits the two records that carry no cumulative
-// allocation: a scalar function's two constant measures, and the slice sum's two
-// constant measures beside a proved total. Both hold every measure established
-// and unconditional, so a conditional or clone measure never reaches this path.
+// allocation and no conditional measure: a scalar function's two constant
+// measures, and the slice sum's two constant measures beside a proved total.
+// Both hold every measure established and unconditional, so a conditional
+// measure never reaches this path and the map's record is refused here and
+// validated by mapSupported instead.
 func (s Space) scalarOrSumSupported() bool {
 	if !hasEvidence(s.Additional.Evidence) || !hasEvidence(s.Output.Evidence) {
 		return false
@@ -105,13 +125,23 @@ func scalarStorage(measure Bound) bool {
 // storage: a tight Θ(1) with no input size, conditional on the two shared
 // assumptions, and carrying evidence of its own.
 func cloneConstant(measure Bound) bool {
+	return conditionalStorageConstant(measure, cloneAssumptions())
+}
+
+// conditionalStorageConstant reports whether one measure is the constant working
+// storage of a conditional proof: a tight Θ(1) with no input size and no
+// secondary size, conditional on exactly the shared assumptions in their stated
+// order, and carrying evidence of its own. Both conditional storage proofs
+// state this measure, so the shape is checked once here and the assumptions are
+// named by the caller.
+func conditionalStorageConstant(measure Bound, assumptions []string) bool {
 	if measure.Kind != Theta || measure.Expression != "1" || measure.Growth != GrowthConstant {
 		return false
 	}
 	if !noSize(measure.Dimension) || !noSize(measure.InnerDimension) {
 		return false
 	}
-	if measure.Certainty != CertaintyConditional || !cloneAssumptionsMatch(measure.Assumptions) {
+	if measure.Certainty != CertaintyConditional || !slices.Equal(measure.Assumptions, assumptions) {
 		return false
 	}
 	return hasEvidence(measure.Evidence) && measure.Supported()
@@ -133,18 +163,10 @@ func cloneElements(measure Bound, want Dimension) bool {
 	if !noSize(measure.InnerDimension) {
 		return false
 	}
-	if measure.Certainty != CertaintyConditional || !cloneAssumptionsMatch(measure.Assumptions) {
+	if measure.Certainty != CertaintyConditional || !slices.Equal(measure.Assumptions, cloneAssumptions()) {
 		return false
 	}
 	return hasEvidence(measure.Evidence) && measure.Supported()
-}
-
-// cloneAssumptionsMatch reports whether a measure lists exactly the two
-// assumptions the slice clone proof is conditional on, in their stated order.
-func cloneAssumptionsMatch(assumptions []string) bool {
-	return len(assumptions) == 2 &&
-		assumptions[0] == cloneBuiltinAssumption &&
-		assumptions[1] == cloneAllocationAssumption
 }
 
 // noSize reports whether a dimension names no input size.
@@ -183,6 +205,9 @@ func (a *analyzer) spaceFacts(declaration *ast.FuncDecl) *Space {
 		return space
 	}
 	if space, ok := a.sumFacts(declaration); ok {
+		return space
+	}
+	if space, ok := a.mapSpace(declaration); ok {
 		return space
 	}
 	space, _ := a.cloneSpace(declaration)

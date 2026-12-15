@@ -162,6 +162,16 @@
 // conditional on the built-ins and on the allocation succeeding, and the proof
 // states no total space.
 //
+// The frequency map pattern reports conditional storage as well. The map holds
+// one fixed-size logical entry per distinct key, entries accumulate through the
+// traversal with no deletion, and duplicates update an existing entry, so peak
+// additional space is Θ(1 + d) and output space is Θ(1), where d is the number
+// of distinct values in the input and stays between zero and the input length.
+// The symbol is k when the parameter is itself named d. Every measure is
+// conditional on make resolving to the built-in and on the allocation
+// succeeding. The logical-entry model needs no uniform hashing assumption, and
+// the proof states no time claim.
+//
 // Space proofs use the signature and body independently of Time. An absent
 // measure is unknown. These estimates do not predict runtime memory usage.
 //

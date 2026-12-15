@@ -565,6 +565,138 @@ func TestSpaceSupportedRefusesMalformedClones(t *testing.T) {
 	}
 }
 
+// mapAssumptionList is the pair of assumptions every map measure carries, a fresh
+// slice each time so a case below can corrupt one without touching another's.
+func mapAssumptionList() []string {
+	return []string{"make resolves to the built-in", "allocation succeeds"}
+}
+
+// mapSpace builds a record shaped like the one the rules build for the frequency
+// map: a conditional Θ(1 + d) peak beside a conditional Θ(1) output, neither a
+// total nor a cumulative allocation.
+func mapSpace() analysis.Space {
+	dimension := analysis.Dimension{
+		Name:       "values",
+		Symbol:     "d",
+		Definition: "d = number of distinct values in values, 0 <= d <= len(values)",
+	}
+	return analysis.Space{
+		Additional: analysis.Bound{
+			Kind:        analysis.Theta,
+			Expression:  "1 + d",
+			Growth:      analysis.GrowthLinear,
+			Dimension:   dimension,
+			Certainty:   analysis.CertaintyConditional,
+			Evidence:    []string{"one fixed-size logical entry per distinct key in the input"},
+			Assumptions: mapAssumptionList(),
+		},
+		Output: analysis.Bound{
+			Kind:        analysis.Theta,
+			Expression:  "1",
+			Growth:      analysis.GrowthConstant,
+			Certainty:   analysis.CertaintyConditional,
+			Evidence:    []string{"one fixed-width scalar returned"},
+			Assumptions: mapAssumptionList(),
+		},
+		Scope:    analysis.SpaceScope,
+		Evidence: []string{"one fixed-size logical entry per distinct key in the input"},
+	}
+}
+
+// TestConditionalMeasureSelectsOneMeasure checks the one selection every consumer
+// reads: a valid conditional clone yields its output measure and a valid
+// conditional map its peak measure, both carried by the record itself, while a nil
+// record, an unsupported record, and an unconditional scalar or sum proof yield
+// none.
+func TestConditionalMeasureSelectsOneMeasure(t *testing.T) {
+	clone := cloneSpace()
+	if got := clone.ConditionalMeasure(); got != &clone.Output {
+		t.Error("a valid conditional clone does not select its own output measure")
+	}
+	mapRecord := mapSpace()
+	if got := mapRecord.ConditionalMeasure(); got != &mapRecord.Additional {
+		t.Error("a valid conditional map does not select its own peak measure")
+	}
+	// The selected measure is the record's own, so a caller reads what the proof
+	// stated rather than a copy of it.
+	if got := clone.ConditionalMeasure(); got != nil {
+		got.Expression = "mutated"
+		if clone.Output.Expression != "mutated" {
+			t.Error("the selected clone measure is a copy, not the record's own")
+		}
+	}
+	var nilSpace *analysis.Space
+	if nilSpace.ConditionalMeasure() != nil {
+		t.Error("a nil record selects a measure")
+	}
+	scalar := coherentSpace()
+	sum := sumSpace()
+	for name, record := range map[string]*analysis.Space{
+		"scalar": &scalar,
+		"sum":    &sum,
+	} {
+		if got := record.ConditionalMeasure(); got != nil {
+			t.Errorf("%s: an unconditional record selects %s(%s)", name, got.Kind, got.Expression)
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		record *analysis.Space
+	}{
+		{"empty", &analysis.Space{}},
+		{"broken clone", brokenClone()},
+		{"foreign map", foreignMap()},
+		{"malformed scalar", brokenScalar(&scalar)},
+		{"malformed sum", brokenSum(&sum)},
+		{"foreign scope", foreignScope(&clone)},
+	} {
+		if tc.record.Supported() {
+			t.Fatalf("%s: the record reads as supported, so this case proves nothing", tc.name)
+		}
+		if got := tc.record.ConditionalMeasure(); got != nil {
+			t.Errorf("%s: a malformed record selects %s(%s)", tc.name, got.Kind, got.Expression)
+		}
+	}
+}
+
+// brokenClone is a clone record with one of its three measures removed, which the
+// clone gate refuses.
+func brokenClone() *analysis.Space {
+	record := cloneSpace()
+	record.CumulativeAllocation = nil
+	return &record
+}
+
+// foreignMap is a map record whose peak states a different size, which the map gate
+// refuses.
+func foreignMap() *analysis.Space {
+	record := mapSpace()
+	record.Additional.Dimension = analysis.Dimension{Name: "xs", Symbol: "m", Definition: "m = len(xs)"}
+	record.Additional.Expression = "1 + m"
+	return &record
+}
+
+// brokenScalar takes a measure's certainty away from a scalar proof, so the record
+// is supported by neither path.
+func brokenScalar(record *analysis.Space) *analysis.Space {
+	record.Output.Certainty = analysis.CertaintyUnknown
+	return record
+}
+
+// brokenSum breaks a sum proof the same way, and a sum's total cannot rescue a
+// measure that asserts nothing.
+func brokenSum(record *analysis.Space) *analysis.Space {
+	record.Additional.Certainty = analysis.CertaintyUnknown
+	return record
+}
+
+// foreignScope states what the measures are measured over as something the rules
+// never state, which every record refuses.
+func foreignScope(record *analysis.Space) *analysis.Space {
+	record.Scope = "one entry into this loop"
+	return record
+}
+
 // TestSpaceIsNotInferredFromConstantTime keeps the two proofs apart. Length reports
 // a supported constant time and states no storage, because its parameter is a slice
 // the storage rules do not admit.

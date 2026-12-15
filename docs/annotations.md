@@ -1592,7 +1592,39 @@ func Clone(values []int) []int {
 
 ### 7.7 Map-based optimization and time-space trade-off
 
-Proposed behavior; not implemented.
+The supported frequency map holds one logical entry per distinct key. Each new key increases
+the live entry count, duplicates update an existing entry and the loop never deletes a key.
+For `d` distinct keys, peak working storage is `Θ(1 + d)`. The constant covers the frame,
+map header and counter, even with empty input. The returned integer takes `Θ(1)` space.
+
+Here `0 <= d <= len(values)`. If the parameter is named `d`, the report uses `k` for the distinct
+count. The estimate assumes built-in `make` and successful allocation. It counts logical entries,
+so it needs no hashing assumption. Time, physical map storage and total space remain unknown.
+
+At every detail level, `annotate` emits this declaration summary, and `analyze` and `explain` report the same
+two measures with the size and the shared condition stated once.
+
+```go
+// gobigo:begin
+// gobigo| Function: CountEqualPairs
+// gobigo| Input size: d = number of distinct values in values, 0 <= d <= len(values)
+// gobigo| Time: unknown (CountEqualPairs is not a supported constant-time function: seen holds
+// gobigo+ storage that is not fixed-width; call to make is not a supported operation; the cost of a
+// gobigo+ call belongs to its callee, which this analysis does not read; the inclusive cost of a
+// gobigo+ range loop is not composed)
+// gobigo| Additional space: Θ(1 + d) (conditional)
+// gobigo| Output space: Θ(1) (conditional)
+// gobigo| Assumptions: make resolves to the built-in; allocation succeeds
+// gobigo:end:sep
+```
+
+**Proposed, expected time and optimization guidance.** The educational form below reports the map version's
+cost as an **expected** bound under the uniform hashing cost model named in `Assumptions` — tagged
+`conditional` because it holds **only** under that model — and reports the worst case as `unknown`, because
+the Go language specification guarantees no worst-case bound for map operations and a real implementation may
+degenerate. The per-statement annotations carry the same distinction explicitly through the `Time (expected)`
+label. Reporting an unqualified `O(1)` for a map operation, or inventing a worst-case bound the language does
+not promise, would teach an unsupported classification.
 
 ```go
 // gobigo:begin
@@ -1627,14 +1659,6 @@ func CountEqualPairs(values []int) int {
     return count
 }
 ```
-
-This is the educational form. It reports the map version's cost as an **expected** bound under the uniform
-hashing cost model named in `Assumptions` — tagged `conditional` because it holds **only** under that model —
-and reports the worst case as `unknown`, because the Go language specification guarantees no worst-case bound
-for map operations and a real implementation may degenerate. The per-statement annotations carry the same
-distinction explicitly through the `Time (expected)` label. Reporting an unqualified `O(1)` for a map
-operation, or inventing a worst-case bound the language does not promise, would teach an unsupported
-classification.
 
 ### 7.8 Unresolved function calls
 
