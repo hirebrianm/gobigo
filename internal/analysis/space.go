@@ -332,28 +332,16 @@ func (a *analyzer) spaceShape(declaration *ast.FuncDecl) bool {
 // spaceSignature checks the resolved parameter types regardless of grouping or names.
 func (a *analyzer) spaceSignature(declaration *ast.FuncDecl) bool {
 	function, ok := a.evidence.defs[declaration.Name].(*types.Func)
-	if !ok {
+	if !ok || !scalarResult(function) {
 		return false
 	}
-	signature := function.Signature()
-	if signature == nil || signature.Recv() != nil || signature.Variadic() {
-		return false
-	}
-	if typeParams := signature.TypeParams(); typeParams != nil && typeParams.Len() > 0 {
-		return false
-	}
-	params := signature.Params()
+	params := function.Signature().Params()
 	for i := 0; i < params.Len(); i++ {
 		if !isFixedWidthScalar(params.At(i).Type()) {
 			return false
 		}
 	}
-	results := signature.Results()
-	if results.Len() != 1 {
-		return false
-	}
-	result := results.At(0)
-	return result.Name() == "" && isFixedWidthScalar(result.Type())
+	return true
 }
 
 // spaceMeasure builds one supported constant storage measure.

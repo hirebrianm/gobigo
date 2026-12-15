@@ -26,7 +26,8 @@ declarations, expressions, function calls, branches, and loops contribute to tha
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
 > **Project status** — M2 loop analysis and M3 space analysis are complete for the examples below.
-> M4 adds the built-in `cap` beside `len`. Unsupported loops and dependent bounds remain unknown.
+> M4 covers slice capacity reads and selected direct calls within a file. Unsupported loops and
+> dependent bounds remain unknown.
 >
 > The `gobigo` CLI implements `analyze`, `explain`, `check`, `annotate`, `strip`, `help`, and `version`. Analysis
 > covers time and logical storage within a single file. It reports `Θ(1)` for supported constant work and explains any unknowns.
@@ -41,6 +42,8 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 >   assume that `len` is the built-in function. Another file in the package could shadow it.
 > - **Slice length and capacity** — `Θ(1)` for a read of either descriptor field through the predeclared `len` or
 >   `cap`. Another file in the package could shadow the name, so each read stays conditional.
+> - **Direct calls** — `Θ(1)` when both the argument and the called function meet the
+>   [scalar leaf rule](#one-call-one-leaf).
 > - **Scalar storage** — `Θ(1)` additional space and `Θ(1)` output space for supported scalar functions, reported by
 >   `analyze`, `explain`, and the `annotate` summary block of that declaration alone.
 > - **Slice sum storage** — `Θ(1)` working space and `Θ(1)` output space. Counting the input once gives
@@ -867,9 +870,9 @@ same-file declarations. A sibling file could shadow either name, so the bounds r
 The checker has no importer. Each import is recorded as a limitation, including standard library imports.
 
 **What the rules cover.** Constant-time operations include fixed-width scalar arithmetic and comparison,
-slice length and capacity reads, and supported scalar indexing. Separate rules handle the loop shapes
-listed above. Opaque calls, unresolved imports, unsupported conversions and ill-typed subtrees remain
-unknown. An unknown result gives no evidence that a cost grows.
+slice length and capacity reads, supported scalar indexing, and a direct call to a scalar leaf of the same
+file. Separate rules handle the loop shapes listed above. Opaque calls, unresolved imports, unsupported
+conversions and ill-typed subtrees remain unknown. An unknown result gives no evidence that a cost grows.
 
 The engine checks both the destination and the source of an assignment. An index reached through an
 opaque call has an unknown cost even if the stored value is a scalar. A return also depends on the
@@ -1267,6 +1270,8 @@ claim is invented.
 the rules do not support, gives each function literal its own scope rather than folding it into the enclosing
 declaration, and shows the evidence and assumptions behind each result.
 
+#### Slice capacity
+
 **A capacity read is one descriptor load.** Save this example as `capacity.go`.
 
 ```go
@@ -1290,6 +1295,44 @@ capacity.go
     conditional on: the predeclared cap is not shadowed by a declaration in another file
                     of the same package, which this analysis cannot read
 ```
+
+#### One call, one leaf
+
+**A direct call to a scalar leaf carries its cost.** Save this example as `call.go`.
+
+```go
+package demo
+
+// Next adds one to the doubled value of x.
+func Next(x int) int {
+    return Twice(x) + 1
+}
+
+// Twice doubles a scalar.
+func Twice(x int) int {
+    return x + x
+}
+```
+
+`Twice` is a leaf function. It takes one fixed-width scalar and returns one scalar expression
+without calling another function. The type checker links the call in `Next` to that declaration,
+even though it appears later in the file. Reading `x`, executing `Twice` and adding one each take
+constant time. Both functions meet the constant-time budget.
+
+GoBigO only propagates this bound through a direct call with an argument of established constant
+cost. A third function calling `Next` would still see an unknown call cost because `Next` calls
+another function. Only `Twice` meets the storage rule. Run `gobigo explain call.go` for the evidence.
+This excerpt comes from `gobigo analyze call.go`.
+
+```text
+call.go
+  func Next, line 4: Θ(1)
+  func Twice, line 9: Θ(1)
+    additional space: Θ(1) per invocation
+    output space: Θ(1) per invocation
+```
+
+#### Logical storage
 
 **Space per invocation.** For a supported scalar function, `analyze` and `explain` report two measures
 independently of the time bound, and `annotate` renders both into that declaration's summary block as

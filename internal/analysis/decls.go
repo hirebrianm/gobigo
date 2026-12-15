@@ -168,11 +168,8 @@ func (a *analyzer) parentOf(n ast.Node) *syntax.Node {
 // classifyDeclaration classifies one function or method declaration per
 // invocation.
 //
-// The bound covers the body's statements executed once plus the cost of every
-// call the body makes, which the rules report as unknown. That is the honest
-// composition: a body calling an unresolved function cannot be constant, and the
-// call's unknown is what makes the declaration unknown rather than a silent
-// omission of the call.
+// Compose the inclusive costs of the statements, including supported
+// calls. An unresolved call leaves the declaration's bound unknown.
 //
 // A body whose only growing part is one proved loop is lifted first, under the narrow
 // composition that loop's own rule states, because the ordinary composition sums

@@ -93,6 +93,12 @@ What the analysis reports today:
   constant-time read of its descriptor, conditional on len and cap being
   the built-ins.
 
+  A direct call to a scalar leaf in this file takes Θ(1) when evaluating
+  the argument has established constant cost. The checker must resolve
+  the function itself. A leaf takes one named scalar parameter and returns
+  one unnamed scalar in a single supported expression without calls.
+  Calls to wrappers, methods and closures remain unknown.
+
   For supported scalar functions, analyze and explain also report
   additional space and output space, each Θ(1) per invocation. The first
   covers the logical call frame and working storage. The second covers

@@ -1,0 +1,568 @@
+package analysis_test
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/hirebrianm/gobigo/internal/analysis"
+)
+
+// The expectations below are reasoned by hand from the cost model documented on the
+// analysis package. A call is cost only through a scalar leaf this same file
+// declares, so the negative fixtures carry as much weight as the positive ones: a
+// rule that widened to any same-file call would still pass the positive cases.
+
+// leafPair is the assignment's example, with the caller declared before the leaf.
+const leafPair = `package demo
+
+func Next(x int) int { return Twice(x) + 1 }
+
+func Twice(x int) int { return x + x }
+`
+
+// TestScalarLeafCallPropagatesConstantTime covers the propagation itself and that
+// declaration order changes nothing.
+//
+// Reasoning: Twice takes one int and returns one int from a single straight-line
+// addition, so its own inclusive cost is an established Θ(1). The call of it is
+// therefore one constant operand, the enclosing addition is one constant operation,
+// and Next is an established Θ(1) with no assumption, because a function name cannot
+// be shadowed by a sibling file the way a predeclared name can.
+//
+// The second fixture differs only in which declaration comes first. It must produce
+// the same seven results as the first, in the other source order, which is also what
+// shows the prepass introduces no result of its own and duplicates none.
+func TestScalarLeafCallPropagatesConstantTime(t *testing.T) {
+	callerFirst := []want{
+		{kind: analysis.TargetFunction, name: "Next", anchor: "func Next", bound: establishedBound,
+			certainty: analysis.CertaintyEstablished, reason: "supported constant-time operations"},
+		{kind: analysis.TargetStatement, anchor: "return Twice(x) + 1", bound: establishedBound,
+			certainty: analysis.CertaintyEstablished, reason: "return"},
+		{kind: analysis.TargetExpression, anchor: "Twice(x) + 1", bound: establishedBound,
+			certainty: analysis.CertaintyEstablished, reason: "arithmetic"},
+		{kind: analysis.TargetExpression, anchor: "Twice(x)", bound: establishedBound,
+			certainty: analysis.CertaintyEstablished, reason: "call of the scalar leaf Twice"},
+		{kind: analysis.TargetFunction, name: "Twice", anchor: "func Twice", bound: establishedBound,
+			certainty: analysis.CertaintyEstablished, reason: "supported constant-time operations"},
+		{kind: analysis.TargetStatement, anchor: "return x + x", bound: establishedBound,
+			certainty: analysis.CertaintyEstablished, reason: "return"},
+		{kind: analysis.TargetExpression, anchor: "x + x", bound: establishedBound,
+			certainty: analysis.CertaintyEstablished, reason: "arithmetic"},
+	}
+	const leafFirstSrc = `package demo
+
+func Twice(x int) int { return x + x }
+
+func Next(x int) int { return Twice(x) + 1 }
+`
+	report, _ := analyzeSource(t, leafPair)
+	checkResults(t, report, leafPair, callerFirst)
+
+	// The two reports come out in their own source order, so they are compared as
+	// sets. Same seven results, same bounds, same reasons, and nothing extra.
+	reversed, _ := analyzeSource(t, leafFirstSrc)
+	got, want := signatures(reversed), signatures(report)
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("declaring the leaf first changed the results.\ngot  %v\nwant %v", got, want)
+	}
+}
+
+// signatures renders a report as one entry per result, so two reports can be
+// compared without restating every position.
+func signatures(report analysis.Report) []string {
+	out := make([]string, 0, len(report.Results))
+	for _, result := range report.Results {
+		out = append(out, result.Kind.String()+" "+result.Name+" "+describeBound(result)+" "+result.Reason)
+	}
+	return out
+}
+
+// TestScalarLeafCallEvidenceNamesTheCallee covers what one supported call states.
+//
+// Reasoning: a bound is only as good as the facts behind it, so the call must name
+// the callee the checker resolved, say what makes that declaration a leaf, and say
+// what the argument contributed. Naming the source text instead of the object would
+// let a shadowed name read as the declaration it is not.
+func TestScalarLeafCallEvidenceNamesTheCallee(t *testing.T) {
+	report, _ := analyzeSource(t, leafPair)
+	call := leafCallResult(t, report)
+	for _, want := range []string{
+		"the checker resolved the callee to the function object this file declares as Twice",
+		"that declaration is a scalar leaf",
+		"no call, index, dereference, division, shift or external read",
+		"the argument x is an established unconditional Θ(1) operation with real evidence",
+	} {
+		if !containsEvidence(call.Time.Evidence, want) {
+			t.Errorf("the call evidence lacks %q:\n%v", want, call.Time.Evidence)
+		}
+	}
+	if got := len(call.Time.Evidence); got != 3 {
+		t.Errorf("the call carries %d evidence clauses, want 3: %v", got, call.Time.Evidence)
+	}
+	if got := len(call.Time.Assumptions); got != 0 {
+		t.Errorf("the call lists %d assumptions, want none: %v", got, call.Time.Assumptions)
+	}
+}
+
+// TestScalarLeafCallMatchesObjectIdentity covers the callees that share a name with
+// a leaf without being one.
+//
+// Reasoning: the rule matches the checker's function object, never the text. A local
+// variable, a parameter and a method each spell a call the same way, and each
+// resolves to something other than the package-level declaration, so each stays
+// unknown with the reason that belongs to it.
+func TestScalarLeafCallMatchesObjectIdentity(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		src  string
+		call string
+		want string
+	}{
+		{
+			name: "a local variable of the leaf's name",
+			src: `package demo
+
+func Twice(x int) int { return x + x }
+
+func ViaVariable(x int) int {
+	Twice := func(y int) int { return y }
+	return Twice(x)
+}
+`,
+			call: "Twice(x)",
+			want: "the cost of a call belongs to its callee",
+		},
+		{
+			name: "a parameter of the leaf's name",
+			src: `package demo
+
+func Twice(x int) int { return x + x }
+
+func ViaParameter(Twice func(int) int, x int) int { return Twice(x) }
+`,
+			call: "Twice(x)",
+			want: "the cost of a call belongs to its callee",
+		},
+		{
+			name: "a method",
+			src: `package demo
+
+type box struct{ value int }
+
+func (b box) Twice(x int) int { return x + x }
+
+func ViaMethod(b box, x int) int { return b.Twice(x) }
+`,
+			call: "b.Twice(x)",
+			want: "call through",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, test.src)
+			result := onlyResultAt(t, report, test.src, test.call, analysis.TargetExpression, "")
+			if result.Time.Supported() {
+				t.Errorf("the call is %s, want unknown\n  reason: %s", describeBound(result), result.Reason)
+			}
+			if !strings.Contains(result.Reason, test.want) {
+				t.Errorf("reason %q does not contain %q", result.Reason, test.want)
+			}
+		})
+	}
+}
+
+// TestScalarLeafCallRefusesUnsupportedCallee covers the declarations that are not
+// leaves.
+//
+// Reasoning: each fixture swaps one clause of the leaf definition and keeps the call
+// well typed, so the only thing that can refuse it is the leaf test itself. A callee
+// whose body calls anything is refused, so a call of it stays unknown even when that
+// callee is constant of its own, and a callee the rules cannot bound as an
+// established unconditional constant is refused for the same reason.
+func TestScalarLeafCallRefusesUnsupportedCallee(t *testing.T) {
+	const shape = "package demo\n\n%s\n\nfunc Use(x int) int { return Twice(x) }\n"
+	for _, test := range []struct {
+		name   string
+		callee string
+	}{
+		{"the body calls another function", "func Twice(x int) int { return Half(x) + x }\n\nfunc Half(x int) int { return x }"},
+		{"the body calls itself", "func Twice(x int) int { return Twice(x) }"},
+		{"the body divides", "func Twice(x int) int { return x / 2 }"},
+		{"the body shifts", "func Twice(x int) int { return x << 1 }"},
+		{"the body reads a package-level variable", "var base = 1\n\nfunc Twice(x int) int { return base + x }"},
+		{"another return follows", "func Twice(x int) int { return x + x; return x }"},
+		{"the body holds two statements", "func Twice(x int) int { doubled := x + x\n\treturn doubled }"},
+		{"the callee takes two parameters", "func Twice(x, y int) int { return x + y }"},
+		{"the callee takes an unnamed parameter", "func Twice(int) int { return 0 }"},
+		{"the callee takes an interface", "func Twice(x any) int { return 0 }"},
+		{"the callee takes a blank parameter", "func Twice(_ int) int { return 0 }"},
+		{"the callee names its result", "func Twice(x int) (doubled int) { return x }"},
+		{"the callee is variadic", "func Twice(x int, rest ...int) int { return x }"},
+		{"the callee is generic", "func Twice[T any](x T) T { return x }"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			src := strings.Replace(shape, "%s", test.callee, 1)
+			report, _ := analyzeSource(t, src)
+			result := onlyResultAt(t, report, src, "Twice(x)", analysis.TargetExpression, "")
+			if result.Time.Supported() {
+				t.Errorf("the call is %s, want unknown\n  reason: %s", describeBound(result), result.Reason)
+			}
+			if !strings.Contains(result.Reason, "not a scalar leaf") {
+				t.Errorf("reason %q does not say the callee is not a scalar leaf", result.Reason)
+			}
+			if got := len(result.Reason); got > 220 {
+				t.Errorf("the reason is %d bytes, want it bounded", got)
+			}
+		})
+	}
+}
+
+// TestScalarLeafCallRefusesUnsupportedArgument covers an operand the call may not
+// carry.
+//
+// Reasoning: a call costs what its argument costs plus a constant, so an argument
+// the rules cannot bound, or one that rests on a precondition, makes the whole
+// invocation something other than an established constant. The refusal frames the
+// operand rather than repeating it, and the operand keeps its own result either way,
+// which the second case shows beside the refusal.
+func TestScalarLeafCallRefusesUnsupportedArgument(t *testing.T) {
+	t.Run("an unknown argument", func(t *testing.T) {
+		const src = `package demo
+
+func Twice(x int) int { return x + x }
+
+func Wrapper(x int) int { return Twice(x) }
+
+func Use(x int) int { return Twice(Wrapper(x)) }
+`
+		report, _ := analyzeSource(t, src)
+		call := onlyResultAt(t, report, src, "Twice(Wrapper(x))", analysis.TargetExpression, "")
+		if call.Time.Supported() {
+			t.Errorf("the call is %s, want unknown\n  reason: %s", describeBound(call), call.Reason)
+		}
+		if !strings.Contains(call.Reason, "cannot be classified because its argument must have established "+
+			"constant time") {
+			t.Errorf("reason %q does not state what the argument has to be", call.Reason)
+		}
+		if !strings.Contains(call.Reason, "not a scalar leaf") {
+			t.Errorf("reason %q does not carry the operand's own cause", call.Reason)
+		}
+	})
+
+	t.Run("a conditional argument", func(t *testing.T) {
+		const src = `package demo
+
+func Twice(x int) int { return x + x }
+
+func Use(xs []int) int { return Twice(len(xs)) }
+`
+		report, _ := analyzeSource(t, src)
+		call := onlyResultAt(t, report, src, "Twice(len(xs))", analysis.TargetExpression, "")
+		if call.Time.Supported() {
+			t.Errorf("the call is %s, want unknown\n  reason: %s", describeBound(call), call.Reason)
+		}
+		if !strings.Contains(call.Reason, "not an established unconditional constant-time operation") {
+			t.Errorf("reason %q does not name the conditional operand", call.Reason)
+		}
+		operand := onlyResultAt(t, report, src, "len(xs)", analysis.TargetExpression, "")
+		if got := describeBound(operand); got != conditionalBound {
+			t.Errorf("the operand is %s, want %s", got, conditionalBound)
+		}
+	})
+}
+
+// An arity error and an incompatible scalar each invalidate the call.
+func TestLeafCallRequiresMatchingArgument(t *testing.T) {
+	for _, test := range []struct{ call, reason string }{
+		{"Twice(x, x)", "wrong number of arguments"},
+		{"Twice(x)", "the call is inside a subtree the type checker reported a problem for"},
+	} {
+		src := "package demo\nfunc Twice(x int) int {return x+x}\nfunc Use(x uint) int {return " + test.call + "}"
+		report, _ := analyzeSource(t, src)
+		result := onlyResultAt(t, report, src, test.call, analysis.TargetExpression, "")
+		if !report.IllTyped || result.Time.Supported() || !strings.Contains(result.Reason, test.reason) {
+			t.Errorf("%s should fail with %q, got %q", test.call, test.reason, result.Reason)
+		}
+	}
+}
+
+// TestScalarLeafCallRefusesAMalformedCall covers a call the checker cannot type.
+//
+// Reasoning: spreading a slice into a one-parameter function is malformed, so the
+// checker reports a problem at the call and the invocation is refused at that site
+// rather than costed from a shape the file does not really have.
+func TestScalarLeafCallRefusesAMalformedCall(t *testing.T) {
+	const src = `package demo
+
+func Twice(x int) int { return x + x }
+
+func Use(xs []int) int { return Twice(xs...) }
+`
+	report, _ := analyzeSource(t, src)
+	if !report.IllTyped {
+		t.Error("the fixture is reported well typed, want ill typed")
+	}
+	result := onlyResultAt(t, report, src, "Twice(xs...)", analysis.TargetExpression, "")
+	if result.Time.Supported() || !strings.Contains(result.Reason, "called with an ellipsis") {
+		t.Errorf("the call is %s, want unknown\n  reason: %s", describeBound(result), result.Reason)
+	}
+}
+
+// TestScalarLeafCallRefusesAnArgumentOfAnotherType covers an argument the checker
+// will not accept at that parameter.
+//
+// Reasoning: the rule reads the argument's resolved type before it reads its cost,
+// so an argument that is not a fixed-width scalar is refused as one, whether the
+// type is another scalar-adjacent kind the parameter does not take or is a name the
+// file never declares. Both fixtures are ill typed, and neither call is cost.
+func TestScalarLeafCallRefusesAnArgumentOfAnotherType(t *testing.T) {
+	const shape = "package demo\n\nfunc Twice(x int) int { return x + x }\n\nfunc Use(x int) int { return %s }\n"
+	for _, test := range []struct{ name, call string }{
+		{"an argument of a type the parameter does not take", `Twice("doubled")`},
+		{"an argument the file never declares", `Twice(missing)`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			src := strings.Replace(shape, "%s", test.call, 1)
+			report, _ := analyzeSource(t, src)
+			if !report.IllTyped {
+				t.Error("the fixture is reported well typed, want ill typed")
+			}
+			call := onlyResultAt(t, report, src, test.call, analysis.TargetExpression, "")
+			if call.Time.Supported() {
+				t.Errorf("the call is %s, want unknown\n  reason: %s", describeBound(call), call.Reason)
+			}
+			if !strings.Contains(call.Reason, "not a resolved fixed-width scalar") {
+				t.Errorf("reason %q does not refuse the argument's type", call.Reason)
+			}
+		})
+	}
+}
+
+// TestScalarLeafCallRefusesADuplicatedDeclaration covers a leaf name declared twice.
+//
+// Reasoning: a redeclaration is a problem the checker reports, so no declaration of
+// the name is a leaf and the call cannot be cost from a shape the file does not
+// really have. The report is ill typed, and the call says its callee is not a scalar
+// leaf, which is the one refusal both declarations share.
+func TestScalarLeafCallRefusesADuplicatedDeclaration(t *testing.T) {
+	const src = `package demo
+
+func Twice(x int) int { return x + x }
+
+func Twice(x int) int { return x + x }
+
+func Use(x int) int { return Twice(x) }
+`
+	report, _ := analyzeSource(t, src)
+	if !report.IllTyped {
+		t.Error("the fixture is reported well typed, want ill typed")
+	}
+	call := onlyResultAt(t, report, src, "Twice(x)", analysis.TargetExpression, "")
+	if call.Time.Supported() {
+		t.Errorf("the call is %s, want unknown\n  reason: %s", describeBound(call), call.Reason)
+	}
+	if !strings.Contains(call.Reason, "not a scalar leaf") {
+		t.Errorf("reason %q does not refuse either declaration as a leaf", call.Reason)
+	}
+}
+
+// TestScalarLeafCallKeepsKnownChildInUnknownParent covers the child that survives a
+// parent the rules cannot cost.
+//
+// Reasoning: Wrapper is Θ(1) but its body holds a call, so it is not a leaf and the
+// call of it stays unknown. The argument of that call is a call of the leaf, which
+// is cost on its own, and it must stay visible beside the unknown whole rather than
+// disappearing with it.
+//
+// User is declared first so the anchor for the nested call resolves to that call,
+// because a lookup finds an anchor's first occurrence in the source.
+func TestScalarLeafCallKeepsKnownChildInUnknownParent(t *testing.T) {
+	const src = `package demo
+
+func User(x int) int { return Wrapper(Twice(x)) }
+
+func Wrapper(x int) int { return Twice(x) }
+
+func Twice(x int) int { return x + x }
+`
+	report, _ := analyzeSource(t, src)
+	parent := onlyResultAt(t, report, src, "Wrapper(Twice(x))", analysis.TargetExpression, "")
+	if parent.Time.Supported() {
+		t.Errorf("the call of the wrapper is %s, want unknown\n  reason: %s",
+			describeBound(parent), parent.Reason)
+	}
+	argument := onlyResultAt(t, report, src, "Twice(x)", analysis.TargetExpression, "")
+	if got := describeBound(argument); got != establishedBound {
+		t.Errorf("the argument is %s, want %s", got, establishedBound)
+	}
+}
+
+// TestScalarLeafCallKeepsKnownOperandBesideUnknown covers an operation whose parts
+// disagree.
+//
+// Reasoning: an addition is a constant only when every part of it is, so one
+// established operand beside one unknown operand makes the whole unsupported and
+// names the unknown one. Neither part is rewritten by the other, and the unknown
+// operand is never summed into a constant to rescue the whole.
+func TestScalarLeafCallKeepsKnownOperandBesideUnknown(t *testing.T) {
+	const src = `package demo
+
+func Use(x int) int { return Twice(x) + Wrapper(x) }
+
+func Wrapper(x int) int { return Twice(x) }
+
+func Twice(x int) int { return x + x }
+`
+	report, _ := analyzeSource(t, src)
+	// The sum begins at its left operand, which is the column of the leaf call, so
+	// the two are told apart by the reason each one carries.
+	sum := onlyResultAt(t, report, src, "Twice(x)", analysis.TargetExpression, "binary operation")
+	if sum.Time.Supported() {
+		t.Errorf("the sum is %s, want unknown\n  reason: %s", describeBound(sum), sum.Reason)
+	}
+	known := onlyResultAt(t, report, src, "Twice(x)", analysis.TargetExpression, "call of the scalar leaf")
+	if got := describeBound(known); got != establishedBound {
+		t.Errorf("the known operand is %s, want %s", got, establishedBound)
+	}
+	unknownOperand := onlyResultAt(t, report, src, "Wrapper(x)", analysis.TargetExpression, "")
+	if unknownOperand.Time.Supported() {
+		t.Errorf("the unknown operand is %s, want unknown\n  reason: %s",
+			describeBound(unknownOperand), unknownOperand.Reason)
+	}
+}
+
+// TestScalarLeafCallChainStopsAtTheWrapper covers two callers in a row, and a leaf
+// call written as a whole statement.
+//
+// Reasoning: Wrap calls the leaf, so the call of it is cost and Wrap is an
+// established Θ(1) of its own. What Wrap is not is a leaf, since its body holds a
+// call, so the call of it in Top stays unknown and Top with it.
+//
+// Use writes the leaf call as a whole statement, where the statement and the
+// expression it holds begin at the same column. Both results are checked there, and
+// each lookup names the kind of node it wants, which is what tells the two apart.
+func TestScalarLeafCallChainStopsAtTheWrapper(t *testing.T) {
+	const src = `package demo
+
+func Use(x int) int {
+	Twice(x)
+	return x
+}
+
+func Top(x int) int { return Wrap(x) }
+
+func Wrap(x int) int { return Twice(x) }
+
+func Twice(x int) int { return x + x }
+`
+	report, _ := analyzeSource(t, src)
+	for _, test := range []struct {
+		name   string
+		anchor string
+		bound  string
+	}{
+		{"the leaf", "func Twice", establishedBound},
+		{"the wrapper that calls the leaf", "func Wrap", establishedBound},
+		{"the caller of the wrapper", "func Top", "unknown"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			result := onlyResultAt(t, report, src, test.anchor, analysis.TargetFunction, "")
+			if got := describeBound(result); got != test.bound {
+				t.Errorf("%s is %s, want %s\n  reason: %s", test.name, got, test.bound, result.Reason)
+			}
+		})
+	}
+	call := onlyResultAt(t, report, src, "Wrap(x)", analysis.TargetExpression, "")
+	if call.Time.Supported() {
+		t.Errorf("the call of the wrapper is %s, want unknown\n  reason: %s", describeBound(call), call.Reason)
+	}
+	if !strings.Contains(call.Reason, "not a scalar leaf") {
+		t.Errorf("reason %q does not say the callee is not a scalar leaf", call.Reason)
+	}
+	for _, kind := range []analysis.TargetKind{analysis.TargetStatement, analysis.TargetExpression} {
+		result := onlyResultAt(t, report, src, "Twice(x)", kind, "")
+		if got := describeBound(result); got != establishedBound {
+			t.Errorf("the leaf call as a %v is %s, want %s\n  reason: %s", kind, got, establishedBound, result.Reason)
+		}
+	}
+}
+
+// TestScalarLeafCallerCarriesNoStorage covers the separation of the two measures.
+//
+// Reasoning: time and logical storage are proved independently, and this rule proves
+// nothing about storage. The caller's returned expression holds a call, which the
+// storage allowlist refuses, so it states no measure at all, while the leaf keeps
+// the two measures its own scalar shape earns.
+func TestScalarLeafCallerCarriesNoStorage(t *testing.T) {
+	report, _ := analyzeSource(t, leafPair)
+	for _, test := range []struct {
+		name   string
+		anchor string
+		stated bool
+	}{
+		{"the caller", "func Next", false},
+		{"the leaf", "func Twice", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			result := onlyResultAt(t, report, leafPair, test.anchor, analysis.TargetFunction, "")
+			if (result.Space != nil) != test.stated {
+				t.Errorf("%s states a storage measure = %v, want %v", test.name, result.Space != nil, test.stated)
+			}
+		})
+	}
+}
+
+// leafCallResult returns the one result in the report that is a supported leaf call.
+func leafCallResult(t *testing.T, report analysis.Report) analysis.Result {
+	t.Helper()
+	var found []analysis.Result
+	for _, result := range report.Results {
+		if strings.Contains(result.Reason, "call of the scalar leaf") {
+			found = append(found, result)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("found %d leaf call results, want 1", len(found))
+	}
+	return found[0]
+}
+
+// onlyResultAt returns the one result whose target begins where the anchor begins,
+// is of one kind, and whose reason contains want, which may be empty to leave the
+// reason out of the match.
+//
+// A position alone does not name a node. A binary operation begins at its left
+// operand, so a call on the left of one shares a start column with the whole, and a
+// statement holding a single expression shares one with it. The kind separates those
+// pairs and the reason separates what is left.
+func onlyResultAt(t *testing.T, report analysis.Report, src, anchor string, kind analysis.TargetKind,
+	want string,
+) analysis.Result {
+	t.Helper()
+	line, column := positionOf(t, src, anchor)
+	var found []analysis.Result
+	for _, result := range report.Results {
+		if result.Kind != kind || !strings.Contains(result.Reason, want) {
+			continue
+		}
+		if start := result.Target.Range.Start; start.Line == line && start.Column == column {
+			found = append(found, result)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("anchor %q of kind %v and reason %q matches %d results, want 1", anchor, kind, want, len(found))
+	}
+	return found[0]
+}
+
+// containsEvidence reports whether one evidence clause is present.
+func containsEvidence(evidence []string, want string) bool {
+	for _, clause := range evidence {
+		if strings.Contains(clause, want) {
+			return true
+		}
+	}
+	return false
+}

@@ -145,6 +145,18 @@
 // may shadow len. Under the built-in, each loop tests its guard once more
 // than it enters its body. An empty outer slice never starts the inner loop.
 //
+// # Direct calls to scalar leaves
+//
+// A scalar leaf is a non-generic free function with one named, nonblank
+// fixed-width scalar parameter and one unnamed scalar result. Its only
+// statement returns a supported scalar expression. The rule excludes
+// calls, external reads, indexing, dereferencing, division, remainder
+// and shifts. The declaration must type-check in this file.
+//
+// A direct call costs Θ(1) when the checker resolves it to a leaf and
+// argument evaluation has established constant cost. A wrapper can have
+// a constant body, but calls to the wrapper itself remain unknown.
+//
 // # Logical storage
 //
 // Result.Space distinguishes working storage from output per invocation.

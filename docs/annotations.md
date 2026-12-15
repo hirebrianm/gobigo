@@ -1686,16 +1686,18 @@ func CountEqualPairs(values []int) int {
 
 ### 7.8 Unresolved function calls
 
-Proposed behavior; not implemented.
+An unresolved call keeps its own explanation. A supported argument remains visible in `explain`
+even when GoBigO cannot establish the total cost. The following line illustrates the intended format.
 
 ```go
     // gobigo Time: unknown (fetch is not analyzed)
     result := fetch(x)
 ```
 
-The analyzer never invents a bound for an opaque call. When part of a function is resolvable, the resolved
-parts are reported and the remainder is marked unknown (section 3.5), for example a summary block containing
-`Time (worst): unknown (depends on fetch)` alongside established loop-structure facts.
+A direct call to a same-file scalar leaf can carry an established `Θ(1)` bound when evaluating the
+argument also takes established constant time. The checker must resolve the function object.
+The [reference example](../README.md#one-call-one-leaf) shows why a wrapper can have a bound
+even though a further call to that wrapper stays unknown.
 
 ### 7.9 Placements that cannot safely receive an annotation
 

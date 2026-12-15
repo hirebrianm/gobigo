@@ -3,6 +3,7 @@ package analysis
 import (
 	"fmt"
 	"go/ast"
+	"go/types"
 	"strings"
 
 	"github.com/hirebrianm/gobigo/internal/syntax"
@@ -24,6 +25,9 @@ type analyzer struct {
 	// expressions memoizes the classification of each expression, for the same
 	// reason.
 	expressions map[ast.Expr]classification
+	// scalarLeaves maps each function declared with a body in this file to
+	// its eligibility for direct calls. Missing keys have no known body.
+	scalarLeaves map[*types.Func]bool
 	// cumulative records the per-entry work each direct statement of a proved loop
 	// body performs, and the two operations of a proved halving loop, keyed by the
 	// node each belongs to — a statement node or, for one halving guard, the
@@ -62,13 +66,15 @@ func Analyze(file syntax.File) (Report, error) {
 	}
 
 	a := &analyzer{
-		nodes:       map[ast.Node]*syntax.Node{},
-		statements:  map[ast.Stmt]classification{},
-		expressions: map[ast.Expr]classification{},
-		cumulative:  map[ast.Node]*Cumulative{},
+		nodes:        map[ast.Node]*syntax.Node{},
+		statements:   map[ast.Stmt]classification{},
+		expressions:  map[ast.Expr]classification{},
+		scalarLeaves: map[*types.Func]bool{},
+		cumulative:   map[ast.Node]*Cumulative{},
 	}
 	a.index(file.Nodes)
 	a.evidence = collectEvidence(parsed, fset)
+	a.indexScalarLeaves(parsed)
 	a.classify(parsed)
 
 	return a.report(file), nil
