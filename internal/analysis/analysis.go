@@ -195,8 +195,8 @@
 //     arbitrary-precision arithmetic, a constant folded by the compiler, and the
 //     body of a library call are all outside what the model describes, and it
 //     says nothing about any of them.
-//   - len of a slice is Θ(1): a slice carries its length in its own descriptor,
-//     so reading it is one load rather than a traversal.
+//   - Built-in len and cap each read a fixed-width field of the slice
+//     descriptor in Θ(1) time. Evaluating the operand must also be bounded.
 //   - Indexing a slice or array with a scalar index is Θ(1): bounds checking and
 //     address arithmetic are both constant, and neither depends on the
 //     container's length.
@@ -224,7 +224,7 @@
 //     import the file has — a standard one included — is outside this analysis
 //     and is listed in Report.Limitations. The operations that depend on an
 //     unresolved import are unknown; the rest of the file keeps its results.
-//   - A predeclared identifier such as len can be shadowed by any declaration in
+//   - A predeclared identifier such as len or cap can be shadowed by any declaration in
 //     the same package, including in a file this analysis never sees. The
 //     checker resolves a name against the file it is given, which settles
 //     shadowing inside this file but never shadowing in a sibling one, so every

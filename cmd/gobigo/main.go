@@ -89,7 +89,9 @@ What the analysis reports today:
   Time bounds cover constant-time operations, linear slice traversals,
   logarithmic integer-halving loops and selected pairs of nested loops.
   Each growing bound names its inputs and scope. Unsupported work stays
-  unknown with a reason.
+  unknown with a reason. A slice's length and capacity are each one
+  constant-time read of its descriptor, conditional on len and cap being
+  the built-ins.
 
   For supported scalar functions, analyze and explain also report
   additional space and output space, each Θ(1) per invocation. The first

@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"slices"
 	"strings"
 )
 
@@ -266,11 +267,28 @@ func conditionalConstant(evidence []string, assumptions []string, reason string)
 			Growth:      GrowthConstant,
 			Certainty:   CertaintyConditional,
 			Evidence:    evidence,
-			Assumptions: assumptions,
+			Assumptions: statedAssumptions(assumptions),
 		},
 		reason:      reason,
 		assumptions: assumptions,
 	}
+}
+
+// statedAssumptions names both built-ins in mixed reports while retaining
+// the original len-only wording. Composition keeps the original keys so
+// repeated reads still produce one assumption per built-in.
+func statedAssumptions(assumptions []string) []string {
+	if !slices.Contains(assumptions, capShadowAssumption) {
+		return assumptions
+	}
+	stated := make([]string, 0, len(assumptions))
+	for _, assumption := range assumptions {
+		if assumption == lenShadowAssumption {
+			assumption = lenNamedShadowAssumption
+		}
+		stated = append(stated, assumption)
+	}
+	return stated
 }
 
 // linear builds the inclusive Θ(1 + symbol) bound of one target whose cost is one
@@ -817,63 +835,76 @@ func isScalarUnary(op token.Token) bool {
 	}
 }
 
-// classifyCall classifies a call.
-//
-// Only the built-in len over a slice is recognized, and only when the checker
-// resolved the identifier to the predeclared built-in rather than to a shadowing
-// declaration. Every other call is unknown, because the cost of a call belongs to
-// the callee and this analysis does not follow calls.
-//
-// A conversion is reported as a conversion rather than as a call, because the
-// reason differs: a conversion between two fixed-width scalars would be constant,
-// one that copies — a string to a byte slice, for instance — is not, and the rules
-// classify no conversion either way. Saying "the callee" about a conversion would
-// name a function that does not exist.
+// classifyCall recognizes built-in len and cap on slices. A type name
+// denotes a conversion, even when it shadows a built-in. Other calls
+// remain unknown until their callee cost can be established.
 func (a *analyzer) classifyCall(call *ast.CallExpr) classification {
 	ident, ok := call.Fun.(*ast.Ident)
 	if !ok {
 		return unknown(fmt.Sprintf("call through %s is not resolved to a supported operation",
 			describe(call.Fun)))
 	}
-	if ident.Name != "len" {
-		if a.evidence.isConversion(ident) {
-			return unknown(fmt.Sprintf("conversion to %s is not a supported operation; its cost depends on "+
-				"the types it converts, and the rules classify no conversion", ident.Name))
+	if name := ident.Name; name == "len" || name == "cap" {
+		switch {
+		case a.evidence.isBuiltin(ident):
+			return a.classifySliceRead(name, call)
+		case !a.evidence.isConversion(ident):
+			return unknown(fmt.Sprintf("%s is not the predeclared built-in at this position; the name is shadowed here",
+				name))
 		}
-		return unknown(fmt.Sprintf("call to %s is not a supported operation; the cost of a call belongs to "+
-			"its callee, which this analysis does not read", ident.Name))
 	}
-	if !a.evidence.isBuiltin(ident) {
-		return unknown("len is not the predeclared built-in at this position; the name is shadowed here")
+	if a.evidence.isConversion(ident) {
+		return unknown(fmt.Sprintf("conversion to %s is not a supported operation; its cost depends on "+
+			"the types it converts, and the rules classify no conversion", ident.Name))
+	}
+	return unknown(fmt.Sprintf("call to %s is not a supported operation; the cost of a call belongs to "+
+		"its callee, which this analysis does not read", ident.Name))
+}
+
+// classifySliceRead includes the cost of evaluating the operand. The
+// checker has already resolved the built-in in this file. Its binding in
+// the rest of the package remains an explicit assumption.
+func (a *analyzer) classifySliceRead(name string, call *ast.CallExpr) classification {
+	field, assumption := "length", lenShadowAssumption
+	evidence := []string{name + " resolved to the predeclared built-in by the checker"}
+	if name == "cap" {
+		field, assumption = "capacity", capShadowAssumption
+		evidence = append(evidence, "the capacity is one fixed-width field of the slice descriptor, read in place")
+	}
+	if call.Ellipsis.IsValid() {
+		return unknown(fmt.Sprintf("%s is called with an ellipsis, which is malformed, so the invocation is not "+
+			"the supported one-argument form", name))
 	}
 	if len(call.Args) != 1 {
-		return unknown("len is called with the wrong number of arguments, so the operation is not the " +
-			"supported one-argument form")
+		return unknown(fmt.Sprintf("%s is called with the wrong number of arguments, so the operation is not the "+
+			"supported one-argument form", name))
 	}
 	argument := call.Args[0]
 	if !isSliceType(a.evidence.typeOf(argument)) {
-		return unknown(fmt.Sprintf("len is applied to %s, which is not a slice; its length is not a descriptor load",
-			describe(argument)))
+		return unknown(fmt.Sprintf("%s is applied to %s, which is not a slice; its %s is not a descriptor load",
+			name, describe(argument), field))
 	}
-	// The bound is inclusive, so evaluating len includes evaluating its argument.
-	// A len over a value that cannot be classified cannot be classified either:
-	// computing the operand is part of performing the call.
 	operand := a.referenceClassification(argument)
 	if operand.failed() {
-		return unsupported("len cannot be classified because its operand cannot", operand.cause)
+		return unsupported(name+" cannot be classified because its operand cannot", operand.cause)
 	}
-	// This file's own view of the name is never enough to settle it: a package may
-	// shadow len in a sibling file this analysis never reads, so the claim always
-	// carries that precondition.
 	return conditionalConstant(
-		[]string{"len resolved to the predeclared built-in by the checker"},
-		appendAssumptions(operand.assumptions, lenShadowAssumption),
-		"len of a slice, conditional on the predeclared built-in not being shadowed elsewhere in the package",
+		evidence,
+		appendAssumptions(operand.assumptions, assumption),
+		name+" of a slice, conditional on the predeclared built-in not being shadowed elsewhere in the package",
 	)
 }
 
-// lenShadowAssumption is the precondition every built-in claim carries.
+// lenShadowAssumption preserves the wording used for length alone.
 const lenShadowAssumption = "the predeclared name is not shadowed by a declaration in another file of the " +
+	"same package, which this analysis cannot read"
+
+// lenNamedShadowAssumption distinguishes len from cap in mixed reports.
+const lenNamedShadowAssumption = "the predeclared len is not shadowed by a declaration in another file of the " +
+	"same package, which this analysis cannot read"
+
+// capShadowAssumption qualifies a capacity read.
+const capShadowAssumption = "the predeclared cap is not shadowed by a declaration in another file of the " +
 	"same package, which this analysis cannot read"
 
 // classifyIdent classifies a variable reference.

@@ -26,7 +26,7 @@ declarations, expressions, function calls, branches, and loops contribute to tha
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
 > **Project status** — M2 loop analysis and M3 space analysis are complete for the examples below.
-> GoBigO leaves unsupported loops and dependent bounds unknown.
+> M4 adds the built-in `cap` beside `len`. Unsupported loops and dependent bounds remain unknown.
 >
 > The `gobigo` CLI implements `analyze`, `explain`, `check`, `annotate`, `strip`, `help`, and `version`. Analysis
 > covers time and logical storage within a single file. It reports `Θ(1)` for supported constant work and explains any unknowns.
@@ -39,6 +39,8 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 >   where `n` and `m` are the slice lengths at outer entry.
 > - **Indexed product** — `Θ(1 + n·(m + 1))` for two independent `[]int` inputs. The bound and counts
 >   assume that `len` is the built-in function. Another file in the package could shadow it.
+> - **Slice length and capacity** — `Θ(1)` for a read of either descriptor field through the predeclared `len` or
+>   `cap`. Another file in the package could shadow the name, so each read stays conditional.
 > - **Scalar storage** — `Θ(1)` additional space and `Θ(1)` output space for supported scalar functions, reported by
 >   `analyze`, `explain`, and the `annotate` summary block of that declaration alone.
 > - **Slice sum storage** — `Θ(1)` working space and `Θ(1)` output space. Counting the input once gives
@@ -855,32 +857,24 @@ file contains. `Report.Results` is deterministic in discovery order, and each `R
 `syntax.Node` discovery reported — not a reparse — so a caller can map every result back to its source location. An
 incomplete parse or a missing file root fails with an error and produces no results.
 
-**Bounds carry their evidence.** Each `Result.Time` is a `Bound` with a `Kind` (`Unknown` as the zero value, `Theta`
-for a tight bound), a typed growth class and the input size it grows in (`GrowthNone` as the zero value, so an
-unfilled bound asserts no growth and fails closed), the second input size a `GrowthNestedRanges` bound grows in
-(`InnerDimension`, zero for every other class), an expression, a certainty (`unknown`, `established`, or
-`conditional`), the evidence and reason supporting it, and any explicit assumptions. A result is never supported
-without a reason, and an unsupported result always says what it is ignorant of.
+**Bounds carry their evidence.** Each `Result.Time` includes a kind, a growth class, a symbolic
+expression and the dimensions that expression depends on. A supported bound records its certainty,
+evidence and any assumptions. An unfilled bound defaults to `Unknown` and `GrowthNone`. Every result
+explains its conclusion.
 
-**Single-file evidence, recorded honestly.** The engine type-checks the file alone with `go/types`, which resolves the
-names discovery could not — so `len` is told apart from a shadowing declaration in the same file. No importer is
-installed, so nothing is loaded: every import, a standard one included, is outside the analysis and is reported as a
-limitation rather than resolved from a build list, a cache, or a network. A claim that rests on a precondition this
-file cannot verify — a built-in not being shadowed in a sibling file, above all — is conditional, never established,
-and nothing claims a package-wide property.
+**Single-file evidence.** The engine uses `go/types` to distinguish the built-in `len` and `cap` from
+same-file declarations. A sibling file could shadow either name, so the bounds remain conditional.
+The checker has no importer. Each import is recorded as a limitation, including standard library imports.
 
-**Conservative by construction.** Only operations the rules can justify are classified constant-time: fixed-width
-scalar arithmetic and comparison, `len` of a slice, scalar indexing, and the statements built from them. Everything
-else — an opaque call, a loop, a branch, a string, a conversion, a generic, an unresolved import, an ill-typed
-subtree — is reported unknown with a specific reason. Unknown means the rules establish no bound, never that the
-construct is non-constant. A destination is accounted for by the same rule as reading it, so a map entry, an index
-reached through a call, or a field of an unresolved receiver earns no constant store on the strength of its type; a
-return is judged against the enclosing declaration's result signature, so an aggregate, a pointer, an interface, or a
-generic result is left unknown even when the expression looks scalar. An unsupported aggregate copy is not thereby a
-proven cost: the engine asserts a cost only where it has evidence for one. The result type of a complex expression is
-never sufficient on its own, a parent never claims a bound by skipping an unsupported child or by ignoring a call,
-initializer, implicit conversion, or right-hand side, and a closure is classified separately rather than summed into
-its parent.
+**What the rules cover.** Constant-time operations include fixed-width scalar arithmetic and comparison,
+slice length and capacity reads, and supported scalar indexing. Separate rules handle the loop shapes
+listed above. Opaque calls, unresolved imports, unsupported conversions and ill-typed subtrees remain
+unknown. An unknown result gives no evidence that a cost grows.
+
+The engine checks both the destination and the source of an assignment. An index reached through an
+opaque call has an unknown cost even if the stored value is a scalar. A return also depends on the
+declaration's result signature. The engine checks operands, initializers and implicit conversions,
+and classifies closures separately from the work of the enclosing declaration.
 
 ### Mapping time results to annotation requests
 
@@ -1272,6 +1266,30 @@ claim is invented.
 `explain` adds the per-execution result of every statement and expression, reports known children inside constructs
 the rules do not support, gives each function literal its own scope rather than folding it into the enclosing
 declaration, and shows the evidence and assumptions behind each result.
+
+**A capacity read is one descriptor load.** Save this example as `capacity.go`.
+
+```go
+package demo
+
+// Capacity reports the longest slice xs can be resliced to without allocating.
+func Capacity(xs []int) int {
+    capacity := cap(xs)
+    return capacity
+}
+```
+
+The built-in `cap` reads one field of the slice descriptor in `Θ(1)` time. For a slice of length 3
+and capacity 8, `cap` returns 8. Five more elements fit before the backing array must grow.
+A sibling file could shadow `cap`, so the bound remains conditional and `check` reports an
+inconclusive result. This excerpt comes from `gobigo analyze capacity.go`.
+
+```text
+capacity.go
+  func Capacity, line 4: Θ(1) (conditional)
+    conditional on: the predeclared cap is not shadowed by a declaration in another file
+                    of the same package, which this analysis cannot read
+```
 
 **Space per invocation.** For a supported scalar function, `analyze` and `explain` report two measures
 independently of the time bound, and `annotate` renders both into that declaration's summary block as

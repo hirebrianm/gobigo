@@ -372,6 +372,10 @@ The final three cases assume successful allocation and built-in `make`. Both cop
 built-in `len` and `copy`. Time remains unknown for all three. Logical storage estimates exclude physical
 memory use and garbage collection timing. Other allocation lifetimes remain open.
 
+M4 begins with the built-in `cap`. A read of a slice's capacity is `Θ(1)` per execution, conditional on
+`cap` not being shadowed in another file of the package. It earns no trip count, no growing bound and no
+storage measure, and a guard written over a capacity proves no traversal.
+
 | Milestone | Deliverable and acceptance criteria |
 | --- | --- |
 | M0: Foundation | Establish repositories, project identity, license, Go module, basic CLI, local QA, and CI. Document the annotation ownership format. |
@@ -380,7 +384,7 @@ memory use and garbage collection timing. Other allocation lifetimes remain open
 | M1.6: Complexity QA | Add the read-only `check` command: single-file, package, and recursive evaluation; pass, needs-improvement, and inconclusive outcomes; actionable findings with deterministic reports and meaningful exit statuses; Makefile and CI integration. Scheduled after the first working analyzer. Delivered in part 1 with the constant time budget of `O(1)` per invocation, selected explicitly with `--max-time=constant`, and independent of the required QA workflow. Part 2 adds the `//gobigo:skip-check <reason>` exemption directive, which excludes expensive but necessary work from budget evaluation at the granularity of one declaration or one direct statement, with partial-coverage reporting and no inference of a bound from an exclusion. The advisory self-check trial delivered with this milestone is `make complexity-check`: a bare, unbudgeted inventory of GoBigO's own declarations behind an opt-in target and an allowed-to-fail CI job on both platforms. It enforces no policy and gates nothing; broader cross-project adoption and enforcement are M7 work. |
 | M2: Loop analysis | Delivered for linear slice traversals, integer-halving loops, independent nested ranges, the conditional indexed product and a guarded increment. Reference fixtures check counts and local, inclusive and cumulative time. See [the annotation specification](annotations.md), sections 3.7, 7.4 and 7.5. |
 | M3: Space analysis | Delivered for the five cases above. The examples separate fixed and input-dependent storage, working and output space, and peak and cumulative allocation. |
-| M4: Calls and composition | Resolve supported built-ins and standard-library operations; propagate supported function costs and expose uncertainty at opaque or unresolved calls. |
+| M4: Calls and composition | Resolve supported built-ins and standard-library operations; propagate supported function costs and expose uncertainty at opaque or unresolved calls. M4.1 resolves the predeclared `cap` beside `len` as one constant-time read of the slice descriptor, conditional on the name not being shadowed in another file of the package. |
 | M5: Recursion and richer bounds | Support selected recurrences, stack-depth analysis, dependent loop bounds, and justified best/worst/amortized results. |
 | M6: Educational guidance | Provide symbolic derivations, verified optimization suggestions, time-space trade-offs, and a curated educational algorithm catalog. |
 | M7: Integrations | Consider structured reports, complexity comparisons, complexity regression detection for `check`, editor support, and empirical scaling experiments as separate features. Broader cross-project adoption of the `check` workflow — and turning GoBigO's own source evaluation into an enforced gate rather than the M1.6 advisory inventory — belongs here. |
