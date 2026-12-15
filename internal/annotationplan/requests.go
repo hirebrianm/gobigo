@@ -36,6 +36,9 @@ func requestsFor(report analysis.Report, level Detail, file syntax.File) ([]anno
 		// sources holds the result behind each request, so the educational level can
 		// add the reasoning for the target the request describes.
 		sources []analysis.Result
+		// pairs indexes the four nodes of every proved dependent pair, so a target's
+		// counts are read from the node it is rather than rescanned per target.
+		pairs = triangularIndex(report)
 	)
 	for _, result := range report.Results {
 		kind, ok := targetKind(result, level)
@@ -45,7 +48,7 @@ func requestsFor(report analysis.Report, level Detail, file syntax.File) ([]anno
 		hosts[result.Target] = len(requests)
 		requests = append(requests, annotate.Request{
 			Target:     result.Target,
-			Annotation: annotationFor(result, kind),
+			Annotation: annotationFor(result, kind, pairs[result.Target.Node]),
 		})
 		sources = append(sources, result)
 	}
@@ -177,6 +180,9 @@ func foldsExpressions(level Detail) bool { return level.width() >= widthExpressi
 //     over, and no physical line number appears in any of it. A proved halving loop's
 //     condition carries none of it: that is an expression and not a target, and the
 //     loop already reports its `Evaluations`.
+//   - The outer loop, inner loop, condition and guarded increment of a
+//     triangular traversal each get their own counts and a shared size
+//     definition and assumption. The counts leave each time bound intact.
 //
 // Declaration summaries place storage after time and frequency. When
 // time is unknown, conditional storage supplies the size and assumptions.
@@ -186,7 +192,7 @@ func foldsExpressions(level Detail) bool { return level.width() >= widthExpressi
 // nothing about why. A supported bound's explanation restates the rule that produced
 // it and is left to the report: repeating it on every annotated statement is
 // boilerplate, and the finding is not lost by leaving it there.
-func annotationFor(result analysis.Result, kind target) annotate.Annotation {
+func annotationFor(result analysis.Result, kind target, counts *triangularCounts) annotate.Annotation {
 	bound := result.Time
 	conditional := bound.Certainty == analysis.CertaintyConditional
 	// growing reports that the bound carries a typed input size the annotation must
@@ -211,7 +217,7 @@ func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 	space, conditionalSpace := declarationSpace(result)
 
 	annotation := annotate.Annotation{Block: kind == targetDecl || conditional || growing || cumulative != nil ||
-		halving != nil}
+		halving != nil || counts != nil}
 	if label, name := symbolLabel(result); label != "" {
 		annotation.Fields = append(annotation.Fields, annotate.Field{Label: label, Value: name})
 	}
@@ -225,6 +231,12 @@ func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 	case growing:
 		annotation.Fields = append(annotation.Fields,
 			annotate.Field{Label: "Input size", Value: growingSize(result, kind)})
+	case counts != nil:
+		// The pair's own size, in the definition the fact states it by. The outer loop
+		// takes the branch above, because a proved triangular bound is a growing one and
+		// already names this same definition.
+		annotation.Fields = append(annotation.Fields,
+			annotate.Field{Label: "Input size", Value: counts.size})
 	case cumulative != nil:
 		annotation.Fields = append(annotation.Fields,
 			annotate.Field{Label: "Input size", Value: cumulativeSize(cumulative)})
@@ -237,7 +249,7 @@ func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 		annotation.Fields = append(annotation.Fields,
 			annotate.Field{Label: "Input size", Value: size})
 	}
-	annotation.Fields = append(annotation.Fields, annotate.Field{Label: "Time", Value: boundValue(result)})
+	annotation.Fields = append(annotation.Fields, annotate.Field{Label: "Time", Value: boundValue(result, counts)})
 	if halving != nil {
 		// The two exact counts of this very loop, each scoped to one entry into it and
 		// each a frequency rather than a bound. Only the loop's own annotation carries
@@ -252,6 +264,12 @@ func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 		annotation.Fields = append(annotation.Fields,
 			annotate.Field{Label: "Iterations", Value: pair.OuterIterations + " (per execution)"},
 			annotate.Field{Label: "Evaluations", Value: pair.OuterEvaluations + " (per execution)"})
+	}
+	if counts != nil {
+		// The counts this very target states, taken from the fact verbatim and never
+		// composed into a cost. A `total` figure covers one entire traversal of the outer
+		// loop, and a `per execution` figure covers one entry into it.
+		annotation.Fields = append(annotation.Fields, counts.fields...)
 	}
 	if growing && isRange(result.Target.Node) &&
 		(bound.Growth == analysis.GrowthLinear || bound.Growth == analysis.GrowthNestedRanges) {
@@ -279,6 +297,12 @@ func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 	case conditional:
 		annotation.Fields = append(annotation.Fields,
 			annotate.Field{Label: "Assumptions", Value: join(bound.Assumptions)})
+	case counts != nil:
+		// The one precondition the counts rest on, named in full because the target's
+		// own bound states none. The outer loop takes the branch above, where its proved
+		// conditional bound already carries the very same one.
+		annotation.Fields = append(annotation.Fields,
+			annotate.Field{Label: "Assumptions", Value: join(counts.assumptions)})
 	case conditionalSpace != nil:
 		// All conditional storage measures share these assumptions.
 		annotation.Fields = append(annotation.Fields,
@@ -449,11 +473,13 @@ func symbolLabel(result analysis.Result) (label, name string) {
 //
 // The kind and expression come from the analysis verbatim. An unknown bound
 // therefore renders as an explicit unknown carrying its reason rather than as an
-// empty value the grammar would refuse, and never as a constant.
-func boundValue(result analysis.Result) string {
+// empty value the grammar would refuse, and never as a constant. `counts` is non-nil
+// only for one of the four targets of a proved dependent pair, which is the one case
+// where the analysis's own reason has to give way.
+func boundValue(result analysis.Result, counts *triangularCounts) string {
 	bound := result.Time
 	if !bound.Supported() {
-		return bound.Kind.String() + " (" + orNoReason(result) + ")"
+		return bound.Kind.String() + " (" + orNoReason(result, counts) + ")"
 	}
 	return measureValue(bound)
 }
@@ -529,7 +555,14 @@ func join(items []string) string {
 
 // orNoReason is the explanation an unknown result carries, with a fallback for a
 // result that reports none, so a rendered payload is never empty.
-func orNoReason(result analysis.Result) string {
+//
+// A target one of the proved pair's counts belongs to states the accurate one instead.
+// The generic diagnostic a loop and a branch report both deny that any count exists, and
+// the block states those very counts beside it.
+func orNoReason(result analysis.Result, counts *triangularCounts) string {
+	if counts != nil {
+		return triangularReason
+	}
 	if result.Reason != "" {
 		return result.Reason
 	}

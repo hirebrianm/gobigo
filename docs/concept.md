@@ -430,7 +430,7 @@ Initial fixtures should include:
 | Slice length and indexing | Constant local cost for ordinary supported operations. |
 | Linear traversal | Θ(n) traversal time for a constant-cost body. |
 | Independent nested traversals | Θ(nm) for a constant-cost inner body when both dimensions grow. |
-| Triangular traversal | Θ(n²), with n(n-1)/2 inner body executions. |
+| Triangular traversal | Θ(1 + n²) assuming built-in len. Exactly n(n-1)/2 comparisons and at most as many increments. |
 | Doubling loop | Θ(log n) under a documented termination/no-overflow assumption. |
 | Conditional increments | Constant local cost; cumulative upper bound, not necessarily a tight bound. |
 | Output slice creation | Θ(n) logical output storage; distinct from auxiliary space. |

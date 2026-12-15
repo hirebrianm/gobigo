@@ -220,8 +220,10 @@ What the analysis reports today:
   zero and that many times. The outer loop and the function both cost
   Θ(1 + n²) per entry and per invocation under that same assumption.
   Even when no values match, each pair requires one comparison.
-  The inner loop's own time remains unknown. The constant-time budget
-  stays inconclusive because this file alone cannot rule out shadowing.
+  Use annotate --detail=blocks to see the counts on the loops and
+  comparison. The statements level also shows the range of executions
+  for the increment. Each total covers one entire outer traversal.
+  The constant budget stays inconclusive because len could be shadowed.
 
   A range with only "if v > 0 { count++ }" takes Θ(1 + n). The condition
   runs n times. The increment runs 0 to n times depending on the values.

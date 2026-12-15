@@ -68,6 +68,114 @@ const (
 // educational level folds the reasoning into the same block and adds nothing else.
 var triangularFields = []string{"Function", "Input size", "Time", "Assumptions"}
 
+// pairUnknown is the bound the two targets whose own time was never proved keep, and the
+// explanation their counts make in place of one. It denies no count, because the same block
+// states the counts beside it.
+const pairUnknown = "unknown (the counts of this target are known under an assumption, " +
+	"but its inclusive time is not)"
+
+// pairTarget is one of the pair's four nodes and the fields the block above it states.
+// Each field is written with its scope, which is what says whether a figure covers one
+// entry into the outer loop or the whole traversal.
+type pairTarget struct {
+	anchor string
+	fields []string
+}
+
+// pairTargets are the four nodes the pair's counts land on, in source order. The outer
+// loop keeps the bound its own cost proves, the inner loop and the guard keep the unknown
+// one beside their counts, and the guarded increment keeps its unconditional constant time.
+var pairTargets = []pairTarget{
+	{triangularOuter, []string{
+		"Input size: n = len(values)",
+		"Time: " + triangularCost,
+		"Iterations: n (per execution)",
+		"Evaluations: n + 1 (per execution)",
+		"Assumptions: " + lenPrecondition,
+	}},
+	{triangularInner, []string{
+		"Input size: n = len(values)",
+		"Time: " + pairUnknown,
+		"Iterations: n·(n - 1)/2 (total)",
+		"Evaluations: n·(n + 1)/2 (total)",
+		"Assumptions: " + lenPrecondition,
+	}},
+	{"if values[i] == values[j] {", []string{
+		"Input size: n = len(values)",
+		"Time: " + pairUnknown,
+		"Evaluations: n·(n - 1)/2 (total)",
+		"Assumptions: " + lenPrecondition,
+	}},
+	{"count++", []string{
+		"Input size: n = len(values)",
+		"Time: Θ(1)",
+		"Executions: 0 to n·(n - 1)/2 (total)",
+		"Assumptions: " + lenPrecondition,
+	}},
+}
+
+// pairTally is how many times each count label the file states in total at one level. A
+// count belongs to exactly one of the four nodes, so these totals also pin that no count
+// leaked onto a target the pair does not describe.
+var pairTally = map[string]map[string]int{
+	"summary":     {"Iterations:": 0, "Evaluations:": 0, "Executions:": 0},
+	"blocks":      {"Iterations:": 2, "Evaluations:": 3, "Executions:": 0},
+	"statements":  {"Iterations:": 2, "Evaluations:": 3, "Executions:": 1},
+	"expressions": {"Iterations:": 2, "Evaluations:": 3, "Executions:": 1},
+	"educational": {"Iterations:": 2, "Evaluations:": 3, "Executions:": 1},
+}
+
+// statementBlock returns the block written immediately above one line of an annotated
+// file, from the begin marker that opens it through the end line that closes it.
+func statementBlock(t *testing.T, annotated, anchor string) string {
+	t.Helper()
+	found := strings.Index(annotated, anchor)
+	if found < 0 {
+		t.Fatalf("the file holds no %q:\n%s", anchor, annotated)
+	}
+	const begin = "// gobigo:begin\n"
+	const end = "// gobigo:end\n"
+	start := strings.LastIndex(annotated[:found], begin)
+	if start < 0 {
+		t.Fatalf("%q carries no block above it:\n%s", anchor, annotated)
+	}
+	stop := strings.Index(annotated[start:], end)
+	if stop < 0 {
+		t.Fatalf("the block above %q is not closed:\n%s", anchor, annotated)
+	}
+	return annotated[start : start+stop+len(end)]
+}
+
+// blockFields states a generated block's fields as one string each, with every
+// continuation line folded back into the field it extends, so an expectation can pin a
+// wrapped value without restating where the serializer happened to break it. The wrap
+// consumes the space it broke at, so the fold puts one back.
+func blockFields(block string) []string {
+	const (
+		field        = "// gobigo| "
+		continuation = "// gobigo+ "
+	)
+	var fields []string
+	started := false
+	for _, line := range strings.Split(block, "\n") {
+		// A block nested inside a declaration is indented with its statement, so the
+		// marker is matched past that indentation.
+		line = strings.TrimSpace(line)
+		if rest, ok := strings.CutPrefix(line, field); ok {
+			fields = append(fields, rest)
+			started = true
+			continue
+		}
+		if !started {
+			continue
+		}
+		if rest, ok := strings.CutPrefix(line, continuation); ok {
+			fields[len(fields)-1] += " " + rest
+		}
+	}
+	return fields
+}
+
 // TestExplainStatesTheDependentLoopCounts covers how the CLI presents the pair.
 //
 // Reasoning: the counts are a conditional frequency and the cost beside them is a
@@ -193,17 +301,18 @@ func TestAnalyzeUpgradesTheDependentSummary(t *testing.T) {
 }
 
 // TestDependentLoopAnnotationsAtEveryDetail covers the generated annotations at each of
-// the five detail levels, the two targets that carry the cost, and the reversibility of
-// the bytes under the version 1 grammar.
+// the five detail levels, the four targets the pair's counts land on, and the
+// reversibility of the bytes under the version 1 grammar.
 //
-// Reasoning: the level adds targets and content elsewhere without touching either of the
-// two blocks, so both state exactly one size, one bound and one assumption at every level
-// and no field for the pair's counts, which are not annotation fields yet. The outer loop
-// is a target from the blocks level up, so it carries its own block at four of the five
-// levels and none at the summary. Annotating twice changes nothing, and stripping removes
-// exactly what annotate inserted.
+// Reasoning: the level adds targets and content elsewhere without changing what any of
+// the four nodes states, so each of them carries the same fields at every level from
+// blocks up and none of them at the summary, where only the declaration is a target. The
+// size appears once per affected block and never twice in one, and no count becomes a
+// cumulative figure, because a count is a frequency and not a cost. Annotating twice
+// changes nothing, and stripping removes exactly what annotate inserted.
 func TestDependentLoopAnnotationsAtEveryDetail(t *testing.T) {
-	sizes := map[string]int{"summary": 1, "blocks": 2, "statements": 2, "expressions": 2, "educational": 2}
+	sizes := map[string]int{"summary": 1, "blocks": 4, "statements": 5, "expressions": 5, "educational": 5}
+	costs := map[string]int{"summary": 1, "blocks": 2, "statements": 2, "expressions": 2, "educational": 2}
 	for _, detail := range detailLevels {
 		t.Run(detail, func(t *testing.T) {
 			root := workspace(t, map[string]string{"demo.go": triangularFixture})
@@ -226,20 +335,56 @@ func TestDependentLoopAnnotationsAtEveryDetail(t *testing.T) {
 					t.Errorf("%q appears %d times in the declaration block, want once:\n%s", once, count, block)
 				}
 			}
-			// No count of the pair becomes an annotation field, so nothing else is added
-			// to a block that already carries the cost.
-			for _, unwanted := range []string{"Iterations:", "Evaluations:", "Executions:", "Cumulative time:"} {
-				if strings.Contains(annotated, "// gobigo| "+unwanted) {
-					t.Errorf("the file gained a %q field:\n%s", unwanted, annotated)
+
+			// A count is a frequency and never a cost, so no target turns one into a
+			// cumulative figure.
+			if strings.Contains(annotated, "// gobigo| Cumulative time:") {
+				t.Errorf("the file gained a cumulative figure:\n%s", annotated)
+			}
+			for label, tally := range pairTally[detail] {
+				if count := strings.Count(annotated, "// gobigo| "+label); count != tally {
+					t.Errorf("the file states %d %s fields, want %d at this level:\n%s",
+						count, label, tally, annotated)
 				}
 			}
 			if count := strings.Count(annotated, "// gobigo| Input size: n = len(values)"); count != sizes[detail] {
 				t.Errorf("the size is stated %d times, want %d at this level:\n%s",
 					count, sizes[detail], annotated)
 			}
-			if count := strings.Count(annotated, triangularCost); count != sizes[detail] {
+			if count := strings.Count(annotated, triangularCost); count != costs[detail] {
 				t.Errorf("the cost is stated %d times, want %d at this level:\n%s",
-					count, sizes[detail], annotated)
+					count, costs[detail], annotated)
+			}
+
+			// Each of the four nodes states exactly its own counts and nothing the other
+			// three state. The guarded increment is a statement, so it joins them only from
+			// the statements level up.
+			if detail != "summary" {
+				targets := pairTargets
+				if detail == "blocks" {
+					targets = targets[:len(targets)-1]
+				}
+				placed := 0
+				for _, target := range targets {
+					got := pairFields(statementBlock(t, annotated, target.anchor))
+					if !slices.Equal(got, target.fields) {
+						t.Errorf("the block above %q states %v, want %v:\n%s",
+							target.anchor, got, target.fields, annotated)
+					}
+					for _, field := range got {
+						if countLabel(field) {
+							placed++
+						}
+					}
+				}
+				// Every count in the file sits inside one of the four blocks, so no target
+				// the pair does not describe carries one. The tally above counts the file
+				// and this counts the four blocks.
+				tally := pairTally[detail]
+				if want := tally["Iterations:"] + tally["Evaluations:"] + tally["Executions:"]; placed != want {
+					t.Errorf("%d of the file's %d count fields sit inside the pair's own blocks:\n%s",
+						placed, want, annotated)
+				}
 			}
 
 			// A second run recognizes what it inserted and changes no byte. A dry run with
@@ -264,6 +409,32 @@ func TestDependentLoopAnnotationsAtEveryDetail(t *testing.T) {
 			}
 		})
 	}
+}
+
+// pairFields states the fields one of the pair's four blocks carries, with the two fields
+// the detail level itself adds removed, so the same expectation holds at every level. The
+// subexpression groups and the reasoning are folded into the block by the level and say
+// nothing about the pair's counts.
+func pairFields(block string) []string {
+	var kept []string
+	for _, field := range blockFields(block) {
+		label, _, _ := strings.Cut(field, ":")
+		if label == "Subexpression" || label == "Reason" {
+			continue
+		}
+		kept = append(kept, field)
+	}
+	return kept
+}
+
+// countLabel reports whether one stated field is a count of the pair.
+func countLabel(field string) bool {
+	label, _, _ := strings.Cut(field, ":")
+	switch label {
+	case "Iterations", "Evaluations", "Executions", "Cumulative time":
+		return true
+	}
+	return false
 }
 
 // markedTriangle is the same declaration with one directive on its outer loop, so the
@@ -408,6 +579,23 @@ func TestDependentLoopCountsLeaveTheMapExampleAlone(t *testing.T) {
 	} {
 		if !strings.Contains(entry, want) {
 			t.Errorf("the map's entry does not contain %q:\n%s", want, entry)
+		}
+	}
+	if strings.Contains(stdout, "Iterations:") || strings.Contains(stdout, "Executions:") {
+		t.Errorf("the frequency map states the dependent pair's counts:\n%s", stdout)
+	}
+}
+
+// Help ties each count to a detail level and defines the scope of a total.
+func TestHelpDescribesTheProjectedCounts(t *testing.T) {
+	for _, want := range []string{
+		"annotate --detail=blocks to see the counts on the loops and comparison",
+		"statements level also shows the range of executions for the increment",
+		"Each total covers one entire outer traversal",
+		"The constant budget stays inconclusive because len could be shadowed",
+	} {
+		if !strings.Contains(flatten(usage), want) {
+			t.Errorf("usage does not contain %q", want)
 		}
 	}
 }

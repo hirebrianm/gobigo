@@ -157,7 +157,9 @@ func groupFor(file syntax.File, result analysis.Result, stated []string, level D
 		return annotate.Field{}, omittedNoExcerpt, false
 	}
 	field := excerptField(text)
-	field.Continuations = append(field.Continuations, "inclusive time per execution: "+boundValue(result))
+	// A group is one expression and never one of a proved pair's four targets, so it
+	// carries no count and keeps the analysis's own explanation.
+	field.Continuations = append(field.Continuations, "inclusive time per execution: "+boundValue(result, nil))
 	if result.Time.Certainty == analysis.CertaintyConditional {
 		// The group carries the assumptions its own bound depends on, except those
 		// the host's Assumptions field already states in the same block: an enclosing

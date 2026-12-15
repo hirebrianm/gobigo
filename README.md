@@ -132,49 +132,32 @@ GoBigO is intended to help developers:
 
 ## Example
 
-This function counts unordered pairs of equal integers. The comments illustrate the planned
-[annotation format](docs/annotations.md). Every generated line has a `gobigo` marker so the tool
-can detect a human comment inside a block.
-
-Today, GoBigO reports a conditional time bound and explains the loop counts. Separate case bounds,
-storage figures and optimization advice for this example are still planned.
+This function counts unordered pairs of equal integers. Running
+`gobigo annotate --detail=summary pairs.go` adds the [summary block](docs/annotations.md)
+above the original doc comment.
 
 ```go
+package demo
+
 // gobigo:begin
 // gobigo| Function: CountEqualPairs
 // gobigo| Input size: n = len(values)
-// gobigo| Time (best): Θ(n²)
-// gobigo| Time (worst): Θ(n²)
-// gobigo| Additional space: Θ(1)
-// gobigo| Output space: Θ(1)
-// gobigo| Total space: Θ(n) (counting logical input storage)
-// gobigo| Assumptions: fixed-width integers; uniform hashing cost model.
-// gobigo| Reason: the loops examine n(n-1)/2 pairs.
-// gobigo| Improvement: a frequency map can count pairs in expected O(n)
-// gobigo+ time under the stated cost model, using O(n) auxiliary space.
+// gobigo| Time: Θ(1 + n²) (conditional)
+// gobigo| Assumptions: the predeclared len is not shadowed by a declaration in another file of the
+// gobigo+ same package, which this analysis cannot read
 // gobigo:end:sep
 
-// CountEqualPairs counts unordered pairs of equal values.
+// CountEqualPairs counts unordered equal pairs.
 func CountEqualPairs(values []int) int {
-    // gobigo Time: Θ(1) | Additional space: Θ(1)
     n := len(values)
-
-    // gobigo Time: Θ(1) | Additional space: Θ(1)
     count := 0
-
-    // gobigo Time: Θ(n²) | Iterations: n (total)
     for i := 0; i < n; i++ {
-        // gobigo Time: Θ(n-i) | Iterations: n-i-1 (per outer iteration)
         for j := i + 1; j < n; j++ {
-            // gobigo Time: Θ(1) | Evaluations: n(n-1)/2 (total)
             if values[i] == values[j] {
-                // gobigo Time: Θ(1) | Executions: 0 to n(n-1)/2 (total)
                 count++
             }
         }
     }
-
-    // gobigo Time: Θ(1) | Output space: Θ(1)
     return count
 }
 ```
@@ -186,9 +169,8 @@ The final outer iteration makes no comparison.
 (n-1) + (n-2) + ... + 1 + 0 = n(n-1)/2
 ```
 
-**What GoBigO reports today.** For this exact function, `gobigo explain` shows the following
-counts on the outer loop. They assume that `len` is the built-in function. A sibling file could
-shadow it.
+`gobigo explain pairs.go` reports these counts on the outer loop. They assume that `len` is the
+built-in function. Another file in the package could shadow it.
 
 | Operation | Per outer iteration `i` | Over the entire traversal |
 | --- | --- | --- |
@@ -204,8 +186,12 @@ Each comparison costs constant time, including the optional increment. Setup and
 failed guards add linear overhead. Even an empty slice requires one outer guard. That gives
 `Θ(1 + n²) (conditional)` for one traversal and for the whole function.
 
-`annotate` shows the size, time and assumption on the function and, from `blocks` onward, on the
-outer loop. The inner loop's own time remains unknown. The counts appear only in `explain`.
+Use `--detail=blocks` to see the counts next to both loops and the comparison.
+With `--detail=statements`, the increment also gets its own block, including
+`Executions: 0 to n·(n - 1)/2 (total)`. Each increment takes constant time.
+Only the number of increments depends on the values. The inner loop and the `if` have
+no separate time bounds.
+
 `check --max-time=constant` stays inconclusive because it cannot verify the assumption about `len`.
 
 A frequency-map approach can avoid enumerating the pairs:

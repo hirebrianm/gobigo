@@ -619,10 +619,10 @@ Consequences the analyzer must respect:
   Its annotation gives both sizes at outer entry and `Executions: n·m (total)`. This total is scoped to
   one traversal of the pair. If either slice is empty, the statement performs no work. The outer range
   still incurs setup. Section 7.5 shows the generated annotations.
-- **Dependent bounds are not input-value dependent.** For the triangular pattern `for j := i + 1; j < n`, the
-  inner iteration count is `n - i - 1` and the total is `n(n-1)/2 = Θ(n²)`. Both depend only on `n`, not on the
-  input values. What *is* input-value dependent is the execution count of a conditional statement inside the
-  body, which the `Executions` field reports separately.
+- **Dependent bounds.** In the triangular example in section 7.5, the inner loop runs
+  `n - i - 1` times for outer index `i`. The length alone determines the total number of
+  comparisons. The values determine how often the increment executes. The two counts use
+  separate fields on their respective statements.
 
 ## 4. Annotation ownership and lifecycle
 
@@ -1495,17 +1495,23 @@ Two edge cases the accounting exposes. When `m = 0`, the body executes zero time
 still evaluated `n + 1` times, so the construct costs `Θ(1 + n) = Θ(n)` for `n ≥ 1` — reporting `Θ(n·m)` for
 the whole construct would be wrong. When `n = 0` as well, the formula yields `Θ(1)`.
 
-This contrasts with the **dependent** triangular pattern `for j := i + 1; j < n`, whose inner iteration count
-is `n - i - 1` and whose total is `n(n-1)/2 = Θ(n²)`. Both depend only on `n`, not on the input values. What
-is input-value dependent is the execution count of a conditional statement *inside* that body — the README's
-`CountEqualPairs` example illustrates exactly that distinction.
+In the [triangular example](../README.md#example), the inner loop starts at `i + 1`.
+The declaration and outer loop each take `Θ(1 + n²) (conditional)`. Each affected block
+defines `n = len(values)` and states the assumption that `len` is the built-in function.
+The declaration summary gives the time bound. The first detail levels that add counts are
+shown below. A total covers the entire outer traversal.
 
-For the exact triangular example, `annotate` reports `Time: Θ(1 + n²) (conditional)` with the size
-and built-in `len` assumption on the declaration. At `blocks` and higher detail it also reports
-these fields on the outer loop. The inner loop's own time remains unknown.
+| Target | Detail | Iterations | Evaluations | Executions | Scope |
+| --- | --- | --- | --- | --- | --- |
+| Outer loop | `blocks` | `n` | `n + 1` | — | per execution |
+| Inner loop | `blocks` | `n·(n - 1)/2` | `n·(n + 1)/2` | — | total |
+| Equality test | `blocks` | — | `n·(n - 1)/2` | — | total |
+| Increment | `statements` | — | — | `0 to n·(n - 1)/2` | total |
 
-Only `explain` shows the counts for this shape. The outer guard runs `n + 1` times. Each inner
-traversal has one final failed guard, giving `n - i` guard evaluations for outer index `i` and
+The inner loop and `if` have unknown inclusive time. The increment takes `Θ(1)` each time it runs.
+
+`explain` states the same counts as one result on the outer loop. The outer guard runs `n + 1` times. Each
+inner traversal has one final failed guard, giving `n - i` guard evaluations for outer index `i` and
 `n·(n + 1)/2` in total. An empty slice skips the inner loop. A singleton requires one inner guard.
 The formulas use mathematical integers. The returned counter may overflow without changing
 which pairs are compared.
@@ -2009,7 +2015,7 @@ the concept document's correctness strategy.
 | UNK-2 | Partial analysis | Function with a resolved loop structure around an unresolved call. | Resolved structure reported; dependency on the unknown call recorded as conditional or unknown; both parts visible separately. |
 | MTH-1 | Math accuracy | Fixture with independent nested loops over `a` and `b` of sizes `n` and `m`. | The body's cumulative time is `Θ(n·m)`; the construct's total inclusive time is `Θ(1 + n·(m+1))`; the outer `Iterations` is `n` and the inner `Iterations` is `m (per outer iteration)`; the body's total `Executions` is `n·m`. |
 | MTH-2 | Math accuracy | The same construct with `m = 0`, and with both `n = 0` and `m = 0`. | `Θ(1 + n·(m+1))` evaluates to `Θ(n)` when `m = 0` (not `Θ(0)`), and to `Θ(1)` when both are empty; the body's execution count is reported as `0` in both cases. |
-| MTH-3 | Math accuracy | Fixture with a triangular loop `for j := i + 1; j < n` containing a conditional statement. | The loop's iteration count is reported as depending only on `n` (`n(n-1)/2` total, `Θ(n²)`); the conditional statement's `Executions` is reported as input-dependent; the two are not conflated. |
+| MTH-3 | Math accuracy | Triangular loop with a guarded increment. | Annotation counts match section 7.5. The inner loop runs exactly n(n-1)/2 times in total. The increment runs zero to that many times, depending on the values. |
 | MTH-4 | Math accuracy | Fixture whose best case is `Θ(1)` and worst case is `Θ(n)`. | The summary reports `Time (best): Θ(1)` and `Time (worst): Θ(n)` separately; no single unqualified bound is presented as covering both cases. |
 | MTH-5 | Math accuracy | Map-based function annotated under the uniform hashing cost model. | Expected-case bounds carry `(conditional)` with the model named in `Assumptions`; map operation costs are reported under `Time (expected)`, never as unqualified worst-case bounds; `Limitations` states that the Go language guarantees no worst-case bound for map operations. |
 | FAIL-1 | Failure handling | Read-only target file; target path that does not exist. | Actionable errors; no partial writes; other selected targets still processed atomically. |
