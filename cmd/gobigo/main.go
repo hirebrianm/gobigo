@@ -180,6 +180,14 @@ What the analysis reports today:
   cumulative work, Θ(n·m) over one entry into the outer range, with the exact
   count n·m and zero executions when either slice is empty.
 
+  The indexed product uses two independent []int parameters. It starts
+  total at zero, adds a[i] * b[j] in nested loops from zero to each slice
+  length (exclusive), then returns total. For lengths n and m, the outer
+  guard runs n + 1 times. The inner guard runs m + 1 times per outer
+  iteration. The body runs n·m times in total. The pair costs Θ(1 + n·(m + 1))
+  and each inner traversal costs Θ(1 + m). These results assume built-in len.
+  A sibling file could shadow it, so the constant budget is inconclusive.
+
   A range with only "if v > 0 { count++ }" takes Θ(1 + n). The condition
   runs n times. The increment runs 0 to n times depending on the values.
   Both counts are zero for an empty slice. The comparison must use a fresh

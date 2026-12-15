@@ -144,6 +144,13 @@
 // A declaration may inherit the pair's bound under the same straight-line rules as
 // a single range.
 //
+// # Indexed products
+//
+// For the canonical product of two independent []int parameters, the loops
+// and enclosing declaration have conditional bounds. A sibling declaration
+// may shadow len. Under the built-in, each loop tests its guard once more
+// than it enters its body. An empty outer slice never starts the inner loop.
+//
 // # Cost model
 //
 // The model is the Go runtime's own arithmetic and memory-access cost for the
@@ -422,6 +429,29 @@ type Result struct {
 	// NestedRanges holds the exact counts on the outer statement.
 	// Time separately records the inclusive cost when the body work is proved.
 	NestedRanges *NestedRanges
+	// Indexed holds conditional counts on the outer loop of an indexed product.
+	Indexed *IndexedPair
+}
+
+// IndexedPair records frequencies separately from the proof of inclusive time.
+// Counts assume len denotes the built-in, which a sibling file could shadow.
+type IndexedPair struct {
+	// Scope covers one entry into the outer loop. Both lengths are measured there.
+	Scope string
+	Outer Dimension
+	Inner Dimension
+	// InnerLine is the physical start line of the inner loop.
+	InnerLine        int
+	OuterIterations  string
+	OuterEvaluations string
+	// InnerIterations and InnerEvaluations are per outer iteration.
+	InnerIterations  string
+	InnerEvaluations string
+	// BodyExecutions counts the product accumulation across all inner traversals.
+	BodyExecutions string
+	Certainty      Certainty
+	Assumptions    []string
+	Evidence       []string
 }
 
 // CumulativeLoop is the kind of enclosing loop one Cumulative is counted over.

@@ -1408,18 +1408,16 @@ where the loop already reports its count as `Evaluations`. Section 3.7 defines t
 
 ### 7.5 Nested loops over independent input collections
 
-The accounting below is proposed for indexed loops. The counts and the inclusive time of the corresponding pair of
-slice ranges are delivered, and the delivered annotation is shown at the end of this section.
+GoBigO recognizes the following indexed product inside the complete declaration shown below.
+Its time bounds and counts assume that `len` denotes the built-in function. The corresponding pair
+of slice ranges needs no such assumption.
 
 ```go
-    // gobigo Time: Θ(1 + n·(m+1)) | Iterations: n (total)
-    for i := 0; i < len(a); i++ {
-        // gobigo Time: Θ(m+1) | Iterations: m (per outer iteration)
-        for j := 0; j < len(b); j++ {
-            // gobigo Time: Θ(1) | Cumulative time: Θ(n·m)
-            total += a[i] * b[j]
-        }
+for i := 0; i < len(a); i++ {
+    for j := 0; j < len(b); j++ {
+        total += a[i] * b[j]
     }
+}
 ```
 
 The two collections have independent sizes `n = len(a)` and `m = len(b)`. Applying the section 3.7 accounting:
@@ -1495,6 +1493,53 @@ func Pairs(xs, ys []int) int {
     return total
 }
 ```
+
+For the indexed pair, `gobigo annotate` includes the precondition on each conditional bound.
+The outer loop records its own counts. The `explain` command also reports the inner counts
+per outer iteration and the total body work.
+
+```go
+// gobigo:begin
+// gobigo| Function: Products
+// gobigo| Input size: n = len(a) and m = len(b)
+// gobigo| Time: Θ(1 + n·(m + 1)) (conditional)
+// gobigo| Assumptions: the predeclared name is not shadowed by a declaration in another file of the
+// gobigo+ same package, which this analysis cannot read
+// gobigo:end:sep
+
+func Products(a, b []int) int {
+    // gobigo Time: Θ(1)
+    total := 0
+    // gobigo:begin
+    // gobigo| Input size: n = len(a) and m = len(b) at outer loop entry
+    // gobigo| Time: Θ(1 + n·(m + 1)) (conditional)
+    // gobigo| Iterations: n (per execution)
+    // gobigo| Evaluations: n + 1 (per execution)
+    // gobigo| Assumptions: the predeclared name is not shadowed by a declaration in another file of the
+    // gobigo+ same package, which this analysis cannot read
+    // gobigo:end
+    for i := 0; i < len(a); i++ {
+        // gobigo:begin
+        // gobigo| Input size: m = len(b)
+        // gobigo| Time: Θ(1 + m) (conditional)
+        // gobigo| Assumptions: the predeclared name is not shadowed by a declaration in another file of the
+        // gobigo+ same package, which this analysis cannot read
+        // gobigo:end
+        for j := 0; j < len(b); j++ {
+            // gobigo Time: Θ(1)
+            total += a[i] * b[j]
+        }
+    }
+    // gobigo Time: Θ(1)
+    return total
+}
+```
+
+The proof requires the complete three-statement body above, with two plain `[]int` parameters and one
+unnamed `int` result. Parameter and local names can vary. The checker verifies that each access uses
+the slice and index from its own guard. Named types, aliases, generic receivers and dependent bounds
+fall outside this rule. Ordinary non-generic methods qualify. A conditional time bound leaves a
+constant-time budget inconclusive.
 
 ### 7.6 Slice allocation and copying
 

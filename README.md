@@ -25,8 +25,8 @@ declarations, expressions, function calls, branches, and loops contribute to tha
 
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
-> **Project status** — M2 loop analysis is in progress. Part 12 distinguishes condition evaluations
-> from increments that depend on the data.
+> **Project status** — M2 loop analysis is complete for the reference examples below.
+> GoBigO leaves unsupported loops and dependent bounds unknown.
 >
 > The `gobigo` CLI implements `analyze`, `explain`, `check`, `annotate`, `strip`, `help`, and `version`. Analysis
 > covers time in a single file. It reports `Θ(1)` for supported constant work and explains any unknowns.
@@ -37,10 +37,12 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 >   `N = max(1, n)` at entry.
 > - **Nested slice ranges** — `Θ(1 + n·(m + 1))` for `n` inner traversals and `n·m` body executions,
 >   where `n` and `m` are the slice lengths at outer entry.
+> - **Indexed product** — `Θ(1 + n·(m + 1))` for two independent `[]int` inputs. The bound and counts
+>   assume that `len` is the built-in function. Another file in the package could shadow it.
 >
-> A loop bound requires a separate proof of the work in its body. The function can inherit that bound only
-> when the surrounding code also qualifies. For slice ranges, the other statements must be constant-time
-> scalar work that preserves the inputs and reaches the loop exactly once.
+> The analyzer checks the body separately before assigning a loop bound. A function can inherit that
+> bound when its other statements do constant work, preserve the inputs and reach the loop exactly once.
+> The indexed product requires the specific initializer, loop pair and return shown below.
 >
 > In a single slice range, `total += v` costs `Θ(1)` each time and `Θ(n)` across the loop. An empty slice
 > means zero additions. For nested ranges, each inner body statement costs `Θ(1)` each time and `Θ(n·m)`
@@ -1131,6 +1133,53 @@ Here is the default `statements` preview for `pairs.go`, with tabs expanded and 
 The addition keeps its `Θ(1)` bound and carries the pair's cumulative work, naming both sizes at outer entry with
 `Θ(n·m)` cumulative time and `n·m` total executions.
 
+For the indexed product, each conditional bound includes its assumption about `len`.
+The outer loop annotation counts iterations and guard evaluations. Use `explain` for the inner
+counts and cumulative work.
+Here is the default `statements` preview for `products.go`, with tabs expanded and trailing spaces omitted.
+
+```diff
+--- a/products.go
++++ b/products.go
+@@ -1,11 +1,36 @@
+ package demo
+
++// gobigo:begin
++// gobigo| Function: Products
++// gobigo| Input size: n = len(a) and m = len(b)
++// gobigo| Time: Θ(1 + n·(m + 1)) (conditional)
++// gobigo| Assumptions: the predeclared name is not shadowed by a declaration in another file of the
++// gobigo+ same package, which this analysis cannot read
++// gobigo:end:sep
++
+ func Products(a, b []int) int {
++       // gobigo Time: Θ(1)
+        total := 0
++       // gobigo:begin
++       // gobigo| Input size: n = len(a) and m = len(b) at outer loop entry
++       // gobigo| Time: Θ(1 + n·(m + 1)) (conditional)
++       // gobigo| Iterations: n (per execution)
++       // gobigo| Evaluations: n + 1 (per execution)
++       // gobigo| Assumptions: the predeclared name is not shadowed by a declaration in another file of the
++       // gobigo+ same package, which this analysis cannot read
++       // gobigo:end
+        for i := 0; i < len(a); i++ {
++               // gobigo:begin
++               // gobigo| Input size: m = len(b)
++               // gobigo| Time: Θ(1 + m) (conditional)
++               // gobigo| Assumptions: the predeclared name is not shadowed by a declaration in another file of the
++               // gobigo+ same package, which this analysis cannot read
++               // gobigo:end
+                for j := 0; j < len(b); j++ {
++                       // gobigo Time: Θ(1)
+                        total += a[i] * b[j]
+                }
+        }
++       // gobigo Time: Θ(1)
+        return total
+ }
+```
+
 For `positive.go`, the `if` counts evaluations and the increment counts matches.
 This is the default `statements` preview with tabs expanded and trailing spaces omitted.
 
@@ -1640,6 +1689,46 @@ The body statement carries the pair's cumulative work over one entry into the ou
 For lengths 3 and 5, the inner range runs three times and its body runs fifteen times. If the second slice is
 empty, the range still runs three times and the body never executes, and the bound is `Θ(1 + n)`.
 
+The indexed product multiplies every element of `a` by every element of `b`. Its counts assume that
+`len` resolves to the built-in function. Save this example in `products.go` after `package demo` and a blank line.
+
+```go
+func Products(a, b []int) int {
+    total := 0
+    for i := 0; i < len(a); i++ {
+        for j := 0; j < len(b); j++ {
+            total += a[i] * b[j]
+        }
+    }
+    return total
+}
+```
+
+The declaration in `gobigo analyze products.go` shows the conditional bound.
+
+```text
+  func Products, line 3: Θ(1 + n·(m + 1)) (conditional)
+```
+
+The outer loop in `gobigo explain products.go` shows the counts.
+
+```text
+    statement, line 5:2: Θ(1 + n·(m + 1)) (conditional)
+      The outer loop pays for setup once and starts n inner traversals. Each checks its
+      guard m + 1 times.
+      size: n = len(a) and m = len(b), measured over one execution of the target
+      indexed counts: Assuming built-in len, the outer loop runs n iterations and checks
+                      its guard n + 1 times. Per outer iteration, the inner loop at line
+                      6 runs m iterations and checks its guard m + 1 times. The body
+                      runs n·m times in total. An empty outer slice skips all inner
+                      checks.
+```
+
+For lengths 3 and 5, the outer guard runs four times. Each of the three inner traversals checks its
+guard six times, for fifteen products in total. If `a` is empty, the outer guard runs once and the inner
+loop never starts. If only `b` is empty, each outer iteration still checks the inner guard once, so the
+pair costs `Θ(1 + n)` even though it computes no products.
+
 For this example, save the function in `positive.go` after `package demo` and a blank line.
 The first excerpt shows the function bound from `gobigo analyze positive.go`.
 
@@ -1764,7 +1853,8 @@ usage, or stream failure outranks all outcomes.
 
 A proved `Θ(1 + n)`, `Θ(1 + log₂ N)` or `Θ(1 + n·(m + 1))` declaration exceeds the constant budget.
 The comparator groups nested ranges with polynomial growth. The report preserves both lengths and the
-full expression. Inconsistent sizes or missing evidence leave the check inconclusive.
+full expression. Inconsistent sizes, missing evidence and conditional bounds such as the indexed
+product leave the check inconclusive. A run that excludes every declaration is also inconclusive.
 
 #### An actual budget report
 

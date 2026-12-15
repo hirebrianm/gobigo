@@ -129,6 +129,7 @@ func (a *analyzer) add(node *syntax.Node, kind TargetKind, name string, class cl
 		Cumulative:   class.cumulative,
 		Halving:      class.halving,
 		NestedRanges: class.nested,
+		Indexed:      class.indexed,
 	})
 }
 

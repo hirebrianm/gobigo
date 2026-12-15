@@ -44,17 +44,12 @@ const (
 // to obtain either count.
 func halvingFormula(symbol string) string { return "⌊log₂ " + symbol + "⌋" }
 
-// classifyFor classifies one loop as the construct it is, reports the exact number of
-// body executions and condition evaluations one entry into it performs when the rules
-// recognize the shape, and — where that shape's own cost is proved too — the loop's
-// inclusive time.
-//
-// The counts and the bound are separate facts and neither is inferred from the other.
-// The bound is established by asking what one body entry costs of the loop's own body,
-// so a recognized loop whose body the rules cannot cost keeps its counts and stays
-// unknown exactly as an unrecognized loop is, and only its reason says which of the
-// three it is.
+// classifyFor tries a whole-declaration indexed proof first. The halving
+// rule can also report exact counts when its time bound remains unknown.
 func (a *analyzer) classifyFor(loop *ast.ForStmt) classification {
+	if shape, ok := a.indexedFacts(loop); ok {
+		return a.indexedLoop(shape)
+	}
 	facts, ok := a.halvingFacts(loop)
 	if !ok {
 		return unknown(forLoopReason)

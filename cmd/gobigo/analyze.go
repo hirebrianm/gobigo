@@ -250,6 +250,9 @@ func (r *runner) result(res analysis.Result, depth int) {
 	if res.NestedRanges != nil && r.detail {
 		text += block(body, "nested counts", []string{nestedCounts(res.NestedRanges)})
 	}
+	if res.Indexed != nil && r.detail {
+		text += block(body, "indexed counts", []string{indexedCounts(res.Indexed)})
+	}
 	if res.Cumulative != nil {
 		text += block(body, "cumulative work", []string{cumulativeWork(res.Cumulative, res.Kind)})
 	}
@@ -444,6 +447,15 @@ func nestedCounts(nested *analysis.NestedRanges) string {
 		"and zero body executions. These counts alone establish no time bound.",
 		outer.Definition, inner.Definition, nested.InnerLine, outer.Symbol, nested.Scope,
 		inner.Symbol, outer.Symbol, inner.Symbol, outer.Symbol)
+}
+
+// indexedCounts distinguishes guard evaluations per traversal from total body executions.
+func indexedCounts(pair *analysis.IndexedPair) string {
+	return fmt.Sprintf("Assuming built-in len, the outer loop runs %s iterations and checks its guard %s times. "+
+		"Per outer iteration, the inner loop at line %d runs %s iterations and checks its guard %s times. "+
+		"The body runs %s times in total. An empty outer slice skips all inner checks.",
+		pair.OuterIterations, pair.OuterEvaluations, pair.InnerLine,
+		pair.InnerIterations, pair.InnerEvaluations, pair.BodyExecutions)
 }
 
 // cumulativeWork states one operation's cumulative work over one entry into the loop

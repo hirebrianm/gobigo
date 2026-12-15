@@ -196,6 +196,9 @@ func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 	// halving is the pair of exact counts of the recognized loop this result reports,
 	// which is present only on that loop's own statement.
 	halving := result.Halving
+	// pair is the exact counts of one proved pair of indexed loops, present only on the
+	// outer loop's own statement, and conditional like the bound beside them.
+	pair := result.Indexed
 	// cumulative is the work one operation of a proved loop performs over a single
 	// entry into it. Its own size is the enclosing loop's, not the operation's Θ(1)
 	// bound's, which carries none.
@@ -229,6 +232,12 @@ func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 		annotation.Fields = append(annotation.Fields,
 			annotate.Field{Label: "Iterations", Value: halving.Body + " (per execution)"},
 			annotate.Field{Label: "Evaluations", Value: halving.Guards + " (per execution)"})
+	}
+	if pair != nil {
+		// The inner counts and body total appear in explain.
+		annotation.Fields = append(annotation.Fields,
+			annotate.Field{Label: "Iterations", Value: pair.OuterIterations + " (per execution)"},
+			annotate.Field{Label: "Evaluations", Value: pair.OuterEvaluations + " (per execution)"})
 	}
 	if growing && isRange(result.Target.Node) &&
 		(bound.Growth == analysis.GrowthLinear || bound.Growth == analysis.GrowthNestedRanges) {
@@ -307,6 +316,9 @@ func growingSize(result analysis.Result, kind target) string {
 	sizes := bound.Dimension.Definition + " and " + bound.InnerDimension.Definition
 	if kind == targetDecl {
 		return sizes
+	}
+	if result.Indexed != nil {
+		return sizes + " at outer loop entry"
 	}
 	return sizes + " at outer range entry"
 }

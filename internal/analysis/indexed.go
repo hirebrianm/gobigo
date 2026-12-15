@@ -1,0 +1,421 @@
+package analysis
+
+import (
+	"go/ast"
+	"go/token"
+	"go/types"
+)
+
+const indexedScope = "per entry into the outer loop"
+
+const indexedCause = "the inclusive cost of a pair of indexed loops depends on two independent lengths"
+
+type indexedShape struct {
+	inner           *ast.ForStmt
+	outer, innerDim Dimension
+}
+
+// indexedFacts verifies the whole declaration before publishing any loop facts.
+// The guard, post statement and element access must use the same index object.
+// The guard and access must also agree on which slice that index belongs to.
+func (a *analyzer) indexedFacts(loop *ast.ForStmt) (indexedShape, bool) {
+	if loop == nil {
+		return indexedShape{}, false
+	}
+	declaration, ok := a.directDeclaration(loop, loop.Body)
+	if !ok || a.declarationHasProblems(declaration) {
+		return indexedShape{}, false
+	}
+	body := declaration.Body.List
+	if len(body) != 3 || body[1] != ast.Stmt(loop) {
+		return indexedShape{}, false
+	}
+	accumulator, ok := a.indexedAccumulator(body[0], declaration, loop)
+	if !ok || !a.indexedResultIsInteger(declaration) || !a.indexedReturn(body[2], accumulator) {
+		return indexedShape{}, false
+	}
+	outerSlice, innerSlice, ok := a.indexedSlices(declaration)
+	if !ok || outerSlice == innerSlice {
+		return indexedShape{}, false
+	}
+	inner, ok := innerIndexedLoop(loop.Body)
+	if !ok {
+		return indexedShape{}, false
+	}
+	if a.nodes[inner] == nil || !a.nodes[inner].Range.Valid() {
+		return indexedShape{}, false
+	}
+	outerIndex, ok := a.indexedHeader(loop, outerSlice)
+	if !ok {
+		return indexedShape{}, false
+	}
+	innerIndex, ok := a.indexedHeader(inner, innerSlice)
+	if !ok || innerIndex == outerIndex {
+		return indexedShape{}, false
+	}
+	product, ok := a.indexedProduct(inner.Body, accumulator, outerSlice, outerIndex, innerSlice, innerIndex)
+	if !ok || !constantPerExecution(a.classifyStatement(product)) {
+		return indexedShape{}, false
+	}
+	symbols := NestedSymbols(outerSlice.Name(), innerSlice.Name())
+	return indexedShape{
+		inner:    inner,
+		outer:    nestedDimension(outerSlice, symbols[0]),
+		innerDim: nestedDimension(innerSlice, symbols[1]),
+	}, true
+}
+
+// indexedLoop caches the inner classification only after both loops qualify.
+func (a *analyzer) indexedLoop(shape indexedShape) classification {
+	outer, inner := shape.outer, shape.innerDim
+	assumptions := []string{lenShadowAssumption}
+	evidence := indexedTimeEvidence(outer, inner)
+
+	a.statements[shape.inner] = conditionalLinear(
+		indexedInnerTimeEvidence(outer, inner), assumptions, inner, indexedInnerTimeReason(outer, inner))
+
+	class := conditionalNested(evidence, assumptions, outer, inner, indexedLoopReason(outer, inner))
+	class.cause = indexedCause
+	class.indexed = &IndexedPair{
+		Scope:            indexedScope,
+		Outer:            outer,
+		Inner:            inner,
+		InnerLine:        a.nodes[shape.inner].Range.Start.Line,
+		OuterIterations:  outer.Symbol,
+		OuterEvaluations: outer.Symbol + " + 1",
+		InnerIterations:  inner.Symbol,
+		InnerEvaluations: inner.Symbol + " + 1",
+		BodyExecutions:   outer.Symbol + "·" + inner.Symbol,
+		Certainty:        CertaintyConditional,
+		Assumptions:      assumptions,
+		Evidence:         indexedCountsEvidence(outer, inner),
+	}
+	return class
+}
+
+// composeIndexed reuses the proof of the entire three-statement function.
+// Only the outer loop of a verified pair can carry the indexed record.
+func (a *analyzer) composeIndexed(declaration *ast.FuncDecl) (classification, bool) {
+	if declaration.Body == nil || a.declarationHasProblems(declaration) {
+		return classification{}, false
+	}
+	body := declaration.Body.List
+	if len(body) != 3 {
+		return classification{}, false
+	}
+	loop, ok := body[1].(*ast.ForStmt)
+	if !ok {
+		return classification{}, false
+	}
+	pair := a.classifyStatement(loop).indexed
+	if pair == nil {
+		return classification{}, false
+	}
+	return conditionalNested(
+		indexedDeclarationEvidence(),
+		pair.Assumptions,
+		pair.Outer, pair.Inner,
+		indexedDeclarationReason(pair.Outer, pair.Inner),
+	), true
+}
+
+// indexedHeader checks i := 0; i < len(parameter); i++ and returns the fresh index.
+func (a *analyzer) indexedHeader(loop *ast.ForStmt, parameter *types.Var) (*types.Var, bool) {
+	if loop.Init == nil || loop.Cond == nil || loop.Post == nil {
+		return nil, false
+	}
+	init, ok := loop.Init.(*ast.AssignStmt)
+	if !ok || init.Tok != token.DEFINE || len(init.Lhs) != 1 || len(init.Rhs) != 1 {
+		return nil, false
+	}
+	index := a.objectOf(init.Lhs[0])
+	if index == nil || !isInteger(index.Type()) || !zeroLiteral(init.Rhs[0]) {
+		return nil, false
+	}
+	condition, ok := loop.Cond.(*ast.BinaryExpr)
+	if !ok || condition.Op != token.LSS {
+		return nil, false
+	}
+	if a.objectOf(condition.X) != index || !a.indexedLengthGuard(condition.Y, parameter) {
+		return nil, false
+	}
+	if !constantGuardCost(a.classifyExpr(condition)) {
+		return nil, false
+	}
+	post, ok := loop.Post.(*ast.IncDecStmt)
+	if !ok || post.Tok != token.INC || a.objectOf(post.X) != index {
+		return nil, false
+	}
+	return index, true
+}
+
+// indexedLengthGuard reports whether one guard operand is a call to the predeclared
+// built-in len over exactly the parameter this loop is proved over.
+func (a *analyzer) indexedLengthGuard(expr ast.Expr, parameter *types.Var) bool {
+	call, ok := expr.(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 {
+		return false
+	}
+	name, ok := call.Fun.(*ast.Ident)
+	if !ok || name.Name != "len" || !a.evidence.isBuiltin(name) {
+		return false
+	}
+	return a.objectOf(call.Args[0]) == parameter
+}
+
+// constantGuardCost reports whether one loop guard costs a constant, whether the rules
+// settled that outright or only under the one precondition a built-in len carries.
+//
+// It is a guard of this rule and not a loosening of the composition test. Only the
+// shadowing assumption a len call states is admitted, so a guard carrying any other
+// precondition, or none at all beside an unsupported bound, is refused.
+func constantGuardCost(class classification) bool {
+	bound := class.bound
+	if !bound.Supported() || bound.Growth != GrowthConstant || bound.Expression != "1" {
+		return false
+	}
+	if !hasEvidence(bound.Evidence) {
+		return false
+	}
+	switch bound.Certainty {
+	case CertaintyEstablished:
+		return true
+	case CertaintyConditional:
+		return len(bound.Assumptions) == 1 && bound.Assumptions[0] == lenShadowAssumption
+	default:
+		return false
+	}
+}
+
+// indexedAccumulator checks the declaration's opening statement and returns the object
+// the fresh local it declares denotes.
+//
+// The accumulator has to be storage the declaration's own body declares ahead of the
+// loop, from the literal zero, so it is a local the pair adds up into rather than one of
+// the parameters, one of the loop indices, or something another scope owns.
+func (a *analyzer) indexedAccumulator(statement ast.Stmt, declaration *ast.FuncDecl,
+	loop *ast.ForStmt) (*types.Var, bool) {
+	assign, ok := statement.(*ast.AssignStmt)
+	if !ok || assign.Tok != token.DEFINE || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
+		return nil, false
+	}
+	variable := a.objectOf(assign.Lhs[0])
+	if variable == nil || !isInteger(variable.Type()) || !zeroLiteral(assign.Rhs[0]) {
+		return nil, false
+	}
+	body := declaration.Body
+	if body == nil || !variable.Pos().IsValid() || variable.Pos() <= body.Lbrace || variable.Pos() >= loop.Pos() {
+		return nil, false
+	}
+	return variable, true
+}
+
+// indexedResultIsInteger reports whether a declaration hands back exactly one unnamed
+// result written as plain int.
+func (a *analyzer) indexedResultIsInteger(declaration *ast.FuncDecl) bool {
+	results := declaration.Type.Results
+	if results == nil || len(results.List) != 1 || len(results.List[0].Names) != 0 {
+		return false
+	}
+	return a.isPlainInt(results.List[0].Type)
+}
+
+// isPlainInt requires the literal spelling int and a compatible resolved type.
+func (a *analyzer) isPlainInt(expr ast.Expr) bool {
+	ident, ok := expr.(*ast.Ident)
+	return ok && ident.Name == "int" && isInt(a.evidence.typeOf(expr))
+}
+
+// isInt checks the resolved type. The syntax check in isPlainInt excludes other spellings.
+func isInt(typ types.Type) bool {
+	basic, ok := types.Unalias(typ).(*types.Basic)
+	return ok && basic.Kind() == types.Int
+}
+
+// indexedReturn reports whether one statement is an ordinary return handing back the
+// accumulator and nothing else.
+func (a *analyzer) indexedReturn(statement ast.Stmt, accumulator *types.Var) bool {
+	returnStatement, ok := statement.(*ast.ReturnStmt)
+	if !ok || len(returnStatement.Results) != 1 {
+		return false
+	}
+	return a.objectOf(returnStatement.Results[0]) == accumulator
+}
+
+// indexedSlices returns the two distinct parameters of a declaration and the checker's
+// own object for each.
+//
+// The parameter list has to hold exactly two names, each on a slice written `[]int`,
+// both in the source and as the checker resolved it. A named slice type, an alias of
+// one, an array, a third parameter, one name listed twice, and any element type other
+// than plain int are each refused. The two objects are then compared by identity, which
+// is what refuses a pair over the same slice written twice.
+func (a *analyzer) indexedSlices(declaration *ast.FuncDecl) (*types.Var, *types.Var, bool) {
+	var found [2]*types.Var
+	for _, field := range declaration.Type.Params.List {
+		if !a.indexedPlainIntSlice(field.Type) {
+			return nil, nil, false
+		}
+		for _, name := range field.Names {
+			variable, ok := a.evidence.defs[name].(*types.Var)
+			if !ok || variable == nil {
+				return nil, nil, false
+			}
+			switch {
+			case found[0] == nil:
+				found[0] = variable
+			case found[1] == nil:
+				found[1] = variable
+			default:
+				return nil, nil, false
+			}
+		}
+	}
+	if found[0] == nil || found[1] == nil {
+		return nil, nil, false
+	}
+	return found[0], found[1], true
+}
+
+// indexedProduct checks the inner loop's one body statement and returns its syntax.
+//
+// The statement has to accumulate a product into the declaration's own accumulator, and
+// each of the two factors has to read one element of one slice at that loop's own index.
+// Every one of those four references is matched by the checker's object, so an operand
+// of another operator, an index belonging to the other loop, a store anywhere but the
+// accumulator, and a second statement are each refused.
+func (a *analyzer) indexedProduct(body *ast.BlockStmt, accumulator *types.Var, outerSlice, outerIndex,
+	innerSlice, innerIndex *types.Var) (ast.Stmt, bool) {
+	if body == nil || len(body.List) != 1 {
+		return nil, false
+	}
+	assign, ok := body.List[0].(*ast.AssignStmt)
+	if !ok || assign.Tok != token.ADD_ASSIGN || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
+		return nil, false
+	}
+	if a.objectOf(assign.Lhs[0]) != accumulator {
+		return nil, false
+	}
+	product, ok := assign.Rhs[0].(*ast.BinaryExpr)
+	if !ok || product.Op != token.MUL {
+		return nil, false
+	}
+	if !a.indexedTerm(product.X, outerSlice, outerIndex) || !a.indexedTerm(product.Y, innerSlice, innerIndex) {
+		return nil, false
+	}
+	return assign, true
+}
+
+// indexedTerm reports whether one factor reads one element of one slice at one loop's
+// own index.
+func (a *analyzer) indexedTerm(expr ast.Expr, parameter, index *types.Var) bool {
+	term, ok := expr.(*ast.IndexExpr)
+	if !ok {
+		return false
+	}
+	return a.objectOf(term.X) == parameter && a.objectOf(term.Index) == index
+}
+
+// innerIndexedLoop requires one indexed loop as the outer loop's only body statement.
+func innerIndexedLoop(body *ast.BlockStmt) (*ast.ForStmt, bool) {
+	if body == nil || len(body.List) != 1 {
+		return nil, false
+	}
+	inner, ok := body.List[0].(*ast.ForStmt)
+	return inner, ok
+}
+
+// indexedPlainIntSlice requires both the []int syntax and matching type evidence.
+func (a *analyzer) indexedPlainIntSlice(expr ast.Expr) bool {
+	slice, ok := expr.(*ast.ArrayType)
+	if !ok || slice.Len != nil || !a.isPlainInt(slice.Elt) {
+		return false
+	}
+	resolved, ok := types.Unalias(a.evidence.typeOf(expr)).(*types.Slice)
+	return ok && isInt(resolved.Elem())
+}
+
+// conditionalNested builds the inclusive Θ(1 + outer·(inner + 1)) bound of one proved
+// pair, conditional on the assumptions its built-in lengths carry.
+func conditionalNested(evidence, assumptions []string, outer, inner Dimension, reason string) classification {
+	return classification{
+		bound: Bound{
+			Kind:           Theta,
+			Expression:     NestedExpression(outer.Symbol, inner.Symbol),
+			Growth:         GrowthNestedRanges,
+			Dimension:      outer,
+			InnerDimension: inner,
+			Certainty:      CertaintyConditional,
+			Evidence:       evidence,
+			Assumptions:    assumptions,
+		},
+		reason:      reason,
+		assumptions: assumptions,
+	}
+}
+
+// conditionalLinear builds the inclusive Θ(1 + symbol) bound of one target whose cost
+// the rules proved only under the assumptions listed here.
+func conditionalLinear(evidence, assumptions []string, dimension Dimension, reason string) classification {
+	return classification{
+		bound: Bound{
+			Kind:        Theta,
+			Expression:  linearExpression(dimension.Symbol),
+			Growth:      GrowthLinear,
+			Dimension:   dimension,
+			Certainty:   CertaintyConditional,
+			Evidence:    evidence,
+			Assumptions: assumptions,
+		},
+		reason:      reason,
+		assumptions: assumptions,
+	}
+}
+
+func indexedLoopReason(outer, inner Dimension) string {
+	return "The outer loop pays for setup once and starts " + outer.Symbol +
+		" inner traversals. Each checks its guard " + inner.Symbol + " + 1 times."
+}
+
+func indexedInnerTimeReason(outer, inner Dimension) string {
+	return "Each of the " + outer.Symbol + " outer iterations starts a fresh traversal of " +
+		inner.Symbol + " elements, including a final failed guard check."
+}
+
+func indexedDeclarationReason(outer, inner Dimension) string {
+	return "The function runs the loop pair once. Initializing and returning the accumulator " +
+		"add constant work to Θ(" + NestedExpression(outer.Symbol, inner.Symbol) + ")."
+}
+
+func indexedTimeEvidence(outer, inner Dimension) []string {
+	product := outer.Symbol + "·" + inner.Symbol
+	return []string{
+		"Each guard reads the length of a distinct slice parameter in constant time.",
+		"Each index starts at zero and stops at its slice length. Both reads stay in bounds and neither index overflows.",
+		"Each product and addition costs Θ(1), so " + product + " executions cost Θ(" + product + ") in total.",
+		"An empty inner slice still requires one guard check per outer iteration.",
+	}
+}
+
+func indexedInnerTimeEvidence(outer, inner Dimension) []string {
+	return []string{
+		"The inner guard runs " + inner.Symbol + " + 1 times per outer iteration.",
+		"Each step uses constant-time integer arithmetic and two in-bounds reads.",
+		"The outer loop enters this loop " + outer.Symbol + " times.",
+	}
+}
+
+func indexedCountsEvidence(outer, inner Dimension) []string {
+	return []string{
+		"Each loop tests its guard once per iteration and once more before exiting.",
+		"Each of the " + outer.Symbol + " outer iterations runs the inner body " + inner.Symbol + " times.",
+		"An empty outer slice requires one outer guard check and no inner checks.",
+	}
+}
+
+func indexedDeclarationEvidence() []string {
+	return []string{
+		"The only work outside the pair initializes and returns a local integer.",
+		"Neither slice changes and control reaches the pair exactly once.",
+	}
+}

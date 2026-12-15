@@ -54,6 +54,11 @@ type classification struct {
 	// composed into a bound. The pair's own bound rides in bound above, established
 	// by its own proof and never read out of these frequencies.
 	nested *NestedRanges
+	// indexed is the set of exact counts one recognized pair of indexed loops states,
+	// or nil for every statement the rules do not recognize. It belongs to the outer
+	// loop statement alone. Unlike Trips it is conditional, so it carries the
+	// assumptions its lengths rest on, and like Trips it is never composed into a bound.
+	indexed *IndexedPair
 }
 
 // supported reports whether the classification carries a supported bound.

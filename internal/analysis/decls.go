@@ -174,8 +174,9 @@ func (a *analyzer) parentOf(n ast.Node) *syntax.Node {
 // A body whose only growing part is one proved loop is lifted first, under the narrow
 // composition that loop's own rule states, because the ordinary composition sums
 // every statement's per-execution bound and would either drop the loop's growth or
-// refuse the body outright. A range loop, a pair of nested ranges and a halving loop
-// are the three, and a body holding one is not composed the ordinary way.
+// refuse the body outright. A range loop, a pair of nested ranges, a halving loop and a
+// pair of indexed loops are the four, and a body holding one is not composed the
+// ordinary way.
 func (a *analyzer) classifyDeclaration(funcDecl *ast.FuncDecl) classification {
 	if funcDecl.Body == nil {
 		return unknown(fmt.Sprintf("%s is declared without a body; its cost is not established by this file",
@@ -185,7 +186,7 @@ func (a *analyzer) classifyDeclaration(funcDecl *ast.FuncDecl) classification {
 		return unknown(fmt.Sprintf("%s is generic; its cost depends on type arguments this analysis does not see",
 			funcDecl.Name.Name))
 	}
-	lifts := []func(*ast.FuncDecl) (classification, bool){a.composeLoop, a.composeHalving}
+	lifts := []func(*ast.FuncDecl) (classification, bool){a.composeLoop, a.composeHalving, a.composeIndexed}
 	for _, lift := range lifts {
 		if lifted, ok := lift(funcDecl); ok {
 			return lifted
