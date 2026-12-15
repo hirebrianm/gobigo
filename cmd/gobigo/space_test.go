@@ -442,15 +442,18 @@ func TestCheckIsInconclusiveForClone(t *testing.T) {
 	}
 }
 
-// TestAnnotateCarriesNoCloneSpaceAtEveryDetail keeps the clone's conditional
-// storage out of the annotation, which has no field yet for a size or an
-// assumption.
+// TestAnnotateCarriesCloneSpaceAtEveryDetail covers the generated summary of the
+// slice clone at each of the five detail levels: the size the proof states its
+// measures in, the three conditional measures, and the one condition they share,
+// each stated once, in canonical order, and removed exactly by strip.
 //
-// Reasoning: Clone is conditional storage, so its summary states the time alone and
-// carries no space field at any detail level. Twice is still proved scalar storage,
-// so it keeps its two constant measures, and no cumulative allocation reaches the
-// file from either declaration.
-func TestAnnotateCarriesNoCloneSpaceAtEveryDetail(t *testing.T) {
+// Reasoning: Clone's time is unknown, so its summary carries the analysis's own
+// explanation beside the storage proof's fields. The size, the measures, and the
+// condition belong to that declaration alone, and the scalar sibling keeps its two
+// constant measures and gains none of them. Widening the level adds targets
+// elsewhere and never touches this block.
+func TestAnnotateCarriesCloneSpaceAtEveryDetail(t *testing.T) {
+	want := "Function,Input size,Time,Additional space,Output space,Cumulative allocation,Assumptions"
 	for _, detail := range []string{"summary", "blocks", "statements", "expressions", "educational"} {
 		t.Run(detail, func(t *testing.T) {
 			root := workspace(t, map[string]string{"demo.go": cloneFixture})
@@ -461,20 +464,77 @@ func TestAnnotateCarriesNoCloneSpaceAtEveryDetail(t *testing.T) {
 			}
 			annotated := readFileString(t, path)
 			block := summaryBlock(t, annotated, "// gobigo| Function: Clone\n")
-			for _, label := range []string{"Additional space:", "Output space:", "Total space:", "Cumulative allocation:"} {
-				if strings.Contains(block, label) {
-					t.Errorf("Clone's summary carries %q:\n%s", label, block)
+			if got := fieldLabels(block); got != want {
+				t.Errorf("Clone's summary states %s, want %s:\n%s", got, want, block)
+			}
+			for _, line := range []string{
+				"// gobigo| Input size: n = len(values)",
+				"// gobigo| Additional space: Θ(1) (conditional)",
+				"// gobigo| Output space: Θ(n) (conditional)",
+				"// gobigo| Cumulative allocation: Θ(n) (conditional)",
+				"// gobigo| Assumptions: make, len and copy resolve to the built-ins; allocation succeeds",
+			} {
+				if !strings.Contains(block, line) {
+					t.Errorf("Clone's summary lacks %q:\n%s", line, block)
 				}
 			}
-			if count := strings.Count(annotated, "Cumulative allocation:"); count != 0 {
-				t.Errorf("Cumulative allocation appears %d times in the file, want zero:\n%s", count, annotated)
+			if strings.Contains(block, "Total space:") {
+				t.Errorf("Clone's summary states a total space:\n%s", block)
 			}
-			// The scalar sibling keeps its two measures, so each appears once.
-			for _, label := range []string{"Additional space:", "Output space:"} {
-				if count := strings.Count(annotated, label); count != 1 {
-					t.Errorf("%q appears %d times in the file, want once:\n%s", label, count, annotated)
+			// The size and the condition belong to the clone alone, and the scalar
+			// sibling keeps its two measures, so each label is stated the expected
+			// number of times over the whole file.
+			for _, tc := range []struct {
+				label string
+				want  int
+			}{
+				{"Input size:", 1}, {"Cumulative allocation:", 1}, {"Assumptions:", 1},
+				{"Additional space:", 2}, {"Output space:", 2}, {"Total space:", 0},
+			} {
+				if count := strings.Count(annotated, tc.label); count != tc.want {
+					t.Errorf("%q appears %d times in the file, want %d:\n%s", tc.label, count, tc.want, annotated)
 				}
+			}
+			scalar := summaryBlock(t, annotated, "// gobigo| Function: Twice\n")
+			for _, label := range []string{"Input size:", "Cumulative allocation:", "Assumptions:"} {
+				if strings.Contains(scalar, label) {
+					t.Errorf("the scalar summary carries %q:\n%s", label, scalar)
+				}
+			}
+
+			// A second run over an annotated file changes nothing, and stripping
+			// removes exactly what the first inserted.
+			if _, stderr, code := execute(t, "annotate", "--detail="+detail, "demo.go"); code != exitSuccess {
+				t.Fatalf("the second annotate: code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+			}
+			if got := readFileString(t, path); got != annotated {
+				t.Errorf("annotating twice changed the file:\n%s\nwant\n%s", got, annotated)
+			}
+			if _, stderr, code := execute(t, "strip", "demo.go"); code != exitSuccess {
+				t.Fatalf("strip: code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+			}
+			if got := readFileString(t, path); got != cloneFixture {
+				t.Errorf("stripping did not restore the source:\n%q\nwant\n%q", got, cloneFixture)
 			}
 		})
 	}
+}
+
+// fieldLabels returns the labels a block states, in the order the block states them,
+// as one comma-separated list. Continuation lines are not fields, so they carry no
+// label of their own.
+func fieldLabels(block string) string {
+	var labels []string
+	for _, line := range strings.Split(block, "\n") {
+		rest, ok := strings.CutPrefix(line, "// gobigo| ")
+		if !ok {
+			continue
+		}
+		label, _, ok := strings.Cut(rest, ":")
+		if !ok {
+			continue
+		}
+		labels = append(labels, label)
+	}
+	return strings.Join(labels, ",")
 }

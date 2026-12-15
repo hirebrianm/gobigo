@@ -845,3 +845,61 @@ func describeSkips(skips []workflow.Skip) string {
 	}
 	return out.String()
 }
+
+// The previous summary had an unknown time and no storage fields.
+// Refresh it once, then check a no-op repeat and byte-for-byte restoration.
+func TestRefreshUpgradesTimeOnlyCloneSummary(t *testing.T) {
+	const original = `package demo
+
+// Clone copies values into a fresh slice.
+func Clone(values []int) []int {
+	out := make([]int, len(values))
+	copy(out, values)
+	return out
+}
+`
+	const oldSummary = `// gobigo:begin
+// gobigo| Function: Clone
+// gobigo| Time: unknown (Clone is not a supported constant-time function: out holds storage that is
+// gobigo+ not fixed-width; call to make is not a supported operation; the cost of a call belongs to
+// gobigo+ its callee, which this analysis does not read; call to copy is not a supported operation;
+// gobigo+ the cost of a call belongs to its callee, which this analysis does not read; and 1 more
+// gobigo+ unsupported parts)
+// gobigo:end:sep
+
+`
+	previous := strings.Replace(original, "// Clone copies", oldSummary+"// Clone copies", 1)
+	dir := physicalDir(t)
+	path := put(t, dir, "clone.go", previous)
+
+	report := runAnnotate(t, dir, "clone.go", annotationplan.Summary, false)
+	requireClean(t, report)
+	if !report.Files[0].Changed {
+		t.Fatal("Changed = false on the first refresh, want true")
+	}
+
+	annotated := get(t, path)
+	for _, label := range []string{"Input size:", "Additional space:", "Output space:", "Cumulative allocation:", "Assumptions:"} {
+		if count := strings.Count(annotated, label); count != 1 {
+			t.Errorf("%q appears %d times after one refresh, want once", label, count)
+		}
+	}
+
+	again := runAnnotate(t, dir, "clone.go", annotationplan.Summary, false)
+	requireClean(t, again)
+	if again.Files[0].Changed {
+		t.Error("Changed = true on the repeat refresh, want the run to be a no-op")
+	}
+	if got := get(t, path); got != annotated {
+		t.Error("the repeat refresh changed the file")
+	}
+
+	stripped, err := workflow.Strip(dir, []string{"clone.go"}, false)
+	if err != nil {
+		t.Fatalf("Strip: %v", err)
+	}
+	requireClean(t, stripped)
+	if got := get(t, path); got != original {
+		t.Errorf("round trip =\n%q\nwant\n%q", got, original)
+	}
+}

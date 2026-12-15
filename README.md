@@ -44,8 +44,9 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 > - **Slice sum storage** — `Θ(1)` working space and `Θ(1)` output space. Counting the input once gives
 >   `Θ(1 + n)` total logical space.
 > - **Slice clone storage** — `Θ(1)` additional space, `Θ(n)` output space, and `Θ(n)` cumulative allocation for
->   the slice allocation and copying pattern, conditional on `len`, `make` and `copy` being the built-ins and on
->   the allocation succeeding. A sibling file could shadow the built-ins.
+>   the slice allocation and copying pattern, reported by `analyze`, `explain`, and the `annotate` summary block
+>   of that declaration alone, conditional on `len`, `make` and `copy` being the built-ins and on the allocation
+>   succeeding. A sibling file could shadow the built-ins.
 >
 > The analyzer checks the body separately before assigning a loop bound. A function can inherit that
 > bound when its other statements do constant work, preserve the inputs and reach the loop exactly once.
@@ -1328,6 +1329,9 @@ clone.go
         allocation succeeds
 ```
 
+The [generated summary](docs/annotations.md#76-slice-allocation-and-copying) includes the input size,
+all three conditional measures and both assumptions. It leaves time unknown and omits total space.
+
 The estimate describes logical backing elements. It does not predict heap bytes, spare capacity, or garbage
 collection.
 
@@ -2286,8 +2290,9 @@ demo.go: would change
 ```
 
 `annotate` marks unsupported time bounds as unknown. Scalar function summaries include additional
-and output space. The slice sum also includes total space. Conditional storage measures currently
-appear only in `analyze` and `explain`. The analyzer omits unsupported cases and optimization advice.
+and output space. The slice sum also includes total space. The slice clone's summary includes the input
+size and both assumptions alongside its three conditional measures.
+The analyzer omits unsupported cases and optimization advice.
 A proved linear range states its
 `Iterations`, a recognized halving loop states its `Iterations` and `Evaluations`, and a direct statement of a
 proved body states the `Executions` and `Cumulative time` of that one entry. A halving loop's comparison keeps its own

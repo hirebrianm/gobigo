@@ -361,8 +361,9 @@ M3 is in progress. Supported scalar functions and the [slice sum](annotations.md
 report `Θ(1)` additional and output space per invocation. The sum also reports `Θ(1 + n)` total logical
 space, counting the existing input elements once. The slice clone reports conditional bounds for
 additional space, output space and cumulative allocation. These assume built-in `make`, `len` and
-`copy` and successful allocation. The CLI reports the measures independently of time. Map storage
-and allocation lifetimes remain open.
+`copy` and successful allocation. The CLI and annotations report these
+measures independently of time, with the input size and assumptions stated once.
+Map storage and allocation lifetimes remain open.
 
 | Milestone | Deliverable and acceptance criteria |
 | --- | --- |

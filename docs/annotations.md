@@ -1551,21 +1551,33 @@ giving `Θ(n)` output space. The destination accounts for `Θ(n)` cumulative all
 `make` creates one backing store and `copy` writes into it. At zero length both element counts are zero.
 
 The proof assumes that `make`, `len` and `copy` resolve to the built-ins and allocation succeeds.
-Time and total space remain unknown. The following annotations illustrate **proposed output**.
-The current annotation path omits conditional storage fields and statement-level space.
+Time and total space remain unknown.
+
+At every detail level, `annotate` emits this declaration summary. The storage proof supplies
+the input size and both assumptions independently of the unknown time bound.
 
 ```go
 // gobigo:begin
 // gobigo| Function: Clone
 // gobigo| Input size: n = len(values)
-// gobigo| Time: Θ(n)
-// gobigo| Additional space: Θ(1)
-// gobigo| Output space: Θ(n)
-// gobigo| Cumulative allocation: Θ(n)
-// gobigo| Reason: make allocates the destination; copy writes into it
-// gobigo+ without allocating.
+// gobigo| Time: unknown (Clone is not a supported constant-time function: out holds storage that is
+// gobigo+ not fixed-width; call to make is not a supported operation; the cost of a call belongs to
+// gobigo+ its callee, which this analysis does not read; call to copy is not a supported operation;
+// gobigo+ the cost of a call belongs to its callee, which this analysis does not read; and 1 more
+// gobigo+ unsupported parts)
+// gobigo| Additional space: Θ(1) (conditional)
+// gobigo| Output space: Θ(n) (conditional)
+// gobigo| Cumulative allocation: Θ(n) (conditional)
+// gobigo| Assumptions: make, len and copy resolve to the built-ins; allocation succeeds
 // gobigo:end:sep
+```
 
+Statement-level space annotations remain **proposed output** and are not generated. No statement of this
+declaration carries a space field today, and a `Θ(n)` time bound for this shape is a future target rather
+than a claim the analyzer makes.
+
+```go
+// proposed statement-level annotations for the same declaration
 func Clone(values []int) []int {
     // gobigo Time: Θ(n) | Output space: Θ(n) | Cumulative allocation: Θ(n)
     out := make([]int, len(values))
@@ -1577,12 +1589,6 @@ func Clone(values []int) []int {
     return out
 }
 ```
-
-In the example above, `make` allocates the destination and `copy` writes into existing storage with no new
-allocation, so the `Θ(n)` cumulative allocation and `Θ(n)` **output** space describe the same backing store, and
-the result is what the caller receives, so it is not auxiliary space. The `Θ(n)` time bound and the statement
-annotations are a future target, not a claim the analyzer makes today. This example exercises the section 3.4
-distinction: allocation, output space, and auxiliary space are three different claims about the same operation.
 
 ### 7.7 Map-based optimization and time-space trade-off
 

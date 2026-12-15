@@ -133,6 +133,196 @@ func TestScalarSummaryCarriesSpaceAtEveryLevel(t *testing.T) {
 	}
 }
 
+// cloneFixture pairs the slice allocation and copying proof with the one declaration
+// the scalar storage rules prove. Clone states no time bound, so the size its three
+// conditional measures are stated in comes from the storage proof and not from a
+// bound, and the condition they rest on is stated once beside them.
+const cloneFixture = "package demo\n" +
+	"\n" +
+	"// Twice doubles a scalar.\n" +
+	"func Twice(x int) int {\n" +
+	"\ty := x + x\n" +
+	"\treturn y\n" +
+	"}\n" +
+	"\n" +
+	"// Clone copies values into a fresh slice.\n" +
+	"func Clone(values []int) []int {\n" +
+	"\tout := make([]int, len(values))\n" +
+	"\tcopy(out, values)\n" +
+	"\treturn out\n" +
+	"}\n"
+
+// reasonClone is the analysis's explanation of the clone's unknown time, which its
+// summary states unchanged beside the three conditional measures.
+const reasonClone = "Clone is not a supported constant-time function: out holds storage that is " +
+	"not fixed-width; call to make is not a supported operation; the cost of a call belongs to its " +
+	"callee, which this analysis does not read; call to copy is not a supported operation; the cost " +
+	"of a call belongs to its callee, which this analysis does not read; and 1 more unsupported parts"
+
+// storageLabels are the fields a proved storage record and the size it names put on
+// an annotation, and no other result does.
+var storageLabels = []string{"Input size", "Additional space", "Output space", "Cumulative allocation"}
+
+// TestCloneSummaryCarriesConditionalSpaceAtEveryLevel asserts the size, the three
+// conditional measures, and the one shared condition on the summary of the slice
+// allocation and copying proof, at each of the five detail levels.
+//
+// Reasoning: Clone's inclusive time is unknown, so its `Input size` is the size the
+// storage proof defines and each of its three measures renders conditional through
+// the same rendering a bound uses. Nothing is read across from the bound: no size
+// and no measure is inferred from a time, and no total is stated, because output
+// space and cumulative allocation are two measures of the one backing store.
+//
+// The scalar sibling is proved storage too and keeps its two established constants.
+// Every conditional label belongs to Clone alone, stated once over the whole file,
+// and reaches no statement and no other target at any level.
+func TestCloneSummaryCarriesConditionalSpaceAtEveryLevel(t *testing.T) {
+	summary := [][2]string{
+		{"Function", "Clone"},
+		{"Input size", "n = len(values)"},
+		{"Time", "unknown (" + reasonClone + ")"},
+		{"Additional space", "Θ(1) (conditional)"},
+		{"Output space", "Θ(n) (conditional)"},
+		{"Cumulative allocation", "Θ(n) (conditional)"},
+		{"Assumptions", "make, len and copy resolve to the built-ins; allocation succeeds"},
+	}
+	scalar := [][2]string{
+		{"Function", "Twice"}, {"Time", "Θ(1)"},
+		{"Additional space", "Θ(1)"}, {"Output space", "Θ(1)"},
+	}
+	educationalScalar := append(append([][2]string{}, scalar...),
+		[2]string{"Reason", "every statement in the body is a supported constant-time operation"})
+	_, file := load(t, "clone.go", cloneFixture)
+	for _, tc := range []struct {
+		level  annotationplan.Detail
+		clone  [][2]string
+		scalar [][2]string
+	}{
+		{annotationplan.Summary, summary, scalar},
+		{annotationplan.Blocks, summary, scalar},
+		{annotationplan.Statements, summary, scalar},
+		{annotationplan.Expressions, summary, scalar},
+		{annotationplan.Educational, summary, educationalScalar},
+	} {
+		t.Run(string(tc.level), func(t *testing.T) {
+			result := plan(t, file, tc.level)
+			clone := targetAt(t, result.Requests, 10)
+			if !clone.Annotation.Block || !clone.Annotation.Separator {
+				t.Errorf("line 10 renders as block=%v separator=%v, want a separated block",
+					clone.Annotation.Block, clone.Annotation.Separator)
+			}
+			checkFields(t, 0, "line 10", clone.Annotation.Fields, tc.clone)
+			checkFields(t, 1, "line 4", targetAt(t, result.Requests, 4).Annotation.Fields, tc.scalar)
+			// The size, the three conditional measures, and the condition belong to
+			// the clone alone, so each is stated once over the whole file apart from
+			// the scalar summary's own two constant measures.
+			for _, label := range append(append([]string{}, storageLabels...), "Assumptions") {
+				if count := countLabel(result.Requests, 4, label); count != 1 {
+					t.Errorf("%q is stated on %d targets besides the scalar summary, want one:\n%s",
+						label, count, describeRequests(result.Requests))
+				}
+			}
+		})
+	}
+}
+
+// TestCloneSizeFollowsTheOccupiedSymbol keeps the size's symbol the one the analysis
+// chose when the source already uses it.
+//
+// Reasoning: the parameter is itself named n, so the proof states its size in m and
+// defines it as m = len(n). The definition and the two linear measures move together;
+// the shared condition does not.
+func TestCloneSizeFollowsTheOccupiedSymbol(t *testing.T) {
+	const source = "package demo\n" +
+		"\n" +
+		"// Clone copies n into a fresh slice.\n" +
+		"func Clone(n []int) []int {\n" +
+		"\tout := make([]int, len(n))\n" +
+		"\tcopy(out, n)\n" +
+		"\treturn out\n" +
+		"}\n"
+	_, file := load(t, "clone.go", source)
+	checkFields(t, 0, "line 4", targetAt(t, plan(t, file, annotationplan.Summary).Requests, 4).Annotation.Fields,
+		[][2]string{
+			{"Function", "Clone"},
+			{"Input size", "m = len(n)"},
+			{"Time", "unknown (" + reasonClone + ")"},
+			{"Additional space", "Θ(1) (conditional)"},
+			{"Output space", "Θ(m) (conditional)"},
+			{"Cumulative allocation", "Θ(m) (conditional)"},
+			{"Assumptions", "make, len and copy resolve to the built-ins; allocation succeeds"},
+		})
+}
+
+// TestUnprovedStorageStatesNoFields covers what a refused or partial proof leaves
+// behind: the declaration keeps its time alone.
+//
+// Reasoning: each source below is the clone shape with one fact the proof requires
+// missing, shadowed, or broken, so the analysis states no storage record for it. A
+// record the proof does not hold as a whole states no field at all — no size, no
+// measure, no condition — and the summary is exactly the time-only block a
+// declaration without storage carried before any measure existed.
+func TestUnprovedStorageStatesNoFields(t *testing.T) {
+	const body = "\tout := make([]int, len(values))\n\tcopy(out, values)\n\treturn out\n"
+	for _, tc := range []struct{ name, source string }{
+		{"shadowedLen", "package demo\n\nfunc len(xs []int) int { return 0 }\n\n// Clone copies values.\n" +
+			"func Clone(values []int) []int {" + body + "}\n"},
+		{"shadowedCopy", "package demo\n\nfunc copy(dst, src []int) {}\n\n// Clone copies values.\n" +
+			"func Clone(values []int) []int {" + body + "}\n"},
+		{"shadowedMake", "package demo\n\nfunc make(typ int, size int) int { return 0 }\n\n// Clone copies values.\n" +
+			"func Clone(values []int) []int {" + body + "}\n"},
+		{"noCopy", "package demo\n\n// Clone allocates a fresh slice.\n" +
+			"func Clone(values []int) []int {\n\tout := make([]int, len(values))\n\treturn out\n}\n"},
+		{"differentResult", "package demo\n\n// Clone counts the values it copies.\n" +
+			"func Clone(values []int) int {\n\tout := make([]int, len(values))\n\tcopy(out, values)\n" +
+			"\treturn len(out)\n}\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, file := load(t, "clone.go", tc.source)
+			requests := plan(t, file, annotationplan.Educational).Requests
+			clone := summaryOf(t, requests, "Clone")
+			fields := clone.Annotation.Fields
+			if len(fields) != 2 || fields[0].Label != "Function" || fields[0].Value != "Clone" {
+				t.Fatalf("the summary of Clone is not its name beside one field: %s", describeFields(fields))
+			}
+			if time := clone.Annotation.Fields[1]; time.Label != "Time" || !strings.HasPrefix(time.Value, "unknown (") {
+				t.Errorf("Clone states %q where an unknown time and its explanation are expected", describeFields(clone.Annotation.Fields))
+			}
+			for _, label := range append(append([]string{}, storageLabels...), "Assumptions") {
+				if hasLabel(clone.Annotation.Fields, label) {
+					t.Errorf("the refused proof left %q on Clone's summary: %s", label, describeFields(clone.Annotation.Fields))
+				}
+			}
+		})
+	}
+}
+
+// summaryOf returns the request whose annotation names the given symbol.
+func summaryOf(t *testing.T, requests []annotate.Request, symbol string) annotate.Request {
+	t.Helper()
+	for _, request := range requests {
+		for _, field := range request.Annotation.Fields {
+			if (field.Label == "Function" || field.Label == "Method") && field.Value == symbol {
+				return request
+			}
+		}
+	}
+	t.Fatalf("no summary names %s", symbol)
+	return annotate.Request{}
+}
+
+// countLabel counts the targets other than the one on the excluded line whose
+// annotation carries the label.
+func countLabel(requests []annotate.Request, excluded int, label string) int {
+	count := 0
+	for _, request := range requests {
+		if request.Target.Range.Start.Line != excluded && hasLabel(request.Annotation.Fields, label) {
+			count++
+		}
+	}
+	return count
+}
+
 func TestSummaryLevelAnnotatesDeclarationsOnly(t *testing.T) {
 	_, file := load(t, "summary.go", knownFixture)
 	result := plan(t, file, annotationplan.Summary)
