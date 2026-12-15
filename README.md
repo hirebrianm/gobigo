@@ -15,7 +15,8 @@
   <a href="#building-and-running-the-cli">Build</a> ·
   <a href="#public-read-only-analysis">Analyze</a> ·
   <a href="#public-complexity-budget-checks">Check</a> ·
-  <a href="#public-annotation-and-strip-commands">Annotate</a>
+  <a href="#public-annotation-and-strip-commands">Annotate</a> ·
+  <a href="examples/README.md">Examples</a>
 </p>
 
 GoBigO is a Go-native static analysis and educational tool designed to reveal, explain, and annotate the algorithmic
@@ -25,13 +26,14 @@ declarations, expressions, function calls, branches, and loops contribute to tha
 
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
-> **Project status** — The reference examples through M5 are implemented. M2 covers loop
+> **Project status** — The reference examples through M6 are implemented. M2 covers loop
 > analysis and M3 covers logical storage. M4 adds capacity reads, selected same-file calls and
 > two conditional [math/bits models](#two-modeled-standard-operations). M5 covers
 > [halving recursion](#one-halving-recursion), [dependent loops](#example),
 > [best and worst search times](docs/annotations.md#73-linear-traversal-with-early-return-and-input-dependent-paths)
-> and [amortized time](#amortized-time-for-binary-carries). M6 is in progress.
-> `explain` now shows how the [pair count leads to quadratic time](#example).
+> and [amortized time](#amortized-time-for-binary-carries). M6 adds the
+> [quadratic time derivation and frequency map alternative](#example) and a runnable
+> [example catalog](examples/README.md).
 >
 > The `gobigo` CLI implements `analyze`, `explain`, `check`, `annotate`, `strip`, `help`, and `version`. Analysis
 > covers time and logical storage within a single file. It reports `Θ(1)` for supported constant work and explains any unknowns.
@@ -234,6 +236,8 @@ The map takes expected `O(1 + n)` time under uniform hashing and expected amorti
 map operations. Go provides no worst-case guarantee for those operations. GoBigO describes
 this trade-off on the original function. When you analyze the [map implementation](#logical-storage)
 itself, GoBigO reports conditional storage and leaves its time unknown.
+
+Try [both implementations](examples/pairs.go) with `./bin/gobigo explain examples/pairs.go`.
 
 ## Planned capabilities
 

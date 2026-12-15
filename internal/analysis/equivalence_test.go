@@ -4,49 +4,14 @@ import (
 	"math"
 	"slices"
 	"testing"
+
+	"github.com/hirebrianm/gobigo/examples"
 )
 
-// This file is the independent check on the equivalence the advisory guidance rests on.
-//
-// The guidance suggests a one-pass frequency map as an alternative to the README's pairwise
-// scan, and claims the two count the same unordered matching pairs. This test runs both
-// README algorithms and a third count that is independent of either, over inputs chosen to
-// exercise the boundaries the claim touches, and requires all three to agree. It also
-// requires each algorithm to leave its input unchanged, because the guidance says the
-// alternative reads the input and writes only a fresh table.
-//
-// Nothing here consults the analyzer. The algorithms are the README's own, restated as
-// runnable functions, and the oracle is a separate sort-and-group count, so agreement
-// between the three is evidence about the algorithms and not about one reading of a
-// single implementation.
+// Check both catalog algorithms against a third count before recommending
+// the map as an alternative. All three must leave their input unchanged.
 
-// equalPairsPairwise is the README's pairwise scan: every unordered pair is compared once.
-func equalPairsPairwise(values []int) int {
-	n := len(values)
-	count := 0
-	for i := 0; i < n; i++ {
-		for j := i + 1; j < n; j++ {
-			if values[i] == values[j] {
-				count++
-			}
-		}
-	}
-	return count
-}
-
-// equalPairsMap is the README's frequency-map alternative: each value contributes the
-// count of values seen before it, which is every pair it closes.
-func equalPairsMap(values []int) int {
-	seen := make(map[int]int)
-	count := 0
-	for _, value := range values {
-		count += seen[value]
-		seen[value]++
-	}
-	return count
-}
-
-// equalPairsOracle counts the matching pairs by a mechanism neither algorithm above uses:
+// equalPairsOracle counts the matching pairs by a mechanism neither algorithm uses:
 // a sorted copy is grouped into runs of equal values, and a run of k values contributes
 // exactly k·(k-1)/2 pairs. It shares no control flow with the scan and no storage with
 // the map.
@@ -117,8 +82,8 @@ func TestEqualPairAlgorithmsAreEquivalent(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			checkEqualPair(t, tc, "pairwise scan", equalPairsPairwise)
-			checkEqualPair(t, tc, "frequency map", equalPairsMap)
+			checkEqualPair(t, tc, "pairwise scan", examples.CountEqualPairs)
+			checkEqualPair(t, tc, "frequency map", examples.CountEqualPairsMap)
 			checkEqualPair(t, tc, "sort oracle", equalPairsOracle)
 		})
 	}

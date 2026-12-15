@@ -322,8 +322,9 @@ gobigo/
 └── LICENSE
 ```
 
-The layout above is a proposal, not the current tree. The packages that exist today are the ones
-[README](../README.md) lists, `internal/report` among them; `examples` and `testdata` are still proposed.
+The [README](../README.md) lists the implemented packages. The
+[`examples` package](../examples/README.md) contains runnable exercises.
+A separate `testdata` directory remains proposed.
 
 Keep symbolic expressions within the analysis package until their complexity warrants a separate package. Avoid
 speculative abstractions and circular dependencies.
@@ -404,7 +405,7 @@ traversal as one operation. For `n > 0` the `n` operations in one invocation per
 in total. This gives Θ(1) amortized per operation. For `n ≤ 0` there is no average. The budget
 remains inconclusive because no single-execution time follows from this average.
 
-M6 is in progress. For the [equal-pair example](../README.md#example), `explain` and
+M6 adds guidance and runnable exercises. For the [equal-pair example](../README.md#example), `explain` and
 educational annotations derive the quadratic cost on the outer loop and describe a
 one-pass alternative on the function. The suggestion requires both the exact comparison
 count and the time proof. The map's expected time depends on a hashing model.
@@ -437,7 +438,8 @@ to reduce complexity within GoBigO itself while preserving verified behavior.
 
 A reference suite should pair small Go programs with independently reasoned expectations. Store expected symbolic
 bounds, scope, case, and assumptions explicitly rather than generating expected results using the same code being
-tested.
+tested. The [example catalog](../examples/README.md) checks both the algorithms and the
+analyzer's results on the actual files. Its tests state expected bounds independently.
 
 Initial fixtures should include:
 
