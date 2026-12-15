@@ -136,7 +136,7 @@ func physical(fset *token.FileSet, pos token.Pos) syntax.Position {
 
 // collectImports records every import the file has. None is loaded: this analysis
 // installs no importer, so an import is always outside the isolated evidence, and
-// the operations that depend on it are unknown.
+// the operations that depend on it are unknown unless a rule models one by name.
 func (ev *evidence) collectImports(parsed *ast.File) {
 	for _, spec := range parsed.Imports {
 		path, err := strconv.Unquote(spec.Path.Value)

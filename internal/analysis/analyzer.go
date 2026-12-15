@@ -28,6 +28,10 @@ type analyzer struct {
 	// scalarLeaves maps each function declared with a body in this file to
 	// its eligibility for direct calls. Missing keys have no known body.
 	scalarLeaves map[*types.Func]bool
+	// modelsMathBits indicates an eligible import binding.
+	modelsMathBits bool
+	// modeledOperation records whether any call matched the model.
+	modeledOperation bool
 	// cumulative records the per-entry work each direct statement of a proved loop
 	// body performs, and the two operations of a proved halving loop, keyed by the
 	// node each belongs to — a statement node or, for one halving guard, the
@@ -74,6 +78,7 @@ func Analyze(file syntax.File) (Report, error) {
 	}
 	a.index(file.Nodes)
 	a.evidence = collectEvidence(parsed, fset)
+	a.modelsMathBits = modelsMathBitsImport(parsed)
 	a.indexScalarLeaves(parsed)
 	a.classify(parsed)
 
@@ -171,9 +176,10 @@ func (a *analyzer) unsound(node *syntax.Node) bool {
 // report assembles the analysis report.
 func (a *analyzer) report(file syntax.File) Report {
 	report := Report{
-		Path:     file.Path,
-		Results:  a.results,
-		IllTyped: a.evidence.illTyped,
+		Path:             file.Path,
+		Results:          a.results,
+		IllTyped:         a.evidence.illTyped,
+		ModeledOperation: a.modeledOperation,
 	}
 	for _, problem := range a.evidence.problems {
 		report.TypeErrors = append(report.TypeErrors, formatProblem(problem))
@@ -195,10 +201,14 @@ func (a *analyzer) limitations() []string {
 			"package the file cannot settle is conditional",
 	}
 	if len(a.evidence.unresolvedImports) > 0 {
-		limitations = append(limitations, fmt.Sprintf(
-			"imports were not loaded: %s; every import is outside this isolated analysis, so the operations "+
-				"that depend on one are unknown",
-			strings.Join(a.evidence.unresolvedImports, ", ")))
+		imports := strings.Join(a.evidence.unresolvedImports, ", ")
+		// A call the rules model by name is the one operation of an unloaded import
+		// this analysis does bound, and it stays conditional on the assumption it carries.
+		dependents := "every import is outside this isolated analysis, so the operations that depend on one are unknown"
+		if a.modeledOperation {
+			dependents = "modeled calls have conditional bounds and all other import-dependent work is unknown"
+		}
+		limitations = append(limitations, fmt.Sprintf("imports were not loaded: %s; %s", imports, dependents))
 	}
 	if a.evidence.illTyped {
 		limitations = append(limitations,

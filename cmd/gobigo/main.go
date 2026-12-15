@@ -99,6 +99,13 @@ What the analysis reports today:
   one unnamed scalar in a single supported expression without calls.
   Calls to wrappers, methods and closures remain unknown.
 
+  GoBigO models math/bits.OnesCount64 and math/bits.Reverse64 when
+  math/bits is the only import. Each wrapper takes one named uint64
+  and directly returns the operation on that parameter. The result
+  must be unnamed and match the standard signature. The bound assumes
+  that signature and constant work under the fixed-width model.
+  Calls to these wrappers stay unknown.
+
   For supported scalar functions, analyze and explain also report
   additional space and output space, each Θ(1) per invocation. The first
   covers the logical call frame and working storage. The second covers
@@ -213,12 +220,10 @@ What the analysis reports today:
   with ==, !=, <, <=, > or >=. The if must have no initializer or else,
   and the integer counter must be local and declared before the loop.
 
-Evidence is single-file: each file is type-checked on its own with no importer
-installed, so no import is loaded. Work that depends on an import has no bound
-and stays unknown; only a bound that rests on a predeclared name is reported
-conditional, with the assumption it rests on. Checking one file on its own can
-also report type problems about code that is not available to it. The commands
-say so rather than resolve it from a build list or a network.
+GoBigO uses single-file type checking without loading imports. The two
+math/bits models above and bounds that depend on built-ins are conditional.
+Other import-dependent work stays unknown. Checking a single file can
+report type errors when definitions in other files are unavailable.
 
 check reports the named declarations and evaluates them against a budget you
 name with --max-time. Only the constant time budget is supported, so --max-time=
@@ -320,11 +325,11 @@ two lengths beside its output and cumulative allocation. None of these
 estimates predicts runtime bytes, and neither command writes, builds or
 executes the selected source.
 
-Evidence is single-file: each file is type-checked on its own with no importer
-installed, so no import is loaded. Work that depends on an import has no bound
-and stays unknown; only a bound that rests on a predeclared name is reported
-conditional, with the assumption it rests on. Checking one file on its own can
-also report type problems about code that is not available to it.
+GoBigO uses single-file type checking without loading imports. The two
+math/bits models for OnesCount64 and Reverse64 and bounds that
+depend on built-ins are conditional.
+Other import-dependent work stays unknown. Checking a single file can
+report type errors when definitions in other files are unavailable.
 
 Flags:
   -h, --help   Show this help and exit.

@@ -1194,7 +1194,8 @@ When dependencies cannot be resolved — a standalone file, a missing module, an
 analysis proceeds on what is supported and reports the gap:
 
 - Resolved results are produced normally; unresolved calls become `unknown` results with reasons (section
-  3.5), never silent constant-time assumptions.
+  3.5), never silent constant-time assumptions. The two modeled `math/bits` operations of section 7.8 are
+  the one exception, and their result is conditional rather than established.
 - `annotate` still writes annotations for the selected files, including explicit `unknown` results, because an
   honest unknown is a valid annotation. A future configuration option may restrict writing to
   `established`-only output; the default is to record what is known and mark what is not.
@@ -1698,6 +1699,21 @@ A direct call to a same-file scalar leaf can carry an established `Θ(1)` bound 
 argument also takes established constant time. The checker must resolve the function object.
 The [reference example](../README.md#one-call-one-leaf) shows why a wrapper can have a bound
 even though a further call to that wrapper stays unknown.
+
+GoBigO can model [two standard library operations](../README.md#two-modeled-standard-operations)
+without loading the imported package. The single-return wrappers for `OnesCount64` and `Reverse64`
+retain the signature and cost assumptions in the summary. The following block is the generated
+summary for `Count`. Calls to `Count` still have unknown cost.
+
+```go
+// gobigo:begin
+// gobigo| Function: Count
+// gobigo| Time: Θ(1) (conditional)
+// gobigo| Assumptions: the import of math/bits was not loaded, so the model assumes
+// gobigo+ math/bits.OnesCount64 has the standard signature of one uint64 argument and one int
+// gobigo+ result and takes Θ(1) under the fixed-width model
+// gobigo:end:sep
+```
 
 ### 7.9 Placements that cannot safely receive an annotation
 

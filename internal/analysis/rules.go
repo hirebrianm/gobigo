@@ -835,11 +835,14 @@ func isScalarUnary(op token.Token) bool {
 	}
 }
 
-// classifyCall recognizes built-in len and cap on slices and a direct call to a
-// scalar leaf of this file. A type name denotes a conversion, even when it shadows
-// a built-in. Every other call remains unknown until its callee cost can be
-// established.
+// classifyCall recognizes built-in len and cap on slices, a package-qualified
+// call of one operation the rules model, and a direct call to a scalar leaf of
+// this file. A type name denotes a conversion, even when it shadows a built-in.
+// Every other call remains unknown until its callee cost can be established.
 func (a *analyzer) classifyCall(call *ast.CallExpr) classification {
+	if class, ok := a.classifyModeledCall(call); ok {
+		return class
+	}
 	ident, ok := call.Fun.(*ast.Ident)
 	if !ok {
 		return unknown(fmt.Sprintf("call through %s is not resolved to a supported operation",

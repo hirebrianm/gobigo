@@ -231,11 +231,11 @@
 //
 // That isolation is a limitation, and it is reported rather than hidden:
 //
-//   - No importer is installed, so nothing is loaded: no dependency, no build
-//     list, no module or import cache, no network, and no file system. Every
-//     import the file has — a standard one included — is outside this analysis
-//     and is listed in Report.Limitations. The operations that depend on an
-//     unresolved import are unknown; the rest of the file keeps its results.
+//   - No importer is installed. Report.Limitations lists the imports
+//     without reading any dependency from disk, a cache or the network.
+//     Two direct wrappers can carry conditional bounds under a model for
+//     math/bits.OnesCount64 and math/bits.Reverse64. All other work that
+//     depends on an unloaded import remains unknown.
 //   - A predeclared identifier such as len or cap can be shadowed by any declaration in
 //     the same package, including in a file this analysis never sees. The
 //     checker resolves a name against the file it is given, which settles
@@ -737,4 +737,6 @@ type Report struct {
 	// the raw type checker's prose, and a diagnostic about an import that was not
 	// loaded is not among them.
 	TypeErrors []string
+	// ModeledOperation signals a conditional bound for an imported call.
+	ModeledOperation bool
 }

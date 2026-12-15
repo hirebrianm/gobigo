@@ -300,6 +300,14 @@ func (r *runner) display(path string) string {
 	return report.Path(r.origin, path)
 }
 
+// importDependents qualifies the limitation when an import model applied.
+func importDependents(modeled bool) string {
+	if modeled {
+		return "modeled calls have conditional bounds and all other import-dependent work is unknown"
+	}
+	return "every operation that depends on one is unknown"
+}
+
 // fileLimitations states what the isolated evidence could not establish for one
 // evaluated file: the imports it declared and never loaded, and the type problems
 // the checker reported in its own code. Both bound what the file can prove, and
@@ -319,8 +327,8 @@ func (r *runner) fileLimitations(display string, file syntax.File, result analys
 		fmt.Sprintf("%s: analyzed with limitations:", report.Escape(display)))+"\n")
 	if len(imports) > 0 {
 		r.write(r.stdout, report.WrapUnder("    ", fmt.Sprintf(
-			"imports were not loaded: %d %s; every operation that depends on one is unknown",
-			len(imports), noun(len(imports), "import", "imports")))+"\n")
+			"imports were not loaded: %d %s; %s",
+			len(imports), noun(len(imports), "import", "imports"), importDependents(result.ModeledOperation)))+"\n")
 	}
 	if typeGap(result) {
 		if len(result.TypeErrors) > 0 {

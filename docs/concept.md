@@ -372,14 +372,17 @@ The final three cases assume successful allocation and built-in `make`. Both cop
 built-in `len` and `copy`. Time remains unknown for all three. Logical storage estimates exclude physical
 memory use and garbage collection timing. Other allocation lifetimes remain open.
 
-M4 begins with the built-in `cap`. A read of a slice's capacity is `Θ(1)` per execution, conditional on
-`cap` not being shadowed in another file of the package. It earns no trip count, no growing bound and no
-storage measure, and a guard written over a capacity proves no traversal.
+M4 covers three kinds of calls.
 
-M4.2 recognizes [direct calls to scalar leaves](../README.md#one-call-one-leaf) in the same file.
-The type checker must resolve the declaration, and evaluating the argument must take established
-constant time. The call and the argument both contribute to the caller's time. A call to a wrapper
-still has unknown cost. This rule makes no storage claim.
+- The built-ins `len` and `cap` read fixed-width fields of a slice. These bounds assume that no sibling
+  file shadows the name. Capacity alone establishes no traversal count.
+- [Direct calls to scalar leaves](../README.md#one-call-one-leaf) take established constant time when the
+  checker resolves the declaration in this file and the argument has established constant cost.
+  A further call to the wrapper remains unknown.
+- [Two math/bits wrappers](../README.md#two-modeled-standard-operations) carry conditional bounds.
+  The analyzer checks the import binding and wrapper signature locally. It assumes the standard
+  signature and fixed-width cost of the selected operation without loading any dependency.
+  The constant-time budget remains inconclusive for those wrappers.
 
 | Milestone | Deliverable and acceptance criteria |
 | --- | --- |
@@ -389,7 +392,7 @@ still has unknown cost. This rule makes no storage claim.
 | M1.6: Complexity QA | Add the read-only `check` command: single-file, package, and recursive evaluation; pass, needs-improvement, and inconclusive outcomes; actionable findings with deterministic reports and meaningful exit statuses; Makefile and CI integration. Scheduled after the first working analyzer. Delivered in part 1 with the constant time budget of `O(1)` per invocation, selected explicitly with `--max-time=constant`, and independent of the required QA workflow. Part 2 adds the `//gobigo:skip-check <reason>` exemption directive, which excludes expensive but necessary work from budget evaluation at the granularity of one declaration or one direct statement, with partial-coverage reporting and no inference of a bound from an exclusion. The advisory self-check trial delivered with this milestone is `make complexity-check`: a bare, unbudgeted inventory of GoBigO's own declarations behind an opt-in target and an allowed-to-fail CI job on both platforms. It enforces no policy and gates nothing; broader cross-project adoption and enforcement are M7 work. |
 | M2: Loop analysis | Delivered for linear slice traversals, integer-halving loops, independent nested ranges, the conditional indexed product and a guarded increment. Reference fixtures check counts and local, inclusive and cumulative time. See [the annotation specification](annotations.md), sections 3.7, 7.4 and 7.5. |
 | M3: Space analysis | Delivered for the five cases above. The examples separate fixed and input-dependent storage, working and output space, and peak and cumulative allocation. |
-| M4: Calls and composition | Resolve supported built-ins and standard-library operations, propagate supported function costs and expose uncertainty at opaque or unresolved calls. Slice descriptor reads and direct scalar leaf calls are supported. |
+| M4: Calls and composition | Delivered for slice descriptor reads, same-file scalar leaf calls and the two documented `math/bits` wrappers. Unresolved calls retain their reasons. |
 | M5: Recursion and richer bounds | Support selected recurrences, stack-depth analysis, dependent loop bounds, and justified best/worst/amortized results. |
 | M6: Educational guidance | Provide symbolic derivations, verified optimization suggestions, time-space trade-offs, and a curated educational algorithm catalog. |
 | M7: Integrations | Consider structured reports, complexity comparisons, complexity regression detection for `check`, editor support, and empirical scaling experiments as separate features. Broader cross-project adoption of the `check` workflow — and turning GoBigO's own source evaluation into an enforced gate rather than the M1.6 advisory inventory — belongs here. |

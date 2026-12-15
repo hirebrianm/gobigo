@@ -58,11 +58,7 @@ func TestHelpOutput(t *testing.T) {
 	}
 }
 
-// TestHelpIsHonestAboutWhatItReports covers the claims the help makes. The
-// analysis reports time and logical space. Work that depends on an
-// import has no bound at all, and only a bound that rests on a predeclared name is
-// conditional, so the help must not present an unresolved import as a condition on
-// a bound.
+// The help distinguishes modeled calls from other unresolved imports.
 func TestHelpIsHonestAboutWhatItReports(t *testing.T) {
 	texts := map[string]string{
 		"usage":   usage,
@@ -76,12 +72,20 @@ func TestHelpIsHonestAboutWhatItReports(t *testing.T) {
 		if !strings.Contains(text, "stays unknown") {
 			t.Errorf("%s help does not say uncovered work stays unknown:\n%s", name, text)
 		}
+		if !strings.Contains(text, "math/bits") {
+			t.Errorf("%s help does not name the modeled operations of an unloaded import:\n%s", name, text)
+		}
 	}
 	if !strings.Contains(usage, "additional space and output space") {
 		t.Error("usage does not say what the analysis reports today")
 	}
 	if !strings.Contains(usage, "No other space measure") {
 		t.Error("usage does not disclaim the space measures it does not report")
+	}
+	for _, want := range []string{"OnesCount64", "Reverse64", "Calls to these wrappers stay unknown"} {
+		if !strings.Contains(usage, want) {
+			t.Errorf("usage does not describe the modeled operations, missing %q", want)
+		}
 	}
 }
 

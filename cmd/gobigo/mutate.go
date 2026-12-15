@@ -229,8 +229,12 @@ type annotationRecord struct {
 	// a conditional bound rests on.
 	assumptions []reasonGroup
 	// importCount is how many imports the file declares, none of which this
-	// analysis loads, so every operation that depends on one is unknown.
+	// analysis loads.
 	importCount int
+	// modeledOperation reports that the analysis classified one operation of an
+	// unloaded import through a rule that models it by name, which narrows the
+	// claim that every operation depending on an import is unknown.
+	modeledOperation bool
 	// typeErrors is the checker's own diagnostic list, summarized like analyze
 	// summarizes it rather than repeated per file.
 	typeErrors []string
@@ -276,8 +280,9 @@ func (r *mutationRenderer) plan(clean syntax.File) ([]annotate.Request, error) {
 // assumption.
 func analyzeRecord(plan annotationplan.PlanResult, imports []string) annotationRecord {
 	record := annotationRecord{
-		importCount: len(imports),
-		typeErrors:  append([]string(nil), plan.Report.TypeErrors...),
+		importCount:      len(imports),
+		modeledOperation: plan.Report.ModeledOperation,
+		typeErrors:       append([]string(nil), plan.Report.TypeErrors...),
 	}
 	examples := newReasonExamples(maxUnknownExamples)
 	assumptions := newReasonCollector()
@@ -551,8 +556,9 @@ func (r *mutationRenderer) analysis(record annotationRecord, file workflow.FileR
 	r.positioned("conditional assumptions", "1 assumption", "assumptions", record.assumptions)
 	if record.importCount > 0 {
 		r.write(r.stderr, report.WrapUnder("  ", fmt.Sprintf(
-			"imports were not loaded: %d %s; every operation that depends on one is unknown",
-			record.importCount, noun(record.importCount, "import", "imports")))+"\n")
+			"imports were not loaded: %d %s; %s",
+			record.importCount, noun(record.importCount, "import", "imports"),
+			importDependents(record.modeledOperation)))+"\n")
 	}
 	if len(record.typeErrors) > 0 {
 		text := fmt.Sprintf("%d type %s reported; first: %s", len(record.typeErrors),

@@ -26,8 +26,8 @@ declarations, expressions, function calls, branches, and loops contribute to tha
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
 > **Project status** — M2 loop analysis and M3 space analysis are complete for the examples below.
-> M4 covers slice capacity reads and selected direct calls within a file. Unsupported loops and
-> dependent bounds remain unknown.
+> M4 adds slice capacity reads, selected direct calls in the same file and two conditional
+> [math/bits models](#two-modeled-standard-operations). Unsupported loops and dependent bounds remain unknown.
 >
 > The `gobigo` CLI implements `analyze`, `explain`, `check`, `annotate`, `strip`, `help`, and `version`. Analysis
 > covers time and logical storage within a single file. It reports `Θ(1)` for supported constant work and explains any unknowns.
@@ -868,11 +868,13 @@ explains its conclusion.
 **Single-file evidence.** The engine uses `go/types` to distinguish the built-in `len` and `cap` from
 same-file declarations. A sibling file could shadow either name, so the bounds remain conditional.
 The checker has no importer. Each import is recorded as a limitation, including standard library imports.
+GoBigO can still recognize two `math/bits` wrappers under explicit assumptions about the imported functions.
 
 **What the rules cover.** Constant-time operations include fixed-width scalar arithmetic and comparison,
-slice length and capacity reads, supported scalar indexing, and a direct call to a scalar leaf of the same
-file. Separate rules handle the loop shapes listed above. Opaque calls, unresolved imports, unsupported
-conversions and ill-typed subtrees remain unknown. An unknown result gives no evidence that a cost grows.
+slice length and capacity reads, supported scalar indexing, a direct call to a scalar leaf of the same
+file, and the two modeled `math/bits` wrappers. Separate rules handle the loop shapes listed above.
+Opaque calls, other imported operations, unsupported conversions and ill-typed subtrees remain
+unknown. An unknown result gives no evidence that a cost grows.
 
 The engine checks both the destination and the source of an assignment. An index reached through an
 opaque call has an unknown cost even if the stored value is a scalar. A return also depends on the
@@ -1330,6 +1332,43 @@ call.go
   func Twice, line 9: Θ(1)
     additional space: Θ(1) per invocation
     output space: Θ(1) per invocation
+```
+
+#### Two modeled standard operations
+
+**A modeled operation of an unloaded import is conditional.** Save this example as `bits.go`.
+
+```go
+package demo
+
+import "math/bits"
+
+// Count reports how many bits of x are set.
+func Count(x uint64) int {
+    return bits.OnesCount64(x)
+}
+```
+
+The type checker identifies the imported package without loading it. GoBigO assumes the standard
+signature and a constant cost for each fixed-width operation. `OnesCount64` counts set bits and
+returns an `int`. `Reverse64` reverses the bits and returns a `uint64`.
+
+The file must import only `math/bits`. An explicit package alias is fine. Each wrapper must take
+one named `uint64`, return one unnamed value of the matching type and pass its parameter directly
+to the operation in a single return statement. A call to the wrapper still has unknown cost.
+
+The call, return and declaration are conditional `Θ(1)`, so `check --max-time=constant` remains
+inconclusive. This excerpt comes from `gobigo analyze bits.go`.
+
+```text
+bits.go
+  func Count, line 6: Θ(1) (conditional)
+    conditional on: the import of math/bits was not loaded, so the model assumes
+                    math/bits.OnesCount64 has the standard signature of one uint64
+                    argument and one int result and takes Θ(1) under the fixed-width
+                    model
+  analyzed with limitations:
+    imports were not loaded: math/bits
 ```
 
 #### Logical storage
