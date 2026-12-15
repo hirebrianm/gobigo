@@ -34,6 +34,9 @@ func TestMutationHelpDoesNotTouchFiles(t *testing.T) {
 		if code != exitSuccess || stderr != "" || stdout != mutationUsage(command) {
 			t.Errorf("%v: code=%d stderr=%q usage=%t", args, code, stderr, stdout == mutationUsage(command))
 		}
+		if command == "annotate" && !strings.Contains(flatten(stdout), "For an allocation lifetime") {
+			t.Errorf("annotate help does not describe the lifetime summary:\n%s", stdout)
+		}
 	}
 	requireTreeUnchanged(t, root, before)
 }

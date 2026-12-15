@@ -903,3 +903,61 @@ func Clone(values []int) []int {
 		t.Errorf("round trip =\n%q\nwant\n%q", got, original)
 	}
 }
+
+// The previous lifetime summary had an unknown time and no storage fields.
+// Refresh it once, then check a no-op repeat and byte-for-byte restoration.
+func TestRefreshUpgradesTimeOnlyLifetimeSummary(t *testing.T) {
+	const original = `package demo
+
+// Copied counts elements copied into a fresh buffer at each entry.
+func Copied(rounds, values []int) int {
+	total := 0
+	for range rounds {
+		tmp := make([]int, len(values))
+		total += copy(tmp, values)
+	}
+	return total
+}
+`
+	const oldSummary = `// gobigo:begin
+// gobigo| Function: Copied
+// gobigo| Time: unknown (Copied is not a supported constant-time function: the inclusive cost of a
+// gobigo+ range loop is not composed)
+// gobigo:end:sep
+
+`
+	previous := strings.Replace(original, "// Copied counts", oldSummary+"// Copied counts", 1)
+	dir := physicalDir(t)
+	path := put(t, dir, "lifetime.go", previous)
+
+	report := runAnnotate(t, dir, "lifetime.go", annotationplan.Summary, false)
+	requireClean(t, report)
+	if !report.Files[0].Changed {
+		t.Fatal("Changed = false on the first refresh, want true")
+	}
+
+	annotated := get(t, path)
+	for _, label := range []string{"Input size:", "Additional space:", "Output space:", "Cumulative allocation:", "Assumptions:"} {
+		if count := strings.Count(annotated, label); count != 1 {
+			t.Errorf("%q appears %d times after one refresh, want once", label, count)
+		}
+	}
+
+	again := runAnnotate(t, dir, "lifetime.go", annotationplan.Summary, false)
+	requireClean(t, again)
+	if again.Files[0].Changed {
+		t.Error("Changed = true on the repeat refresh, want the run to be a no-op")
+	}
+	if got := get(t, path); got != annotated {
+		t.Error("the repeat refresh changed the file")
+	}
+
+	stripped, err := workflow.Strip(dir, []string{"lifetime.go"}, false)
+	if err != nil {
+		t.Fatalf("Strip: %v", err)
+	}
+	requireClean(t, stripped)
+	if got := get(t, path); got != original {
+		t.Errorf("round trip =\n%q\nwant\n%q", got, original)
+	}
+}

@@ -25,11 +25,11 @@ declarations, expressions, function calls, branches, and loops contribute to tha
 
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
-> **Project status** — M2 loop analysis is complete for the examples below. M3 space analysis is underway.
+> **Project status** — M2 loop analysis and M3 space analysis are complete for the examples below.
 > GoBigO leaves unsupported loops and dependent bounds unknown.
 >
 > The `gobigo` CLI implements `analyze`, `explain`, `check`, `annotate`, `strip`, `help`, and `version`. Analysis
-> covers time in a single file. It reports `Θ(1)` for supported constant work and explains any unknowns.
+> covers time and logical storage within a single file. It reports `Θ(1)` for supported constant work and explains any unknowns.
 > Case distinctions and optimization advice remain outside the current scope.
 >
 > - **Single slice range** — `Θ(1 + n)` for `n` body executions, where `n` is the slice length at entry.
@@ -49,7 +49,8 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 >   allocation for a loop that allocates a fresh buffer at each entry and keeps no reference to it.
 >
 > The clone, map and lifetime estimates assume that the built-ins resolve as expected and allocations succeed.
-> GoBigO leaves their time bounds unknown. Each describes logical storage and reachability, not physical memory.
+> Their time bounds remain unknown. The estimates describe logical reachability. They exclude physical
+> memory and garbage collection. Each supported declaration summary includes its storage measures.
 >
 > The analyzer checks the body separately before assigning a loop bound. A function can inherit that
 > bound when its other statements do constant work, preserve the inputs and reach the loop exactly once.
@@ -1430,7 +1431,9 @@ lengths. Those are the first two of `n`, `m`, `p` and `q` that name neither para
 parameters are already named `n` and `m` states its sizes in `p` and `q` instead.
 
 These estimates describe logical reachability. They exclude heap bytes, spare capacity and the timing
-of garbage collection. The annotation summary still omits this two-dimensional storage estimate.
+of garbage collection. The [generated summary](docs/annotations.md#76-slice-allocation-and-copying)
+includes both size definitions, all three conditional measures and both assumptions. It leaves time unknown and
+omits total space.
 
 **A loop's body count is a frequency, not a bound.** The first increment of loop analysis counts exactly how many
 times the body of a bounded range loop is entered per entry into that loop, and `explain` states it under `body

@@ -452,6 +452,10 @@ Four distinctions are mandatory, and the vocabulary keeps them separate:
 4. **Total space versus the sum of the parts.** Total space is peak logical storage without double-counting
    storage shared between categories; it is not the arithmetic sum of auxiliary, output, and stack space.
 
+The implemented lifetime reference shape publishes both size definitions, its conditional Additional space,
+Output space and Cumulative allocation measures, and their shared assumptions in the declaration summary. Time and
+total space remain unknown, and the figures describe logical reachability only.
+
 The analyzer must not multiply a temporary object's space by a loop count merely because the object is created
 in a loop, and must not assume storage is released when a lexical scope ends unless the analysis can establish
 that fact.
@@ -1591,6 +1595,23 @@ func Clone(values []int) []int {
     // gobigo Time: Θ(1) | Output space: Θ(n)
     return out
 }
+```
+
+**The temporary-buffer reference shape.** The allocation-lifetime example in the README produces this summary at
+every detail level. It states modeled logical storage under the shared assumptions and makes no physical memory or
+garbage-collection prediction.
+
+```go
+// gobigo:begin
+// gobigo| Function: Copied
+// gobigo| Input size: n = len(rounds) and m = len(values)
+// gobigo| Time: unknown (Copied is not a supported constant-time function: the inclusive cost of a
+// gobigo+ range loop is not composed)
+// gobigo| Additional space: Θ(1 + min(1, n)·m) (conditional)
+// gobigo| Output space: Θ(1) (conditional)
+// gobigo| Cumulative allocation: Θ(n·m) (conditional)
+// gobigo| Assumptions: make, len and copy resolve to the built-ins; allocation succeeds
+// gobigo:end:sep
 ```
 
 ### 7.7 Map-based optimization and time-space trade-off

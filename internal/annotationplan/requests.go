@@ -178,13 +178,10 @@ func foldsExpressions(level Detail) bool { return level.width() >= widthExpressi
 //     condition carries none of it: that is an expression and not a target, and the
 //     loop already reports its `Evaluations`.
 //
-// A declaration the storage rules proved also carries `Additional space` and
-// `Output space`, and the canonical slice sum carries `Total space` after them,
-// all after its time and frequency fields and before its assumptions. A
-// declaration is always a block, so these change no form here.
-//
-// A slice clone or a frequency map derives its size and assumptions from
-// storage even when its time is unknown.
+// Declaration summaries place working and output space after the time
+// and frequency fields. Total space or cumulative allocation follows
+// when proved. Conditional storage supplies its own sizes and assumptions
+// when time is unknown.
 //
 // An unknown bound states the analysis's explanation inside its value, which is how
 // specification section 2.3 renders it, rather than leaving a bare unknown that says
@@ -212,7 +209,7 @@ func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 	// bound's, which carries none.
 	cumulative := cumulativeWork(result)
 	// space is the validated storage record for this declaration, if any, and
-	// conditionalSpace is the one measure a conditional storage proof carries.
+	// conditionalSpace supplies the shared dimensions and assumptions.
 	space, conditionalSpace := declarationSpace(result)
 
 	annotation := annotate.Annotation{Block: kind == targetDecl || conditional || growing || cumulative != nil ||
@@ -234,10 +231,13 @@ func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 		annotation.Fields = append(annotation.Fields,
 			annotate.Field{Label: "Input size", Value: cumulativeSize(cumulative)})
 	case conditionalSpace != nil:
-		// The declaration's time states nothing, so the size the conditional
-		// measures are stated in is the one the storage proof defines.
+		// Use the storage proof's definitions in parameter order.
+		size := conditionalSpace.Dimension.Definition
+		if conditionalSpace.InnerDimension.Definition != "" {
+			size += " and " + conditionalSpace.InnerDimension.Definition
+		}
 		annotation.Fields = append(annotation.Fields,
-			annotate.Field{Label: "Input size", Value: conditionalSpace.Dimension.Definition})
+			annotate.Field{Label: "Input size", Value: size})
 	}
 	annotation.Fields = append(annotation.Fields, annotate.Field{Label: "Time", Value: boundValue(result)})
 	if halving != nil {
@@ -282,9 +282,7 @@ func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 		annotation.Fields = append(annotation.Fields,
 			annotate.Field{Label: "Assumptions", Value: join(bound.Assumptions)})
 	case conditionalSpace != nil:
-		// The bound asserts nothing, so the condition the storage proof rests on is
-		// what this annotation states. Every measure carries the same list, and it is
-		// stated here once rather than once per measure.
+		// All conditional storage measures share these assumptions.
 		annotation.Fields = append(annotation.Fields,
 			annotate.Field{Label: "Assumptions", Value: join(conditionalSpace.Assumptions)})
 	}
@@ -476,8 +474,6 @@ func measureValue(bound analysis.Bound) string {
 // declarationSpace selects validated storage and any shared conditions.
 // Today's conditional storage rules require unknown time. A supported
 // time bound could have its own size and assumptions, so decline conflicts.
-// The allocation lifetime proof is declined until two-dimensional storage
-// summaries are ready, so annotations stay byte-identical for this increment.
 func declarationSpace(result analysis.Result) (*analysis.Space, *analysis.Bound) {
 	if result.Kind != analysis.TargetFunction {
 		return nil, nil
@@ -486,21 +482,11 @@ func declarationSpace(result analysis.Result) (*analysis.Space, *analysis.Bound)
 	if space == nil || !space.Supported() {
 		return nil, nil
 	}
-	if isLifetimeSpace(*space) {
-		return nil, nil
-	}
 	measure := space.ConditionalMeasure()
 	if measure != nil && result.Time.Supported() {
 		return nil, nil
 	}
 	return space, measure
-}
-
-// isLifetimeSpace reports whether a space record carries the allocation
-// lifetime proof, which is declined for annotation until two-dimensional
-// storage summaries are ready.
-func isLifetimeSpace(space analysis.Space) bool {
-	return space.Additional.Growth == analysis.GrowthConditionalBuffer
 }
 
 // spaceFields renders the storage measures in v1 field order.

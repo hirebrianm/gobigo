@@ -357,19 +357,20 @@ built-in `len`. In a separate single-range example, a conditional increment runs
 so its cumulative cost has an upper bound of `O(n)`. Other indexed forms, additional dimensions,
 arbitrary predicates and dependent bounds remain unsupported.
 
-M3 is in progress. Supported scalar functions and the [slice sum](annotations.md#71-round-trip-before-annotated-stripped)
-report `Θ(1)` additional and output space per invocation. The sum also reports `Θ(1 + n)` total logical
-space, counting the existing input elements once. The slice clone reports conditional bounds for
-additional space, output space and cumulative allocation. These assume built-in `make`, `len` and
-`copy` and successful allocation. The frequency map reports conditional bounds for additional space
-`Θ(1 + d)` and output space `Θ(1)`, where `d` counts the distinct input values, assuming built-in `make`
-and successful allocation. The allocation lifetime proof covers a loop that allocates a fresh buffer of the
-second parameter's length at each entry into a range over the first and keeps no reference to it past that
-entry, reporting working space `Θ(1 + min(1, n)·m)`, output space `Θ(1)` and cumulative allocation `Θ(n·m)`.
-That working figure is a logical peak of one buffer and says nothing about when a runtime frees anything.
-The CLI reports these measures independently of time, with the input size and assumptions stated once.
-Annotations publish the scalar, sum, clone and map measures only. The lifetime record is declined until
-two-dimensional storage summaries are designed. Allocation lifetimes for other shapes remain open.
+M3 covers five reference cases. The CLI and declaration summaries report logical storage per invocation.
+
+- Scalar functions and the [slice sum](annotations.md#71-round-trip-before-annotated-stripped) use
+  `Θ(1)` working and output space. The sum also reports `Θ(1 + n)` total space, counting the input once.
+- The [slice clone](annotations.md#76-slice-allocation-and-copying) uses `Θ(1)` working space.
+  Both output space and cumulative allocation count the `n` elements in the copy.
+- The [frequency map](annotations.md#77-map-based-optimization-and-time-space-trade-off) holds one entry
+  per distinct key. For `d` keys, working space is `Θ(1 + d)` and output space is `Θ(1)`.
+- The temporary buffer loop makes `n` copies of `m` elements. At most one buffer remains reachable during
+  the loop. Working space is `Θ(1 + min(1, n)·m)`, output space is `Θ(1)` and cumulative allocation is `Θ(n·m)`.
+
+The final three cases assume successful allocation and built-in `make`. Both copying examples also assume
+built-in `len` and `copy`. Time remains unknown for all three. Logical storage estimates exclude physical
+memory use and garbage collection timing. Other allocation lifetimes remain open.
 
 | Milestone | Deliverable and acceptance criteria |
 | --- | --- |
@@ -378,7 +379,7 @@ two-dimensional storage summaries are designed. Allocation lifetimes for other s
 | M1.5: Public analysis and reversible annotation | Expose the analyzer as `gobigo analyze` and `gobigo explain` over the shared target selection: explicit files, directories, recursive patterns, overlapping mixes, and standalone files, reported deterministically with physical positions, explicit diagnostics, and exit statuses that separate an analysis with limited evidence from a failure. Both are read-only by construction: no source, module file, or build state is touched. Delivered in part 1; part 2 adds `gobigo annotate` and `gobigo strip`, which preview their change with `--dry-run` and write only selected, eligible, non-symlink regular files. |
 | M1.6: Complexity QA | Add the read-only `check` command: single-file, package, and recursive evaluation; pass, needs-improvement, and inconclusive outcomes; actionable findings with deterministic reports and meaningful exit statuses; Makefile and CI integration. Scheduled after the first working analyzer. Delivered in part 1 with the constant time budget of `O(1)` per invocation, selected explicitly with `--max-time=constant`, and independent of the required QA workflow. Part 2 adds the `//gobigo:skip-check <reason>` exemption directive, which excludes expensive but necessary work from budget evaluation at the granularity of one declaration or one direct statement, with partial-coverage reporting and no inference of a bound from an exclusion. The advisory self-check trial delivered with this milestone is `make complexity-check`: a bare, unbudgeted inventory of GoBigO's own declarations behind an opt-in target and an allowed-to-fail CI job on both platforms. It enforces no policy and gates nothing; broader cross-project adoption and enforcement are M7 work. |
 | M2: Loop analysis | Delivered for linear slice traversals, integer-halving loops, independent nested ranges, the conditional indexed product and a guarded increment. Reference fixtures check counts and local, inclusive and cumulative time. See [the annotation specification](annotations.md), sections 3.7, 7.4 and 7.5. |
-| M3: Space analysis | Distinguish fixed storage, input-dependent allocations, output, auxiliary memory, and cumulative allocation. Model simple slices, maps, and allocation lifetimes conservatively. M3.7 adds the allocation lifetime proof, whose working space `Θ(1 + min(1, n)·m)`, output space `Θ(1)` and cumulative allocation `Θ(n·m)` describe logical reachability and not physical memory. |
+| M3: Space analysis | Delivered for the five cases above. The examples separate fixed and input-dependent storage, working and output space, and peak and cumulative allocation. |
 | M4: Calls and composition | Resolve supported built-ins and standard-library operations; propagate supported function costs and expose uncertainty at opaque or unresolved calls. |
 | M5: Recursion and richer bounds | Support selected recurrences, stack-depth analysis, dependent loop bounds, and justified best/worst/amortized results. |
 | M6: Educational guidance | Provide symbolic derivations, verified optimization suggestions, time-space trade-offs, and a curated educational algorithm catalog. |

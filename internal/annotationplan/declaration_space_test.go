@@ -72,7 +72,7 @@ func TestDeclarationSpaceRefusesConditionalMeasureBesideSupportedTime(t *testing
 			t.Errorf("space = %p, want the record itself at %p", space, clone.Space)
 		}
 		if measure != conditional {
-			t.Errorf("measure = %p, want the record's own conditional measure at %p", measure, conditional)
+			t.Fatalf("measure = %p, want the record's own conditional measure at %p", measure, conditional)
 		}
 	})
 
@@ -105,6 +105,69 @@ func TestDeclarationSpaceRefusesConditionalMeasureBesideSupportedTime(t *testing
 		}
 		if fields := spaceFields(space); len(fields) == 0 {
 			t.Error("the unconditional record renders no storage fields")
+		}
+	})
+}
+
+// TestDeclarationSpaceSelectsLifetimeMeasure checks that the validated lifetime
+// record passes the same selection guards as every other conditional proof. Its
+// measure supplies the two dimensions, and a supported time, a non-function target,
+// a missing allocation measure or a malformed bound declines the record.
+func TestDeclarationSpaceSelectsLifetimeMeasure(t *testing.T) {
+	const source = `package demo
+
+func Copied(n, m []int) int {
+	total := 0
+	for range n {
+		tmp := make([]int, len(m))
+		total += copy(tmp, m)
+	}
+	return total
+}
+`
+	result := analyzeFunctionWithSpace(t, source)
+	space, measure := declarationSpace(result)
+	if space != result.Space {
+		t.Errorf("space = %p, want the analyzed record itself at %p", space, result.Space)
+	}
+	if measure != &result.Space.Additional {
+		t.Fatalf("measure = %p, want the record's working bound at %p", measure, &result.Space.Additional)
+	}
+	if measure.Dimension.Definition != "p = len(n)" || measure.InnerDimension.Definition != "q = len(m)" {
+		t.Errorf("measure dimensions = %+v and %+v, want p = len(n) and q = len(m)",
+			measure.Dimension, measure.InnerDimension)
+	}
+
+	t.Run("supported time refuses the record", func(t *testing.T) {
+		colliding := result
+		colliding.Time = supportedTime
+		if space, measure := declarationSpace(colliding); space != nil || measure != nil {
+			t.Errorf("declarationSpace = (%v, %v), want neither a record nor a measure", space, measure)
+		}
+	})
+	t.Run("non-function target refuses the record", func(t *testing.T) {
+		nonFunction := result
+		nonFunction.Kind = analysis.TargetStatement
+		if space, measure := declarationSpace(nonFunction); space != nil || measure != nil {
+			t.Errorf("declarationSpace = (%v, %v), want neither a record nor a measure", space, measure)
+		}
+	})
+	t.Run("partial record refuses the record", func(t *testing.T) {
+		partial := result
+		record := *result.Space
+		record.CumulativeAllocation = nil
+		partial.Space = &record
+		if space, measure := declarationSpace(partial); space != nil || measure != nil {
+			t.Errorf("declarationSpace = (%v, %v), want neither a record nor a measure", space, measure)
+		}
+	})
+	t.Run("malformed record refuses the record", func(t *testing.T) {
+		malformed := result
+		record := *result.Space
+		record.Additional.Expression = ""
+		malformed.Space = &record
+		if space, measure := declarationSpace(malformed); space != nil || measure != nil {
+			t.Errorf("declarationSpace = (%v, %v), want neither a record nor a measure", space, measure)
 		}
 	})
 }

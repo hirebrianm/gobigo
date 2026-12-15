@@ -54,7 +54,7 @@ func TestReadmeExampleIsTheRealOutput(t *testing.T) {
 			len(skips), describeSkips(skips))
 	}
 
-	documented := readmeCodeBlock(t, "#### An actual example")
+	documented := annotationCodeBlock(t, "../../README.md", "#### An actual example")
 	published := documentIndent(get(t, path))
 	if documented != published {
 		t.Errorf("the README example is not what a run produces.\ndocumented:\n%s\npublished:\n%s",
@@ -75,32 +75,6 @@ func TestReadmeExampleIsTheRealOutput(t *testing.T) {
 	}
 }
 
-// readmeCodeBlock returns the first Go code block at or after a heading in the
-// README, failing the test when the section or the block is missing.
-func readmeCodeBlock(t *testing.T, heading string) string {
-	t.Helper()
-	readme, err := os.ReadFile("../../README.md") // #nosec G304 -- the document under test.
-	if err != nil {
-		t.Fatalf("read README.md: %v", err)
-	}
-	doc := string(readme)
-	idx := strings.Index(doc, heading)
-	if idx < 0 {
-		t.Fatalf("README.md has no %q section", heading)
-	}
-	rest := doc[idx:]
-	open := strings.Index(rest, "```go\n")
-	if open < 0 {
-		t.Fatalf("the %q section carries no Go code block", heading)
-	}
-	rest = rest[open+len("```go\n"):]
-	end := strings.Index(rest, "```\n")
-	if end < 0 {
-		t.Fatalf("the code block in the %q section is not closed", heading)
-	}
-	return rest[:end]
-}
-
 // documentIndent restates Go source in the indentation the README's code blocks use:
 // four spaces per level instead of the tab Go source indents with. It rewrites only
 // the leading run of tabs on each line, so an annotation's text, the point where the
@@ -113,4 +87,72 @@ func documentIndent(source string) string {
 		out.WriteString(line[indent:])
 	}
 	return out.String()
+}
+
+// TestLifetimeSummaryInAnnotationsIsTheRealOutput holds the temporary-buffer summary
+// near section 7.6 to a real run and checks that stripping it restores the source.
+func TestLifetimeSummaryInAnnotationsIsTheRealOutput(t *testing.T) {
+	const source = `package demo
+
+// Copied counts how many elements the loop copied into a throwaway buffer.
+func Copied(rounds, values []int) int {
+	total := 0
+	for range rounds {
+		tmp := make([]int, len(values))
+		total += copy(tmp, values)
+	}
+	return total
+}
+`
+	dir := physicalDir(t)
+	path := put(t, dir, "lifetime.go", source)
+	report := runAnnotate(t, dir, "lifetime.go", annotationplan.Summary, false)
+	requireClean(t, report)
+
+	documented := annotationCodeBlock(t, "../../docs/annotations.md", "**The temporary-buffer reference shape.**")
+	published := get(t, path)
+	begin := strings.Index(published, "// gobigo:begin\n")
+	end := strings.Index(published, "// gobigo:end:sep\n")
+	if begin < 0 || end < begin {
+		t.Fatalf("the run produced no summary block:\n%s", published)
+	}
+	published = published[begin : end+len("// gobigo:end:sep\n")]
+	if documented != published {
+		t.Errorf("the documented summary is not what a run produces.\ndocumented:\n%s\npublished:\n%s",
+			documented, published)
+	}
+
+	stripped, err := workflow.Strip(dir, []string{"lifetime.go"}, false)
+	if err != nil {
+		t.Fatalf("Strip: %v", err)
+	}
+	requireClean(t, stripped)
+	if got := get(t, path); got != source {
+		t.Errorf("stripping the documented summary did not restore the source:\n%q\nwant\n%q", got, source)
+	}
+}
+
+// annotationCodeBlock returns the first Go code block at or after text in a document.
+func annotationCodeBlock(t *testing.T, path, text string) string {
+	t.Helper()
+	content, err := os.ReadFile(path) // #nosec G304 -- the document under test.
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	doc := string(content)
+	idx := strings.Index(doc, text)
+	if idx < 0 {
+		t.Fatalf("%s has no %q paragraph", path, text)
+	}
+	rest := doc[idx:]
+	open := strings.Index(rest, "```go\n")
+	if open < 0 {
+		t.Fatalf("the %q paragraph carries no Go code block", text)
+	}
+	rest = rest[open+len("```go\n"):]
+	end := strings.Index(rest, "```\n")
+	if end < 0 {
+		t.Fatalf("the Go code block in the %q paragraph is not closed", text)
+	}
+	return rest[:end]
 }

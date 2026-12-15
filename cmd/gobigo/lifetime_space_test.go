@@ -141,12 +141,11 @@ func TestExplainReportsLifetimeEvidence(t *testing.T) {
 	}
 }
 
-// TestAnnotateDeclinesLifetimeStorage checks that no storage field is published for
-// the lifetime proof in this increment, at any detail level. The analysis proves
-// the three measures, and the planner declines the record until two-dimensional
-// storage summaries exist, so the annotated file must be the source it started as:
-// byte-identical, with no storage field, assumption or size for the declaration.
-func TestAnnotateDeclinesLifetimeStorage(t *testing.T) {
+// TestAnnotateCarriesLifetimeStorageAtEveryDetail covers the temporary-buffer
+// declaration summary at each detail level. The proof's two sizes, three conditional
+// measures and shared assumptions appear once, in order, and strip restores the source.
+func TestAnnotateCarriesLifetimeStorageAtEveryDetail(t *testing.T) {
+	want := "Function,Input size,Time,Additional space,Output space,Cumulative allocation,Assumptions"
 	for _, detail := range []string{"summary", "blocks", "statements", "expressions", "educational"} {
 		t.Run(detail, func(t *testing.T) {
 			root := workspace(t, map[string]string{"demo.go": lifetimeFixture})
@@ -157,28 +156,51 @@ func TestAnnotateDeclinesLifetimeStorage(t *testing.T) {
 			}
 			annotated := readFileString(t, path)
 			block := summaryBlock(t, annotated, "// gobigo| Function: Copied\n")
-			for _, unwanted := range []string{
-				"Input size:", "Additional space:", "Output space:", "Total space:",
-				"Cumulative allocation:", "Assumptions:",
+			if got := fieldLabels(block); got != want {
+				t.Errorf("Copied's summary states %s, want %s:\n%s", got, want, block)
+			}
+			for _, line := range []string{
+				"// gobigo| Input size: p = len(n) and q = len(m)",
+				"// gobigo| Additional space: Θ(1 + min(1, p)·q) (conditional)",
+				"// gobigo| Output space: Θ(1) (conditional)",
+				"// gobigo| Cumulative allocation: Θ(p·q) (conditional)",
+				"// gobigo| Assumptions: make, len and copy resolve to the built-ins; allocation succeeds",
 			} {
-				if strings.Contains(block, unwanted) {
-					t.Errorf("Copied's summary publishes %q:\n%s", unwanted, block)
+				if !strings.Contains(block, line) {
+					t.Errorf("Copied's summary lacks %q:\n%s", line, block)
 				}
 			}
-			// The scalar sibling is annotated on its own terms, so the decline is
-			// about the lifetime record and not about the whole file.
+			flat := strings.Join(strings.Fields(strings.ReplaceAll(block, "// gobigo+", "")), " ")
+			if !strings.Contains(flat, "Time: unknown (Copied is not a supported constant-time function: the inclusive cost of a range loop is not composed)") {
+				t.Errorf("Copied's summary does not preserve its unknown-time reason:\n%s", block)
+			}
+			if strings.Contains(block, "Total space:") {
+				t.Errorf("Copied's summary states Total space:\n%s", block)
+			}
+			for _, tc := range []struct {
+				label string
+				want  int
+			}{
+				{"Input size:", 1}, {"Assumptions:", 1}, {"Cumulative allocation:", 1}, {"Total space:", 0},
+				{"Additional space:", 2}, {"Output space:", 2},
+			} {
+				if count := strings.Count(annotated, tc.label); count != tc.want {
+					t.Errorf("%q appears %d times in the file, want %d:\n%s", tc.label, count, tc.want, annotated)
+				}
+			}
 			scalar := summaryBlock(t, annotated, "// gobigo| Function: Twice\n")
-			for _, want := range []string{"// gobigo| Additional space: Θ(1)", "// gobigo| Output space: Θ(1)"} {
-				if !strings.Contains(scalar, want) {
-					t.Errorf("Twice's summary lacks %q:\n%s", want, scalar)
-				}
-			}
-			for _, label := range []string{"min(1,", "cumulative allocation:", "Input size:", "Assumptions:"} {
-				if count := strings.Count(annotated, label); count != 0 {
-					t.Errorf("%q appears %d times in the annotated file, want none:\n%s", label, count, annotated)
+			for _, label := range []string{"Input size:", "Assumptions:", "Cumulative allocation:"} {
+				if strings.Contains(scalar, label) {
+					t.Errorf("the scalar summary carries %q:\n%s", label, scalar)
 				}
 			}
 
+			if _, stderr, code := execute(t, "annotate", "--detail="+detail, "demo.go"); code != exitSuccess {
+				t.Fatalf("the second annotate: code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+			}
+			if got := readFileString(t, path); got != annotated {
+				t.Errorf("annotating twice changed the file:\n%s\nwant\n%s", got, annotated)
+			}
 			if _, stderr, code := execute(t, "strip", "demo.go"); code != exitSuccess {
 				t.Fatalf("strip: code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
 			}
@@ -186,6 +208,43 @@ func TestAnnotateDeclinesLifetimeStorage(t *testing.T) {
 				t.Errorf("stripping did not restore the source:\n%q\nwant\n%q", got, lifetimeFixture)
 			}
 		})
+	}
+}
+
+// TestAnnotateDeclinesRetainedBufferProof keeps the published storage fields tied to
+// the validated reachability proof. A buffer retained outside the iteration has no
+// lifetime record, so annotation publishes no lifetime storage field for it.
+func TestAnnotateDeclinesRetainedBufferProof(t *testing.T) {
+	const source = `package demo
+
+var retained []int
+
+func Copied(rounds, values []int) int {
+	total := 0
+	for range rounds {
+		tmp := make([]int, len(values))
+		total += copy(tmp, values)
+		retained = tmp
+	}
+	return total
+}
+`
+	root := workspace(t, map[string]string{"demo.go": source})
+	path := filepath.Join(root, "demo.go")
+	if _, stderr, code := execute(t, "annotate", "--detail=statements", "demo.go"); code != exitSuccess {
+		t.Fatalf("annotate: code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	annotated := readFileString(t, path)
+	for _, label := range []string{"Input size:", "Additional space:", "Output space:", "Cumulative allocation:", "Assumptions:"} {
+		if strings.Contains(annotated, label) {
+			t.Errorf("the retained-buffer file states %q:\n%s", label, annotated)
+		}
+	}
+	if _, stderr, code := execute(t, "strip", "demo.go"); code != exitSuccess {
+		t.Fatalf("strip: code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	if got := readFileString(t, path); got != source {
+		t.Errorf("stripping did not restore the source:\n%q\nwant\n%q", got, source)
 	}
 }
 
