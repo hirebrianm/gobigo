@@ -275,6 +275,10 @@ func (r *runner) result(res analysis.Result, depth int) {
 // that size, and the cumulative allocation label belongs to the clone alone.
 func (r *runner) space(res analysis.Result, body string) string {
 	space := res.Space
+	// The time bound supplies the summary's only size for stack space.
+	if space.Stack != nil && !analysis.StackTimeMatches(res.Time, space.Stack.Dimension) {
+		return ""
+	}
 	measure := space.ConditionalMeasure()
 	var text string
 	if measure != nil {
@@ -284,11 +288,14 @@ func (r *runner) space(res analysis.Result, body string) string {
 	}
 	text += block(body, "additional space", []string{spaceLine(space.Additional)})
 	text += block(body, "output space", []string{spaceLine(space.Output)})
-	if space.CumulativeAllocation != nil {
-		text += block(body, "cumulative allocation", []string{spaceLine(*space.CumulativeAllocation)})
-	}
 	if space.Total != nil {
 		text += block(body, "total space", []string{spaceLine(*space.Total)})
+	}
+	if space.Stack != nil {
+		text += block(body, "stack space", []string{spaceLine(*space.Stack)})
+	}
+	if space.CumulativeAllocation != nil {
+		text += block(body, "cumulative allocation", []string{spaceLine(*space.CumulativeAllocation)})
 	}
 	if r.detail {
 		text += block(body, "space evidence", space.Evidence)

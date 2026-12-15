@@ -499,16 +499,47 @@ func isIntegerLiteral(expr ast.Expr, text string) bool {
 // named N is stated in M and one letter never names two quantities at once.
 func halvingDimension(parameter *types.Var) Dimension {
 	name := parameter.Name()
-	symbol := halvingSymbol
-	if name == halvingSymbol {
-		symbol = occupiedHalvingSymbol
-	}
+	symbol := halvingSymbolFor(name)
 	return Dimension{
 		Name:       name,
 		Symbol:     symbol,
-		Definition: symbol + " = max(1, " + name + ")",
+		Definition: halvingDefinition(name, symbol),
 	}
 }
+
+// halvingSymbolFor returns the size symbol one parameter's halving count is stated in.
+func halvingSymbolFor(name string) string {
+	if name == halvingSymbol {
+		return occupiedHalvingSymbol
+	}
+	return halvingSymbol
+}
+
+// halvingDefinition writes the definition tying one parameter to its size symbol.
+func halvingDefinition(name, symbol string) string {
+	return symbol + " = max(1, " + name + ")"
+}
+
+// provedHalvingSize reports whether a dimension is the clamped entry size a halving
+// count or a recursion is stated in: a valid identifier naming the parameter, the symbol
+// that parameter takes, and the definition tying the two together.
+//
+// The name is held to the checker's own identifier rule. A blank — which Go spells `_` —
+// and any name that is not an identifier refuse the size even when the symbol and the
+// definition agree, because the definition of a size named by nothing cannot be read off
+// the source, and a forged record whose every field matches can otherwise pass the symbol
+// and definition checks alone.
+func provedHalvingSize(dimension Dimension) bool {
+	if !isIdentifier(dimension.Name) || dimension.Symbol != halvingSymbolFor(dimension.Name) {
+		return false
+	}
+	return dimension.Definition == halvingDefinition(dimension.Name, dimension.Symbol)
+}
+
+// isIdentifier reports whether name is a Go identifier that can name a declaration's
+// own parameter: the checker's own token rule, with the blank `_` refused as well, since
+// a blank is not a name a size can be read off of.
+func isIdentifier(name string) bool { return name != "" && name != "_" && token.IsIdentifier(name) }
 
 // halvingEvidence names the facts that establish one halving loop's two counts, one
 // clause per fact.

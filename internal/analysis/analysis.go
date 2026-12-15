@@ -140,6 +140,21 @@
 // Each step halves a positive integer and adds constant work. The proof
 // applies to this declaration alone. Calls to it retain unknown cost.
 //
+// The same declaration carries Result.Space with an additional bound of
+// Θ(1 + log₂ N), an output bound of Θ(1) and a stack bound of
+// Θ(1 + log₂ N), all established and unconditional, and no total and no
+// cumulative allocation. Each invocation retains one constant-size
+// logical frame, and only a non-base frame waits on a child and adds one
+// after that child returns, the base case having no child, so the maximum
+// number of frames outstanding at once is exactly 1 + ⌊log₂ N⌋ including
+// the base case, and an input at or below one gives that single frame. Those frames are part of the
+// additional space and are counted there once, so the stack bound and the
+// additional bound are one storage fact stated twice. The stack bound is
+// a model of logical frames and says nothing about physical stack bytes,
+// allocation, or what a compiler or the runtime does with them. Nothing
+// here is read from the logarithmic time bound, which describes a
+// different quantity.
+//
 // # Inclusive time of nested slice ranges
 //
 // Result.NestedRanges records the independent lengths n and m at outer entry.
@@ -210,7 +225,10 @@
 // the proof states no time claim.
 //
 // Space proofs use the signature and body independently of Time. An absent
-// measure is unknown. These estimates do not predict runtime memory usage.
+// measure is unknown. Only the recursion proof states Stack, and a record
+// carrying one is validated as a single whole record, so a stack measure
+// grafted onto another proof and a recursion record missing its stack both
+// state nothing. These estimates do not predict runtime memory usage.
 //
 // # Cost model
 //

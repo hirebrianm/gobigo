@@ -26,10 +26,10 @@ func Depth(n int) int {
 //
 // Reasoning: the recurrence unrolls into ⌊log₂ N⌋ edges plus the invocation that closes
 // them, so the declaration is Θ(1 + log₂ N) per invocation with no assumption, because a
-// function name cannot be shadowed by a sibling file. analyze states the bound and the
-// size it grows in, dated at the invocation rather than at any loop entry, and explain
-// adds the reason and the evidence behind it. The recursive call and the return around
-// it stay unknown through the ordinary call rules.
+// function name cannot be shadowed by a sibling file. Its storage is the same shape's frame
+// count, so analyze states the three measures beside the bound and explain adds the reason,
+// the evidence, and the exact frame count beside the asymptotic measure. The recursive call
+// and the return around it stay unknown through the ordinary call rules.
 func TestAnalyzeAndExplainReportTheHalvingRecursion(t *testing.T) {
 	workspace(t, map[string]string{"demo.go": recursionFixture})
 
@@ -43,10 +43,21 @@ func TestAnalyzeAndExplainReportTheHalvingRecursion(t *testing.T) {
 	for _, want := range []string{
 		"func Depth, line " + fmt.Sprint(lineOf(t, recursionFixture, "func Depth")) + ": Θ(1 + log₂ N)",
 		"size: N = max(1, n), measured over one invocation of the declaration",
+		"additional space: Θ(1 + log₂ N) per invocation",
+		"output space: Θ(1) per invocation",
+		"stack space: Θ(1 + log₂ N) per invocation",
 	} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("analyze does not report %q:\n%s", want, stdout)
 		}
+	}
+	for _, label := range []string{"additional space:", "output space:", "stack space:"} {
+		if count := strings.Count(stdout, label); count != 1 {
+			t.Errorf("%s is stated %d times, want once:\n%s", label, count, stdout)
+		}
+	}
+	if strings.Contains(stdout, "space evidence") {
+		t.Errorf("analyze reported space evidence:\n%s", stdout)
 	}
 	if strings.Contains(stdout, "conditional") || strings.Contains(stdout, "loop entry") {
 		t.Errorf("analyze states a condition or a loop entry on an established invocation bound:\n%s", stdout)
@@ -59,18 +70,61 @@ func TestAnalyzeAndExplainReportTheHalvingRecursion(t *testing.T) {
 	if stderr != "" {
 		t.Errorf("explain stderr = %q, want empty", stderr)
 	}
+	flat := flatten(stdout)
 	for _, want := range []string{
 		"the inclusive cost per invocation is Θ(1 + log₂ N) where N = max(1, n)",
 		"T(n) = T(⌊n/2⌋) + Θ(1) for n > 1 over a constant base case",
 		"exactly ⌊log₂ N⌋ recursive edges and 1 + ⌊log₂ N⌋ invocations",
 		"the call to Depth is not a supported operation",
+		"additional space: Θ(1 + log₂ N) per invocation",
+		"output space: Θ(1) per invocation",
+		"stack space: Θ(1 + log₂ N) per invocation",
+		"space evidence:",
+		// The evidence states what the frame count establishes, and the base case is
+		// counted rather than waited on.
+		"only a non-base frame waits on a child",
+		"the base frame has no child",
+		"the peak is exactly 1 + ⌊log₂ N⌋ logical frames including the base, each of a fixed size",
+		"that peak is the record's Θ(1 + log₂ N) logical stack space",
+		"whose output is Θ(1)",
+		"the model counts logical frames and predicts no physical stack bytes",
 	} {
-		if !strings.Contains(flatten(stdout), want) {
+		if !strings.Contains(flat, want) {
 			t.Errorf("explain does not contain %q:\n%s", want, stdout)
 		}
 	}
-	if strings.Contains(flatten(stdout), "halving counts") {
+	if strings.Contains(flat, "halving counts") {
 		t.Errorf("explain states a loop count for a recursion:\n%s", stdout)
+	}
+}
+
+// TestStackSpaceStaysWithTheRecursion covers the commands over a file that holds an ordinary
+// iterative halving beside the recursion.
+//
+// Reasoning: the frame count follows from one recursive shape and from no other. The iterative
+// halving proves its own logarithmic time and states no storage at all, so no stack field reaches
+// its entry, while the recursion keeps all three of its own.
+func TestStackSpaceStaysWithTheRecursion(t *testing.T) {
+	const source = recursionFixture + `
+// Loop halves n until the guard fails.
+func Loop(n int) int {
+	for n > 1 {
+		n = n / 2
+	}
+	return n
+}
+`
+	workspace(t, map[string]string{"demo.go": source})
+
+	stdout, stderr, code := execute(t, "explain", "demo.go")
+	if code != exitSuccess {
+		t.Fatalf("explain: code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	if entry := entryOf(t, stdout, "func Loop,"); strings.Contains(entry, "stack space") {
+		t.Errorf("the iterative halving reports a stack measure:\n%s", entry)
+	}
+	if entry := entryOf(t, stdout, "func Depth,"); !strings.Contains(entry, "stack space:") {
+		t.Errorf("the recursion reports no stack measure:\n%s", entry)
 	}
 }
 
@@ -109,9 +163,9 @@ func TestCheckReportsTheHalvingRecursionOverBudget(t *testing.T) {
 // recursion and that stripping the file restores the source byte for byte.
 //
 // Reasoning: the declaration summary carries the size its bound grows in, dated at the
-// invocation, and no assumption, because the rule rests on nothing a sibling file could
-// change. The statements inside keep their own unknown results, and strip removes exactly
-// what annotate inserted.
+// invocation, the three storage measures in field order, and no assumption, because the rule
+// rests on nothing a sibling file could change. The statements inside keep their own unknown
+// results, and strip removes exactly what annotate inserted.
 func TestAnnotateCarriesTheRecursionSizeAndStripRemovesIt(t *testing.T) {
 	root := workspace(t, map[string]string{"demo.go": recursionFixture})
 	path := filepath.Join(root, "demo.go")
@@ -124,9 +178,23 @@ func TestAnnotateCarriesTheRecursionSizeAndStripRemovesIt(t *testing.T) {
 	for _, want := range []string{
 		"// gobigo| Input size: N = max(1, n)\n",
 		"// gobigo| Time: Θ(1 + log₂ N)\n",
+		"// gobigo| Additional space: Θ(1 + log₂ N)\n",
+		"// gobigo| Output space: Θ(1)\n",
+		"// gobigo| Stack space: Θ(1 + log₂ N)\n",
 	} {
 		if !strings.Contains(block, want) {
 			t.Errorf("the Depth summary lacks %q:\n%s", want, block)
+		}
+	}
+	// Stack space is a v1 field that follows Output space in the block.
+	output := strings.Index(block, "// gobigo| Output space:")
+	stack := strings.Index(block, "// gobigo| Stack space:")
+	if output < 0 || stack < output {
+		t.Errorf("Stack space does not follow Output space:\n%s", block)
+	}
+	for _, label := range []string{"Total space", "Cumulative allocation", "Peak retained"} {
+		if strings.Contains(block, label) {
+			t.Errorf("the Depth summary states %s, which no proof of this shape establishes:\n%s", label, block)
 		}
 	}
 	if strings.Contains(block, "at loop entry") || strings.Contains(block, "Assumptions") {
@@ -178,7 +246,8 @@ func TestHelpDescribesTheHalvingRecursion(t *testing.T) {
 	for _, want := range []string{
 		"one direct halving recursion",
 		"Θ(1 + log₂ N) per invocation",
-		"No storage or stack bound is inferred for this shape yet",
+		"Θ(1) output space and Θ(1 + log₂ N) stack space per invocation",
+		"The stack measure counts logical frames and no physical bytes",
 	} {
 		if !strings.Contains(flatten(usage), want) {
 			t.Errorf("usage does not contain %q", want)

@@ -1428,6 +1428,9 @@ package demo
 // gobigo| Function: Depth
 // gobigo| Input size: N = max(1, n)
 // gobigo| Time: Θ(1 + log₂ N)
+// gobigo| Additional space: Θ(1 + log₂ N)
+// gobigo| Output space: Θ(1)
+// gobigo| Stack space: Θ(1 + log₂ N)
 // gobigo:end:sep
 
 // Depth counts the halvings of n down to one.
@@ -1453,6 +1456,11 @@ The input size is the parameter value at invocation, clamped at one. The declara
 the cost of all recursive calls. Its summary has no loop counters. The statement-level results
 remain independent, so the recursive return keeps its own unknown cost. The constant-time
 budget reports the declaration as over budget with exit status 2.
+
+Each non-base call waits for its child and adds one after the child returns. At the deepest
+point, `1 + ⌊log₂ N⌋` logical frames are active, including the base case. Each occupies constant
+logical storage, so `Stack space` is `Θ(1 + log₂ N)`. The `Additional space` field already includes
+that storage. Only the returned integer contributes to `Output space`.
 
 ### 7.5 Nested loops over independent input collections
 

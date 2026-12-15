@@ -3,6 +3,7 @@ package annotationplan
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/hirebrianm/gobigo/internal/analysis"
@@ -170,6 +171,175 @@ func Copied(n, m []int) int {
 			t.Errorf("declarationSpace = (%v, %v), want neither a record nor a measure", space, measure)
 		}
 	})
+}
+
+// recursionDecl is the direct halving recursion, the one proof that states a stack measure
+// beside a proved time bound.
+const recursionDecl = `package demo
+
+func Depth(n int) int {
+	if n <= 1 {
+		return 0
+	}
+	return 1 + Depth(n/2)
+}
+`
+
+// TestDeclarationSpaceProjectsTheRecursionStack checks that the recursion record renders all
+// three of its measures in field order beside the time bound it proves, and that a record
+// which lost its stack or gained one it never proved renders nothing at all.
+//
+// Reasoning: the declaration summary carries every measure of one validated record or none of
+// them, so a partial record must not put two fields on the page and drop the third.
+func TestDeclarationSpaceProjectsTheRecursionStack(t *testing.T) {
+	result := analyzeFunctionWithSpace(t, recursionDecl)
+	if result.Name != "Depth" {
+		t.Fatalf("the analyzed declaration is %q, want Depth", result.Name)
+	}
+	if !result.Time.Supported() {
+		t.Fatal("the recursion states no time bound, so the collision under test is not this one")
+	}
+	space, measure := declarationSpace(result)
+	if space != result.Space {
+		t.Fatalf("space = %p, want the analyzed record itself at %p", space, result.Space)
+	}
+	if measure != nil {
+		t.Errorf("measure = %v, want none, because every measure of this record is unconditional", measure)
+	}
+	if space.Stack == nil {
+		t.Fatal("the recursion states no stack measure")
+	}
+	var labels []string
+	for _, field := range spaceFields(space) {
+		labels = append(labels, field.Label)
+	}
+	want := []string{"Additional space", "Output space", "Stack space"}
+	if !slices.Equal(labels, want) {
+		t.Errorf("fields = %v, want %v", labels, want)
+	}
+
+	t.Run("a missing stack renders nothing", func(t *testing.T) {
+		record := *result.Space
+		record.Stack = nil
+		partial := result
+		partial.Space = &record
+		if space, _ := declarationSpace(partial); space != nil {
+			t.Error("a record with no stack measure renders, so a partial record reaches the page")
+		}
+	})
+	t.Run("a grafted stack renders nothing", func(t *testing.T) {
+		grafted := analyzeFunctionWithSpace(t, scalarDecl)
+		record := *grafted.Space
+		record.Stack = result.Space.Stack
+		mixed := grafted
+		mixed.Space = &record
+		if space, _ := declarationSpace(mixed); space != nil {
+			t.Error("a stack measure grafted onto another proof renders")
+		}
+	})
+}
+
+// TestDeclarationSpaceDeclinesAStackRecordWithoutALogarithmicTime checks that the
+// recursion's stack projection is declined whenever the proved time no longer supplies the
+// size the stack measure is stated in. The storage measures carry no size of their own, so
+// a stack field rendered against a time that states none, or states one of another size,
+// growth class, or asymptotic relation, would leave a reader a size they cannot resolve.
+//
+// Reasoning: each case starts from the real analyzed recursion, which carries a supported
+// logarithmic time over N = max(1, n) and a stack measure over the same dimension, then
+// edits only the time. The projection must survive only the unedited record.
+func TestDeclarationSpaceDeclinesAStackRecordWithoutALogarithmicTime(t *testing.T) {
+	base := analyzeFunctionWithSpace(t, recursionDecl)
+	if base.Space == nil || base.Space.Stack == nil {
+		t.Fatal("the recursion states no stack measure, so the guard under test is not this one")
+	}
+	if !base.Time.Supported() {
+		t.Fatal("the recursion states no time bound, so the guard under test is not this one")
+	}
+
+	// A supported time over the very dimension the stack measure names keeps the record.
+	kept, measure := declarationSpace(base)
+	if kept != base.Space || measure != nil {
+		t.Fatalf("declarationSpace = (%v, %v), want the record itself and no measure", kept, measure)
+	}
+
+	constantTime := analysis.Bound{
+		Kind:       analysis.Theta,
+		Expression: "1",
+		Growth:     analysis.GrowthConstant,
+		Certainty:  analysis.CertaintyEstablished,
+		Evidence:   []string{"one fixed-width scalar returned"},
+	}
+	otherSize := analysis.Bound{
+		Kind:       analysis.Theta,
+		Expression: "1 + log₂ m",
+		Growth:     analysis.GrowthLogarithmic,
+		Dimension:  analysis.Dimension{Name: "m", Symbol: "m", Definition: "m = max(1, m)"},
+		Certainty:  analysis.CertaintyEstablished,
+		Evidence:   []string{"the frames are the whole of the growth"},
+	}
+	otherDefinition := analysis.Bound{
+		Kind:       analysis.Theta,
+		Expression: "1 + log₂ N",
+		Growth:     analysis.GrowthLogarithmic,
+		Dimension:  analysis.Dimension{Name: "m", Symbol: "N", Definition: "N = max(1, m)"},
+		Certainty:  analysis.CertaintyEstablished,
+		Evidence:   []string{"the frames are the whole of the growth"},
+	}
+	unsupported := analysis.Bound{Kind: analysis.Unknown}
+	noEvidence := analysis.Bound{
+		Kind:       analysis.Theta,
+		Expression: "1 + log₂ N",
+		Growth:     analysis.GrowthLogarithmic,
+		Dimension:  base.Time.Dimension,
+		Certainty:  analysis.CertaintyEstablished,
+	}
+	conditional := analysis.Bound{
+		Kind:        analysis.Theta,
+		Expression:  "1 + log₂ N",
+		Growth:      analysis.GrowthLogarithmic,
+		Dimension:   base.Time.Dimension,
+		Certainty:   analysis.CertaintyConditional,
+		Assumptions: []string{"the frame is fixed"},
+		Evidence:    []string{"the frames are the whole of the growth"},
+	}
+
+	cases := []struct {
+		name  string
+		clean func(analysis.Bound) analysis.Bound
+	}{
+		{"a zeroed time", func(analysis.Bound) analysis.Bound { return analysis.Bound{} }},
+		{"a constant time", func(analysis.Bound) analysis.Bound { return constantTime }},
+		{"a time over another size", func(analysis.Bound) analysis.Bound { return otherSize }},
+		{"a time over a mismatched definition", func(analysis.Bound) analysis.Bound {
+			return otherDefinition
+		}},
+		// Each of these edits exactly one field of the real bound, which is otherwise
+		// the supported Θ the record renders against. An upper bound is a supported
+		// relation and an unnamed numeric Kind is one this package does not have yet,
+		// and neither is the exact established Θ the rule requires.
+		{"an upper-bound time", func(bound analysis.Bound) analysis.Bound {
+			bound.Kind = analysis.BigO
+			return bound
+		}},
+		{"a time of an unnamed relation", func(bound analysis.Bound) analysis.Bound {
+			bound.Kind = analysis.Kind(99)
+			return bound
+		}},
+		{"an unsupported time", func(analysis.Bound) analysis.Bound { return unsupported }},
+		{"a time with no evidence", func(analysis.Bound) analysis.Bound { return noEvidence }},
+		{"a conditional time", func(analysis.Bound) analysis.Bound { return conditional }},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			edited := base
+			edited.Time = testCase.clean(base.Time)
+			if space, measure := declarationSpace(edited); space != nil || measure != nil {
+				t.Errorf("declarationSpace = (%v, %v), want neither a record nor a measure: "+
+					"a stack field would render against a time that no longer supplies its size", space, measure)
+			}
+		})
+	}
 }
 
 // analyzeFunctionWithSpace loads src, analyzes it, and returns the first function

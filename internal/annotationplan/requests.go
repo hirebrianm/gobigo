@@ -178,10 +178,8 @@ func foldsExpressions(level Detail) bool { return level.width() >= widthExpressi
 //     condition carries none of it: that is an expression and not a target, and the
 //     loop already reports its `Evaluations`.
 //
-// Declaration summaries place working and output space after the time
-// and frequency fields. Total space or cumulative allocation follows
-// when proved. Conditional storage supplies its own sizes and assumptions
-// when time is unknown.
+// Declaration summaries place storage after time and frequency. When
+// time is unknown, conditional storage supplies the size and assumptions.
 //
 // An unknown bound states the analysis's explanation inside its value, which is how
 // specification section 2.3 renders it, rather than leaving a bare unknown that says
@@ -474,12 +472,17 @@ func measureValue(bound analysis.Bound) string {
 // declarationSpace selects validated storage and any shared conditions.
 // Today's conditional storage rules require unknown time. A supported
 // time bound could have its own size and assumptions, so decline conflicts.
+//
+// Stack space shares the size stated by the declaration's time bound.
 func declarationSpace(result analysis.Result) (*analysis.Space, *analysis.Bound) {
 	if result.Kind != analysis.TargetFunction {
 		return nil, nil
 	}
 	space := result.Space
 	if space == nil || !space.Supported() {
+		return nil, nil
+	}
+	if space.Stack != nil && !analysis.StackTimeMatches(result.Time, space.Stack.Dimension) {
 		return nil, nil
 	}
 	measure := space.ConditionalMeasure()
@@ -489,11 +492,7 @@ func declarationSpace(result analysis.Result) (*analysis.Space, *analysis.Bound)
 	return space, measure
 }
 
-// spaceFields renders the storage measures in v1 field order.
-//
-// Additional and Output come first, then Total if present, then Cumulative
-// allocation if present. A nil record renders nothing, and every record
-// reaching here is one the analysis already validated as a whole.
+// spaceFields renders the validated record in the canonical field order.
 func spaceFields(space *analysis.Space) []annotate.Field {
 	if space == nil {
 		return nil
@@ -504,6 +503,9 @@ func spaceFields(space *analysis.Space) []annotate.Field {
 	}
 	if space.Total != nil {
 		fields = append(fields, annotate.Field{Label: "Total space", Value: measureValue(*space.Total)})
+	}
+	if space.Stack != nil {
+		fields = append(fields, annotate.Field{Label: "Stack space", Value: measureValue(*space.Stack)})
 	}
 	if space.CumulativeAllocation != nil {
 		fields = append(fields, annotate.Field{Label: "Cumulative allocation", Value: measureValue(*space.CumulativeAllocation)})

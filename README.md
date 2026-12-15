@@ -56,6 +56,8 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 > - **Frequency map storage** — `Θ(1 + d)` additional space for `d` distinct keys and `Θ(1)` output space.
 > - **Allocation lifetime** — `Θ(1 + min(1, n)·m)` working space, `Θ(1)` output space and `Θ(n·m)` cumulative
 >   allocation for a loop that allocates a fresh buffer at each entry and keeps no reference to it.
+> - **Recursion stack** — `Θ(1 + log₂ N)` peak logical stack space for that recursion, counting the
+>   `1 + ⌊log₂ N⌋` frames outstanding at the deepest point, which additional space counts once.
 >
 > The clone, map and lifetime estimates assume that the built-ins resolve as expected and allocations succeed.
 > Their time bounds remain unknown. The estimates describe logical reachability. They exclude physical
@@ -1400,13 +1402,22 @@ Let `N = max(1, n)`. There are `1 + ⌊log₂ N⌋` invocations, including the b
 
 GoBigO checks that the recursive call refers to this function and halves the same parameter.
 The proof applies to the whole declaration. The call itself, the return containing it and
-calls from other functions still have unknown cost. This excerpt comes from
-`gobigo analyze recursion.go`.
+calls from other functions still have unknown cost.
+
+Each call to `Depth` keeps one fixed-size logical frame. At the deepest point, `Depth(9)` has
+four active frames, including the base case. In general the peak is `1 + ⌊log₂ N⌋` frames.
+`Additional space` already includes `Stack space`. The returned `int` takes constant output space.
+These are logical estimates and make no prediction about runtime stack bytes.
+
+This excerpt comes from `gobigo analyze recursion.go`.
 
 ```text
 recursion.go
   func Depth, line 4: Θ(1 + log₂ N)
     size: N = max(1, n), measured over one invocation of the declaration
+    additional space: Θ(1 + log₂ N) per invocation
+    output space: Θ(1) per invocation
+    stack space: Θ(1 + log₂ N) per invocation
 ```
 
 #### Logical storage

@@ -21,6 +21,7 @@ const (
 // Space records logical storage over one invocation. Each proof separates
 // working storage from output. Only the slice sum includes total storage.
 // The slice clone and temporary buffer proofs count cumulative allocation.
+// Only the direct halving recursion states a stack measure.
 // Missing measures are unknown.
 type Space struct {
 	// Additional is the logical storage the invocation sets aside beyond its
@@ -28,6 +29,11 @@ type Space struct {
 	Additional Bound
 	// Output is the logical storage of the one value the declaration returns.
 	Output Bound
+	// Stack is the peak logical stack space of the invocation, counted once inside
+	// Additional rather than beside it. It is a model of logical call frames and
+	// makes no claim about physical stack bytes, allocation, or what a compiler or
+	// the runtime does with them. Nil means no proof states a stack measure.
+	Stack *Bound
 	// Total counts existing input and peak working and output storage without
 	// double counting. Slice storage is measured by length, excluding spare capacity.
 	Total *Bound
@@ -60,14 +66,61 @@ func (s *Space) ConditionalMeasure() *Bound {
 }
 
 // Supported checks all measures together so a partial or mixed record cannot render.
+//
+// Only the recursion proof can support logarithmic working space or a stack bound.
 func (s Space) Supported() bool {
 	if s.Scope != SpaceScope || !hasEvidence(s.Evidence) {
 		return false
+	}
+	if s.Stack != nil || s.Additional.Growth == GrowthLogarithmic {
+		return s.recursionSupported()
 	}
 	if s.CumulativeAllocation != nil {
 		return s.lifetimeSupported() || s.cloneSupported()
 	}
 	return s.scalarOrSumSupported() || s.mapSupported()
+}
+
+// recursionSupported requires both growing measures to use the same size.
+func (s Space) recursionSupported() bool {
+	if s.Stack == nil || s.Total != nil || s.CumulativeAllocation != nil {
+		return false
+	}
+	dimension := s.Additional.Dimension
+	if !provedHalvingSize(dimension) {
+		return false
+	}
+	if !recursionMeasure(s.Additional, dimension) || !recursionMeasure(*s.Stack, dimension) {
+		return false
+	}
+	// The output measure is checked as the whole clause the scalar proof uses, and
+	// its own evidence is required here too, so an output bound carrying no rule
+	// cannot ride along on a record whose stack measure would otherwise render.
+	return scalarStorage(s.Output) && hasEvidence(s.Output.Evidence)
+}
+
+// recursionMeasure checks the tight logarithmic bound shared by the
+// declaration's time, working space and stack space.
+func recursionMeasure(measure Bound, want Dimension) bool {
+	if measure.Kind != Theta || measure.Growth != GrowthLogarithmic {
+		return false
+	}
+	if measure.Expression != logarithmicExpression(want.Symbol) || measure.Dimension != want {
+		return false
+	}
+	if !noSize(measure.InnerDimension) {
+		return false
+	}
+	if measure.Certainty != CertaintyEstablished || len(measure.Assumptions) != 0 {
+		return false
+	}
+	return hasEvidence(measure.Evidence) && measure.Supported()
+}
+
+// StackTimeMatches checks that the time field supplies the size used by
+// the independently validated stack proof.
+func StackTimeMatches(bound Bound, want Dimension) bool {
+	return provedHalvingSize(want) && recursionMeasure(bound, want)
 }
 
 // cloneSupported checks the clone's constant working storage and matching
@@ -197,7 +250,12 @@ func provedSize(dimension Dimension) bool {
 }
 
 // spaceFacts checks each supported declaration shape independently of its time bound.
+// The recursion is asked first because it is the one shape that states a stack measure
+// beside a proved time bound.
 func (a *analyzer) spaceFacts(declaration *ast.FuncDecl) *Space {
+	if space, ok := a.recursionSpace(declaration); ok {
+		return space
+	}
 	if space, ok := a.scalarSpace(declaration); ok {
 		return space
 	}

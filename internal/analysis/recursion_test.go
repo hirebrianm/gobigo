@@ -39,8 +39,7 @@ func wrapRecursion(signature, body string) string {
 // T(n) = T(⌊n/2⌋) + Θ(1) over a constant base and unrolls into ⌊log₂ N⌋ edges plus the
 // invocation that closes them. The bound is that function of the input value clamped at
 // one, established and unconditional, and it belongs to one invocation of the
-// declaration. Nothing else rides along: no loop count, no halving record and no storage
-// measure.
+// declaration. Nothing else rides along: no loop count and no halving record.
 func TestHalvingRecursionIsLogarithmicPerInvocation(t *testing.T) {
 	const renamed = `package demo
 
@@ -99,10 +98,11 @@ func Depth(N int) int {
 			if !strings.Contains(result.Reason, "per invocation") {
 				t.Errorf("reason does not state the scope:\n%s", result.Reason)
 			}
-			if result.Halving != nil || result.Trips != nil || result.Cumulative != nil ||
-				result.Space != nil {
-				t.Errorf("the declaration carries a record the rule does not establish: halving %v trips %v "+
-					"cumulative %v space %v", result.Halving, result.Trips, result.Cumulative, result.Space)
+			// No count rides along with a bound. The storage record is the proof's own
+			// and is checked where the three measures are stated.
+			if result.Halving != nil || result.Trips != nil || result.Cumulative != nil {
+				t.Errorf("the declaration carries a count the rule does not establish: halving %v trips %v "+
+					"cumulative %v", result.Halving, result.Trips, result.Cumulative)
 			}
 		})
 	}

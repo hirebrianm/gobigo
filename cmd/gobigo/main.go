@@ -127,7 +127,7 @@ What the analysis reports today:
   assumes built-in make, len and copy and successful allocation.
   Time and total space stay unknown for all three conditional patterns.
   These estimates do not predict runtime bytes. No other space measure is
-  reported. explain shows the storage evidence.
+  reported for those five patterns. explain shows the storage evidence.
 
   explain adds one frequency, as "body entries: exactly n per entry into this
   loop, where n = len(values) is the length the slice held at range entry, and
@@ -225,8 +225,11 @@ What the analysis reports today:
   returns one plus the result of calling itself on n/2. With one named
   int parameter and one unnamed int result, this exact shape takes
   Θ(1 + log₂ N) per invocation for N = max(1, n). The proof applies to the
-  declaration. Calls to it stay unknown. No storage or stack bound is
-  inferred for this shape yet.
+  declaration. Calls to it stay unknown.
+
+  This recursion uses Θ(1) output space and Θ(1 + log₂ N) stack space per
+  invocation. The peak includes the base case. Additional space counts the
+  same frames once. The stack measure counts logical frames and no physical bytes.
 
 GoBigO uses single-file type checking without loading imports. The two
 math/bits models above and bounds that depend on built-ins are conditional.

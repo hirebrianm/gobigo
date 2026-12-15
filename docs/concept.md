@@ -386,8 +386,11 @@ M4 covers three kinds of calls.
 
 M5 is in progress. The [halving recursion](../README.md#one-halving-recursion) has an established
 time of `Θ(1 + log₂ N)` per invocation for `N = max(1, n)`. The proof checks one base case and a single
-direct call on half the input. Other recursion shapes, stack depth, dependent loops and case-specific
-bounds remain open.
+direct call on half the input. The declaration reports `Θ(1)` output space and `Θ(1 + log₂ N)`
+working space, including the stack. At the peak, `1 + ⌊log₂ N⌋` fixed-size logical frames are
+active, including the base case.
+
+Other recursion shapes, dependent loops and case-specific bounds remain open.
 
 | Milestone | Deliverable and acceptance criteria |
 | --- | --- |

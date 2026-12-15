@@ -904,6 +904,67 @@ func Clone(values []int) []int {
 	}
 }
 
+// The previous recursion summary carried the bound and its size and no storage fields.
+// Refresh it once, then check a no-op repeat and byte-for-byte restoration.
+func TestRefreshUpgradesTimeOnlyRecursionSummary(t *testing.T) {
+	const original = `package demo
+
+// Depth counts the halvings of n down to one.
+func Depth(n int) int {
+	if n <= 1 {
+		return 0
+	}
+	return 1 + Depth(n/2)
+}
+`
+	const oldSummary = `// gobigo:begin
+// gobigo| Function: Depth
+// gobigo| Input size: N = max(1, n)
+// gobigo| Time: Θ(1 + log₂ N)
+// gobigo:end:sep
+
+`
+	previous := strings.Replace(original, "// Depth counts", oldSummary+"// Depth counts", 1)
+	dir := physicalDir(t)
+	path := put(t, dir, "depth.go", previous)
+
+	report := runAnnotate(t, dir, "depth.go", annotationplan.Summary, false)
+	requireClean(t, report)
+	if !report.Files[0].Changed {
+		t.Fatal("Changed = false on the first refresh, want true")
+	}
+
+	annotated := get(t, path)
+	for _, label := range []string{"Input size:", "Additional space:", "Output space:", "Stack space:"} {
+		if count := strings.Count(annotated, label); count != 1 {
+			t.Errorf("%q appears %d times after one refresh, want once", label, count)
+		}
+	}
+	for _, label := range []string{"Total space:", "Cumulative allocation:", "Assumptions:"} {
+		if strings.Contains(annotated, label) {
+			t.Errorf("the refreshed summary states %q, which no proof of this shape establishes", label)
+		}
+	}
+
+	again := runAnnotate(t, dir, "depth.go", annotationplan.Summary, false)
+	requireClean(t, again)
+	if again.Files[0].Changed {
+		t.Error("Changed = true on the repeat refresh, want the run to be a no-op")
+	}
+	if got := get(t, path); got != annotated {
+		t.Error("the repeat refresh changed the file")
+	}
+
+	stripped, err := workflow.Strip(dir, []string{"depth.go"}, false)
+	requireClean(t, stripped)
+	if err != nil {
+		t.Fatalf("Strip: %v", err)
+	}
+	if got := get(t, path); got != original {
+		t.Errorf("round trip =\n%q\nwant\n%q", got, original)
+	}
+}
+
 // The previous lifetime summary had an unknown time and no storage fields.
 // Refresh it once, then check a no-op repeat and byte-for-byte restoration.
 func TestRefreshUpgradesTimeOnlyLifetimeSummary(t *testing.T) {
