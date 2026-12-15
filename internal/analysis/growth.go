@@ -40,6 +40,9 @@ const (
 	// GrowthNestedRanges describes two independent slice lengths. Each outer
 	// iteration incurs inner setup even when the inner slice is empty.
 	GrowthNestedRanges
+	// GrowthLinearElements counts logical backing elements without a setup
+	// term. At length zero both the output and allocation counts are zero.
+	GrowthLinearElements
 )
 
 // logarithmicExpression renders the bounded function of a bound that grows with the

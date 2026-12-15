@@ -6,7 +6,7 @@ import (
 	"go/types"
 )
 
-// SpaceScope is the scope both of one declaration's space measures are stated over.
+// SpaceScope applies to all storage measures on a declaration.
 const SpaceScope = "one invocation of this declaration"
 
 // The two facts one storage proof rests on, each naming one measure. The
@@ -18,8 +18,9 @@ const (
 )
 
 // Space records logical storage over one invocation. The scalar and slice
-// sum rules both separate working storage from the returned value. Only
-// the slice sum also reports total space. Missing measures are unknown.
+// sum rules both separate working storage from the returned value, and the
+// slice sum alone reports total space. The slice allocation and copying rule
+// alone reports a cumulative allocation. Missing measures are unknown.
 type Space struct {
 	// Additional is the logical storage the invocation sets aside beyond its
 	// inputs and its result.
@@ -29,6 +30,9 @@ type Space struct {
 	// Total counts existing input and peak working and output storage without
 	// double counting. Slice storage is measured by length, excluding spare capacity.
 	Total *Bound
+	// CumulativeAllocation counts newly allocated logical elements per invocation.
+	// A nil bound means the proof makes no allocation claim.
+	CumulativeAllocation *Bound
 	// Scope states what every measure is measured over, which is one invocation
 	// of the declaration they belong to.
 	Scope string
@@ -36,16 +40,52 @@ type Space struct {
 	Evidence []string
 }
 
-// Supported validates the complete proof before either consumer renders it.
+// Supported checks all measures together so a partial or mixed record cannot render.
 func (s Space) Supported() bool {
-	if s.Scope != SpaceScope || !hasEvidence(s.Evidence) ||
-		!hasEvidence(s.Additional.Evidence) || !hasEvidence(s.Output.Evidence) {
+	if s.Scope != SpaceScope || !hasEvidence(s.Evidence) {
+		return false
+	}
+	if s.CumulativeAllocation != nil {
+		return s.cloneSupported()
+	}
+	return s.scalarOrSumSupported()
+}
+
+// cloneSupported validates the slice-clone record as one complete proof: a
+// constant working measure beside two linear element measures over the same size,
+// all conditional on the same two assumptions, and no total. A record carrying a
+// cumulative allocation is only ever this shape, so any measure that is missing,
+// of the wrong class, stated in a different size, or conditional on something
+// else refuses the whole record.
+func (s Space) cloneSupported() bool {
+	if s.Total != nil {
+		return false
+	}
+	if !cloneConstant(s.Additional) {
+		return false
+	}
+	dimension := s.Output.Dimension
+	if !provedSize(dimension) {
+		return false
+	}
+	return cloneElements(s.Output, dimension) && cloneElements(*s.CumulativeAllocation, dimension)
+}
+
+// scalarOrSumSupported admits the two records that carry no cumulative
+// allocation: a scalar function's two constant measures, and the slice sum's two
+// constant measures beside a proved total. Both hold every measure established
+// and unconditional, so a conditional or clone measure never reaches this path.
+func (s Space) scalarOrSumSupported() bool {
+	if !hasEvidence(s.Additional.Evidence) || !hasEvidence(s.Output.Evidence) {
 		return false
 	}
 	if !scalarStorage(s.Additional) || !scalarStorage(s.Output) {
 		return false
 	}
-	return s.Total == nil || (hasEvidence(s.Total.Evidence) && totalStorage(*s.Total))
+	if s.Total == nil {
+		return true
+	}
+	return hasEvidence(s.Total.Evidence) && totalStorage(*s.Total)
 }
 
 // scalarStorage reports whether one measure is the constant storage this proof
@@ -59,6 +99,52 @@ func scalarStorage(measure Bound) bool {
 	}
 	return measure.Certainty == CertaintyEstablished && len(measure.Assumptions) == 0 &&
 		measure.Supported()
+}
+
+// cloneConstant reports whether one measure is the slice clone's constant working
+// storage: a tight Θ(1) with no input size, conditional on the two shared
+// assumptions, and carrying evidence of its own.
+func cloneConstant(measure Bound) bool {
+	if measure.Kind != Theta || measure.Expression != "1" || measure.Growth != GrowthConstant {
+		return false
+	}
+	if !noSize(measure.Dimension) || !noSize(measure.InnerDimension) {
+		return false
+	}
+	if measure.Certainty != CertaintyConditional || !cloneAssumptionsMatch(measure.Assumptions) {
+		return false
+	}
+	return hasEvidence(measure.Evidence) && measure.Supported()
+}
+
+// cloneElements reports whether one measure is the slice clone's linear
+// element-storage bound over one size: a tight Θ(symbol) in the pure element
+// class with no setup, in the very size the proof names, conditional on the two
+// shared assumptions, and carrying evidence of its own. want is the dimension
+// both linear measures must state, so a measure that names a different size, or
+// one that is not a proved size, is refused.
+func cloneElements(measure Bound, want Dimension) bool {
+	if measure.Kind != Theta || measure.Growth != GrowthLinearElements {
+		return false
+	}
+	if measure.Expression != want.Symbol || measure.Dimension != want {
+		return false
+	}
+	if !noSize(measure.InnerDimension) {
+		return false
+	}
+	if measure.Certainty != CertaintyConditional || !cloneAssumptionsMatch(measure.Assumptions) {
+		return false
+	}
+	return hasEvidence(measure.Evidence) && measure.Supported()
+}
+
+// cloneAssumptionsMatch reports whether a measure lists exactly the two
+// assumptions the slice clone proof is conditional on, in their stated order.
+func cloneAssumptionsMatch(assumptions []string) bool {
+	return len(assumptions) == 2 &&
+		assumptions[0] == cloneBuiltinAssumption &&
+		assumptions[1] == cloneAllocationAssumption
 }
 
 // noSize reports whether a dimension names no input size.
@@ -96,7 +182,11 @@ func (a *analyzer) spaceFacts(declaration *ast.FuncDecl) *Space {
 	if space, ok := a.scalarSpace(declaration); ok {
 		return space
 	}
-	return a.sumFacts(declaration)
+	if space, ok := a.sumFacts(declaration); ok {
+		return space
+	}
+	space, _ := a.cloneSpace(declaration)
+	return space
 }
 
 // scalarSpace checks local scalar operations and the final return separately.
@@ -130,23 +220,23 @@ func (a *analyzer) scalarSpace(declaration *ast.FuncDecl) (*Space, bool) {
 // sumFacts checks a zeroed accumulator, one range adding each value,
 // and a final return of the same accumulator. Only one scalar value
 // and a fixed amount of loop state are needed at a time.
-func (a *analyzer) sumFacts(declaration *ast.FuncDecl) *Space {
+func (a *analyzer) sumFacts(declaration *ast.FuncDecl) (*Space, bool) {
 	body := declaration.Body
 	if body == nil || len(body.List) != 3 || !a.sumSignature(declaration) {
-		return nil
+		return nil, false
 	}
 	loop, ok := body.List[1].(*ast.RangeStmt)
 	if !ok || !sumHeader(loop) {
-		return nil
+		return nil, false
 	}
 	state, ok := a.traversalOf(loop)
 	if !ok || len(state.ranged) != 1 {
-		return nil
+		return nil, false
 	}
 	accumulator, ok := a.zeroedAccumulator(body.List[0], declaration, loop)
 	if !ok || !a.returnsAccumulator(body.List[2], accumulator) ||
 		!a.sumBody(loop.Body, accumulator, state.ranged[0]) {
-		return nil
+		return nil, false
 	}
 	dimension := state.dimension()
 	return &Space{
@@ -155,7 +245,7 @@ func (a *analyzer) sumFacts(declaration *ast.FuncDecl) *Space {
 		Total:      spaceTotal(dimension),
 		Scope:      SpaceScope,
 		Evidence:   append(spaceEvidence(), spaceTotalFact(dimension.Symbol)),
-	}
+	}, true
 }
 
 // sumSignature requires an ordinary nongeneric function with no receiver, exactly one
@@ -273,4 +363,164 @@ func spaceTotal(dimension Dimension) *Bound {
 
 func spaceTotalFact(symbol string) string {
 	return "the " + symbol + " input elements count once alongside constant working and output space"
+}
+
+// The two facts the slice clone proof is conditional on. A sibling file could
+// shadow any of the three built-ins, and the runtime could fail an allocation,
+// neither of which single-file evidence can settle, so every measure the proof
+// states carries both.
+const (
+	cloneBuiltinAssumption    = "make, len and copy resolve to the built-ins"
+	cloneAllocationAssumption = "allocation succeeds"
+)
+
+// cloneAssumptions is the shared assumption list every clone measure carries.
+func cloneAssumptions() []string {
+	return []string{cloneBuiltinAssumption, cloneAllocationAssumption}
+}
+
+// cloneSpace checks the slice allocation and copying pattern.
+//
+// The proof is conditional, and its shape proof is a precondition of every
+// measure it states. The parameter, the destination, and the three built-in
+// calls are matched by the checker's own object identity and never by name, so a
+// well-typed function that reads a different slice, or binds its result to the
+// parameter itself, states nothing. A declaration the checker reported a problem
+// in, or a built-in call spelled with an ellipsis, is refused before any measure
+// is built.
+func (a *analyzer) cloneSpace(declaration *ast.FuncDecl) (*Space, bool) {
+	if declaration.Recv != nil || declaration.Type.TypeParams != nil {
+		return nil, false
+	}
+	if a.declarationHasProblems(declaration) {
+		return nil, false
+	}
+	params := declaration.Type.Params.List
+	if len(params) != 1 || len(params[0].Names) != 1 || !a.plainIntSlice(params[0].Type) {
+		return nil, false
+	}
+	// The parameter is the very object the signature declares, taken from the
+	// definition of the parameter's own name, and never a blank. It is the one
+	// object len and copy must both read.
+	parameter, ok := a.evidence.defs[params[0].Names[0]].(*types.Var)
+	if !ok || parameter == nil || parameter.Name() == "_" {
+		return nil, false
+	}
+	results := declaration.Type.Results
+	if results == nil || len(results.List) != 1 || len(results.List[0].Names) != 0 || !a.plainIntSlice(results.List[0].Type) {
+		return nil, false
+	}
+	body := declaration.Body
+	if body == nil || len(body.List) != 3 {
+		return nil, false
+	}
+	// The destination is the fresh definition of the identifier make's result is
+	// bound to, and it is a different object from the parameter, so the proof can
+	// never mistake the input for the result.
+	alloc, ok := body.List[0].(*ast.AssignStmt)
+	if !ok || alloc.Tok != token.DEFINE || len(alloc.Lhs) != 1 || len(alloc.Rhs) != 1 {
+		return nil, false
+	}
+	lhs, ok := alloc.Lhs[0].(*ast.Ident)
+	if !ok || lhs.Name == "_" {
+		return nil, false
+	}
+	destination, ok := a.evidence.defs[lhs].(*types.Var)
+	if !ok || destination == nil || destination == parameter {
+		return nil, false
+	}
+	allocCall, ok := alloc.Rhs[0].(*ast.CallExpr)
+	if !ok || !a.builtinCall(allocCall, "make") || allocCall.Ellipsis.IsValid() || len(allocCall.Args) != 2 {
+		return nil, false
+	}
+	sliceType, ok := allocCall.Args[0].(*ast.ArrayType)
+	if !ok || !a.plainIntSlice(sliceType) {
+		return nil, false
+	}
+	length, ok := allocCall.Args[1].(*ast.CallExpr)
+	if !ok || !a.builtinCall(length, "len") || length.Ellipsis.IsValid() || len(length.Args) != 1 {
+		return nil, false
+	}
+	// len reads the very parameter object, not another slice of the same type.
+	if a.objectOf(length.Args[0]) != parameter {
+		return nil, false
+	}
+	copyStmt, ok := body.List[1].(*ast.ExprStmt)
+	if !ok {
+		return nil, false
+	}
+	copyCall, ok := copyStmt.X.(*ast.CallExpr)
+	if !ok || !a.builtinCall(copyCall, "copy") || copyCall.Ellipsis.IsValid() || len(copyCall.Args) != 2 {
+		return nil, false
+	}
+	// copy writes into the destination from the parameter, both by object identity.
+	if a.objectOf(copyCall.Args[0]) != destination || a.objectOf(copyCall.Args[1]) != parameter {
+		return nil, false
+	}
+	returnStmt, ok := body.List[2].(*ast.ReturnStmt)
+	if !ok || len(returnStmt.Results) != 1 {
+		return nil, false
+	}
+	if a.objectOf(returnStmt.Results[0]) != destination {
+		return nil, false
+	}
+	dimension := cloneDimension(parameter.Name())
+	allocation := cloneAllocationMeasure(dimension)
+	return &Space{
+		Additional:           cloneConstantMeasure(),
+		Output:               cloneOutputMeasure(dimension),
+		CumulativeAllocation: &allocation,
+		Total:                nil,
+		Scope:                SpaceScope,
+		Evidence: []string{
+			spaceAdditionalFact,
+			"the " + dimension.Symbol + " logical result elements allocated by make",
+			"make allocates the result backing store, copy writes into it without allocating",
+		},
+	}, true
+}
+
+func cloneDimension(parameterName string) Dimension {
+	symbol := dimensionSymbolFor(parameterName)
+	return Dimension{Name: parameterName, Symbol: symbol, Definition: symbol + " = len(" + parameterName + ")"}
+}
+
+func cloneConstantMeasure() Bound {
+	return Bound{
+		Kind:        Theta,
+		Expression:  "1",
+		Growth:      GrowthConstant,
+		Certainty:   CertaintyConditional,
+		Evidence:    []string{spaceAdditionalFact},
+		Assumptions: cloneAssumptions(),
+	}
+}
+
+func cloneOutputMeasure(dimension Dimension) Bound {
+	return Bound{
+		Kind:        Theta,
+		Expression:  dimension.Symbol,
+		Growth:      GrowthLinearElements,
+		Dimension:   dimension,
+		Certainty:   CertaintyConditional,
+		Evidence:    []string{"the " + dimension.Symbol + " logical result elements allocated by make"},
+		Assumptions: cloneAssumptions(),
+	}
+}
+
+func cloneAllocationMeasure(dimension Dimension) Bound {
+	return Bound{
+		Kind:        Theta,
+		Expression:  dimension.Symbol,
+		Growth:      GrowthLinearElements,
+		Dimension:   dimension,
+		Certainty:   CertaintyConditional,
+		Evidence:    []string{"the " + dimension.Symbol + " logical backing elements make allocates once per invocation"},
+		Assumptions: cloneAssumptions(),
+	}
+}
+
+func (a *analyzer) builtinCall(call *ast.CallExpr, name string) bool {
+	ident, ok := call.Fun.(*ast.Ident)
+	return ok && ident.Name == name && a.evidence.isBuiltin(ident)
 }

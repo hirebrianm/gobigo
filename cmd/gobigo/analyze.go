@@ -263,16 +263,37 @@ func (r *runner) result(res analysis.Result, depth int) {
 		text += block(body, "conditional on", res.Time.Assumptions)
 	}
 	if res.Space != nil && res.Space.Supported() {
-		text += block(body, "additional space", []string{spaceLine(res.Space.Additional)})
-		text += block(body, "output space", []string{spaceLine(res.Space.Output)})
-		if res.Space.Total != nil {
-			text += block(body, "total space", []string{spaceLine(*res.Space.Total)})
-		}
-		if r.detail {
-			text += block(body, "space evidence", res.Space.Evidence)
-		}
+		text += r.space(res, body)
 	}
 	r.write(r.stdout, text)
+}
+
+// space renders the clone's input size and shared assumptions once.
+// Its time is unknown, so its size comes from the output bound.
+func (r *runner) space(res analysis.Result, body string) string {
+	space := res.Space
+	clone := space.CumulativeAllocation != nil
+	var text string
+	if clone {
+		if size := sizeOf(space.Output, sizeScope(res.Kind)); size != "" {
+			text += block(body, "size", []string{size})
+		}
+	}
+	text += block(body, "additional space", []string{spaceLine(space.Additional)})
+	text += block(body, "output space", []string{spaceLine(space.Output)})
+	if clone {
+		text += block(body, "cumulative allocation", []string{spaceLine(*space.CumulativeAllocation)})
+	}
+	if space.Total != nil {
+		text += block(body, "total space", []string{spaceLine(*space.Total)})
+	}
+	if r.detail {
+		text += block(body, "space evidence", space.Evidence)
+	}
+	if clone {
+		text += block(body, "conditional on", space.Additional.Assumptions)
+	}
+	return text
 }
 
 func spaceLine(measure analysis.Bound) string {

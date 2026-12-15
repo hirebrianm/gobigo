@@ -43,6 +43,9 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 >   `analyze`, `explain`, and the `annotate` summary block of that declaration alone.
 > - **Slice sum storage** — `Θ(1)` working space and `Θ(1)` output space. Counting the input once gives
 >   `Θ(1 + n)` total logical space.
+> - **Slice clone storage** — `Θ(1)` additional space, `Θ(n)` output space, and `Θ(n)` cumulative allocation for
+>   the slice allocation and copying pattern, conditional on `len`, `make` and `copy` being the built-ins and on
+>   the allocation succeeding. A sibling file could shadow the built-ins.
 >
 > The analyzer checks the body separately before assigning a loop bound. A function can inherit that
 > bound when its other statements do constant work, preserve the inputs and reach the loop exactly once.
@@ -1286,6 +1289,48 @@ Counting the existing `n` input elements once gives `Θ(1 + n)` total logical sp
 slice still needs the fixed working storage and result. The estimate excludes unused capacity
 and makes no claim about runtime allocations.
 
+**Cumulative allocation for a slice clone.** Save this example as `clone.go`.
+
+```go
+package demo
+
+// Clone copies values into a fresh slice.
+func Clone(values []int) []int {
+    out := make([]int, len(values))
+    copy(out, values)
+    return out
+}
+```
+
+The result contains `n` elements. The call to `make` allocates storage for those elements once,
+and `copy` fills it. Output space and cumulative allocation describe the same backing storage.
+Adding them would count it twice. An empty input produces zero output elements while the call
+frame and slice descriptors still take constant space.
+
+A sibling file could shadow any of the three built-ins. The space estimates assume the built-ins
+are available and the allocation succeeds. Time and total space remain unknown. The following
+excerpt comes from `gobigo analyze clone.go`.
+
+```text
+clone.go
+  func Clone, line 4: unknown
+    Clone is not a supported constant-time function: out holds storage that is not
+    fixed-width; call to make is not a supported operation; the cost of a call belongs
+    to its callee, which this analysis does not read; call to copy is not a supported
+    operation; the cost of a call belongs to its callee, which this analysis does not
+    read; and 1 more unsupported parts
+    size: n = len(values), measured over one invocation of the declaration
+    additional space: Θ(1) (conditional) per invocation
+    output space: Θ(n) (conditional) per invocation
+    cumulative allocation: Θ(n) (conditional) per invocation
+    conditional on:
+        make, len and copy resolve to the built-ins
+        allocation succeeds
+```
+
+The estimate describes logical backing elements. It does not predict heap bytes, spare capacity, or garbage
+collection.
+
 **A loop's body count is a frequency, not a bound.** The first increment of loop analysis counts exactly how many
 times the body of a bounded range loop is entered per entry into that loop, and `explain` states it under `body
 entries`. A range statement is reported as the statement it is; the count is an optional extra fact on that result,
@@ -2240,12 +2285,10 @@ demo.go: would change
   change: +16 lines)
 ```
 
-`annotate` currently emits only the supported classifications the analysis engine can establish from one file,
-and renders an unknown result as an explicit unknown rather than as a bound. The only space measure it states is
-the pair of `Θ(1)` storage measures the rules proved for a scalar function, on that declaration's summary alone.
-It does not invent any other space measure, best/worst/expected cases, optimization advice, or bounds for opaque
-calls and unresolved imports. The counts it emit are the ones the analysis established for the target the
-annotation describes. A proved linear range states its
+`annotate` marks unsupported time bounds as unknown. Scalar function summaries include additional
+and output space. The slice sum also includes total space. Conditional storage measures currently
+appear only in `analyze` and `explain`. The analyzer omits unsupported cases and optimization advice.
+A proved linear range states its
 `Iterations`, a recognized halving loop states its `Iterations` and `Evaluations`, and a direct statement of a
 proved body states the `Executions` and `Cumulative time` of that one entry. A halving loop's comparison keeps its own
 cumulative record for `explain` and never becomes a field. Use `gobigo explain` when the full statement and expression

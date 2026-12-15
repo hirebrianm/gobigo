@@ -428,6 +428,143 @@ func TestSpaceSupportedRefusesMalformedTotals(t *testing.T) {
 	}
 }
 
+// cloneAssumptionList is the pair of assumptions every clone measure carries. A
+// fresh slice is returned each time, matching the rules, so a case below can
+// corrupt one measure's assumptions without touching another's.
+func cloneAssumptionList() []string {
+	return []string{"make, len and copy resolve to the built-ins", "allocation succeeds"}
+}
+
+// cloneSpace is a record shaped exactly like the one the rules build for the
+// canonical slice clone: a conditional Θ(1) working measure, a conditional Θ(n)
+// output measure, and a conditional Θ(n) cumulative allocation over the same
+// size, with no total. A case below can break one half of it and be sure the
+// rest holds.
+func cloneSpace() analysis.Space {
+	dimension := analysis.Dimension{Name: "values", Symbol: "n", Definition: "n = len(values)"}
+	working := analysis.Bound{
+		Kind:        analysis.Theta,
+		Expression:  "1",
+		Growth:      analysis.GrowthConstant,
+		Certainty:   analysis.CertaintyConditional,
+		Evidence:    []string{"a fixed logical call frame plus fixed-width locals, excluding inputs and results"},
+		Assumptions: cloneAssumptionList(),
+	}
+	output := analysis.Bound{
+		Kind:        analysis.Theta,
+		Expression:  "n",
+		Growth:      analysis.GrowthLinearElements,
+		Dimension:   dimension,
+		Certainty:   analysis.CertaintyConditional,
+		Evidence:    []string{"the n logical result elements allocated by make"},
+		Assumptions: cloneAssumptionList(),
+	}
+	allocation := analysis.Bound{
+		Kind:        analysis.Theta,
+		Expression:  "n",
+		Growth:      analysis.GrowthLinearElements,
+		Dimension:   dimension,
+		Certainty:   analysis.CertaintyConditional,
+		Evidence:    []string{"the n logical backing elements make allocates once per invocation"},
+		Assumptions: cloneAssumptionList(),
+	}
+	return analysis.Space{
+		Additional:           working,
+		Output:               output,
+		CumulativeAllocation: &allocation,
+		Scope:                analysis.SpaceScope,
+		Evidence: []string{
+			"a fixed logical call frame plus fixed-width locals, excluding inputs and results",
+			"the n logical result elements allocated by make",
+			"make allocates the result backing store, copy writes into it without allocating",
+		},
+	}
+}
+
+// TestSpaceSupportedRefusesMalformedClones checks the same gate over the slice
+// clone record. A cumulative allocation marks the record as a clone proof, so
+// each case breaks exactly one half of that proof — a missing or extra measure, a
+// mixed certainty, a mismatched size, a different assumption — and none of them
+// may render, so no consumer can print a clone space field for a record the rules
+// did not prove whole. The scalar/sum path never admits a clone measure, and the
+// clone path never admits a scalar one, so a mixed record is refused either way.
+func TestSpaceSupportedRefusesMalformedClones(t *testing.T) {
+	cases := []struct {
+		name    string
+		corrupt func(*analysis.Space)
+	}{
+		{"missing success assumption", func(s *analysis.Space) { s.CumulativeAllocation.Assumptions[1] = "" }},
+		{"wrong allocation growth", func(s *analysis.Space) { s.CumulativeAllocation.Growth = analysis.GrowthLinear }},
+		{"different input", func(s *analysis.Space) {
+			s.CumulativeAllocation.Dimension = analysis.Dimension{Name: "other", Symbol: "n", Definition: "n = len(other)"}
+		}},
+		{"missing allocation", func(s *analysis.Space) { s.CumulativeAllocation = nil }},
+		{"with a total", func(s *analysis.Space) {
+			total := analysis.Bound{
+				Kind:       analysis.Theta,
+				Expression: "1 + n",
+				Growth:     analysis.GrowthLinear,
+				Dimension:  analysis.Dimension{Name: "values", Symbol: "n", Definition: "n = len(values)"},
+				Certainty:  analysis.CertaintyEstablished,
+				Evidence:   []string{"the n input elements count once"},
+			}
+			s.Total = &total
+		}},
+		{"mixed scalar working", func(s *analysis.Space) {
+			s.Additional = analysis.Bound{
+				Kind:       analysis.Theta,
+				Expression: "1",
+				Growth:     analysis.GrowthConstant,
+				Certainty:  analysis.CertaintyEstablished,
+				Evidence:   []string{"a call frame and fixed-width locals"},
+			}
+		}},
+		{"working established", func(s *analysis.Space) { s.Additional.Certainty = analysis.CertaintyEstablished }},
+		{"output setup class", func(s *analysis.Space) { s.Output.Growth = analysis.GrowthLinear }},
+		{"output constant class", func(s *analysis.Space) { s.Output.Growth = analysis.GrowthConstant }},
+		{"allocation setup class", func(s *analysis.Space) { s.CumulativeAllocation.Growth = analysis.GrowthLinear }},
+		{"mismatched allocation size", func(s *analysis.Space) {
+			s.CumulativeAllocation.Dimension = analysis.Dimension{Name: "xs", Symbol: "m", Definition: "m = len(xs)"}
+			s.CumulativeAllocation.Expression = "m"
+		}},
+		{"foreign output size", func(s *analysis.Space) {
+			s.Output.Dimension = analysis.Dimension{Name: "xs", Symbol: "m", Definition: "m = len(xs)"}
+			s.Output.Expression = "m"
+		}},
+		{"inner output size", func(s *analysis.Space) {
+			s.Output.InnerDimension = analysis.Dimension{Name: "xs", Symbol: "m", Definition: "m = len(xs)"}
+		}},
+		{"inconsistent assumptions", func(s *analysis.Space) { s.Output.Assumptions = []string{"only one"} }},
+		{"extra assumption", func(s *analysis.Space) {
+			s.CumulativeAllocation.Assumptions = append(cloneAssumptionList(), "extra")
+		}},
+		{"reordered assumptions", func(s *analysis.Space) {
+			s.Additional.Assumptions = []string{"allocation succeeds", "make, len and copy resolve to the built-ins"}
+		}},
+		{"expression disagrees", func(s *analysis.Space) { s.Output.Expression = "1 + n" }},
+		{"upper bound output", func(s *analysis.Space) { s.Output.Kind = analysis.BigO }},
+		{"no joint evidence", func(s *analysis.Space) { s.Evidence = nil }},
+		{"blank joint evidence", func(s *analysis.Space) { s.Evidence = []string{" "} }},
+		{"no allocation evidence", func(s *analysis.Space) { s.CumulativeAllocation.Evidence = nil }},
+		{"blank working evidence", func(s *analysis.Space) { s.Additional.Evidence = []string{""} }},
+		{"empty scope", func(s *analysis.Space) { s.Scope = "" }},
+		{"foreign scope", func(s *analysis.Space) { s.Scope = "one entry into this loop" }},
+	}
+	coherent := cloneSpace()
+	if !coherent.Supported() {
+		t.Fatal("the coherent clone record reads as unsupported, so the cases below prove nothing")
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			record := cloneSpace()
+			tc.corrupt(&record)
+			if record.Supported() {
+				t.Error("the record reads as supported, want it refused")
+			}
+		})
+	}
+}
+
 // TestSpaceIsNotInferredFromConstantTime keeps the two proofs apart. Length reports
 // a supported constant time and states no storage, because its parameter is a slice
 // the storage rules do not admit.

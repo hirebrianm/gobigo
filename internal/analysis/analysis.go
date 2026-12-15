@@ -153,6 +153,15 @@
 // total space Θ(1 + n), counting the n existing input elements once. Iterating
 // through them needs only one element at a time. Spare capacity is excluded.
 //
+// The slice allocation and copying pattern reports Θ(1) additional space and
+// Θ(n) output space per invocation, and Θ(n) cumulative allocation for the one
+// backing store make allocates, which copy writes into without allocating
+// again. Output and cumulative allocation are two measures of that same store:
+// output says the result the caller receives holds n elements, and cumulative
+// allocation says n elements were allocated to hold them. Every measure is
+// conditional on the built-ins and on the allocation succeeding, and the proof
+// states no total space.
+//
 // Space proofs use the signature and body independently of Time. An absent
 // measure is unknown. These estimates do not predict runtime memory usage.
 //

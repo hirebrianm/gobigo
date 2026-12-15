@@ -96,8 +96,12 @@ What the analysis reports today:
   covers the logical call frame and working storage. The second covers
   the returned scalar. The slice sum also reports total space Θ(1 + n).
   This counts the n input elements once and excludes spare capacity.
-  These estimates do not predict runtime bytes.
-  No other space measure is reported. explain shows the storage evidence.
+  The slice allocation and copying pattern reports Θ(1) additional space,
+  Θ(n) output space, and Θ(n) cumulative allocation per invocation, all
+  conditional on len, make and copy being the built-ins and on the
+  allocation succeeding. Total space stays unknown. These estimates do not
+  predict runtime bytes. No other space measure is reported. explain shows
+  the storage evidence.
 
   explain adds one frequency, as "body entries: exactly n per entry into this
   loop, where n = len(values) is the length the slice held at range entry, and
@@ -290,11 +294,10 @@ files work without a module or a Git repository. A symbolic link is never
 followed: naming one is a notice, not a failure, and a run that selects nothing
 else exits 0 with no report.
 
-Time bounds cover one invocation of a function or closure, or one execution
-of a statement or expression. For supported scalar functions, analyze and
-explain also report additional and output space per invocation, and for the
-canonical slice sum a third measure, total space. Neither command writes,
-builds or executes the selected source.
+Time bounds cover one invocation or one execution. For supported functions,
+analyze and explain also report logical storage. The slice sum includes total
+space. The slice clone includes conditional output and cumulative allocation
+bounds. Neither command writes, builds or executes the selected source.
 
 Evidence is single-file: each file is type-checked on its own with no importer
 installed, so no import is loaded. Work that depends on an import has no bound

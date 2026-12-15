@@ -1545,7 +1545,14 @@ constant-time budget inconclusive.
 
 ### 7.6 Slice allocation and copying
 
-Proposed behavior; not implemented.
+For the slice clone below, `analyze` and `explain` report three conditional measures per invocation.
+The frame and slice descriptors require `Θ(1)` additional space. The result contains `n` elements,
+giving `Θ(n)` output space. The destination accounts for `Θ(n)` cumulative allocation because
+`make` creates one backing store and `copy` writes into it. At zero length both element counts are zero.
+
+The proof assumes that `make`, `len` and `copy` resolve to the built-ins and allocation succeeds.
+Time and total space remain unknown. The following annotations illustrate **proposed output**.
+The current annotation path omits conditional storage fields and statement-level space.
 
 ```go
 // gobigo:begin
@@ -1571,11 +1578,11 @@ func Clone(values []int) []int {
 }
 ```
 
-`make` allocates the destination: `Θ(n)` time, `Θ(n)` cumulative allocation, and `Θ(n)` **output** space — the
-result is what the caller receives, so it is not auxiliary space. `copy` writes into existing storage: `Θ(n)`
-time with no new allocation, and its working storage is `Θ(1)`. This example exercises the section 3.4
-distinction: allocation cost, output space, and auxiliary space are three different claims about the same
-operation.
+In the example above, `make` allocates the destination and `copy` writes into existing storage with no new
+allocation, so the `Θ(n)` cumulative allocation and `Θ(n)` **output** space describe the same backing store, and
+the result is what the caller receives, so it is not auxiliary space. The `Θ(n)` time bound and the statement
+annotations are a future target, not a claim the analyzer makes today. This example exercises the section 3.4
+distinction: allocation, output space, and auxiliary space are three different claims about the same operation.
 
 ### 7.7 Map-based optimization and time-space trade-off
 

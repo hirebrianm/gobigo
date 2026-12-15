@@ -461,9 +461,17 @@ func measureValue(bound analysis.Bound) string {
 // input measure, which is the case for the canonical slice sum and not for the
 // scalar shape. Every detail level carries the same declaration summary, so the
 // field appears at each of them or at none.
+//
+// Conditional storage stays out of summaries until the planner can
+// preserve the input size and assumptions independently of time.
 func spaceFields(result analysis.Result) []annotate.Field {
 	space := result.Space
 	if result.Kind != analysis.TargetFunction || space == nil || !space.Supported() {
+		return nil
+	}
+	if space.CumulativeAllocation != nil ||
+		space.Additional.Certainty == analysis.CertaintyConditional ||
+		space.Output.Certainty == analysis.CertaintyConditional {
 		return nil
 	}
 	fields := []annotate.Field{

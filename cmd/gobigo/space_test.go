@@ -328,3 +328,153 @@ func summaryBlock(t *testing.T, annotated, symbol string) string {
 	}
 	return annotated[start : found+stop+len(end)]
 }
+
+// cloneFixture pairs the slice clone with the scalar function, so the three
+// conditional measures are checked on one declaration and the two constants on
+// the other. Clone states no time bound, so its size comes from the storage proof
+// rather than from a bound.
+const cloneFixture = `package demo
+
+// Twice doubles a scalar.
+func Twice(x int) int {
+	y := x + x
+	return y
+}
+
+// Clone copies values into a fresh slice.
+func Clone(values []int) []int {
+	out := make([]int, len(values))
+	copy(out, values)
+	return out
+}
+`
+
+// TestAnalyzeReportsCloneSpace covers the slice clone's three conditional measures,
+// the size stated once beside them, and the one shared condition block.
+func TestAnalyzeReportsCloneSpace(t *testing.T) {
+	workspace(t, map[string]string{"demo.go": cloneFixture})
+	stdout, stderr, code := execute(t, "analyze", "demo.go")
+
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want empty", stderr)
+	}
+	entry := entryOf(t, stdout, "func Clone,")
+	flat := flatten(entry)
+	for _, want := range []string{
+		"size: n = len(values), measured over one invocation of the declaration",
+		"additional space: Θ(1) (conditional) per invocation",
+		"output space: Θ(n) (conditional) per invocation",
+		"cumulative allocation: Θ(n) (conditional) per invocation",
+		"conditional on: make, len and copy resolve to the built-ins allocation succeeds",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("the entry does not contain %q:\n%s", want, entry)
+		}
+	}
+	// The size and the third measure are each stated once, and the shared condition
+	// names both assumptions exactly once.
+	if count := strings.Count(entry, "n = len(values)"); count != 1 {
+		t.Errorf("the entry names the input size %d times, want once:\n%s", count, entry)
+	}
+	if count := strings.Count(entry, "cumulative allocation:"); count != 1 {
+		t.Errorf("cumulative allocation is stated %d times, want once:\n%s", count, entry)
+	}
+	if count := strings.Count(entry, "allocation succeeds"); count != 1 {
+		t.Errorf("the shared condition states %q %d times, want once:\n%s", "allocation succeeds", count, entry)
+	}
+	// The scalar sibling states its two constants and gains no size, allocation, or
+	// condition block of its own.
+	scalar := entryOf(t, stdout, "func Twice,")
+	for _, unwanted := range []string{"size:", "cumulative allocation:", "conditional on:"} {
+		if strings.Contains(flatten(scalar), unwanted) {
+			t.Errorf("the scalar declaration reports %q:\n%s", unwanted, scalar)
+		}
+	}
+}
+
+// TestExplainReportsCloneSpaceEvidence covers what explain adds to the clone's
+// measures: the short supporting evidence, beside the size and the shared condition.
+func TestExplainReportsCloneSpaceEvidence(t *testing.T) {
+	workspace(t, map[string]string{"demo.go": cloneFixture})
+	stdout, stderr, code := execute(t, "explain", "demo.go")
+
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want empty", stderr)
+	}
+	entry := entryOf(t, stdout, "func Clone,")
+	flat := flatten(entry)
+	for _, want := range []string{
+		"size: n = len(values), measured over one invocation of the declaration",
+		"cumulative allocation: Θ(n) (conditional) per invocation",
+		"space evidence:",
+		"a fixed logical call frame plus fixed-width locals, excluding inputs and results",
+		"the n logical result elements allocated by make",
+		"make allocates the result backing store, copy writes into it without allocating",
+		"conditional on: make, len and copy resolve to the built-ins allocation succeeds",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("the entry does not contain %q:\n%s", want, entry)
+		}
+	}
+}
+
+// TestCheckIsInconclusiveForClone keeps the budget command out of the conditional
+// storage fact. Clone's time bound is unknown, so check evaluates it as
+// inconclusive, and no space label reaches the report.
+func TestCheckIsInconclusiveForClone(t *testing.T) {
+	workspace(t, map[string]string{"demo.go": cloneFixture})
+	stdout, stderr, code := execute(t, "check", "--max-time=constant", "demo.go")
+
+	// Twice meets the constant budget. Clone's time is unknown, so it is inconclusive.
+	if code != checkInconclusive || !strings.Contains(stdout, "1 within, 0 over, 1 inconclusive") {
+		t.Fatalf("check returned %d, want partial evidence and exit 3: %s %s", code, stdout, stderr)
+	}
+	for _, label := range []string{"additional space", "output space", "cumulative allocation", "space evidence"} {
+		if strings.Contains(stdout, label) {
+			t.Errorf("check reports %q:\n%s", label, stdout)
+		}
+	}
+}
+
+// TestAnnotateCarriesNoCloneSpaceAtEveryDetail keeps the clone's conditional
+// storage out of the annotation, which has no field yet for a size or an
+// assumption.
+//
+// Reasoning: Clone is conditional storage, so its summary states the time alone and
+// carries no space field at any detail level. Twice is still proved scalar storage,
+// so it keeps its two constant measures, and no cumulative allocation reaches the
+// file from either declaration.
+func TestAnnotateCarriesNoCloneSpaceAtEveryDetail(t *testing.T) {
+	for _, detail := range []string{"summary", "blocks", "statements", "expressions", "educational"} {
+		t.Run(detail, func(t *testing.T) {
+			root := workspace(t, map[string]string{"demo.go": cloneFixture})
+			path := filepath.Join(root, "demo.go")
+
+			if _, stderr, code := execute(t, "annotate", "--detail="+detail, "demo.go"); code != exitSuccess {
+				t.Fatalf("annotate: code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+			}
+			annotated := readFileString(t, path)
+			block := summaryBlock(t, annotated, "// gobigo| Function: Clone\n")
+			for _, label := range []string{"Additional space:", "Output space:", "Total space:", "Cumulative allocation:"} {
+				if strings.Contains(block, label) {
+					t.Errorf("Clone's summary carries %q:\n%s", label, block)
+				}
+			}
+			if count := strings.Count(annotated, "Cumulative allocation:"); count != 0 {
+				t.Errorf("Cumulative allocation appears %d times in the file, want zero:\n%s", count, annotated)
+			}
+			// The scalar sibling keeps its two measures, so each appears once.
+			for _, label := range []string{"Additional space:", "Output space:"} {
+				if count := strings.Count(annotated, label); count != 1 {
+					t.Errorf("%q appears %d times in the file, want once:\n%s", label, count, annotated)
+				}
+			}
+		})
+	}
+}
