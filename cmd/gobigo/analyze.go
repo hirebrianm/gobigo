@@ -262,7 +262,18 @@ func (r *runner) result(res analysis.Result, depth int) {
 	if res.Supported() && res.Time.Certainty == analysis.CertaintyConditional {
 		text += block(body, "conditional on", res.Time.Assumptions)
 	}
+	if res.Space != nil && res.Space.Supported() {
+		text += block(body, "additional space", []string{spaceLine(res.Space.Additional)})
+		text += block(body, "output space", []string{spaceLine(res.Space.Output)})
+		if r.detail {
+			text += block(body, "space evidence", res.Space.Evidence)
+		}
+	}
 	r.write(r.stdout, text)
+}
+
+func spaceLine(measure analysis.Bound) string {
+	return report.Bound(measure) + " per invocation"
 }
 
 // timeSize states the input size a supported bound grows in, with the scope that

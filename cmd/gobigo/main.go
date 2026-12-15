@@ -26,23 +26,24 @@ const (
 
 const usage = `gobigo - understand algorithmic complexity in Go source code.
 
-GoBigO is a Go-native static analysis and educational tool that reveals and
-explains the time complexity of Go code, today as proved constant-time bounds
-and three proved growing bounds for a limited subset of Go operations. analyze,
-explain, and check are read-only.
+GoBigO analyzes the time complexity of Go code and reports logical storage
+for supported scalar functions. analyze, explain, and check are read-only.
 annotate and strip may write only selected, eligible Go files; use --dry-run to
 preview a write command without changing anything. No command builds or executes
 analyzed code.
 
 Implemented commands:
   analyze TARGET...   Report the time complexity of the named functions and
-                      methods, each with its physical source position.
+                      methods, each with its physical source position, and the
+                      additional and output space of every declaration the
+                      storage rules prove.
   explain TARGET...   Report the same results statement by statement and
                       expression by expression, with the evidence behind them,
                       a bounded range loop's exact body count, the exact body
                       and guard counts of an integer-halving loop, the exact
-                      counts of a pair of nested ranges, and the cumulative work
-                      of a proved loop's body statements.
+                      counts of a pair of nested ranges, the cumulative work
+                      of a proved loop's body statements, and the evidence
+                      behind each space measure.
   check TARGET...     Report the same declarations and evaluate them against an
                       explicitly selected complexity budget.
   annotate TARGET...  Insert or refresh GoBigO complexity annotations.
@@ -85,23 +86,16 @@ that selects nothing else exits 0 with no report, except check, which evaluates
 nothing and reports inconclusive.
 
 What the analysis reports today:
-  Time only. A supported tight bound is reported as Θ(1) for the constant-time
-  operations the rules cover, and anything else is reported unknown with its
-  specific reason. Three growing bounds are proved. The first is Θ(1 + n), where n
-  is the length of the slice a range loop traverses, for such a loop whose body
-  is straight-line fixed-width scalar work, and for the declaration that holds
-  exactly that loop and nothing the loop's bound does not already cover. The
-  second is Θ(1 + log₂ N), where N is the value the integer parameter of a
-  canonical halving loop — written "for n > 1 { n /= 2 }" or "for n > 1 {
-  n = n / 2 }" — held at loop entry, clamped from below at one, for such a loop
-  whose guard and one halving step are both established constants, and for the
-  declaration that holds exactly that loop as its first statement and, at most,
-  a closing return of the same parameter or an integer literal. The third is
-  Θ(1 + n·(m + 1)) for a pair of nested slice ranges over two independent slice
-  parameters, where n and m are the two lengths at outer range entry. Branches,
-  strings, conversions, generic functions, opaque calls, sibling loops, and unresolved imports have no bound yet. No space measure,
-  best/worst/expected case, or optimization advice is reported. Every reported
-  time claim names the size it grows in and the scope it is measured over.
+  Time bounds cover constant-time operations, linear slice traversals,
+  logarithmic integer-halving loops and selected pairs of nested loops.
+  Each growing bound names its inputs and scope. Unsupported work stays
+  unknown with a reason.
+
+  For supported scalar functions, analyze and explain also report
+  additional space and output space, each Θ(1) per invocation. The first
+  covers the logical call frame and working storage. The second covers
+  the returned scalar. These estimates do not predict runtime bytes.
+  No other space measure is reported. explain shows the storage evidence.
 
   explain adds one frequency, as "body entries: exactly n per entry into this
   loop, where n = len(values) is the length the slice held at range entry, and
@@ -270,10 +264,12 @@ func commandUsage(command string) string {
 	// The explain detail is wrapped by hand: the help is written at a fixed width,
 	// and the two commands differ enough in length that one line would otherwise
 	// run far past it.
-	detail := "the inclusive time bound per invocation of every named function and method"
+	detail := "the inclusive time bound per invocation of every named function and method, and the\n" +
+		"additional and output space of every declaration the storage rules prove"
 	if command == "explain" {
 		detail = "the inclusive time bound of every statement, expression, and function literal,\n" +
-			"together with the evidence and assumptions behind each result"
+			"together with the evidence and assumptions behind each result and behind each\n" +
+			"space measure"
 	}
 	return fmt.Sprintf(`gobigo %s TARGET...
 
@@ -292,10 +288,10 @@ files work without a module or a Git repository. A symbolic link is never
 followed: naming one is a notice, not a failure, and a run that selects nothing
 else exits 0 with no report.
 
-Every bound is an inclusive time bound: per invocation of a function or closure,
-and per execution of a statement or expression. No space measure, iteration
-count, best/worst/expected case, or optimization advice is reported, and no
-source file is written, built, or executed.
+Time bounds cover one invocation of a function or closure, or one execution
+of a statement or expression. For supported scalar functions, analyze and
+explain also report additional and output space per invocation. Neither
+command writes, builds or executes the selected source.
 
 Evidence is single-file: each file is type-checked on its own with no importer
 installed, so no import is loaded. Work that depends on an import has no bound

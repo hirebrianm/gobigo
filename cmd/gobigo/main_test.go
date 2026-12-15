@@ -59,9 +59,10 @@ func TestHelpOutput(t *testing.T) {
 }
 
 // TestHelpIsHonestAboutWhatItReports covers the claims the help makes. The
-// analysis reports time only today; work that depends on an import has no bound
-// at all, and only a bound that rests on a predeclared name is conditional, so
-// the help must not present an unresolved import as a condition on a bound.
+// analysis reports time and logical space. Work that depends on an
+// import has no bound at all, and only a bound that rests on a predeclared name is
+// conditional, so the help must not present an unresolved import as a condition on
+// a bound.
 func TestHelpIsHonestAboutWhatItReports(t *testing.T) {
 	texts := map[string]string{
 		"usage":   usage,
@@ -76,11 +77,11 @@ func TestHelpIsHonestAboutWhatItReports(t *testing.T) {
 			t.Errorf("%s help does not say uncovered work stays unknown:\n%s", name, text)
 		}
 	}
-	if !strings.Contains(usage, "Time only") {
-		t.Error("usage does not say the analysis reports time only")
+	if !strings.Contains(usage, "additional space and output space") {
+		t.Error("usage does not say what the analysis reports today")
 	}
-	if !strings.Contains(usage, "No space measure") {
-		t.Error("usage does not disclaim a space measure")
+	if !strings.Contains(usage, "No other space measure") {
+		t.Error("usage does not disclaim the space measures it does not report")
 	}
 }
 

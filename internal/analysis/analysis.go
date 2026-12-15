@@ -1,16 +1,10 @@
-// Package analysis classifies the time complexity of the operations one
-// discovered Go source file contains.
-//
-// Analyze is deliberately small: it reads one syntax.File and reports what it
-// can support about time, and nothing else. It performs no CLI work, no
-// rendering, no source loading, no module or dependency resolution, no
-// annotation generation, and no space analysis. It never reads the file
-// system, never resolves an import over a network, never executes analyzed
-// code, and retains no state between calls.
+// Package analysis classifies time and logical space for one discovered Go file.
+// Analyze relies on the supplied syntax and single-file type evidence. It never
+// loads dependencies, executes analyzed code or retains state between calls.
 //
 // # What "time" means
 //
-// Every bound in a Result is an inclusive time bound, but its scope depends on
+// Result.Time is an inclusive time bound. Its scope depends on
 // the kind of target:
 //
 //   - For a statement or expression, the bound is the inclusive cost of that
@@ -150,6 +144,15 @@
 // and enclosing declaration have conditional bounds. A sibling declaration
 // may shadow len. Under the built-in, each loop tests its guard once more
 // than it enters its body. An empty outer slice never starts the inner loop.
+//
+// # Logical storage
+//
+// Result.Space records additional and output space per invocation for
+// supported scalar functions. The working storage includes a logical call
+// frame and excludes inputs and the result. The result counts as output.
+// The proof uses the checked signature and the body independently of Time.
+// An absent measure is unknown. These estimates do not predict heap usage,
+// stack bytes, compiler decisions or garbage collection.
 //
 // # Cost model
 //
@@ -297,12 +300,14 @@ func (c Certainty) String() string {
 	}
 }
 
-// Bound is one time classification.
+// Bound is one asymptotic classification.
 //
 // The zero Bound asserts nothing: Kind is Unknown, Growth is GrowthNone, and
 // Expression is empty. A supported bound carries Kind Theta, one of the growth
 // classes this package implements, the matching Expression, and a certainty of
 // CertaintyEstablished or CertaintyConditional.
+//
+// The containing field identifies the quantity. Only Result.Time feeds time budgets.
 type Bound struct {
 	// Kind is the asymptotic relation asserted. Unknown asserts nothing.
 	Kind Kind
@@ -431,6 +436,8 @@ type Result struct {
 	NestedRanges *NestedRanges
 	// Indexed holds conditional counts on the outer loop of an indexed product.
 	Indexed *IndexedPair
+	// Space holds per-invocation logical storage. Nil means unknown.
+	Space *Space
 }
 
 // IndexedPair records frequencies separately from the proof of inclusive time.

@@ -25,12 +25,12 @@ declarations, expressions, function calls, branches, and loops contribute to tha
 
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
-> **Project status** — M2 loop analysis is complete for the reference examples below.
+> **Project status** — M2 loop analysis is complete for the examples below. M3 space analysis is underway.
 > GoBigO leaves unsupported loops and dependent bounds unknown.
 >
 > The `gobigo` CLI implements `analyze`, `explain`, `check`, `annotate`, `strip`, `help`, and `version`. Analysis
 > covers time in a single file. It reports `Θ(1)` for supported constant work and explains any unknowns.
-> Space, case distinctions and optimization advice are outside the current scope.
+> Case distinctions and optimization advice remain outside the current scope.
 >
 > - **Single slice range** — `Θ(1 + n)` for `n` body executions, where `n` is the slice length at entry.
 > - **Integer halving** — `Θ(1 + log₂ N)` for `⌊log₂ N⌋` assignments and one more comparison, where
@@ -39,6 +39,7 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 >   where `n` and `m` are the slice lengths at outer entry.
 > - **Indexed product** — `Θ(1 + n·(m + 1))` for two independent `[]int` inputs. The bound and counts
 >   assume that `len` is the built-in function. Another file in the package could shadow it.
+> - **Scalar storage** — `Θ(1)` additional space and `Θ(1)` output space for supported scalar functions.
 >
 > The analyzer checks the body separately before assigning a loop bound. A function can inherit that
 > bound when its other statements do constant work, preserve the inputs and reach the loop exactly once.
@@ -1253,11 +1254,22 @@ nothing is swallowed.
 with its physical source position, its inclusive time per invocation, and — for a result the rules do not support —
 the specific reason, or for a supported bound, the condition it rests on. A supported tight bound is rendered `Θ(1)`,
 and the proved growing bounds are rendered `Θ(1 + n)`, `Θ(1 + log₂ N)` and `Θ(1 + n·(m + 1))`, each with the size it
-grows in and the scope it is measured over; nothing else is rendered as a bound, and no space, probabilistic, or case
+grows in and the scope it is measured over. Nothing else is rendered as a bound, and no probabilistic or case
 claim is invented.
 `explain` adds the per-execution result of every statement and expression, reports known children inside constructs
 the rules do not support, gives each function literal its own scope rather than folding it into the enclosing
 declaration, and shows the evidence and assumptions behind each result.
+
+**Space per invocation.** For a supported scalar function, `analyze` and `explain` report two measures
+independently of the time bound. Additional space covers the logical call frame and working storage,
+excluding inputs and the result. Output space covers the returned scalar. Both are `Θ(1)`.
+Use `explain` to see the evidence. Missing measures mean the storage cost is unknown.
+
+This rule covers non-generic functions without receivers or variadic parameters. It accepts zero or more
+fixed-width scalar inputs, one unnamed scalar result and straight-line local scalar operations ending in
+an explicit return. A function can consist of the return alone. Calls, loops and branches fall outside
+this rule. The estimates describe logical storage. They do not predict heap allocation, stack bytes
+or garbage collection.
 
 **A loop's body count is a frequency, not a bound.** The first increment of loop analysis counts exactly how many
 times the body of a bounded range loop is entered per entry into that loop, and `explain` states it under `body
@@ -1453,6 +1465,27 @@ reported on their own, with the evidence and the assumption behind the condition
 ```
 
 Neither run touched the file.
+
+Save this example as `twice.go`.
+
+```go
+package demo
+
+// Twice doubles a scalar.
+func Twice(x int) int {
+    y := x + x
+    return y
+}
+```
+
+The declaration in `gobigo analyze twice.go` shows the two storage measures separately.
+
+```text
+twice.go
+  func Twice, line 4: Θ(1)
+    additional space: Θ(1) per invocation
+    output space: Θ(1) per invocation
+```
 
 And this is the real `gobigo explain` output for the canonical sum, where the loop qualifies for the linear proof and
 the declaration lifts it:

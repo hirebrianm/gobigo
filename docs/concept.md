@@ -357,6 +357,11 @@ built-in `len`. In a separate single-range example, a conditional increment runs
 so its cumulative cost has an upper bound of `O(n)`. Other indexed forms, additional dimensions,
 arbitrary predicates and dependent bounds remain unsupported.
 
+M3 is in progress. For straight-line scalar functions with one unnamed scalar result, `analyze` and
+`explain` can report additional and output space of `Θ(1)` per invocation. Each requires a storage
+proof independent of time. Input-dependent storage, allocation lifetimes and space annotations
+remain open.
+
 | Milestone | Deliverable and acceptance criteria |
 | --- | --- |
 | M0: Foundation | Establish repositories, project identity, license, Go module, basic CLI, local QA, and CI. Document the annotation ownership format. |

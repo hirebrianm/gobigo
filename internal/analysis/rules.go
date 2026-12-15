@@ -59,6 +59,10 @@ type classification struct {
 	// loop statement alone. Unlike Trips it is conditional, so it carries the
 	// assumptions its lengths rest on, and like Trips it is never composed into a bound.
 	indexed *IndexedPair
+	// space is the logical storage one declaration sets aside per invocation, or nil
+	// when the storage rules prove nothing. It is proved independently of the bound
+	// above, so a constant cost never stands for a constant storage.
+	space *Space
 }
 
 // supported reports whether the classification carries a supported bound.

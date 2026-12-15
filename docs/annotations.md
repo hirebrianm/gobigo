@@ -320,6 +320,9 @@ halving and nested slice ranges. `analyze` and `explain` identify the sizes and 
 Conditional results list their assumptions. Unknown results include a reason. `explain` also shows the
 evidence, exact counts and any cumulative work described in section 3.7.
 
+For supported scalar functions, `analyze` and `explain` report `Θ(1)` additional space and `Θ(1)` output
+space per invocation. The current annotation path leaves space fields out.
+
 `annotate` renders these results at the selected detail level. `strip` removes owned annotations.
 Neither command invents counts, case qualifiers or space measurements. Their terminal summaries
 limit the number of examples. Use `gobigo explain` to inspect every result.
@@ -1189,13 +1192,9 @@ analysis proceeds on what is supported and reports the gap:
 
 ## 7. Examples
 
-The annotated forms in this section are the shapes the implemented serializer, placement rules, and byte model
-produce. The current analysis supplies only the supported time classifications described in section 3; examples that
-use input-size symbols, space measures, cases, execution counts, or optimization guidance show the fuller annotation
-model and are **intended output**, not output captured from today's engine — with one exception: the delivered
-logarithmic block in section 7.4 is output captured from today's engine. Complexity claims follow the cost model of
-the concept document: fixed-width scalars occupy constant storage; logical input sizes, not process memory, define
-`n`.
+The examples use the placement and ownership rules above. Sections 7.4 and 7.5 include current
+loop annotations. Examples with space fields, case distinctions or optimization guidance illustrate
+proposed output. The cost model counts logical input size and treats fixed-width scalars as constant storage.
 
 Code examples are rendered with four-space indentation for readability. Real Go source is conventionally
 tab-indented, and the verification fixtures behind section 7.1 used tabs; indentation is irrelevant to the
@@ -1666,12 +1665,9 @@ Mapping the diagram onto the code: `SEL` is `internal/targets` over `internal/pa
 `internal/annotate`, `CUT` is that same stripping path, `PLAN` corresponds to the placement planning in
 `internal/annotate`, the `PREV` diff is `internal/preview`, and `WR` and `SWR` are `internal/writeback`.
 `internal/workflow` is the loop that walks the selected paths through them and collects the per-file report.
-`internal/analysis` classifies time bounds, and `internal/annotationplan` maps them onto the annotation values a
-`PLAN` carries. The public `annotate` and `strip` commands drive the workflow and print its report, and the `PREV`
-and `HOLD` nodes are exercised through their `--dry-run` and per-file output. The lifecycle is therefore exercised end
-to end over real files, while the complexity values every example in section 7 assumes still go beyond today's engine:
-they carry input-size symbols, space measures, and the best, worst, expected, and amortized forms, none of which the
-current engine reports.
+`internal/analysis` produces the time and storage bounds. `internal/annotationplan` maps supported
+time bounds, sizes and counts into annotations. The public `annotate` and `strip` commands use the same
+workflow for previews and writes. Space estimates currently appear only in `analyze` and `explain`.
 
 ### 8.1 Lifecycle diagram
 
