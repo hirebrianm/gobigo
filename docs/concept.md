@@ -384,6 +384,11 @@ M4 covers three kinds of calls.
   signature and fixed-width cost of the selected operation without loading any dependency.
   The constant-time budget remains inconclusive for those wrappers.
 
+M5 is in progress. The [halving recursion](../README.md#one-halving-recursion) has an established
+time of `Θ(1 + log₂ N)` per invocation for `N = max(1, n)`. The proof checks one base case and a single
+direct call on half the input. Other recursion shapes, stack depth, dependent loops and case-specific
+bounds remain open.
+
 | Milestone | Deliverable and acceptance criteria |
 | --- | --- |
 | M0: Foundation | Establish repositories, project identity, license, Go module, basic CLI, local QA, and CI. Document the annotation ownership format. |
@@ -393,7 +398,7 @@ M4 covers three kinds of calls.
 | M2: Loop analysis | Delivered for linear slice traversals, integer-halving loops, independent nested ranges, the conditional indexed product and a guarded increment. Reference fixtures check counts and local, inclusive and cumulative time. See [the annotation specification](annotations.md), sections 3.7, 7.4 and 7.5. |
 | M3: Space analysis | Delivered for the five cases above. The examples separate fixed and input-dependent storage, working and output space, and peak and cumulative allocation. |
 | M4: Calls and composition | Delivered for slice descriptor reads, same-file scalar leaf calls and the two documented `math/bits` wrappers. Unresolved calls retain their reasons. |
-| M5: Recursion and richer bounds | Support selected recurrences, stack-depth analysis, dependent loop bounds, and justified best/worst/amortized results. |
+| M5: Recursion and richer bounds | Support selected recurrences, stack-depth analysis, dependent loop bounds, and justified best, worst and amortized results. |
 | M6: Educational guidance | Provide symbolic derivations, verified optimization suggestions, time-space trade-offs, and a curated educational algorithm catalog. |
 | M7: Integrations | Consider structured reports, complexity comparisons, complexity regression detection for `check`, editor support, and empirical scaling experiments as separate features. Broader cross-project adoption of the `check` workflow — and turning GoBigO's own source evaluation into an enforced gate rather than the M1.6 advisory inventory — belongs here. |
 

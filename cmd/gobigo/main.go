@@ -87,7 +87,8 @@ nothing and reports inconclusive.
 
 What the analysis reports today:
   Time bounds cover constant-time operations, linear slice traversals,
-  logarithmic integer-halving loops and selected pairs of nested loops.
+  logarithmic integer-halving loops, one direct halving recursion and
+  selected pairs of nested loops.
   Each growing bound names its inputs and scope. Unsupported work stays
   unknown with a reason. A slice's length and capacity are each one
   constant-time read of its descriptor, conditional on len and cap being
@@ -219,6 +220,13 @@ What the analysis reports today:
   signed integer range value on the left and the literal 0 on the right,
   with ==, !=, <, <=, > or >=. The if must have no initializer or else,
   and the integer counter must be local and declared before the loop.
+
+  The direct halving recursion returns zero for n <= 1 and otherwise
+  returns one plus the result of calling itself on n/2. With one named
+  int parameter and one unnamed int result, this exact shape takes
+  Θ(1 + log₂ N) per invocation for N = max(1, n). The proof applies to the
+  declaration. Calls to it stay unknown. No storage or stack bound is
+  inferred for this shape yet.
 
 GoBigO uses single-file type checking without loading imports. The two
 math/bits models above and bounds that depend on built-ins are conditional.

@@ -123,6 +123,23 @@
 // inside either, not a declaration, and not a sibling statement. A loop the declaration
 // lift refuses keeps both records exactly as a proved one does.
 //
+// # One direct halving recursion
+//
+// A declaration of the exact shape
+//
+//	func Depth(n int) int {
+//		if n <= 1 {
+//			return 0
+//		}
+//		return 1 + Depth(n/2)
+//	}
+//
+// has an established time of Θ(1 + log₂ N) per invocation, where
+// N = max(1, n). The function and parameter may be renamed. The checker
+// must resolve the self call and both references to the parameter.
+// Each step halves a positive integer and adds constant work. The proof
+// applies to this declaration alone. Calls to it retain unknown cost.
+//
 // # Inclusive time of nested slice ranges
 //
 // Result.NestedRanges records the independent lengths n and m at outer entry.

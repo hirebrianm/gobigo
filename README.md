@@ -27,7 +27,9 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 
 > **Project status** — M2 loop analysis and M3 space analysis are complete for the examples below.
 > M4 adds slice capacity reads, selected direct calls in the same file and two conditional
-> [math/bits models](#two-modeled-standard-operations). Unsupported loops and dependent bounds remain unknown.
+> [math/bits models](#two-modeled-standard-operations). M5 is in progress and adds
+> [one direct halving recursion](#one-halving-recursion). Unsupported loops, other recursion shapes and dependent
+> bounds remain unknown.
 >
 > The `gobigo` CLI implements `analyze`, `explain`, `check`, `annotate`, `strip`, `help`, and `version`. Analysis
 > covers time and logical storage within a single file. It reports `Θ(1)` for supported constant work and explains any unknowns.
@@ -44,6 +46,8 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 >   `cap`. Another file in the package could shadow the name, so each read stays conditional.
 > - **Direct calls** — `Θ(1)` when both the argument and the called function meet the
 >   [scalar leaf rule](#one-call-one-leaf).
+> - **Direct halving recursion** — `Θ(1 + log₂ N)` per invocation for a base case and one recursive
+>   call on half the input, where `N` is the input value clamped at one.
 > - **Scalar storage** — `Θ(1)` additional space and `Θ(1)` output space for supported scalar functions, reported by
 >   `analyze`, `explain`, and the `annotate` summary block of that declaration alone.
 > - **Slice sum storage** — `Θ(1)` working space and `Θ(1)` output space. Counting the input once gives
@@ -259,8 +263,8 @@ budget: it removes the unit from evaluation, changes nothing the analysis report
 bound from the exclusion. See
 [Excluding expensive but necessary work](#excluding-expensive-but-necessary-work).
 
-A declaration with a proved linear slice traversal, logarithmic halving loop or nested slice traversal
-exceeds the constant budget. The checker requires a bound for the whole declaration. A loop alone,
+A declaration with a proved linear or nested slice traversal, logarithmic halving loop or direct
+halving recursion exceeds the constant budget. The checker requires a bound for the whole declaration. A loop alone,
 an opaque call or missing evidence cannot establish a violation.
 
 Policy configuration and complexity regression detection — comparing a revision against an earlier one — will follow
@@ -1369,6 +1373,40 @@ bits.go
                     model
   analyzed with limitations:
     imports were not loaded: math/bits
+```
+
+#### One halving recursion
+
+**One direct halving recursion costs logarithmic time.** Save this example as `recursion.go`.
+
+```go
+package demo
+
+// Depth counts the halvings of n down to one.
+func Depth(n int) int {
+    if n <= 1 {
+        return 0
+    }
+    return 1 + Depth(n/2)
+}
+```
+
+For `n <= 1`, including negative inputs, `Depth` returns zero immediately. Otherwise it calls
+itself once with `⌊n/2⌋` and adds one. The comparison, division, addition and return take constant
+work around that call. This gives `T(n) = T(⌊n/2⌋) + Θ(1)`.
+
+Let `N = max(1, n)`. There are `1 + ⌊log₂ N⌋` invocations, including the base case. For example,
+`Depth(9)` visits 9, 4, 2 and 1, then returns 3. The declaration exceeds the constant-time budget.
+
+GoBigO checks that the recursive call refers to this function and halves the same parameter.
+The proof applies to the whole declaration. The call itself, the return containing it and
+calls from other functions still have unknown cost. This excerpt comes from
+`gobigo analyze recursion.go`.
+
+```text
+recursion.go
+  func Depth, line 4: Θ(1 + log₂ N)
+    size: N = max(1, n), measured over one invocation of the declaration
 ```
 
 #### Logical storage
@@ -2704,9 +2742,9 @@ without editing files. `make complexity-check` is not one of its dependencies an
 
 ## Limitations
 
-Static analysis cannot reliably determine the exact complexity of every arbitrary program. Recursion, data-dependent
-bounds, dynamic dispatch, concurrency, opaque calls, and memory lifetimes can make a result conditional or
-impossible to establish with the available information.
+Static analysis cannot reliably determine the exact complexity of every arbitrary program. Recursion beyond the one
+exact halving shape, data-dependent bounds, dynamic dispatch, concurrency, opaque calls, and memory lifetimes can make
+a result conditional or impossible to establish with the available information.
 
 Asymptotic complexity is also not a prediction of wall-clock performance. Compiler optimizations, runtime behavior,
 hardware, constant factors, and workload characteristics affect actual performance.

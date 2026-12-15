@@ -314,13 +314,7 @@ func linear(evidence []string, dimension Dimension, reason string) classificatio
 // size: the setup, then the symbol the size is written in.
 func linearExpression(symbol string) string { return "1 + " + symbol }
 
-// logarithmic builds the inclusive Θ(1 + log₂ symbol) bound of one target whose cost
-// is one fixed setup plus one Θ(1) unit for every body entry the size counts.
-//
-// The setup is kept in the expression for the reason linear's is, and it is also the
-// guard the loop evaluates when its size is one and so enters its body not at all.
-// Growth is the logarithmic class, which is the typed half a consumer decides on: the
-// expression is a rendering of it and never the decision.
+// logarithmic includes constant work at the base case or final loop guard.
 func logarithmic(evidence []string, dimension Dimension, reason string) classification {
 	return classification{
 		bound: Bound{

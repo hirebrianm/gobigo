@@ -857,10 +857,10 @@ single-file limitation for the same reason.
 
 This release supports a constant time budget only. A declaration whose bound is
 proved to grow with an input size — today Θ(1 + n), where n is the length of the
-slice a range loop traverses, and Θ(1 + log₂ N), where N is the value the integer
-parameter of a proved halving declaration held at loop entry, clamped from below
-at one — is a proven exceedance of it, and the finding names the declaration, its
-bound, the size it grows in, and the budget. Every
+slice a range loop traverses, and Θ(1 + log₂ N), where N is the integer parameter of
+a proved halving declaration or recursion, held at loop entry or at invocation
+respectively and clamped from below at one — is a proven exceedance of it, and the
+finding names the declaration, its bound, the size it grows in, and the budget. Every
 other shape stays inconclusive rather than becoming a violation: a declaration
 whose bound is unknown, conditional, or not established, a loop the rules could
 not cost, an opaque call, or missing evidence. An exceedance is read from the

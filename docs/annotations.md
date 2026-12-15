@@ -1416,6 +1416,44 @@ does no work and the comparison runs once. The analyzer records both totals in `
 corresponding operations. The assignment's is the annotation above, and the comparison's stays in `gobigo explain`,
 where the loop already reports its count as `Evaluations`. Section 3.7 defines their scope and bounds.
 
+### 7.4a One direct halving recursion
+
+For the [halving example](../README.md#one-halving-recursion), `annotate --detail=statements`
+produces this output, shown with four spaces per indentation level.
+
+```go
+package demo
+
+// gobigo:begin
+// gobigo| Function: Depth
+// gobigo| Input size: N = max(1, n)
+// gobigo| Time: Θ(1 + log₂ N)
+// gobigo:end:sep
+
+// Depth counts the halvings of n down to one.
+func Depth(n int) int {
+    // gobigo:begin
+    // gobigo| Time: unknown (conditional execution is not supported; how many times a branch runs
+    // gobigo+ depends on the condition's value, which this analysis does not evaluate)
+    // gobigo:end
+    if n <= 1 {
+        // gobigo Time: Θ(1)
+        return 0
+    }
+    // gobigo:begin
+    // gobigo| Time: unknown (return is not a supported constant-time operation: the call to Depth is
+    // gobigo+ not a supported operation; this file declares it, but its declaration is not a scalar
+    // gobigo+ leaf, so no constant cost is established for it)
+    // gobigo:end
+    return 1 + Depth(n/2)
+}
+```
+
+The input size is the parameter value at invocation, clamped at one. The declaration includes
+the cost of all recursive calls. Its summary has no loop counters. The statement-level results
+remain independent, so the recursive return keeps its own unknown cost. The constant-time
+budget reports the declaration as over budget with exit status 2.
+
 ### 7.5 Nested loops over independent input collections
 
 GoBigO recognizes the following indexed product inside the complete declaration shown below.
