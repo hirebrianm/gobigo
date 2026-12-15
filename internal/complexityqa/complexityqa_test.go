@@ -81,6 +81,32 @@ func nested() analysis.Bound {
 	}
 }
 
+// triangularPrecondition is the one assumption the pair's counts and its cost share,
+// restated here rather than shared with the analysis, so a change to its wording fails a
+// test.
+const triangularPrecondition = "the predeclared len is not shadowed by a declaration in another file of the " +
+	"same package, which this analysis cannot read"
+
+// triangular is the bound the analyzer reports for a declaration whose proved pair of
+// dependent indexed loops makes its inclusive cost grow in one size squared: a tight
+// bound of the triangular growth class, an expression of "1 + n²", the size carried on
+// the bound's own dimension, conditional on that one precondition, and with the rules
+// that produced it named. The pair's cost is never unconditional, so this fixture never
+// claims one.
+func triangular() analysis.Bound {
+	return analysis.Bound{
+		Kind:       analysis.Theta,
+		Expression: "1 + n²",
+		Growth:     analysis.GrowthTriangular,
+		Dimension: analysis.Dimension{
+			Name: "values", Symbol: "n", Definition: "n = len(values)",
+		},
+		Certainty:   analysis.CertaintyConditional,
+		Assumptions: []string{triangularPrecondition},
+		Evidence:    []string{"the body holds exactly one pair of dependent indexed loops and the rules proved its inclusive cost"},
+	}
+}
+
 // conditional is the same bound resting on an assumption the file cannot settle.
 func conditional() analysis.Bound {
 	bound := constant()
@@ -501,6 +527,118 @@ var (
 func withName(bound analysis.Bound, name, symbol, definition string) analysis.Bound {
 	bound.InnerDimension = analysis.Dimension{Name: name, Symbol: symbol, Definition: definition}
 	return bound
+}
+
+// TestTriangularFactIsProjectedNotProven covers the one triangular bound the analyzer
+// reports, which is conditional on the len precondition.
+//
+// Reasoning: the fact carries the class the comparison orders and the size the bound
+// states, so a report can name what the declaration grows in, and it is not established,
+// which is what keeps the constant budget inconclusive instead of reading a conditional
+// bound as a proven exceedance. The symbol is the size local the loops guard on rather
+// than a letter picked from the parameter, so a renamed declaration projects the same
+// way.
+func TestTriangularFactIsProjectedNotProven(t *testing.T) {
+	renamed := triangular()
+	renamed.Expression = "1 + k²"
+	renamed.Dimension = analysis.Dimension{Name: "xs", Symbol: "k", Definition: "k = len(xs)"}
+
+	for name, bound := range map[string]analysis.Bound{"a size stated in n": triangular(), "a size stated in k": renamed} {
+		fact := complexityqa.FactOf(complexityqa.Declaration{Name: "Pairs", Bound: bound})
+		if fact.Growth != complexityqa.GrowthPolynomial {
+			t.Errorf("%s: bound %+v yielded %+v, want the polynomial class", name, bound, fact)
+		}
+		if fact.Established {
+			t.Errorf("%s: a conditional triangular bound was read as established: %+v", name, fact)
+		}
+		if fact.Dimension != bound.Dimension {
+			t.Errorf("%s: the fact carried %+v, want %+v", name, fact.Dimension, bound.Dimension)
+		}
+		if verdict := complexityqa.Compare(selected(), fact); verdict != complexityqa.VerdictInconclusive {
+			t.Errorf("%s: verdict = %v, want %v", name, verdict, complexityqa.VerdictInconclusive)
+		}
+	}
+}
+
+// TestTriangularFactsFailClosed covers every way a triangular bound can fail to be the
+// one fact the analyzer reports. Each yields no growth class at all, so none is ever an
+// exceedance: a fabricated expression, a class that disagrees with the expression or the
+// dimension beside it, a dimension whose two names are not distinct plain identifiers, a
+// definition not built from the parameter and the symbol alone, a missing rule, a second
+// size, and a certainty the pair's proof never states — established, conditional on
+// nothing, conditional on some other precondition, or conditional on two — are each a
+// claim nobody can check.
+func TestTriangularFactsFailClosed(t *testing.T) {
+	noDimension := triangular()
+	noDimension.Dimension = analysis.Dimension{}
+	emptySymbol := triangular()
+	emptySymbol.Dimension.Symbol = "   "
+	blankName := triangular()
+	blankName.Dimension.Name = "_"
+	sharedName := triangular()
+	sharedName.Dimension.Name = "n"
+	sharedName.Dimension.Definition = "n = len(n)"
+	numericSymbol := triangular()
+	numericSymbol.Dimension.Symbol = "0"
+	numericSymbol.Expression = "1 + 0²"
+	definesANumber := triangular()
+	definesANumber.Dimension.Definition = "0 = len(values)"
+	contradictory := triangular()
+	contradictory.Expression = "1"
+	unproved := triangular()
+	unproved.Certainty = analysis.CertaintyUnknown
+	invented := triangular()
+	invented.Certainty = analysis.CertaintyEstablished
+	conflicted := invented
+	invented.Assumptions = nil
+	unconditional := triangular()
+	unconditional.Assumptions = nil
+	foreignAssumption := triangular()
+	foreignAssumption.Assumptions = []string{"the values are distinct"}
+	twoAssumptions := triangular()
+	twoAssumptions.Assumptions = append(twoAssumptions.Assumptions, "the values are distinct")
+	unevidenced := triangular()
+	unevidenced.Evidence = nil
+	fabricated := triangular()
+	fabricated.Growth = analysis.GrowthNone
+	wrongExpression := triangular()
+	wrongExpression.Expression = "1 + n"
+	innerDimension := triangular()
+	innerDimension.InnerDimension = analysis.Dimension{Name: "ys", Symbol: "m", Definition: "m = len(ys)"}
+	nameMismatch := triangular()
+	nameMismatch.Dimension.Name = "xs"
+
+	cases := map[string]analysis.Bound{
+		"a triangular class with no dimension":          noDimension,
+		"a triangular class whose symbol is blank":      emptySymbol,
+		"a triangular class whose name is blank":        blankName,
+		"a triangular class stating one name twice":     sharedName,
+		"a triangular symbol that is not an identifier": numericSymbol,
+		"a triangular definition that defines a number": definesANumber,
+		"a triangular class stating the constant":       contradictory,
+		"a triangular bound of unknown certainty":       unproved,
+		"a triangular bound claiming to be established": invented,
+		"established with a pending assumption":         conflicted,
+		"a triangular bound conditional on nothing":     unconditional,
+		"a triangular bound on some other precondition": foreignAssumption,
+		"a triangular bound on two preconditions":       twoAssumptions,
+		"a triangular bound with no evidence":           unevidenced,
+		"a triangular expression with no growth class":  fabricated,
+		"a triangular class with the wrong expression":  wrongExpression,
+		"a triangular class with an inner dimension":    innerDimension,
+		"a triangular definition over another name":     nameMismatch,
+	}
+	for name, bound := range cases {
+		t.Run(name, func(t *testing.T) {
+			fact := complexityqa.FactOf(complexityqa.Declaration{Name: "Pairs", Bound: bound})
+			if fact.Supported() || fact.Growth != complexityqa.GrowthUnknown {
+				t.Errorf("bound %+v yielded a fact %+v", bound, fact)
+			}
+			if verdict := complexityqa.Compare(selected(), fact); verdict != complexityqa.VerdictInconclusive {
+				t.Errorf("verdict = %v, want %v", verdict, complexityqa.VerdictInconclusive)
+			}
+		})
+	}
 }
 
 // TestUnsupportedBoundsAreNeverAPass covers every shape of "no bound here". Each

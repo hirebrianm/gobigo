@@ -191,11 +191,11 @@ func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 	conditional := bound.Certainty == analysis.CertaintyConditional
 	// growing reports that the bound carries a typed input size the annotation must
 	// name. It is read from the bound's own fields and never from its expression, so
-	// a bound that merely renders like a growing one gains no size field. Three growth
+	// a bound that merely renders like a growing one gains no size field. Four growth
 	// classes carry one, and the nested one carries two.
 	growing := bound.Dimension.Symbol != "" && bound.Dimension.Definition != "" &&
 		(bound.Growth == analysis.GrowthLinear || bound.Growth == analysis.GrowthLogarithmic ||
-			bound.Growth == analysis.GrowthNestedRanges)
+			bound.Growth == analysis.GrowthNestedRanges || bound.Growth == analysis.GrowthTriangular)
 	// halving is the pair of exact counts of the recognized loop this result reports,
 	// which is present only on that loop's own statement.
 	halving := result.Halving

@@ -390,10 +390,9 @@ direct call on half the input. The declaration reports `Θ(1)` output space and 
 working space, including the stack. At the peak, `1 + ⌊log₂ N⌋` fixed-size logical frames are
 active, including the base case.
 
-For the [triangular traversal](../README.md#example), `explain` reports conditional counts on the
-outer loop. Assuming built-in `len`, there are exactly `n·(n - 1)/2` comparisons. Only the number
-of matches depends on the values. Time bounds for this traversal, other recurrence shapes and
-case-specific bounds remain open.
+For the [triangular traversal](../README.md#example), the function and its outer loop take
+`Θ(1 + n²)` time assuming built-in `len`. Each of the `n·(n - 1)/2` comparisons costs constant
+time whether or not the values match. Other recurrences and case-specific bounds remain open.
 
 | Milestone | Deliverable and acceptance criteria |
 | --- | --- |

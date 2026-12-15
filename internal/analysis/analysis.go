@@ -194,7 +194,7 @@
 //		return count
 //	}
 //
-// carries Result.Triangular on its outer loop and nothing else. The inner
+// carries Result.Triangular only on the outer loop. The inner
 // length is what the outer index leaves of the same slice, so the counts
 // separate a per-entry figure over the outer index from a summed figure over
 // the size alone. There are n outer iterations and n + 1 outer guard
@@ -219,9 +219,21 @@
 // conditional on len resolving to the predeclared built-in, which a sibling
 // file could shadow.
 //
-// No time bound follows from any of this. The loops keep the unknown the
-// ordinary rules give them, the declaration keeps its own, and no annotation
-// field or budget decision is made from a frequency.
+// # Inclusive time of the dependent pair
+//
+// Under the same assumption about len, the outer loop and the function
+// each cost Θ(1 + n²). Both bounds require a separate proof of the work
+// per operation. If that proof fails, only the counts remain.
+//
+// Setup, outer guards and posts, inner initializers and failed inner
+// guards together cost Θ(1 + n). Each pair adds a successful inner guard,
+// one comparison, at most one increment and one inner post. All take
+// constant time. There is no variable-size copy. The leading one includes
+// the initial guard even when the slice is empty.
+//
+// The loop indices increase to n. Both i + 1 and each post value are at
+// most n, so the indices cannot overflow. Counter overflow affects only
+// the returned value. The inner loop has no separate time proof.
 //
 // # Direct calls to scalar leaves
 //
@@ -776,11 +788,8 @@ type NestedRanges struct {
 // guarded increment is the one figure the values decide, so it is carried as the two
 // endpoints of a range and never as a number.
 //
-// A Triangular is not a Bound and never becomes one. It states frequencies only, and
-// the inclusive time of both loops and of the enclosing declaration stays exactly what
-// the ordinary rules report beside it. The record is conditional, because every figure
-// counts iterations against a length and a len a sibling file shadows would settle a
-// different quantity.
+// The counts assume that len is the predeclared built-in. The proof of
+// inclusive time is separate and may fail even when the counts are known.
 //
 // A nil Triangular on a Result states no counts, which is the case for every statement
 // the rules do not recognize as the outer loop of this pair.

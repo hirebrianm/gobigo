@@ -217,7 +217,11 @@ What the analysis reports today:
   For the triangular CountEqualPairs example, explain shows the guard
   and body counts on the outer loop. Assuming built-in len, the inner
   loop compares n·(n - 1)/2 pairs. The guarded increment runs between
-  zero and that many times. Both loops still have unknown time.
+  zero and that many times. The outer loop and the function both cost
+  Θ(1 + n²) per entry and per invocation under that same assumption.
+  Even when no values match, each pair requires one comparison.
+  The inner loop's own time remains unknown. The constant-time budget
+  stays inconclusive because this file alone cannot rule out shadowing.
 
   A range with only "if v > 0 { count++ }" takes Θ(1 + n). The condition
   runs n times. The increment runs 0 to n times depending on the values.

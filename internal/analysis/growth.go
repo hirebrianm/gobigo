@@ -57,6 +57,9 @@ const (
 	// zero. It is a total over one invocation and not a peak, so it says nothing
 	// about how much storage is in reach at any one moment.
 	GrowthProductAllocation
+	// GrowthTriangular describes a dependent traversal over a single
+	// input of length n, including setup even when there are no pairs.
+	GrowthTriangular
 )
 
 // logarithmicExpression renders the bounded function of a bound that grows with the
@@ -81,4 +84,9 @@ func ConditionalBufferExpression(outerSymbol, innerSymbol string) string {
 // the lifetime proof: outerSymbol × innerSymbol backing elements.
 func ProductAllocationExpression(outerSymbol, innerSymbol string) string {
 	return outerSymbol + "·" + innerSymbol
+}
+
+// TriangularExpression includes the initial guard when the slice is empty.
+func TriangularExpression(symbol string) string {
+	return "1 + " + symbol + "²"
 }

@@ -28,9 +28,12 @@
 //
 // # The supported verdict
 //
-// A proved linear, logarithmic or nested range bound exceeds a constant
-// budget. FactOf checks the typed growth class, expression and dimensions.
-// Compare requires unconditional evidence. Inconsistent facts and unsupported
+// A proved linear, logarithmic or nested range bound exceeds a constant budget.
+// FactOf checks the typed growth class, expression and dimensions, and reads the
+// dependent triangular bound only through the one shape the analysis proves for it,
+// which is always conditional. Compare requires unconditional evidence, so a bound
+// that is only conditional stays inconclusive whatever class it states, and a
+// triangular bound is never a proven exceedance. Inconsistent facts and unsupported
 // declarations remain inconclusive.
 //
 // # Coverage is not a pass
@@ -540,11 +543,11 @@ func FactOf(declaration Declaration) Fact { return factOf(declaration.Bound) }
 // The class decides the consistency the bound has to satisfy. The constant class
 // states no input size, so its expression is exactly "1" and it carries no dimension
 // at all: a size beside a Θ(1) is a claim the two halves cannot both be right about.
-// A growing class must state a size a reader can resolve — a real parameter, the one
-// approved symbol for it, and a definition built from exactly those two — and must
+// A growing class must state a size a reader can resolve — a real parameter, a symbol
+// that class approves for it, and a definition built from exactly those two — and must
 // write that same symbol into its expression, because a bound that grows in a size a
 // reader cannot find is a claim nobody can check. Anything else — no class, a class
-// outside the two read here, or a set of fields that disagrees with itself — yields no
+// outside the ones read here, or a set of fields that disagrees with itself — yields no
 // fact.
 func factOf(bound analysis.Bound) Fact {
 	if !bound.Supported() || bound.Kind != analysis.Theta {
@@ -599,6 +602,16 @@ func factOf(bound analysis.Bound) Fact {
 			Established: established,
 			Evidence:    bound.Evidence,
 			Dimension:   bound.Dimension,
+		}
+	case analysis.GrowthTriangular:
+		// This single-size polynomial always depends on built-in len.
+		if !bound.ValidTriangularTime() {
+			return Fact{}
+		}
+		return Fact{
+			Growth:    GrowthPolynomial,
+			Evidence:  bound.Evidence,
+			Dimension: bound.Dimension,
 		}
 	case analysis.GrowthNestedRanges:
 		// The class is compared as polynomial because that is the class this

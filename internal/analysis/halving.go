@@ -44,14 +44,15 @@ const (
 // to obtain either count.
 func halvingFormula(symbol string) string { return "⌊log₂ " + symbol + "⌋" }
 
-// classifyFor tries a whole-declaration indexed proof first. The triangular and the
-// halving rules can also report exact counts when their time bounds remain unknown.
+// classifyFor tries a whole-declaration indexed proof first. The triangular rule proves
+// a cost for the pair it recognizes and the halving rule reports exact counts whose
+// time bound can stay unknown.
 func (a *analyzer) classifyFor(loop *ast.ForStmt) classification {
 	if shape, ok := a.indexedFacts(loop); ok {
 		return a.indexedLoop(shape)
 	}
-	if fact, ok := a.triangularFacts(loop); ok {
-		return a.triangularLoop(fact)
+	if shape, ok := a.triangularFacts(loop); ok {
+		return a.triangularLoop(shape)
 	}
 	facts, ok := a.halvingFacts(loop)
 	if !ok {

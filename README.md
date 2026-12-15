@@ -28,7 +28,7 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 > **Project status** — M2 loop analysis and M3 space analysis are complete for the examples below.
 > M4 adds slice capacity reads, selected direct calls in the same file and two conditional
 > [math/bits models](#two-modeled-standard-operations). M5 adds
-> [direct halving recursion](#one-halving-recursion) and conditional counts for the
+> [direct halving recursion](#one-halving-recursion) and a conditional time bound for the
 > [equal-pair comparison](#example).
 >
 > The `gobigo` CLI implements `analyze`, `explain`, `check`, `annotate`, `strip`, `help`, and `version`. Analysis
@@ -48,6 +48,8 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 >   [scalar leaf rule](#one-call-one-leaf).
 > - **Direct halving recursion** — `Θ(1 + log₂ N)` per invocation for a base case and one recursive
 >   call on half the input, where `N` is the input value clamped at one.
+> - **Dependent pair of indexed loops** — `Θ(1 + n²) (conditional)` per invocation for the equal-pair
+>   comparison, where `n` is the slice length at entry. The bound assumes `len` is the built-in.
 > - **Scalar storage** — `Θ(1)` additional space and `Θ(1)` output space for supported scalar functions, reported by
 >   `analyze`, `explain`, and the `annotate` summary block of that declaration alone.
 > - **Slice sum storage** — `Θ(1)` working space and `Θ(1)` output space. Counting the input once gives
@@ -130,12 +132,12 @@ GoBigO is intended to help developers:
 
 ## Example
 
-Consider the following function, which counts pairs of equal integers. The annotation format makes the intended
-analysis visible alongside the original implementation. Every generated line carries its own `gobigo` ownership
-marker, so a comment a human adds inside a block is detectable rather than silently absorbed; the format is
-specified in [docs/annotations.md](docs/annotations.md). This example illustrates the planned output. Today, `explain` reports
-the comparison and increment counts described below. The time, space and optimization fields shown
-here are still illustrative for this function.
+This function counts unordered pairs of equal integers. The comments illustrate the planned
+[annotation format](docs/annotations.md). Every generated line has a `gobigo` marker so the tool
+can detect a human comment inside a block.
+
+Today, GoBigO reports a conditional time bound and explains the loop counts. Separate case bounds,
+storage figures and optimization advice for this example are still planned.
 
 ```go
 // gobigo:begin
@@ -177,20 +179,16 @@ func CountEqualPairs(values []int) int {
 }
 ```
 
-The inner loop executes a decreasing number of times as the outer loop advances. Although it does not perform n
-iterations on every pass, the combined number of comparisons grows quadratically:
+For each index `i`, the inner loop compares one value with every value to its right.
+The final outer iteration makes no comparison.
 
 ```text
-(n-1) + (n-2) + ... + 1 + 0 = n(n-1)/2 = Θ(n²)
+(n-1) + (n-2) + ... + 1 + 0 = n(n-1)/2
 ```
 
-That iteration count depends only on `n`. What *is* input-value dependent is the `count++` statement inside the
-comparison: it is constant-time when executed, but it runs zero times or once for every pair depending on the
-data. The annotation reports the two separately — `Iterations` for the loop, `Executions` for the conditional
-statement — because they are different claims.
-
-**What GoBigO reports today.** For this exact function, `gobigo explain` lists the counts on the
-outer loop. They assume that `len` is the built-in function. A sibling file could shadow it.
+**What GoBigO reports today.** For this exact function, `gobigo explain` shows the following
+counts on the outer loop. They assume that `len` is the built-in function. A sibling file could
+shadow it.
 
 | Operation | Per outer iteration `i` | Over the entire traversal |
 | --- | --- | --- |
@@ -202,8 +200,13 @@ For four elements there are six comparisons and ten inner guard evaluations. Fou
 produce zero increments. Four equal values produce six. The outer guard runs five times either way.
 These are mathematical counts. They make no guarantee that the result fits in an `int`.
 
-Both loop time bounds and the declaration's time remain unknown. The counts do not change
-`annotate` output or the result of `check`.
+Each comparison costs constant time, including the optional increment. Setup and the final
+failed guards add linear overhead. Even an empty slice requires one outer guard. That gives
+`Θ(1 + n²) (conditional)` for one traversal and for the whole function.
+
+`annotate` shows the size, time and assumption on the function and, from `blocks` onward, on the
+outer loop. The inner loop's own time remains unknown. The counts appear only in `explain`.
+`check --max-time=constant` stays inconclusive because it cannot verify the assumption about `len`.
 
 A frequency-map approach can avoid enumerating the pairs:
 

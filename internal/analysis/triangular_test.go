@@ -1,6 +1,7 @@
 package analysis_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -104,8 +105,7 @@ type triangularNames struct{ parameter, size, outer, inner string }
 // the record separates a per-entry figure over the outer index from a summed figure over
 // the size alone, and carries the guarded increment as two endpoints because the values
 // decide it. The counts are conditional on len and belong to the outer statement alone,
-// while the time of both loops and of the declaration stays exactly what the ordinary
-// rules report, because no bound is composed from a frequency.
+// and the cost stated beside them is TestTriangularPairStatesItsTime's subject.
 func TestTriangularPairStatesItsCounts(t *testing.T) {
 	src := triangularFixture()
 	report, _ := analyzeSource(t, src)
@@ -136,29 +136,122 @@ func TestTriangularPairStatesItsCounts(t *testing.T) {
 		t.Errorf("the record is carried by %d results, want 1", carriers)
 	}
 
-	// No bound is composed, so the outer loop, the inner loop and the declaration keep
-	// the unknown they already had, the outer loop keeps its own reason, and every child
-	// record is untouched.
-	for _, anchor := range []string{"func CountEqualPairs(", triangularOuter, triangularInner, triangularGuard} {
+	// The proved cost belongs to the outer loop and to the declaration that holds it, and
+	// nothing else. The inner loop and the guarded if keep the unknowns the ordinary rules
+	// gave them, and no target gains a record the rules do not prove for it.
+	for _, anchor := range []string{triangularInner, triangularGuard} {
 		each := resultAt(t, report, src, anchor)
 		if each.Time.Supported() {
 			t.Errorf("%s states a bound %s", anchor, describeBound(each))
-		}
-		if each.Triangular != nil && anchor != triangularOuter {
-			t.Errorf("%s carries the pair's counts", anchor)
 		}
 		if each.Trips != nil || each.Indexed != nil || each.NestedRanges != nil || each.Halving != nil {
 			t.Errorf("%s carries a record the rules do not prove for it: %+v", anchor, each)
 		}
 	}
-	if got := resultAt(t, report, src, triangularOuter).Reason; !strings.Contains(got, "loops are not supported") {
-		t.Errorf("the outer loop lost its own reason: %q", got)
+	for _, anchor := range []string{"func CountEqualPairs(", triangularOuter} {
+		each := resultAt(t, report, src, anchor)
+		if each.Trips != nil || each.Indexed != nil || each.NestedRanges != nil || each.Halving != nil {
+			t.Errorf("%s carries a record the rules do not prove for it: %+v", anchor, each)
+		}
 	}
 	if got := describeBound(resultAt(t, report, src, triangularBody)); got != "Θ(1)/established" {
 		t.Errorf("the guarded increment states %s, want Θ(1)/established", got)
 	}
 	if resultAt(t, report, src, triangularGuard).Cumulative != nil {
 		t.Error("the guarded block gained a cumulative record")
+	}
+}
+
+// TestTriangularPairStatesItsTime covers the cost the pair carries beside its counts.
+//
+// Reasoning: the counts and the bound are two separate claims, so the bound is checked as
+// its own typed value and never read out of a rendered figure. Both carriers state the
+// same size and the same one precondition, and the size is the local the loops guard on
+// rather than a letter picked from the parameter, which is what the renamed declarations
+// pin. A bound that grows states one size for this class, so an inner dimension beside it
+// would be a field the class has no meaning for.
+func TestTriangularPairStatesItsTime(t *testing.T) {
+	cases := map[string]struct {
+		src   string
+		outer string
+		names triangularNames
+	}{
+		"the reference declaration": {
+			src:   triangularFixture(),
+			outer: triangularOuter,
+			names: triangularNames{"values", "n", "i", "j"},
+		},
+		"every name replaced": {
+			src:   triangularRenamed,
+			outer: "for left := 0; left < total; left++ {",
+			names: triangularNames{"xs", "total", "left", "right"},
+		},
+		"the parameter owns the default size letter": {
+			src:   triangularOwnsN,
+			outer: "for i := 0; i < size; i++ {",
+			names: triangularNames{"n", "size", "i", "j"},
+		},
+		"unicode identifiers": {
+			src:   triangularUnicode,
+			outer: "for 甲 := 0; 甲 < 长度; 甲++ {",
+			names: triangularNames{"数据", "长度", "甲", "乙"},
+		},
+	}
+
+	for name, testCase := range cases {
+		t.Run(name, func(t *testing.T) {
+			report, _ := analyzeSource(t, testCase.src)
+			if report.IllTyped {
+				t.Fatalf("the fixture does not type-check: %v", report.TypeErrors)
+			}
+			size := analysis.Dimension{
+				Name:       testCase.names.parameter,
+				Symbol:     testCase.names.size,
+				Definition: testCase.names.size + " = len(" + testCase.names.parameter + ")",
+			}
+			for _, anchor := range []string{"func CountEqualPairs(", testCase.outer} {
+				bound := resultAt(t, report, testCase.src, anchor).Time
+				if !bound.Supported() {
+					t.Fatalf("%s states no bound", anchor)
+				}
+				if bound.Kind != analysis.Theta {
+					t.Errorf("%s states kind %v, want Θ", anchor, bound.Kind)
+				}
+				if bound.Growth != analysis.GrowthTriangular {
+					t.Errorf("%s states growth %d, want the triangular class", anchor, bound.Growth)
+				}
+				if want := "1 + " + testCase.names.size + "²"; bound.Expression != want {
+					t.Errorf("%s states %q, want %q", anchor, bound.Expression, want)
+				}
+				if bound.Dimension != size {
+					t.Errorf("%s states size %+v, want %+v", anchor, bound.Dimension, size)
+				}
+				if bound.InnerDimension != (analysis.Dimension{}) {
+					t.Errorf("%s carries a second size %+v", anchor, bound.InnerDimension)
+				}
+				if bound.Certainty != analysis.CertaintyConditional {
+					t.Errorf("%s states certainty %v, want conditional", anchor, bound.Certainty)
+				}
+				if len(bound.Assumptions) != 1 || !strings.Contains(bound.Assumptions[0], "len") {
+					t.Errorf("%s lists assumptions %v, want the one len precondition", anchor, bound.Assumptions)
+				}
+				if len(bound.Evidence) == 0 {
+					t.Errorf("%s carries no evidence", anchor)
+				}
+			}
+			// The declaration is lifted from the loop's own proof, so the two agree on the
+			// size and on the condition and neither invents a second one.
+			loop := resultAt(t, report, testCase.src, testCase.outer)
+			declared := resultAt(t, report, testCase.src, "func CountEqualPairs(")
+			if declared.Time.Expression != loop.Time.Expression ||
+				declared.Time.Dimension != loop.Time.Dimension ||
+				!slices.Equal(declared.Time.Assumptions, loop.Time.Assumptions) {
+				t.Errorf("the declaration states %+v and the loop %+v", declared.Time, loop.Time)
+			}
+			if declared.Triangular != nil {
+				t.Error("the declaration carries the pair's counts")
+			}
+		})
 	}
 }
 
@@ -282,6 +375,14 @@ func TestTriangularReferenceCounts(t *testing.T) {
 	pair := resultAt(t, report, src, triangularOuter).Triangular
 	if pair == nil {
 		t.Fatal("the outer loop carries no triangular record")
+	}
+
+	// The cost does not depend on the values, which is what the pair work's at most one
+	// increment clause buys, so every input shape below is stated against this one bound.
+	decl := resultAt(t, report, src, "func CountEqualPairs(")
+	bound := decl.Time
+	if bound.Expression != analysis.TriangularExpression("n") || bound.Certainty != analysis.CertaintyConditional {
+		t.Fatalf("the declaration states %s", describeBound(decl))
 	}
 
 	for _, size := range []int{0, 1, 2, 4} {
@@ -544,6 +645,10 @@ func TestTriangularRefusals(t *testing.T) {
 				if result.Triangular != nil {
 					t.Errorf("the %s result %q states the pair's counts:\n%s",
 						result.Kind, result.Name, dumpResults(report))
+				}
+				if result.Time.Growth == analysis.GrowthTriangular {
+					t.Errorf("the %s result %q states the pair's cost %s:\n%s",
+						result.Kind, result.Name, describeBound(result), dumpResults(report))
 				}
 				if result.Kind == analysis.TargetFunction && result.Name == "CountEqualPairs" &&
 					result.Time.Supported() {
