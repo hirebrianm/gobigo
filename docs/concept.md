@@ -354,8 +354,8 @@ loop bound only when the proof covers the full invocation.
 For two independent slice lengths, setup matters even when the product of the lengths is zero.
 Nested ranges and the indexed product both cost `Θ(1 + n·(m + 1))`. The indexed result assumes
 built-in `len`. In a separate single-range example, a conditional increment runs zero to `n` times,
-so its cumulative cost has an upper bound of `O(n)`. Other indexed forms, additional dimensions,
-arbitrary predicates and dependent bounds remain unsupported.
+so its cumulative cost has an upper bound of `O(n)`. Other indexed forms, additional dimensions and arbitrary predicates
+remain outside these time proofs.
 
 M3 covers five reference cases. The CLI and declaration summaries report logical storage per invocation.
 
@@ -390,7 +390,10 @@ direct call on half the input. The declaration reports `Θ(1)` output space and 
 working space, including the stack. At the peak, `1 + ⌊log₂ N⌋` fixed-size logical frames are
 active, including the base case.
 
-Other recursion shapes, dependent loops and case-specific bounds remain open.
+For the [triangular traversal](../README.md#example), `explain` reports conditional counts on the
+outer loop. Assuming built-in `len`, there are exactly `n·(n - 1)/2` comparisons. Only the number
+of matches depends on the values. Time bounds for this traversal, other recurrence shapes and
+case-specific bounds remain open.
 
 | Milestone | Deliverable and acceptance criteria |
 | --- | --- |

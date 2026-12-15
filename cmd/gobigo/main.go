@@ -214,6 +214,11 @@ What the analysis reports today:
   and each inner traversal costs Θ(1 + m). These results assume built-in len.
   A sibling file could shadow it, so the constant budget is inconclusive.
 
+  For the triangular CountEqualPairs example, explain shows the guard
+  and body counts on the outer loop. Assuming built-in len, the inner
+  loop compares n·(n - 1)/2 pairs. The guarded increment runs between
+  zero and that many times. Both loops still have unknown time.
+
   A range with only "if v > 0 { count++ }" takes Θ(1 + n). The condition
   runs n times. The increment runs 0 to n times depending on the values.
   Both counts are zero for an empty slice. The comparison must use a fresh

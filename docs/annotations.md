@@ -1500,6 +1500,15 @@ is `n - i - 1` and whose total is `n(n-1)/2 = Θ(n²)`. Both depend only on `n`,
 is input-value dependent is the execution count of a conditional statement *inside* that body — the README's
 `CountEqualPairs` example illustrates exactly that distinction.
 
+For the exact triangular example, `explain` lists conditional counts on the outer loop.
+Assuming built-in `len`, the outer guard runs `n + 1` times. Each inner traversal has one final
+failed guard, giving `n - i` guard evaluations for outer index `i` and `n·(n + 1)/2` in total.
+An empty slice skips the inner loop. A singleton still requires one inner guard.
+
+The last index read is below `n` and the terminating value is at most `n`. The formulas describe
+mathematical counts, so they do not guarantee that the returned counter fits in a Go `int`.
+No time bound or annotation field follows from these counts alone.
+
 For **slice ranges**, `explain` reports the exact counts on the outer statement. There are `n` inner
 traversals, `m` inner iterations per traversal and `n·m` inner body executions. A range has no explicit
 condition count. Each inner traversal pays for setup, including when `m = 0`.

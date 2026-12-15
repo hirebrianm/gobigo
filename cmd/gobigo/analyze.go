@@ -27,6 +27,9 @@ const base = "."
 const model = "Bounds are inclusive: per invocation of a function or closure, and per execution of a " +
 	"statement or expression. Files are checked in isolation, so uncovered work stays unknown."
 
+// The generic loop diagnostic would contradict the counts shown by explain.
+const triangularReason = "the iteration counts are known under an assumption, but the inclusive time stays unknown"
+
 // runAnalysis implements analyze and explain. The two differ only in what they
 // print: analyze summarizes the named declarations, and explain adds every
 // statement, expression, and function literal result with the evidence behind it.
@@ -236,7 +239,7 @@ func (r *runner) result(res analysis.Result, depth int) {
 	text := indent + entry(res) + "\n"
 	body := strings.Repeat("  ", depth+2)
 	if !res.Supported() || r.detail {
-		text += block(body, "", []string{res.Reason})
+		text += block(body, "", []string{r.reason(res)})
 	}
 	if size := timeSize(res); size != "" {
 		text += block(body, "size", []string{size})
@@ -253,6 +256,9 @@ func (r *runner) result(res analysis.Result, depth int) {
 	if res.Indexed != nil && r.detail {
 		text += block(body, "indexed counts", []string{indexedCounts(res.Indexed)})
 	}
+	if res.Triangular != nil && r.detail {
+		text += block(body, "triangular counts", triangularCounts(res.Triangular))
+	}
 	if res.Cumulative != nil {
 		text += block(body, "cumulative work", []string{cumulativeWork(res.Cumulative, res.Kind)})
 	}
@@ -266,6 +272,14 @@ func (r *runner) result(res analysis.Result, depth int) {
 		text += r.space(res, body)
 	}
 	r.write(r.stdout, text)
+}
+
+// Only explain displays conditional counts for this otherwise unknown loop.
+func (r *runner) reason(res analysis.Result) string {
+	if r.detail && res.Triangular != nil && !res.Supported() {
+		return triangularReason
+	}
+	return res.Reason
 }
 
 // space renders the declaration's storage measures. A conditional proof, the
@@ -509,6 +523,27 @@ func indexedCounts(pair *analysis.IndexedPair) string {
 		"The body runs %s times in total. An empty outer slice skips all inner checks.",
 		pair.OuterIterations, pair.OuterEvaluations, pair.InnerLine,
 		pair.InnerIterations, pair.InnerEvaluations, pair.BodyExecutions)
+}
+
+// triangularCounts separates each traversal from totals over the pair.
+func triangularCounts(pair *analysis.Triangular) []string {
+	symbol, outer, inner := pair.Size.Symbol, pair.Outer, pair.Inner
+	lines := []string{"size: " + pair.Size.Definition + ", the length every figure is stated in"}
+	for _, assumption := range pair.Assumptions {
+		lines = append(lines, "assuming: "+assumption)
+	}
+	return append(lines,
+		"outer loop: "+pair.OuterIterations+" body entries, "+pair.OuterEvaluations+" guard evaluations",
+		"inner loop at line "+strconv.Itoa(pair.InnerLine)+": index "+inner+" starts at "+outer+" + 1, entered "+
+			pair.InnerEntries+" times",
+		"measured "+pair.Scope+", each "+outer+" with 0 ≤ "+outer+" < "+symbol+": "+pair.InnerIterations+
+			" inner iterations, "+pair.InnerEvaluations+" inner guard evaluations",
+		"over the whole pair: "+pair.PairIterations+" inner iterations and as many comparisons",
+		"over the whole pair: "+pair.PairEvaluations+" inner guard evaluations",
+		"guarded increment: "+pair.IncrementLower+" to "+pair.IncrementUpper+", decided by which values are equal",
+		"no exact figure and no distribution over the values is claimed for it",
+		"every figure is a count in the mathematical integers, never a Go int product",
+	)
 }
 
 // cumulativeWork states one operation's cumulative work over one entry into the loop

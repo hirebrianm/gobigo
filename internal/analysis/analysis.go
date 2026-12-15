@@ -177,6 +177,52 @@
 // may shadow len. Under the built-in, each loop tests its guard once more
 // than it enters its body. An empty outer slice never starts the inner loop.
 //
+// # Dependent triangular loop counts
+//
+// The declaration
+//
+//	func CountEqualPairs(values []int) int {
+//		n := len(values)
+//		count := 0
+//		for i := 0; i < n; i++ {
+//			for j := i + 1; j < n; j++ {
+//				if values[i] == values[j] {
+//					count++
+//				}
+//			}
+//		}
+//		return count
+//	}
+//
+// carries Result.Triangular on its outer loop and nothing else. The inner
+// length is what the outer index leaves of the same slice, so the counts
+// separate a per-entry figure over the outer index from a summed figure over
+// the size alone. There are n outer iterations and n + 1 outer guard
+// evaluations, the inner loop entered n times, and for each i below n,
+// n - i - 1 inner iterations and n - i inner guard evaluations. Summed over
+// the pair the inner iterations and the guarded comparisons both total
+// n·(n - 1)/2 and the inner guard evaluations total n·(n + 1)/2. An empty
+// input makes no comparison and a single element makes exactly one inner
+// guard evaluation.
+//
+// The guarded increment is the one figure the values decide, so it is carried
+// as the two endpoints of a range from zero to n·(n - 1)/2 and never as a
+// number, and no distribution over the values is claimed. The terminating
+// guard is the one that evaluates at n and fails, so the largest index either
+// body reads is below n. Every formula is in the mathematical integers and
+// none is evaluated in a Go int, so nothing is claimed about the overflow of
+// the returned counter.
+//
+// The whole declaration is verified before any count is granted, and every
+// reference is matched by the checker's own object identity, so the counts are
+// stated in the source's own names however it spells them. The record is
+// conditional on len resolving to the predeclared built-in, which a sibling
+// file could shadow.
+//
+// No time bound follows from any of this. The loops keep the unknown the
+// ordinary rules give them, the declaration keeps its own, and no annotation
+// field or budget decision is made from a frequency.
+//
 // # Direct calls to scalar leaves
 //
 // A scalar leaf is a non-generic free function with one named, nonblank
@@ -512,6 +558,9 @@ type Result struct {
 	NestedRanges *NestedRanges
 	// Indexed holds conditional counts on the outer loop of an indexed product.
 	Indexed *IndexedPair
+	// Triangular holds conditional dependent counts on the outer loop of a pair
+	// whose inner length is what the outer index leaves of the same slice.
+	Triangular *Triangular
 	// Space holds per-invocation logical storage. Nil means unknown.
 	Space *Space
 }
@@ -713,6 +762,70 @@ type NestedRanges struct {
 	// Certainty is how much evidence supports the counts. It is never conditional:
 	// a rule that leaves a precondition unsettled states no counts at all.
 	Certainty Certainty
+	// Evidence names the facts that establish the counts, one clause per fact.
+	Evidence []string
+}
+
+// Triangular is the set of exact loop counts one recognized pair of dependent indexed
+// loops states.
+//
+// The pair runs the outer index over the whole input and the inner index over what is
+// left of it, so the inner count depends on the outer one and neither is an independent
+// length. The counts therefore separate a per-entry figure, which names the outer index,
+// from the two figures summed over the whole pair, which name only the size. The
+// guarded increment is the one figure the values decide, so it is carried as the two
+// endpoints of a range and never as a number.
+//
+// A Triangular is not a Bound and never becomes one. It states frequencies only, and
+// the inclusive time of both loops and of the enclosing declaration stays exactly what
+// the ordinary rules report beside it. The record is conditional, because every figure
+// counts iterations against a length and a len a sibling file shadows would settle a
+// different quantity.
+//
+// A nil Triangular on a Result states no counts, which is the case for every statement
+// the rules do not recognize as the outer loop of this pair.
+type Triangular struct {
+	// Scope states what every count is measured against, which is one entry into the
+	// outer loop this result belongs to.
+	Scope string
+	// Size is the input size every count is stated in, read once from the length of
+	// the declaration's slice parameter into the local both loops guard on.
+	Size Dimension
+	// Outer and Inner are the names the source gives the outer and the inner index,
+	// so a per-entry formula names the very identifier the loops use.
+	Outer string
+	Inner string
+	// InnerLine is the physical line the inner loop statement starts at, which is
+	// how a report tells the two loops of the pair apart. It is the statement's own
+	// position, read from the syntax tree, and no source is rescanned to find it.
+	InnerLine int
+	// OuterIterations and OuterEvaluations count the outer loop's body entries and
+	// its guard evaluations over the whole pair.
+	OuterIterations  string
+	OuterEvaluations string
+	// InnerEntries counts how often the inner loop is entered over the whole pair.
+	InnerEntries string
+	// InnerIterations and InnerEvaluations are the two per-entry figures, each
+	// written over the size and the outer index name.
+	InnerIterations  string
+	InnerEvaluations string
+	// PairIterations and PairEvaluations are the two figures summed over the whole
+	// pair. The first counts the inner body entries and the guarded comparisons both,
+	// and the second counts the inner guard evaluations.
+	PairIterations  string
+	PairEvaluations string
+	// IncrementLower and IncrementUpper are the two endpoints of the range the
+	// guarded increment covers. It depends on which values are equal, so no exact
+	// figure and no distribution over the values is claimed.
+	IncrementLower string
+	IncrementUpper string
+	// Certainty is how much evidence supports the counts. It is conditional, because
+	// the size comes from a built-in this analysis cannot settle for the whole
+	// package.
+	Certainty Certainty
+	// Assumptions lists the preconditions the counts depend on that the analyzed
+	// file could not settle.
+	Assumptions []string
 	// Evidence names the facts that establish the counts, one clause per fact.
 	Evidence []string
 }

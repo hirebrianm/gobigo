@@ -60,6 +60,11 @@ type classification struct {
 	// loop statement alone. Unlike Trips it is conditional, so it carries the
 	// assumptions its lengths rest on, and like Trips it is never composed into a bound.
 	indexed *IndexedPair
+	// triangular is the set of exact dependent counts one recognized pair of indexed
+	// loops states, or nil for every statement the rules do not recognize. It belongs
+	// to the outer loop statement alone, and like Indexed it is conditional, so it
+	// carries the assumptions its size rests on and is never composed into a bound.
+	triangular *Triangular
 	// space is the logical storage one declaration sets aside per invocation, or nil
 	// when the storage rules prove nothing. It is proved independently of the bound
 	// above, so a constant cost never stands for a constant storage.

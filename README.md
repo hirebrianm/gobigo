@@ -27,9 +27,9 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 
 > **Project status** — M2 loop analysis and M3 space analysis are complete for the examples below.
 > M4 adds slice capacity reads, selected direct calls in the same file and two conditional
-> [math/bits models](#two-modeled-standard-operations). M5 is in progress and adds
-> [one direct halving recursion](#one-halving-recursion). Unsupported loops, other recursion shapes and dependent
-> bounds remain unknown.
+> [math/bits models](#two-modeled-standard-operations). M5 adds
+> [direct halving recursion](#one-halving-recursion) and conditional counts for the
+> [equal-pair comparison](#example).
 >
 > The `gobigo` CLI implements `analyze`, `explain`, `check`, `annotate`, `strip`, `help`, and `version`. Analysis
 > covers time and logical storage within a single file. It reports `Θ(1)` for supported constant work and explains any unknowns.
@@ -133,8 +133,9 @@ GoBigO is intended to help developers:
 Consider the following function, which counts pairs of equal integers. The annotation format makes the intended
 analysis visible alongside the original implementation. Every generated line carries its own `gobigo` ownership
 marker, so a comment a human adds inside a block is detectable rather than silently absorbed; the format is
-specified in [docs/annotations.md](docs/annotations.md). This example uses the fuller planned complexity model; the
-current `annotate` command emits only the supported time classifications described below.
+specified in [docs/annotations.md](docs/annotations.md). This example illustrates the planned output. Today, `explain` reports
+the comparison and increment counts described below. The time, space and optimization fields shown
+here are still illustrative for this function.
 
 ```go
 // gobigo:begin
@@ -187,6 +188,22 @@ That iteration count depends only on `n`. What *is* input-value dependent is the
 comparison: it is constant-time when executed, but it runs zero times or once for every pair depending on the
 data. The annotation reports the two separately — `Iterations` for the loop, `Executions` for the conditional
 statement — because they are different claims.
+
+**What GoBigO reports today.** For this exact function, `gobigo explain` lists the counts on the
+outer loop. They assume that `len` is the built-in function. A sibling file could shadow it.
+
+| Operation | Per outer iteration `i` | Over the entire traversal |
+| --- | --- | --- |
+| Inner loop guard | `n - i` | `n·(n + 1)/2` |
+| Pair comparison | `n - i - 1` | `n·(n - 1)/2` |
+| Increment on equality | `0` to `n - i - 1` | `0` to `n·(n - 1)/2` |
+
+For four elements there are six comparisons and ten inner guard evaluations. Four distinct values
+produce zero increments. Four equal values produce six. The outer guard runs five times either way.
+These are mathematical counts. They make no guarantee that the result fits in an `int`.
+
+Both loop time bounds and the declaration's time remain unknown. The counts do not change
+`annotate` output or the result of `check`.
 
 A frequency-map approach can avoid enumerating the pairs:
 
