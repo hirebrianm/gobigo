@@ -45,7 +45,8 @@ const (
 func halvingFormula(symbol string) string { return "⌊log₂ " + symbol + "⌋" }
 
 // classifyFor tries a whole-declaration indexed proof first. The triangular rule proves
-// a cost for the pair it recognizes and the halving rule reports exact counts whose
+// a cost for the pair it recognizes, the carry rule states one amortized average for the
+// inner loop it recognizes, and the halving rule reports exact counts whose
 // time bound can stay unknown.
 func (a *analyzer) classifyFor(loop *ast.ForStmt) classification {
 	if shape, ok := a.indexedFacts(loop); ok {
@@ -53,6 +54,9 @@ func (a *analyzer) classifyFor(loop *ast.ForStmt) classification {
 	}
 	if shape, ok := a.triangularFacts(loop); ok {
 		return a.triangularLoop(shape)
+	}
+	if fact, ok := a.amortizedFacts(loop); ok {
+		return amortizedLoop(fact)
 	}
 	facts, ok := a.halvingFacts(loop)
 	if !ok {

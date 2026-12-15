@@ -265,6 +265,9 @@ func (r *runner) result(res analysis.Result, depth int) {
 	if res.Triangular != nil && r.detail {
 		text += block(body, "triangular counts", triangularCounts(res.Triangular, res.Supported()))
 	}
+	if measure := res.AmortizedMeasure(); measure != nil && r.detail {
+		text += block(body, "amortized", amortizedLines(measure))
+	}
 	if cases != nil {
 		text += block(body, "", searchCaseLines(cases))
 		if r.detail {
@@ -580,6 +583,36 @@ func triangularCounts(pair *analysis.Triangular, withBound bool) []string {
 		lines = append(lines, "assuming: "+assumption)
 	}
 	return lines
+}
+
+// amortizedLines states one justified amortized average: the operation it is taken over,
+// the sequence it is taken over, the domain that sequence holds, the two figures the
+// average comes from, and the facts behind them, one item per line.
+//
+// The operation and the sequence are stated first and every time, because the figure on
+// its own is the one thing here that can be misread. It is an average over one named
+// sequence of executions of one loop, and it says nothing about any single execution of
+// it: one execution can run far more than the average and still leave the average where
+// it is. The domain is stated before the summed figure it qualifies, so the inequality is
+// never read as holding at a size the sequence does not hold for, and the size at which
+// the sequence is empty is named as claiming no average. The per-execution time of that
+// loop stays the unknown this same result reports.
+func amortizedLines(measure *analysis.Amortized) []string {
+	average := analysis.Bound{
+		Kind:       measure.Kind,
+		Expression: measure.Expression,
+		Certainty:  measure.Certainty,
+	}
+	lines := []string{
+		measure.Operation,
+		"sequence: " + measure.Sequence,
+		"the average is over that sequence only for " + measure.Parameter + " > 0. An invocation at " +
+			measure.Parameter + " ≤ 0 performs no operation and claims no average",
+		"successful iterations summed over the sequence: " + measure.SuccessfulIterations,
+		"work summed over the sequence: " + measure.TotalWork + ", so the average per operation is " +
+			report.Bound(average) + " (" + measure.Certainty.String() + ")",
+	}
+	return append(lines, measure.Evidence...)
 }
 
 // searchCaseLines states the two cases of one recognized scan, each on its own line, with

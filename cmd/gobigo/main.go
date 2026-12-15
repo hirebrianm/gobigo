@@ -237,6 +237,13 @@ What the analysis reports today:
   reported. No iteration annotation exists for this shape yet, and no
   statement inside it changed.
 
+  In CountCarries, one operation is an entire inner traversal.
+  For n > 0, explain shows Θ(1) amortized time across the n operations
+  of one invocation. For n ≤ 0 there are no operations and no average.
+  From --detail=blocks upward, annotate states the sequence and the
+  amortized time on the inner loop. A single operation can take longer.
+  The constant budget stays inconclusive.
+
   A range with only "if v > 0 { count++ }" takes Θ(1 + n). The condition
   runs n times. The increment runs 0 to n times depending on the values.
   Both counts are zero for an empty slice. The comparison must use a fresh

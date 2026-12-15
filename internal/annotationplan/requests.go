@@ -187,6 +187,11 @@ func foldsExpressions(level Detail) bool { return level.width() >= widthExpressi
 //     `Time (worst)` instead of `Time`, because the analysis proved two
 //     conditional bounds of the scan and no single one, and it names the one
 //     size both are stated in and the one precondition they share.
+//   - One justified amortized average. The inner loop of the carry-counting shape
+//     states `Time (amortized)` beside the `Time` that stays unknown, and names in
+//     `Assumptions` the sequence that average is taken over, because an average over
+//     no stated sequence is an average over nothing. `Assumptions` is block-only, so
+//     the annotation is a block.
 //
 // Declaration summaries place storage after time and frequency. When
 // time is unknown, conditional storage supplies the size and assumptions.
@@ -216,6 +221,10 @@ func annotationFor(result analysis.Result, kind target, counts *triangularCounts
 	// analysis's own gate, present only on that declaration's own result, and each case a
 	// bound of one case rather than the cost of the declaration.
 	cases := result.Cases()
+	// amortized is the one justified average per operation of one named sequence,
+	// selected by the analysis's own gate, present only on the inner loop it describes,
+	// and never a bound of that loop's own execution.
+	amortized := result.AmortizedMeasure()
 	// cumulative is the work one operation of a proved loop performs over a single
 	// entry into it. Its own size is the enclosing loop's, not the operation's Θ(1)
 	// bound's, which carries none.
@@ -225,7 +234,7 @@ func annotationFor(result analysis.Result, kind target, counts *triangularCounts
 	space, conditionalSpace := declarationSpace(result)
 
 	annotation := annotate.Annotation{Block: kind == targetDecl || conditional || growing || cumulative != nil ||
-		halving != nil || counts != nil || cases != nil}
+		halving != nil || counts != nil || cases != nil || amortized != nil}
 	if label, name := symbolLabel(result); label != "" {
 		annotation.Fields = append(annotation.Fields, annotate.Field{Label: label, Value: name})
 	}
@@ -272,6 +281,19 @@ func annotationFor(result analysis.Result, kind target, counts *triangularCounts
 	} else {
 		annotation.Fields = append(annotation.Fields,
 			annotate.Field{Label: "Time", Value: boundValue(result, counts)})
+	}
+	if amortized != nil {
+		// The average beside the unknown. The two answer different questions: `Time` is
+		// the cost of one execution of this loop, which the analysis states nothing
+		// about, and this is the average work per operation over the sequence the
+		// record names in `Assumptions` below.
+		annotation.Fields = append(annotation.Fields,
+			annotate.Field{Label: "Time (amortized)",
+				Value: measureValue(analysis.Bound{
+					Kind:       amortized.Kind,
+					Expression: amortized.Expression,
+					Certainty:  amortized.Certainty,
+				})})
 	}
 	if halving != nil {
 		// The two exact counts of this very loop, each scoped to one entry into it and
@@ -335,6 +357,12 @@ func annotationFor(result analysis.Result, kind target, counts *triangularCounts
 		// All conditional storage measures share these assumptions.
 		annotation.Fields = append(annotation.Fields,
 			annotate.Field{Label: "Assumptions", Value: join(conditionalSpace.Assumptions)})
+	case amortized != nil:
+		// The sequence the average is taken over, and the parameter range that
+		// sequence holds. It is named here because the `Time` above states nothing and
+		// the field below would otherwise read as a per-execution constant.
+		annotation.Fields = append(annotation.Fields,
+			annotate.Field{Label: "Assumptions", Value: join(amortized.Assumptions)})
 	}
 	if !annotation.Block && !fitsCompact(annotation) {
 		annotation.Block = true

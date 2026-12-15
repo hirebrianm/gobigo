@@ -384,7 +384,7 @@ M4 covers three kinds of calls.
   signature and fixed-width cost of the selected operation without loading any dependency.
   The constant-time budget remains inconclusive for those wrappers.
 
-M5 is in progress. The [halving recursion](../README.md#one-halving-recursion) has an established
+M5 covers the following reference cases. The [halving recursion](../README.md#one-halving-recursion) has an established
 time of `Θ(1 + log₂ N)` per invocation for `N = max(1, n)`. The proof checks one base case and a single
 direct call on half the input. The declaration reports `Θ(1)` output space and `Θ(1 + log₂ N)`
 working space, including the stack. At the peak, `1 + ⌊log₂ N⌋` fixed-size logical frames are
@@ -398,6 +398,11 @@ The [first-match scan](annotations.md#73-linear-traversal-with-early-return-and-
 has separate conditional time bounds. The best case takes Θ(1) and the worst takes Θ(1 + n).
 A match at the front stops the scan immediately. An absent target requires all n comparisons.
 Both cases assume built-in len. The constant-time budget remains inconclusive.
+
+The [binary carry example](../README.md#amortized-time-for-binary-carries) treats a whole inner
+traversal as one operation. For `n > 0` the `n` operations in one invocation perform Θ(n) work
+in total. This gives Θ(1) amortized per operation. For `n ≤ 0` there is no average. The budget
+remains inconclusive because no single-execution time follows from this average.
 
 | Milestone | Deliverable and acceptance criteria |
 | --- | --- |
@@ -435,6 +440,8 @@ Initial fixtures should include:
 | Slice length and indexing | Constant local cost for ordinary supported operations. |
 | Linear traversal | Θ(n) traversal time for a constant-cost body. |
 | Independent nested traversals | Θ(nm) for a constant-cost inner body when both dimensions grow. |
+| First-match scan | Best Θ(1), worst Θ(1 + n), conditional on built-in len. |
+| Binary carries | For n > 0, fewer than n successful inner iterations across n operations. Θ(1) amortized per operation. |
 | Triangular traversal | Θ(1 + n²) assuming built-in len. Exactly n(n-1)/2 comparisons and at most as many increments. |
 | Doubling loop | Θ(log n) under a documented termination/no-overflow assumption. |
 | Conditional increments | Constant local cost; cumulative upper bound, not necessarily a tight bound. |

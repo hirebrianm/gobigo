@@ -252,6 +252,9 @@ Reconciliations made by this table:
   because they count distinct things, and each carries a mandatory scope qualifier.
 - **The `Condition` label is retired.** A condition's cost is reported under `Time`, whose default scope for a
   condition target is per evaluation; the number of evaluations is reported under `Evaluations`.
+- **`Time (amortized)`** gives the average cost per operation over the sequence named in
+  `Assumptions`. The field belongs to the operation. Its ordinary `Time` describes a single
+  execution and can remain unknown.
 - **Certainty is per bound, not per annotation.** The former annotation-level `Status` field is not rendered.
   Each bound carries its own certainty tag (section 3.5). The information model still derives an overall status
   for terminal reports, but annotations do not restate it.
@@ -412,6 +415,17 @@ Rules the analyzer must follow:
 - `expected` and `amortized` results are reported only when the probabilistic model or operation sequence is
   explicitly stated in `Assumptions`.
 - The compact form renders the case qualifier in the label, e.g. `Time (worst): Θ(n)`.
+
+**Binary carries.** For the [carry-counting loop](../README.md#amortized-time-for-binary-carries),
+one operation includes the entire inner traversal. In one invocation with `n > 0`, the outer
+index visits `0` through `n - 1` in order. The inner body executes fewer than `n` times in
+total, although it executes three times for `i = 7`. Setup and the final guard contribute
+constant work per operation. The total cost is `Θ(n)`, giving `Θ(1)` amortized time.
+For `n ≤ 0` no operation runs and no average is claimed.
+
+At `blocks` and higher detail, only the inner loop receives the amortized field and sequence.
+The ordinary time stays unknown. The average supplies no bound for the declaration, callers
+or budget check.
 
 **Hash-map operations are the standing example.** A map operation's cost is an *expected* bound under an
 explicitly stated cost model (such as uniform hashing), never a worst-case bound: the Go language

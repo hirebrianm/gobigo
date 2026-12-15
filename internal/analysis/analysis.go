@@ -17,13 +17,10 @@
 //     does not include the cost of declaring the function, and it never includes
 //     a nested closure's body unless that body is actually invoked.
 //
-// No expected or amortized case is claimed anywhere, and Result.Time is never
-// a case distinction. Every bound there is a statement about the cost of the
-// target for any input, which for a constant-time operation makes the case
-// distinction vacuous. The one place a case is stated at all is the
-// first-match scan below, which carries its best and worst bounds as two
-// separate conditional records beside an unknown single time rather than as
-// one bound of the target.
+// Result.Time describes individual executions. Two shapes carry other
+// measures beside an unknown single time. The first-match scan has
+// separate best and worst cases. The binary carry loop has an amortized
+// time over a specified sequence. Neither assumes an input distribution.
 //
 // # Loop trip counts and linear time
 //
@@ -259,6 +256,29 @@
 // remains unknown, so neither case can determine a budget verdict.
 // The rule checks each reference by object identity and requires the
 // exact control flow shown above.
+//
+// # Amortized time for binary carries
+//
+//	func CountCarries(n int) int {
+//	    total := 0
+//	    for i := 0; i < n; i++ {
+//	        for x := i; x%2 == 1; x /= 2 {
+//	            total++
+//	        }
+//	    }
+//	    return total
+//	}
+//
+// One operation is a complete execution of the inner loop. For n > 0,
+// the outer index runs from 0 through n-1. The inner loop runs once for
+// each trailing one of i. For k >= 1, exactly floor(n/2^k) values have
+// at least k trailing ones. The sum is less than n. Setup and a final
+// failed guard per operation give Θ(n) total work and Θ(1) amortized
+// time. For n <= 0 there is no average.
+//
+// The proof checks the whole shape by object identity and verifies
+// fixed-width costs. Only the inner loop carries Result.Amortized.
+// Neither it nor the function gains a single-execution time bound.
 //
 // # Direct calls to scalar leaves
 //
@@ -604,6 +624,13 @@ type Result struct {
 	// read it through Result.Cases, which refuses a record that is absent,
 	// unsound, or contradicted by a supported bound.
 	Search *SearchCases
+	// Amortized holds one justified amortized time bound over one named sequence of
+	// operations. It belongs to the inner loop statement of the carry-counting shape
+	// alone, and Result.Time stays the per-execution bound beside it, unknown.
+	// Consumers read it through Result.AmortizedMeasure, which refuses a record
+	// that is absent, malformed, off a target kind it cannot describe, or
+	// contradicted by a supported bound.
+	Amortized *Amortized
 	// Space holds per-invocation logical storage. Nil means unknown.
 	Space *Space
 }

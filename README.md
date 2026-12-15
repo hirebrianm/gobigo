@@ -25,12 +25,12 @@ declarations, expressions, function calls, branches, and loops contribute to tha
 
 Its goal is to make complexity analysis a practical part of writing, reviewing, and understanding real Go programs.
 
-> **Project status** — M2 loop analysis and M3 space analysis are complete for the examples below.
-> M4 adds slice capacity reads, selected direct calls in the same file and two conditional
-> [math/bits models](#two-modeled-standard-operations). M5 adds
-> [direct halving recursion](#one-halving-recursion), a conditional time bound for the
-> [equal-pair comparison](#example), and two conditional time cases for a
-> [first-match scan](docs/annotations.md#73-linear-traversal-with-early-return-and-input-dependent-paths).
+> **Project status** — The reference examples through M5 are implemented. M2 covers loop
+> analysis and M3 covers logical storage. M4 adds capacity reads, selected same-file calls and
+> two conditional [math/bits models](#two-modeled-standard-operations). M5 covers
+> [halving recursion](#one-halving-recursion), [dependent loops](#example),
+> [best and worst search times](docs/annotations.md#73-linear-traversal-with-early-return-and-input-dependent-paths)
+> and [amortized time](#amortized-time-for-binary-carries).
 >
 > The `gobigo` CLI implements `analyze`, `explain`, `check`, `annotate`, `strip`, `help`, and `version`. Analysis
 > covers time and logical storage within a single file. It reports `Θ(1)` for supported constant work and explains any unknowns.
@@ -53,6 +53,8 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 >   comparison, where `n` is the slice length at entry. The bound assumes `len` is the built-in.
 > - **First-match scan** — best case `Θ(1)` for a match at the front, worst case `Θ(1 + n)`
 >   for a last-position match or an absent target. Both assume built-in `len`.
+> - **Binary carries** — `Θ(1)` amortized per inner traversal over one complete sequence of
+>   `n > 0` operations. Individual traversals can take longer.
 > - **Scalar storage** — `Θ(1)` additional space and `Θ(1)` output space for supported scalar functions, reported by
 >   `analyze`, `explain`, and the `annotate` summary block of that declaration alone.
 > - **Slice sum storage** — `Θ(1)` working space and `Θ(1)` output space. Counting the input once gives
@@ -1428,6 +1430,49 @@ recursion.go
     output space: Θ(1) per invocation
     stack space: Θ(1 + log₂ N) per invocation
 ```
+
+#### Amortized time for binary carries
+
+When a binary number increases by one, each trailing one produces a carry.
+Save this example as `carries.go` and run `gobigo explain carries.go`.
+
+```go
+package demo
+
+func CountCarries(n int) int {
+    total := 0
+    for i := 0; i < n; i++ {
+        for x := i; x % 2 == 1; x /= 2 {
+            total++
+        }
+    }
+    return total
+}
+```
+
+One operation is a complete traversal of the inner loop, including initialization and the
+final failed guard. For `n = 8` the operation costs vary even though the code is the same.
+
+| Outer index `i` | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Binary | 000 | 001 | 010 | 011 | 100 | 101 | 110 | 111 |
+| Inner body executions | 0 | 1 | 0 | 2 | 0 | 1 | 0 | 3 |
+
+Those eight operations execute the body seven times. In general, an index has at least
+`k` trailing ones exactly when `i + 1` is divisible by `2^k`. For `n > 0`, summing over all
+positions gives fewer than `n` inner body executions.
+
+```text
+⌊n/2⌋ + ⌊n/4⌋ + ⌊n/8⌋ + ... < n
+```
+
+Each operation also pays for setup and one failed guard. With constant work per step,
+the full sequence takes `Θ(n)` time. Dividing by `n` gives **`Θ(1)` amortized per operation**.
+For `n ≤ 0` there are no operations and no average.
+
+`annotate --detail=blocks` puts `Time (amortized): Θ(1)` on the inner loop and names the
+sequence in `Assumptions`. Its single-execution time and the function's own time remain
+unknown. The constant-time budget remains inconclusive.
 
 #### Logical storage
 

@@ -70,6 +70,12 @@ type classification struct {
 	// to the declaration alone, rides beside an unknown bound that is never replaced
 	// by one of the cases, and is never composed into anything.
 	search *SearchCases
+	// amortized is one justified amortized time bound over one named sequence of
+	// operations, or nil for every target the rules prove no such bound about. It
+	// belongs to the inner loop statement alone, rides beside an unknown
+	// per-execution bound that is never replaced by the average, and is never
+	// composed into anything.
+	amortized *Amortized
 	// space is the logical storage one declaration sets aside per invocation, or nil
 	// when the storage rules prove nothing. It is proved independently of the bound
 	// above, so a constant cost never stands for a constant storage.
