@@ -65,6 +65,15 @@ func isFixedWidthScalar(typ types.Type) bool {
 	return info&types.IsNumeric != 0 || info&types.IsBoolean != 0
 }
 
+// isBooleanType includes named booleans and aliases.
+func isBooleanType(typ types.Type) bool {
+	if typ == nil {
+		return false
+	}
+	basic, ok := underlyingOf(typ).(*types.Basic)
+	return ok && basic.Info()&types.IsBoolean != 0
+}
+
 // underlyingOf returns the type the runtime actually stores, with aliases and
 // named types resolved down to it.
 //

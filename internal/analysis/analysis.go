@@ -362,6 +362,9 @@
 //   - Indexing a slice or array with a scalar index is Θ(1): bounds checking and
 //     address arithmetic are both constant, and neither depends on the
 //     container's length.
+//   - Short-circuit && and || cost Θ(1) when both operands have constant
+//     cost per evaluation. Even if the left operand decides the result,
+//     the proof requires both bounds and retains their assumptions.
 //   - Assigning a fixed-width scalar copies a fixed number of bytes, so it is
 //     Θ(1). Copying an aggregate is a different question the model does not
 //     answer, so such a copy is reported unknown rather than bounded.

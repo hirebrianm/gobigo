@@ -94,6 +94,10 @@ What the analysis reports today:
   constant-time read of its descriptor, conditional on len and cap being
   the built-ins.
 
+  For && and ||, Go may skip the right operand. GoBigO reports Θ(1)
+  only if both operands have constant cost. Any assumptions on either
+  side also apply to the result.
+
   A direct call to a scalar leaf in this file takes Θ(1) when evaluating
   the argument has established constant cost. The checker must resolve
   the function itself. A leaf takes one named scalar parameter and returns

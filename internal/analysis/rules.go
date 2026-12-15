@@ -131,6 +131,19 @@ func constantPerExecution(class classification) bool {
 	return hasEvidence(bound.Evidence)
 }
 
+// constantPerEvaluation accepts a conditional cost only when promote can
+// carry every reported assumption into the enclosing expression.
+func constantPerEvaluation(class classification) bool {
+	if !constantCost(class.bound) {
+		return false
+	}
+	if class.bound.Certainty == CertaintyEstablished {
+		return len(class.assumptions) == 0 && len(class.bound.Assumptions) == 0
+	}
+	return class.bound.Certainty == CertaintyConditional && len(class.assumptions) > 0 &&
+		slices.Equal(class.bound.Assumptions, statedAssumptions(class.assumptions))
+}
+
 // hasEvidence reports whether every entry of an evidence list names a rule: the list
 // is non-empty and no entry is empty or blank whitespace. An evidence list whose
 // entries are all blank names nothing that supports the bound it is attached to.
@@ -746,7 +759,8 @@ func (a *analyzer) classifyExprOnce(expr ast.Expr) classification {
 // string operand is not: concatenation copies the operands and comparison can
 // scan them, so its cost depends on their length, which the analysis does not
 // model. A boolean operand has no arithmetic meaning but is a fixed-width
-// scalar, so a comparison of two booleans is constant.
+// scalar, so a comparison of two booleans is constant. Both operands are
+// classified before either is judged, so none is dropped.
 func (a *analyzer) classifyBinary(binary *ast.BinaryExpr) classification {
 	left := a.classifyExpr(binary.X)
 	right := a.classifyExpr(binary.Y)
@@ -758,6 +772,8 @@ func (a *analyzer) classifyBinary(binary *ast.BinaryExpr) classification {
 	}
 
 	switch {
+	case binary.Op == token.LAND || binary.Op == token.LOR:
+		return a.classifyBoolean(binary, left, right)
 	case isComparison(binary.Op):
 		return a.classifyComparison(binary, left, right)
 	case isArithmetic(binary.Op):
@@ -765,6 +781,34 @@ func (a *analyzer) classifyBinary(binary *ast.BinaryExpr) classification {
 	default:
 		return unknown(fmt.Sprintf("binary operator %s is not a supported operation", binary.Op))
 	}
+}
+
+// classifyBoolean classifies a short-circuit && or || over two boolean operands.
+// Go evaluates the right one only when the left does not decide the result, so
+// both must independently carry a tight constant bound per evaluation.
+func (a *analyzer) classifyBoolean(binary *ast.BinaryExpr, left, right classification) classification {
+	if !isBooleanType(a.evidence.typeOf(binary)) {
+		return unknown("the boolean operation does not have a resolved boolean result")
+	}
+	for _, operand := range []ast.Expr{binary.X, binary.Y} {
+		if !a.evidence.resolved(operand) || !isBooleanType(a.evidence.typeOf(operand)) {
+			return unknown(describe(operand) + " is not a resolved boolean operand of a " + binary.Op.String())
+		}
+	}
+	if !constantPerEvaluation(left) || !constantPerEvaluation(right) {
+		return unsupported("the boolean operation is not a supported constant-time operation",
+			"an operand does not carry a tight constant cost per evaluation with real evidence and no input size")
+	}
+	skipped := "true"
+	if binary.Op == token.LAND {
+		skipped = "false"
+	}
+	return promote(
+		[]string{"both operands resolve to booleans and each costs Θ(1) per evaluation"},
+		fmt.Sprintf("short-circuit %s costs Θ(1). The left operand costs Θ(1). "+
+			"If it is %s, Go skips the right operand. Otherwise the right operand also costs Θ(1)", binary.Op, skipped),
+		left, right,
+	)
 }
 
 // classifyComparison classifies a comparison of two resolved scalars.

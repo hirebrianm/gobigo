@@ -51,6 +51,8 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 >   `cap`. Another file in the package could shadow the name, so each read stays conditional.
 > - **Direct calls** — `Θ(1)` when both the argument and the called function meet the
 >   [scalar leaf rule](#one-call-one-leaf).
+> - **Short-circuit booleans** — `&&` and `||` cost `Θ(1)` when both operands have a proven
+>   constant cost. The result retains the assumptions of both operands.
 > - **Direct halving recursion** — `Θ(1 + log₂ N)` per invocation for a base case and one recursive
 >   call on half the input, where `N` is the input value clamped at one.
 > - **Dependent pair of indexed loops** — `Θ(1 + n²) (conditional)` per invocation for the equal-pair
@@ -906,9 +908,23 @@ GoBigO can still recognize two `math/bits` wrappers under explicit assumptions a
 
 **What the rules cover.** Constant-time operations include fixed-width scalar arithmetic and comparison,
 slice length and capacity reads, supported scalar indexing, a direct call to a scalar leaf of the same
-file, and the two modeled `math/bits` wrappers. Separate rules handle the loop shapes listed above.
+file, a short-circuit `&&` or `||` over two independently proved constant boolean operands, and the
+two modeled `math/bits` wrappers. Separate rules handle the loop shapes listed above.
 Opaque calls, other imported operations, unsupported conversions and ill-typed subtrees remain
 unknown. An unknown result gives no evidence that a cost grows.
+
+For example, this range check takes constant time on either path.
+
+```go
+// InRange reports whether x lies in [lo, hi).
+func InRange(x, lo, hi int) bool {
+    return x >= lo && x < hi
+}
+```
+
+If `x < lo`, Go skips the second comparison. Otherwise it performs both. Each comparison
+costs `Θ(1)`, so the function costs `Θ(1)` per call. GoBigO checks both operands even when
+one appears decisive. For example, `true || slow()` stays unknown if the cost of `slow()` is unknown.
 
 The engine checks both the destination and the source of an assignment. An index reached through an
 opaque call has an unknown cost even if the stored value is a scalar. A return also depends on the

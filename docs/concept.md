@@ -446,6 +446,7 @@ Initial fixtures should include:
 | Fixture | Expected property under its stated cost model |
 | --- | --- |
 | Fixed-width arithmetic | Constant local time and additional storage. |
+| Short-circuit boolean predicate | Θ(1) when both operands have constant cost, retaining any assumptions from either side. |
 | Slice length and indexing | Constant local cost for ordinary supported operations. |
 | Linear traversal | Θ(n) traversal time for a constant-cost body. |
 | Independent nested traversals | Θ(nm) for a constant-cost inner body when both dimensions grow. |
