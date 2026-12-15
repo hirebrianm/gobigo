@@ -45,9 +45,11 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 >   `Θ(1 + n)` total logical space.
 > - **Slice clone storage** — `Θ(1)` additional space, `Θ(n)` output space and `Θ(n)` cumulative allocation.
 > - **Frequency map storage** — `Θ(1 + d)` additional space for `d` distinct keys and `Θ(1)` output space.
+> - **Allocation lifetime** — `Θ(1 + min(1, n)·m)` working space, `Θ(1)` output space and `Θ(n·m)` cumulative
+>   allocation for a loop that allocates a fresh buffer at each entry and keeps no reference to it.
 >
-> The clone and map estimates assume that the built-ins resolve as expected and allocations succeed.
-> GoBigO leaves their time bounds unknown.
+> The clone, map and lifetime estimates assume that the built-ins resolve as expected and allocations succeed.
+> GoBigO leaves their time bounds unknown. Each describes logical storage and reachability, not physical memory.
 >
 > The analyzer checks the body separately before assigning a loop bound. A function can inherit that
 > bound when its other statements do constant work, preserve the inputs and reach the loop exactly once.
@@ -1379,6 +1381,56 @@ pairs.go
 
 The [generated summary](docs/annotations.md#77-map-based-optimization-and-time-space-trade-off)
 lists the size, both measures and their shared assumptions.
+
+**Working space for an allocation lifetime.** Save this example as `lifetime.go`.
+
+```go
+package demo
+
+// Copied counts how many elements the loop copied into a throwaway buffer.
+func Copied(rounds, values []int) int {
+    total := 0
+    for range rounds {
+        tmp := make([]int, len(values))
+        total += copy(tmp, values)
+    }
+    return total
+}
+```
+
+Let `n = len(rounds)` and `m = len(values)`. Each iteration copies `m` elements into a fresh buffer.
+Only the integer returned by `copy` reaches the accumulator. No reference to the buffer survives
+the iteration, so the peak includes at most one buffer.
+
+Working space is `Θ(1 + min(1, n)·m)`. The frame contributes constant space even when `rounds` is
+empty. Cumulative allocation counts all `n` buffers over the invocation, or `Θ(n·m)` elements.
+The returned counter takes `Θ(1)` space.
+
+A sibling file could shadow any of the three built-ins, so the estimates assume they are available and that
+the allocation succeeds. Time and total space remain unknown. The following excerpt comes from
+`gobigo analyze lifetime.go`.
+
+```text
+lifetime.go
+  func Copied, line 4: unknown
+    Copied is not a supported constant-time function: the inclusive cost of a range loop
+    is not composed
+    size: n = len(rounds) and m = len(values), measured over one invocation of the
+          declaration
+    additional space: Θ(1 + min(1, n)·m) (conditional) per invocation
+    output space: Θ(1) (conditional) per invocation
+    cumulative allocation: Θ(n·m) (conditional) per invocation
+    conditional on:
+        make, len and copy resolve to the built-ins
+        allocation succeeds
+```
+
+`explain` adds the evidence behind the three measures, each stated in the letters the proof assigned to the two
+lengths. Those are the first two of `n`, `m`, `p` and `q` that name neither parameter, so a declaration whose
+parameters are already named `n` and `m` states its sizes in `p` and `q` instead.
+
+These estimates describe logical reachability. They exclude heap bytes, spare capacity and the timing
+of garbage collection. The annotation summary still omits this two-dimensional storage estimate.
 
 **A loop's body count is a frequency, not a bound.** The first increment of loop analysis counts exactly how many
 times the body of a bounded range loop is entered per entry into that loop, and `explain` states it under `body

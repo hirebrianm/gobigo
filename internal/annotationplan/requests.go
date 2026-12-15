@@ -476,6 +476,8 @@ func measureValue(bound analysis.Bound) string {
 // declarationSpace selects validated storage and any shared conditions.
 // Today's conditional storage rules require unknown time. A supported
 // time bound could have its own size and assumptions, so decline conflicts.
+// The allocation lifetime proof is declined until two-dimensional storage
+// summaries are ready, so annotations stay byte-identical for this increment.
 func declarationSpace(result analysis.Result) (*analysis.Space, *analysis.Bound) {
 	if result.Kind != analysis.TargetFunction {
 		return nil, nil
@@ -484,11 +486,21 @@ func declarationSpace(result analysis.Result) (*analysis.Space, *analysis.Bound)
 	if space == nil || !space.Supported() {
 		return nil, nil
 	}
+	if isLifetimeSpace(*space) {
+		return nil, nil
+	}
 	measure := space.ConditionalMeasure()
 	if measure != nil && result.Time.Supported() {
 		return nil, nil
 	}
 	return space, measure
+}
+
+// isLifetimeSpace reports whether a space record carries the allocation
+// lifetime proof, which is declined for annotation until two-dimensional
+// storage summaries are ready.
+func isLifetimeSpace(space analysis.Space) bool {
+	return space.Additional.Growth == analysis.GrowthConditionalBuffer
 }
 
 // spaceFields renders the storage measures in v1 field order.

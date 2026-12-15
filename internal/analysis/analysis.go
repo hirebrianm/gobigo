@@ -162,6 +162,14 @@
 // conditional on the built-ins and on the allocation succeeding, and the proof
 // states no total space.
 //
+// The temporary buffer proof covers a range over a slice of length n.
+// Each iteration copies m elements from the second slice into a fresh buffer.
+// Only the integer result of copy survives the iteration. Peak working space
+// is Θ(1 + min(1, n)·m), including a constant frame even for zero iterations.
+// Output space is Θ(1) and cumulative allocation is Θ(n·m). All three assume
+// built-in make, len and copy and successful allocation. The proof concerns
+// logical reachability and makes no prediction about garbage collection.
+//
 // The frequency map pattern reports conditional storage as well. The map holds
 // one fixed-size logical entry per distinct key, entries accumulate through the
 // traversal with no deletion, and duplicates update an existing entry, so peak

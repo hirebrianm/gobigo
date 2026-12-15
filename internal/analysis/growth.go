@@ -43,6 +43,20 @@ const (
 	// GrowthLinearElements counts logical backing elements without a setup
 	// term. At length zero both the output and allocation counts are zero.
 	GrowthLinearElements
+	// GrowthConditionalBuffer counts the working storage of a loop that binds one
+	// fresh buffer per iteration and keeps no reference to it past that iteration,
+	// so nothing retains one and the peak is one buffer rather than one per
+	// iteration. The peak is Θ(1 + min(1, n)·m) over the two sizes the bound
+	// carries: one logical buffer of the InnerDimension size when the Dimension
+	// count is positive, and only the constant frame when it is not. Like
+	// GrowthProductAllocation it states both sizes.
+	GrowthConditionalBuffer
+	// GrowthProductAllocation counts cumulative backing elements across all
+	// iterations of a loop that allocates one buffer per iteration. The total is
+	// the product of the two sizes the bound carries, and zero where either is
+	// zero. It is a total over one invocation and not a peak, so it says nothing
+	// about how much storage is in reach at any one moment.
+	GrowthProductAllocation
 )
 
 // logarithmicExpression renders the bounded function of a bound that grows with the
@@ -54,4 +68,17 @@ func logarithmicExpression(symbol string) string { return "1 + log₂ " + symbol
 // The leading 1 covers setup when the outer slice is empty.
 func NestedExpression(outerSymbol, innerSymbol string) string {
 	return "1 + " + outerSymbol + "·(" + innerSymbol + " + 1)"
+}
+
+// ConditionalBufferExpression gives the working storage expression of the
+// lifetime proof: one logical buffer of innerSymbol elements when the outer
+// count is positive, otherwise just the constant frame.
+func ConditionalBufferExpression(outerSymbol, innerSymbol string) string {
+	return "1 + min(1, " + outerSymbol + ")·" + innerSymbol
+}
+
+// ProductAllocationExpression gives the cumulative allocation expression of
+// the lifetime proof: outerSymbol × innerSymbol backing elements.
+func ProductAllocationExpression(outerSymbol, innerSymbol string) string {
+	return outerSymbol + "·" + innerSymbol
 }

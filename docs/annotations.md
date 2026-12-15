@@ -443,9 +443,12 @@ Four distinctions are mandatory, and the vocabulary keeps them separate:
 2. **Auxiliary versus output space.** The result a caller receives is **output** space, not auxiliary space.
    Reporting an allocated result as auxiliary space overstates the function's working memory.
 3. **Cumulative allocation versus peak retained memory.** A loop that allocates a `Θ(n)` buffer on each of `k`
-   iterations and drops it before the next has cumulative allocation `Θ(n·k)`. Its peak retained memory is
-   `Θ(n)` only if the analysis can establish that the previous buffer is unreachable; otherwise the peak is
-   reported as `unknown` with the liveness question stated in `Limitations`.
+   iterations has cumulative allocation `Θ(n·k)`. If the analysis proves that no reference survives each
+   iteration, the buffers contribute `Θ(n)` to the peak for positive `k`, and zero for `k = 0`. Otherwise the
+   peak remains `unknown` and `Limitations` should explain the uncertainty. The temporary buffer example
+   in the [README](../README.md) uses the first slice length for the iteration count and the second for
+   the buffer length. Only the integer result of the built-in `copy` survives each iteration. Logical
+   reachability makes no prediction about garbage collection or physical memory.
 4. **Total space versus the sum of the parts.** Total space is peak logical storage without double-counting
    storage shared between categories; it is not the arithmetic sum of auxiliary, output, and stack space.
 

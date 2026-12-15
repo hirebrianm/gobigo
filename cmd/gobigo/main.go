@@ -103,7 +103,13 @@ What the analysis reports today:
   The frequency map pattern reports Θ(1 + d) additional space and Θ(1)
   output space per invocation, where d counts the distinct values in the
   input, conditional on make being the built-in and on the allocation
-  succeeding. Time stays unknown for both conditional patterns.
+  succeeding.
+  The allocation lifetime pattern reports Θ(1 + min(1, n)·m) working space,
+  Θ(1) output space and Θ(n·m) cumulative allocation per invocation, for a
+  loop that allocates one fresh buffer at each entry and keeps no reference
+  to it. At most one logical buffer is reachable at a time. The estimate
+  assumes built-in make, len and copy and successful allocation.
+  Time and total space stay unknown for all three conditional patterns.
   These estimates do not predict runtime bytes. No other space measure is
   reported. explain shows the storage evidence.
 
@@ -301,7 +307,10 @@ else exits 0 with no report.
 Time bounds cover one invocation or one execution. For supported functions,
 analyze and explain also report logical storage. The slice sum includes total
 space. The slice clone includes conditional output and cumulative allocation
-bounds. Neither command writes, builds or executes the selected source.
+bounds. The allocation lifetime proof adds a conditional working bound over
+two lengths beside its output and cumulative allocation. None of these
+estimates predicts runtime bytes, and neither command writes, builds or
+executes the selected source.
 
 Evidence is single-file: each file is type-checked on its own with no importer
 installed, so no import is loaded. Work that depends on an import has no bound
