@@ -447,6 +447,7 @@ Initial fixtures should include:
 | --- | --- |
 | Fixed-width arithmetic | Constant local time and additional storage. |
 | Short-circuit boolean predicate | Θ(1) when both operands have constant cost, retaining any assumptions from either side. |
+| [Integer switch](../README.md#one-flat-integer-switch) | Θ(1) per invocation when a single switch selects a literal label from fixed integer cases. |
 | Slice length and indexing | Constant local cost for ordinary supported operations. |
 | Linear traversal | Θ(n) traversal time for a constant-cost body. |
 | Independent nested traversals | Θ(nm) for a constant-cost inner body when both dimensions grow. |

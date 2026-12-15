@@ -53,6 +53,8 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 >   [scalar leaf rule](#one-call-one-leaf).
 > - **Short-circuit booleans** — `&&` and `||` cost `Θ(1)` when both operands have a proven
 >   constant cost. The result retains the assumptions of both operands.
+> - **[Integer switches](#one-flat-integer-switch)** — `Θ(1)` for a single switch that selects a
+>   string literal from a fixed set of integer cases.
 > - **Direct halving recursion** — `Θ(1 + log₂ N)` per invocation for a base case and one recursive
 >   call on half the input, where `N` is the input value clamped at one.
 > - **Dependent pair of indexed loops** — `Θ(1 + n²) (conditional)` per invocation for the equal-pair
@@ -909,7 +911,8 @@ GoBigO can still recognize two `math/bits` wrappers under explicit assumptions a
 **What the rules cover.** Constant-time operations include fixed-width scalar arithmetic and comparison,
 slice length and capacity reads, supported scalar indexing, a direct call to a scalar leaf of the same
 file, a short-circuit `&&` or `||` over two independently proved constant boolean operands, and the
-two modeled `math/bits` wrappers. Separate rules handle the loop shapes listed above.
+two modeled `math/bits` wrappers. The [integer switch rule](#one-flat-integer-switch)
+covers whole declarations. Separate rules handle the loop shapes listed above.
 Opaque calls, other imported operations, unsupported conversions and ill-typed subtrees remain
 unknown. An unknown result gives no evidence that a cost grows.
 
@@ -1420,6 +1423,46 @@ bits.go
   analyzed with limitations:
     imports were not loaded: math/bits
 ```
+
+#### One flat integer switch
+
+How much work does it take to turn a mode into a label? Save this as `label.go`.
+
+```go
+package demo
+
+// Mode controls verbosity.
+type Mode int
+
+const (
+    Quiet Mode = iota
+    Loud
+)
+
+// Name returns the label of one mode.
+func (m Mode) Name() string {
+    switch m {
+    case Quiet:
+        return "quiet"
+    case Loud:
+        return "loud"
+    default:
+        return "unknown"
+    }
+}
+```
+
+Run `./bin/gobigo explain label.go`. The method takes `Θ(1)` time per call. The source
+fixes the number of possible comparisons, and every path returns a string literal.
+GoBigO makes no claim about the exact comparison count or storage.
+
+The proof covers the whole declaration. The switch statement itself still reports
+`unknown` when viewed in isolation. To qualify, the switch must be the entire body,
+with no initializer. Its tag must be the only parameter or a parameterless method's
+value receiver. The input must be a non-generic integer. Cases use integer or rune
+literals or same-file constants. At least one case and a default are required.
+Each clause returns one literal and the result must be an unnamed, built-in `string`.
+A computed label such as `fmt.Sprintf("mode %d", m)` makes the proof inapplicable.
 
 #### One halving recursion
 

@@ -87,8 +87,8 @@ nothing and reports inconclusive.
 
 What the analysis reports today:
   Time bounds cover constant-time operations, linear slice traversals,
-  logarithmic integer-halving loops, one direct halving recursion and
-  selected pairs of nested loops.
+  logarithmic integer-halving loops, one direct halving recursion, one flat
+  integer switch and selected pairs of nested loops.
   Each growing bound names its inputs and scope. Unsupported work stays
   unknown with a reason. A slice's length and capacity are each one
   constant-time read of its descriptor, conditional on len and cap being
@@ -103,6 +103,11 @@ What the analysis reports today:
   the function itself. A leaf takes one named scalar parameter and returns
   one unnamed scalar in a single supported expression without calls.
   Calls to wrappers, methods and closures remain unknown.
+
+  A single switch on an integer input can select a string label
+  in Θ(1) per call. The switch must be the entire body, with fixed
+  cases, a default and one literal return per clause. The proof
+  applies to the declaration as a whole.
 
   GoBigO models math/bits.OnesCount64 and math/bits.Reverse64 when
   math/bits is the only import. Each wrapper takes one named uint64

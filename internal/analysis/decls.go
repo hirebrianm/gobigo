@@ -168,17 +168,9 @@ func (a *analyzer) parentOf(n ast.Node) *syntax.Node {
 // classifyDeclaration classifies one function or method declaration per
 // invocation.
 //
-// Compose the inclusive costs of the statements, including supported
-// calls. An unresolved call leaves the declaration's bound unknown.
-//
-// A body whose only growing part is one proved loop is lifted first, under the narrow
-// composition that loop's own rule states, because the ordinary composition sums
-// every statement's per-execution bound and would either drop the loop's growth or
-// refuse the body outright. A range loop, a pair of nested ranges, a halving loop and a
-// pair of indexed loops and the dependent pair whose inner index runs over what the
-// outer one leaves are the five, and a body holding one is not composed the ordinary
-// way. One direct halving recursion is lifted beside them, from its own two statements
-// and without walking its callee.
+// Try whole-body proofs before ordinary statement composition. A loop
+// can contribute growing work, and a switch or a recursive call can be
+// unknown in isolation even when the full body has a proven cost.
 func (a *analyzer) classifyDeclaration(funcDecl *ast.FuncDecl) classification {
 	if funcDecl.Body == nil {
 		return unknown(fmt.Sprintf("%s is declared without a body; its cost is not established by this file",
@@ -189,7 +181,7 @@ func (a *analyzer) classifyDeclaration(funcDecl *ast.FuncDecl) classification {
 			funcDecl.Name.Name))
 	}
 	lifts := []func(*ast.FuncDecl) (classification, bool){a.composeLoop, a.composeHalving, a.composeRecursion,
-		a.composeIndexed, a.composeTriangular}
+		a.composeIndexed, a.composeTriangular, a.composeSwitch}
 	for _, lift := range lifts {
 		if lifted, ok := lift(funcDecl); ok {
 			return lifted

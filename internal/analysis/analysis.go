@@ -304,6 +304,14 @@
 // argument evaluation has established constant cost. A wrapper can have
 // a constant body, but calls to the wrapper itself remain unknown.
 //
+// # One flat integer switch
+//
+// A non-generic integer parameter or value receiver can select a string
+// literal in Θ(1) per call. The switch must be the entire body, with
+// constant cases, a default and a literal return in every clause. The
+// source fixes the maximum number of cases. Only the declaration gets
+// this time bound. Individual statement results remain unchanged.
+//
 // # Logical storage
 //
 // Result.Space distinguishes working storage from output per invocation.
