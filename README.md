@@ -39,7 +39,8 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 >   where `n` and `m` are the slice lengths at outer entry.
 > - **Indexed product** — `Θ(1 + n·(m + 1))` for two independent `[]int` inputs. The bound and counts
 >   assume that `len` is the built-in function. Another file in the package could shadow it.
-> - **Scalar storage** — `Θ(1)` additional space and `Θ(1)` output space for supported scalar functions.
+> - **Scalar storage** — `Θ(1)` additional space and `Θ(1)` output space for supported scalar functions, reported by
+>   `analyze`, `explain`, and the `annotate` summary block of that declaration alone.
 >
 > The analyzer checks the body separately before assigning a loop bound. A function can inherit that
 > bound when its other statements do constant work, preserve the inputs and reach the loop exactly once.
@@ -922,8 +923,8 @@ placement rules decline is still requested and its skip is reported with the pla
 suppressed here.
 
 **What annotations report.** Requests preserve the analysis's bounds, reasons and assumptions. Unknown costs
-carry an explanation. `Time` measures one execution of the target. Annotations include no space estimates or
-case qualifiers.
+carry an explanation. `Time` measures one execution of the target. A declaration summary also states the two
+storage measures where the analysis proved them, and no annotation carries a case qualifier.
 
 A proved linear range reports `Iterations`. A recognized halving loop reports both `Iterations` and `Evaluations`.
 For a direct statement of a proved body, `Executions` gives the exact count and `Cumulative time` gives the
@@ -1261,9 +1262,11 @@ the rules do not support, gives each function literal its own scope rather than 
 declaration, and shows the evidence and assumptions behind each result.
 
 **Space per invocation.** For a supported scalar function, `analyze` and `explain` report two measures
-independently of the time bound. Additional space covers the logical call frame and working storage,
+independently of the time bound, and `annotate` renders both into that declaration's summary block as
+`Additional space` and `Output space`. Additional space covers the logical call frame and working storage,
 excluding inputs and the result. Output space covers the returned scalar. Both are `Θ(1)`.
-Use `explain` to see the evidence. Missing measures mean the storage cost is unknown.
+Use `explain` to see the evidence. Missing measures mean the storage cost is unknown, and no field is rendered
+for them.
 
 This rule covers non-generic functions without receivers or variadic parameters. It accepts zero or more
 fixed-width scalar inputs, one unnamed scalar result and straight-line local scalar operations ending in
@@ -1486,6 +1489,31 @@ twice.go
     additional space: Θ(1) per invocation
     output space: Θ(1) per invocation
 ```
+
+Running `gobigo annotate twice.go` adds both measures to the function summary.
+The following output uses spaces for indentation. See [field order](docs/annotations.md#28-label-vocabulary-and-canonical-order).
+
+```go
+package demo
+
+// gobigo:begin
+// gobigo| Function: Twice
+// gobigo| Time: Θ(1)
+// gobigo| Additional space: Θ(1)
+// gobigo| Output space: Θ(1)
+// gobigo:end:sep
+
+// Twice doubles a scalar.
+func Twice(x int) int {
+    // gobigo Time: Θ(1)
+    y := x + x
+    // gobigo Time: Θ(1)
+    return y
+}
+```
+
+Running `gobigo strip twice.go` restores the original file. Functions outside this rule keep their
+time annotations without space fields.
 
 And this is the real `gobigo explain` output for the canonical sum, where the loop qualifies for the linear proof and
 the declaration lifts it:
@@ -2189,10 +2217,12 @@ demo.go: would change
   change: +16 lines)
 ```
 
-`annotate` currently emits only the supported time classifications the analysis engine can establish from one file,
-and renders an unknown result as an explicit unknown rather than as a bound. It does not invent space measures,
-best/worst/expected cases, optimization advice, or bounds for opaque calls and unresolved imports. The counts it emits
-are the ones the analysis established for the target the annotation describes. A proved linear range states its
+`annotate` currently emits only the supported classifications the analysis engine can establish from one file,
+and renders an unknown result as an explicit unknown rather than as a bound. The only space measure it states is
+the pair of `Θ(1)` storage measures the rules proved for a scalar function, on that declaration's summary alone.
+It does not invent any other space measure, best/worst/expected cases, optimization advice, or bounds for opaque
+calls and unresolved imports. The counts it emit are the ones the analysis established for the target the
+annotation describes. A proved linear range states its
 `Iterations`, a recognized halving loop states its `Iterations` and `Evaluations`, and a direct statement of a
 proved body states the `Executions` and `Cumulative time` of that one entry. A halving loop's comparison keeps its own
 cumulative record for `explain` and never becomes a field. Use `gobigo explain` when the full statement and expression

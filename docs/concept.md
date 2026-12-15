@@ -358,9 +358,10 @@ so its cumulative cost has an upper bound of `O(n)`. Other indexed forms, additi
 arbitrary predicates and dependent bounds remain unsupported.
 
 M3 is in progress. For straight-line scalar functions with one unnamed scalar result, `analyze` and
-`explain` can report additional and output space of `Θ(1)` per invocation. Each requires a storage
-proof independent of time. Input-dependent storage, allocation lifetimes and space annotations
-remain open.
+`explain` report additional and output space of `Θ(1)` per invocation, and `annotate` renders both into
+that declaration's summary block. Each measure requires a storage proof independent of time, and no field
+is rendered for a measure the rules do not prove. Input-dependent storage, allocation lifetimes and space
+for statements, expressions, closures, loops and methods remain open.
 
 | Milestone | Deliverable and acceptance criteria |
 | --- | --- |

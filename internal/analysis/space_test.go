@@ -120,6 +120,76 @@ func TestSpaceShapes(t *testing.T) {
 	}
 }
 
+// coherentSpace is a record shaped exactly like the one the rules build: both
+// measures established Θ(1) with evidence of their own, over the invocation scope,
+// with the two facts stated jointly.
+func coherentSpace() analysis.Space {
+	measure := func(fact string) analysis.Bound {
+		return analysis.Bound{
+			Kind:       analysis.Theta,
+			Expression: "1",
+			Growth:     analysis.GrowthConstant,
+			Certainty:  analysis.CertaintyEstablished,
+			Evidence:   []string{fact},
+		}
+	}
+	return analysis.Space{
+		Additional: measure("a call frame and fixed-width locals"),
+		Output:     measure("one fixed-width scalar returned"),
+		Scope:      analysis.SpaceScope,
+		Evidence: []string{
+			"a call frame and fixed-width locals",
+			"one fixed-width scalar returned",
+		},
+	}
+}
+
+// TestSpaceSupportedRefusesIncoherentRecords checks the one gate every consumer reads.
+// Each case breaks exactly one half of the record the proof establishes, and every one
+// of them must read as asserting nothing, so no consumer renders a field for a
+// malformed or half-proved fact.
+func TestSpaceSupportedRefusesIncoherentRecords(t *testing.T) {
+	cases := []struct {
+		name    string
+		corrupt func(*analysis.Space)
+	}{
+		{"absent additional", func(s *analysis.Space) { s.Additional = analysis.Bound{} }},
+		{"absent output", func(s *analysis.Space) { s.Output = analysis.Bound{} }},
+		{"unknown additional", func(s *analysis.Space) { s.Additional.Kind = analysis.Unknown }},
+		{"linear growth", func(s *analysis.Space) { s.Output.Growth = analysis.GrowthLinear }},
+		{"named input size", func(s *analysis.Space) {
+			s.Additional.Dimension.Symbol = "n"
+			s.Additional.Dimension.Definition = "n = len(xs)"
+		}},
+		{"named parameter", func(s *analysis.Space) { s.Output.Dimension.Name = "x" }},
+		{"inner size", func(s *analysis.Space) { s.Additional.InnerDimension.Symbol = "m" }},
+		{"conditional certainty", func(s *analysis.Space) {
+			s.Output.Certainty = analysis.CertaintyConditional
+		}},
+		{"unexpected assumption", func(s *analysis.Space) { s.Output.Assumptions = []string{"extra condition"} }},
+		{"upper bound", func(s *analysis.Space) { s.Output.Kind = analysis.BigO }},
+		{"inconsistent expression", func(s *analysis.Space) { s.Additional.Expression = "n" }},
+		{"no joint evidence", func(s *analysis.Space) { s.Evidence = nil }},
+		{"blank joint evidence", func(s *analysis.Space) { s.Evidence = []string{"  "} }},
+		{"no individual evidence", func(s *analysis.Space) { s.Additional.Evidence = nil }},
+		{"blank individual evidence", func(s *analysis.Space) { s.Output.Evidence = []string{""} }},
+		{"empty scope", func(s *analysis.Space) { s.Scope = "" }},
+		{"foreign scope", func(s *analysis.Space) { s.Scope = "one execution of this statement" }},
+	}
+	if !coherentSpace().Supported() {
+		t.Fatal("the coherent record reads as unsupported, so the cases below prove nothing")
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			record := coherentSpace()
+			tc.corrupt(&record)
+			if record.Supported() {
+				t.Error("the record reads as supported, want it refused")
+			}
+		})
+	}
+}
+
 // TestSpaceIsNotInferredFromConstantTime keeps the two proofs apart. Length reports
 // a supported constant time and states no storage, because its parameter is a slice
 // the storage rules do not admit.

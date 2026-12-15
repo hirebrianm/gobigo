@@ -178,6 +178,10 @@ func foldsExpressions(level Detail) bool { return level.width() >= widthExpressi
 //     condition carries none of it: that is an expression and not a target, and the
 //     loop already reports its `Evaluations`.
 //
+// A declaration the storage rules proved also carries `Additional space` and
+// `Output space`, after its time and frequency fields and before its assumptions.
+// A declaration is always a block, so the two change no form here.
+//
 // An unknown bound states the analysis's explanation inside its value, which is how
 // specification section 2.3 renders it, rather than leaving a bare unknown that says
 // nothing about why. A supported bound's explanation restates the rule that produced
@@ -257,6 +261,9 @@ func annotationFor(result analysis.Result, kind target) annotate.Annotation {
 				Value: cumulative.Kind.String() + "(" + cumulative.Expression + ")"},
 			annotate.Field{Label: cumulativeCountLabel(cumulative),
 				Value: cumulative.Count + " (" + cumulativeCountScope(cumulative) + ")"})
+	}
+	if space := spaceFields(result); len(space) > 0 {
+		annotation.Fields = append(annotation.Fields, space...)
 	}
 	if conditional {
 		annotation.Fields = append(annotation.Fields,
@@ -433,11 +440,30 @@ func boundValue(result analysis.Result) string {
 	if !bound.Supported() {
 		return bound.Kind.String() + " (" + orNoReason(result) + ")"
 	}
+	return measureValue(bound)
+}
+
+// measureValue renders a supported bound as its notation, its expression, and the
+// certainty tag when the bound is not established. The time bound and each storage
+// measure come through here, so both are read from their own typed bound.
+func measureValue(bound analysis.Bound) string {
 	value := bound.Kind.String() + "(" + bound.Expression + ")"
 	if bound.Certainty == analysis.CertaintyConditional {
 		return value + " (" + bound.Certainty.String() + ")"
 	}
 	return value
+}
+
+// spaceFields uses the same evidence checks as the CLI and preserves v1 field order.
+func spaceFields(result analysis.Result) []annotate.Field {
+	space := result.Space
+	if result.Kind != analysis.TargetFunction || space == nil || !space.Supported() {
+		return nil
+	}
+	return []annotate.Field{
+		{Label: "Additional space", Value: measureValue(space.Additional)},
+		{Label: "Output space", Value: measureValue(space.Output)},
+	}
 }
 
 // join renders a list as one field value. A field value is a single line, so the

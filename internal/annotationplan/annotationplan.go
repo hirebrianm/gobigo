@@ -62,15 +62,10 @@
 // request set: an empty set would ask the refresh lifecycle to remove the
 // annotations a file already holds.
 //
-// Time is reported per entry into the target — per execution of a statement or
-// per invocation of a declaration, as internal/analysis documents — so no request
-// here states an estimated count, a space measure, or a case qualifier. Every count the
-// analysis does establish is carried as its own field and never folded into a bound: a
-// proved linear range states its body count, a proved halving loop states its body
-// count and its condition count, and a direct statement of either proved body states
-// the executions and the cumulative time it performs over one entry into that loop.
-// Nothing else is inferred that the analysis did not report: no missing time case and
-// no input-size symbol beyond the ones the analysis states.
+// Time covers one execution or invocation. Iterations, evaluations and
+// cumulative work have separate fields and scopes. Scalar function summaries
+// include Additional space and Output space only when the analysis supports
+// both measures. No statement or expression inherits those fields.
 package annotationplan
 
 import (

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hirebrianm/gobigo/internal/analysis"
 	"github.com/hirebrianm/gobigo/internal/annotate"
 	"github.com/hirebrianm/gobigo/internal/annotationplan"
 )
@@ -38,10 +39,14 @@ const (
 		"package, which this analysis cannot read"
 )
 
-// knownFixture is the representative source: one established function, one method,
-// one top-level declaration of each kind, and one function whose cost is not
+// knownFixture is the representative source: one established scalar function, one
+// method, one top-level declaration of each kind, and one function whose cost is not
 // established. It is gofmt-clean, so an end-to-end run over it is not refused for
 // formatting.
+//
+// Add is the one declaration the storage rules prove, so its summary is also the one
+// that carries the two space measures. Total is a method, Walk takes a slice and
+// holds a loop and a branch, and neither is proved storage.
 const knownFixture = "package demo\n" +
 	"\n" +
 	"import \"fmt\"\n" +
@@ -85,6 +90,49 @@ const knownFixture = "package demo\n" +
 // stated explicitly rather than defaulted. Add and Total are straight-line bodies of
 // supported scalar operations, so both are established constant. Walk contains a loop
 // and a branch, so its inclusive cost is unknown. The import is excluded.
+//
+// addSummaryFields is the summary the proved scalar function Add receives at every
+// level: its name, its time, and the two storage measures the analysis proved.
+var addSummaryFields = [][2]string{
+	{"Function", "Add"}, {"Time", "Θ(1)"},
+	{"Additional space", "Θ(1)"}, {"Output space", "Θ(1)"},
+}
+
+// TestScalarSummaryCarriesSpaceAtEveryLevel asserts the two storage measures on the
+// one proved declaration summary, with their exact labels, values and order, at each
+// of the five detail levels. Widening the level adds targets and content elsewhere;
+// it never adds, drops, reorders, or rewrites one of these fields.
+//
+// Reasoning: Add is a straight-line body of supported scalar work with one unnamed
+// scalar result, so the storage rules prove both measures for it. The educational
+// level alone adds the reasoning behind the bound beside them.
+func TestScalarSummaryCarriesSpaceAtEveryLevel(t *testing.T) {
+	const reasonAdd = "every statement in the body is a supported constant-time operation"
+
+	educational := append(append([][2]string{}, addSummaryFields...), [2]string{"Reason", reasonAdd})
+	_, file := load(t, "space.go", knownFixture)
+	for _, tc := range []struct {
+		level annotationplan.Detail
+		want  [][2]string
+	}{
+		{annotationplan.Summary, addSummaryFields},
+		{annotationplan.Blocks, addSummaryFields},
+		{annotationplan.Statements, addSummaryFields},
+		{annotationplan.Expressions, addSummaryFields},
+		{annotationplan.Educational, educational},
+	} {
+		t.Run(string(tc.level), func(t *testing.T) {
+			result := plan(t, file, tc.level)
+			summary := targetAt(t, result.Requests, 10)
+			if !summary.Annotation.Block || !summary.Annotation.Separator {
+				t.Errorf("line 10 renders as block=%v separator=%v, want a separated block",
+					summary.Annotation.Block, summary.Annotation.Separator)
+			}
+			checkFields(t, 0, "line 10", summary.Annotation.Fields, tc.want)
+		})
+	}
+}
+
 func TestSummaryLevelAnnotatesDeclarationsOnly(t *testing.T) {
 	_, file := load(t, "summary.go", knownFixture)
 	result := plan(t, file, annotationplan.Summary)
@@ -92,9 +140,7 @@ func TestSummaryLevelAnnotatesDeclarationsOnly(t *testing.T) {
 	checkRequests(t, result.Requests, []wantRequest{
 		{line: 5, block: true, separator: true, fields: [][2]string{{"Time", "unknown (" + reasonTypeDecl + ")"}}},
 		{line: 7, block: true, separator: true, fields: [][2]string{{"Time", "unknown (" + reasonVarDecl + ")"}}},
-		{line: 10, block: true, separator: true, fields: [][2]string{
-			{"Function", "Add"}, {"Time", "Θ(1)"}},
-		},
+		{line: 10, block: true, separator: true, fields: addSummaryFields},
 		{line: 16, block: true, separator: true, fields: [][2]string{
 			{"Method", "Total"}, {"Time", "Θ(1)"}},
 		},
@@ -176,9 +222,7 @@ func blocksWants() []wantRequest {
 	return []wantRequest{
 		{line: 5, block: true, separator: true, fields: [][2]string{{"Time", "unknown (" + reasonTypeDecl + ")"}}},
 		{line: 7, block: true, separator: true, fields: [][2]string{{"Time", "unknown (" + reasonVarDecl + ")"}}},
-		{line: 10, block: true, separator: true, fields: [][2]string{
-			{"Function", "Add"}, {"Time", "Θ(1)"}},
-		},
+		{line: 10, block: true, separator: true, fields: addSummaryFields},
 		{line: 16, block: true, separator: true, fields: [][2]string{
 			{"Method", "Total"}, {"Time", "Θ(1)"}},
 		},
@@ -443,29 +487,91 @@ func TestUnknownIsAnExplicitResultNotADefault(t *testing.T) {
 	}
 }
 
-// TestNoUnrequestedFieldsAreInvented covers the scope limit: the analysis reports
-// time only, so no annotation may carry a space measure, an execution count, an
-// input-size symbol, or a field no result supports.
+// TestSpaceIsNotInferredFromConstantTime covers the negative that matters most here:
+// a declaration whose time bound is supported and whose storage the rules do not
+// prove carries no space field, and neither does any statement of it.
+//
+// Reasoning: Length reads a slice length, so its Θ(1) is conditional on the built-in
+// not being shadowed, and its parameter is a slice the storage rules do not admit. A
+// constant cost is not a storage claim, so the summary states the bound and its
+// assumption and nothing about storage.
+func TestSpaceIsNotInferredFromConstantTime(t *testing.T) {
+	const src = "package demo\n" +
+		"\n" +
+		"// Length reports a slice length.\n" +
+		"func Length(xs []int) int {\n" +
+		"\tn := len(xs)\n" +
+		"\treturn n\n" +
+		"}\n"
+
+	_, file := load(t, "length.go", src)
+	result := plan(t, file, annotationplan.Educational)
+
+	var supported int
+	for _, r := range result.Report.Results {
+		if r.Kind == analysis.TargetFunction && r.Supported() {
+			supported++
+			if r.Space != nil {
+				t.Errorf("the declaration states a space record the rules did not prove")
+			}
+		}
+	}
+	if supported != 1 {
+		t.Fatalf("the fixture produced %d supported declarations, want one", supported)
+	}
+	for _, request := range result.Requests {
+		for _, field := range request.Annotation.Fields {
+			if field.Label == "Additional space" || field.Label == "Output space" {
+				t.Errorf("line %d carries %q, and no storage proof supports it",
+					request.Target.Range.Start.Line, field.Label)
+			}
+		}
+	}
+}
+
+// TestNoUnrequestedFieldsAreInvented covers the scope limit: no annotation may carry
+// a storage measure the analysis did not prove, an execution count, an input-size
+// symbol, or a field no result supports.
+//
+// The two space measures the analysis proves for a scalar function are the one
+// exception, and they are allowed on that declaration's summary alone — never on a
+// method, a statement, an expression target, or a declaration whose storage the rules
+// leave unknown.
 func TestNoUnrequestedFieldsAreInvented(t *testing.T) {
 	_, file := load(t, "scope.go", knownFixture)
 	result := plan(t, file, annotationplan.Statements)
 
 	forbidden := map[string]bool{
 		"Input size": true, "Iterations": true, "Evaluations": true, "Executions": true,
-		"Additional space": true, "Output space": true, "Total space": true,
+		"Total space": true,
 		"Stack space": true, "Peak retained": true, "Cumulative allocation": true,
 		"Time (best)": true, "Time (worst)": true, "Time (expected)": true,
 		"Time (amortized)": true, "Local time": true, "Cumulative time": true,
 		"Subexpression": true, "Bound": true, "Improvement": true, "Trade-off": true,
 		"Prerequisites": true, "Limitations": true, "Reason": true,
 	}
+	space := map[string]bool{"Additional space": true, "Output space": true}
+	measures := 0
 	for _, request := range result.Requests {
+		summary := request.Target.Range.Start.Line == 10
 		for _, field := range request.Annotation.Fields {
 			if forbidden[field.Label] {
 				t.Errorf("line %d carries the %q field, which no analysis result supports",
 					request.Target.Range.Start.Line, field.Label)
 			}
+			if !space[field.Label] {
+				continue
+			}
+			if !summary {
+				t.Errorf("line %d carries the %q field, and only the proved scalar summary may",
+					request.Target.Range.Start.Line, field.Label)
+				continue
+			}
+			measures++
 		}
+	}
+	if measures != 2 {
+		t.Errorf("the proved scalar summary carries %d space measures, want 2", measures)
 	}
 }
 
@@ -534,6 +640,8 @@ func TestSerializationUsesTheOwnedGrammar(t *testing.T) {
 			want: "// gobigo:begin\n" +
 				"// gobigo| Function: Add\n" +
 				"// gobigo| Time: Θ(1)\n" +
+				"// gobigo| Additional space: Θ(1)\n" +
+				"// gobigo| Output space: Θ(1)\n" +
 				"// gobigo:end:sep\n",
 		},
 		{

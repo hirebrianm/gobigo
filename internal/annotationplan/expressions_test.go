@@ -36,6 +36,8 @@ const sumExpressions = "package demo\n" +
 	"// gobigo:begin\n" +
 	"// gobigo| Function: Add\n" +
 	"// gobigo| Time: Θ(1)\n" +
+	"// gobigo| Additional space: Θ(1)\n" +
+	"// gobigo| Output space: Θ(1)\n" +
 	"// gobigo:end:sep\n" +
 	"\n" +
 	"// Add sums two counts.\n" +
@@ -57,6 +59,8 @@ const sumEducational = "package demo\n" +
 	"// gobigo:begin\n" +
 	"// gobigo| Function: Add\n" +
 	"// gobigo| Time: Θ(1)\n" +
+	"// gobigo| Additional space: Θ(1)\n" +
+	"// gobigo| Output space: Θ(1)\n" +
 	"// gobigo| Reason: every statement in the body is a supported constant-time operation\n" +
 	"// gobigo:end:sep\n" +
 	"\n" +
@@ -93,9 +97,7 @@ func TestExpressionsFoldEachResultIntoTheEnclosingStatement(t *testing.T) {
 	result := plan(t, file, annotationplan.Expressions)
 
 	checkRequests(t, result.Requests, []wantRequest{
-		{line: 4, block: true, separator: true, fields: [][2]string{
-			{"Function", "Add"}, {"Time", "Θ(1)"},
-		}},
+		{line: 4, block: true, separator: true, fields: addSummaryFields},
 		{line: 5, block: true, fields: [][2]string{
 			{"Time", "Θ(1)"},
 			{"Subexpression", "a + b"},

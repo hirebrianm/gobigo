@@ -109,6 +109,44 @@ func TestExplainReportsSpaceEvidence(t *testing.T) {
 	}
 }
 
+// TestAnnotateCarriesBothSpaceMeasures covers the generated annotation.
+//
+// Reasoning: Twice is a proved scalar function, so its summary block states the two
+// measures in the canonical order, after its Time and before nothing else. Length is
+// the constant-time sibling whose storage is unproved, so neither measure reaches it,
+// and no statement of either declaration carries one.
+func TestAnnotateCarriesBothSpaceMeasures(t *testing.T) {
+	workspace(t, map[string]string{"demo.go": spaceFixture})
+	stdout, stderr, code := execute(t, "annotate", "--dry-run", "demo.go")
+
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	// The preview is a unified diff, so every added line carries its own "+" prefix.
+	block := strings.Join([]string{
+		"+// gobigo:begin",
+		"+// gobigo| Function: Twice",
+		"+// gobigo| Time: Θ(1)",
+		"+// gobigo| Additional space: Θ(1)",
+		"+// gobigo| Output space: Θ(1)",
+		"+// gobigo:end:sep",
+	}, "\n")
+	if !strings.Contains(stdout, block) {
+		t.Errorf("the preview lacks the ordered summary block:\n%s\nwant\n%s", stdout, block)
+	}
+	for _, want := range []string{"Total space", "Stack space", "Cumulative allocation"} {
+		if strings.Contains(stdout, want) {
+			t.Errorf("the preview states %q, which no result supports:\n%s", want, stdout)
+		}
+	}
+	// The unproved sibling states neither measure, so each appears once over the file.
+	for _, label := range []string{"Additional space:", "Output space:"} {
+		if count := strings.Count(stdout, label); count != 1 {
+			t.Errorf("%q appears %d times in the preview, want once:\n%s", label, count, stdout)
+		}
+	}
+}
+
 // TestCheckIsUnchangedBySpace keeps the budget command out of the new fact. check
 // reports declarations and their time bound only, so no space label reaches it.
 func TestCheckIsUnchangedBySpace(t *testing.T) {

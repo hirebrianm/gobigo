@@ -195,13 +195,12 @@ Exit status:
 
 func mutationDescription(command string) string {
 	if command == "annotate" {
-		return `Annotate the selected Go files with the current constant-time analysis: a
-supported bound is annotated Θ(1), anything else is annotated unknown with its
-reason, and no space measure, iteration count, case distinction, or optimization
-advice is reported. Existing GoBigO annotations are refreshed in memory, not
-appended to. Analysis is single-file and isolated: unsupported work remains
-unknown, and conditional bounds keep their assumptions. Annotation changes source
-positions, so debugger and profiler line attribution may move.`
+		return `Annotate selected Go files with time bounds, loop counts and cumulative
+work where supported. Scalar function summaries include additional and output
+space when both measures are established. Unknown time bounds include a reason.
+Conditional bounds retain their assumptions. Each file is analyzed in isolation.
+Running annotate again refreshes existing annotations. Annotation changes
+source positions, so debugger and profiler line attribution may move.`
 	}
 	return `Remove only validated GoBigO-owned annotation units from the selected Go files.
 Strip performs no analysis and reports no bound. Malformed or protected regions are

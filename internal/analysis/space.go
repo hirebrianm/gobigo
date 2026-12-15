@@ -39,10 +39,31 @@ type Space struct {
 	Evidence []string
 }
 
-// Supported reports whether the record asserts both of its measures with real
-// evidence.
+// Supported validates the complete proof before either consumer renders it.
 func (s Space) Supported() bool {
-	return s.Additional.Supported() && s.Output.Supported() && hasEvidence(s.Evidence)
+	if s.Scope != SpaceScope || !hasEvidence(s.Evidence) ||
+		!hasEvidence(s.Additional.Evidence) || !hasEvidence(s.Output.Evidence) {
+		return false
+	}
+	return scalarStorage(s.Additional) && scalarStorage(s.Output)
+}
+
+// scalarStorage reports whether one measure is the constant storage this proof
+// establishes: a tight Θ(1) with no input size, established, and unconditional.
+func scalarStorage(measure Bound) bool {
+	if measure.Kind != Theta || measure.Expression != "1" || measure.Growth != GrowthConstant {
+		return false
+	}
+	if !noSize(measure.Dimension) || !noSize(measure.InnerDimension) {
+		return false
+	}
+	return measure.Certainty == CertaintyEstablished && len(measure.Assumptions) == 0 &&
+		measure.Supported()
+}
+
+// noSize reports whether a dimension names no input size.
+func noSize(dimension Dimension) bool {
+	return dimension.Name == "" && dimension.Symbol == "" && dimension.Definition == ""
 }
 
 // spaceFacts checks local scalar operations and the final return separately.

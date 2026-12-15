@@ -321,7 +321,8 @@ Conditional results list their assumptions. Unknown results include a reason. `e
 evidence, exact counts and any cumulative work described in section 3.7.
 
 For supported scalar functions, `analyze` and `explain` report `Θ(1)` additional space and `Θ(1)` output
-space per invocation. The current annotation path leaves space fields out.
+space per invocation. At every detail level, `annotate` places both fields in the declaration summary
+in the order specified by section 2.8. Incomplete storage evidence leaves both fields out.
 
 `annotate` renders these results at the selected detail level. `strip` removes owned annotations.
 Neither command invents counts, case qualifiers or space measurements. Their terminal summaries
@@ -1193,7 +1194,7 @@ analysis proceeds on what is supported and reports the gap:
 ## 7. Examples
 
 The examples use the placement and ownership rules above. Sections 7.4 and 7.5 include current
-loop annotations. Examples with space fields, case distinctions or optimization guidance illustrate
+loop annotations. Examples with loop storage, case distinctions or optimization guidance illustrate
 proposed output. The cost model counts logical input size and treats fixed-width scalars as constant storage.
 
 Code examples are rendered with four-space indentation for readability. Real Go source is conventionally
@@ -1666,8 +1667,8 @@ Mapping the diagram onto the code: `SEL` is `internal/targets` over `internal/pa
 `internal/annotate`, the `PREV` diff is `internal/preview`, and `WR` and `SWR` are `internal/writeback`.
 `internal/workflow` is the loop that walks the selected paths through them and collects the per-file report.
 `internal/analysis` produces the time and storage bounds. `internal/annotationplan` maps supported
-time bounds, sizes and counts into annotations. The public `annotate` and `strip` commands use the same
-workflow for previews and writes. Space estimates currently appear only in `analyze` and `explain`.
+time bounds, sizes, counts and scalar storage measures into annotations.
+The public `annotate` and `strip` commands use the same workflow for previews and writes.
 
 ### 8.1 Lifecycle diagram
 

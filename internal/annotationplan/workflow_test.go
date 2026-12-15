@@ -41,12 +41,15 @@ const addFixture = "package demo\n" +
 
 // addSummary and addStatements are addFixture after one published run at each level.
 // Both are written out literally: the summary block above the documented
-// declaration, the compact lines inside the body, and nothing else changed.
+// declaration, the compact lines inside the body, and nothing else changed. Add is a
+// proved scalar function, so its summary also carries the two storage measures.
 const addSummary = "package demo\n" +
 	"\n" +
 	"// gobigo:begin\n" +
 	"// gobigo| Function: Add\n" +
 	"// gobigo| Time: Θ(1)\n" +
+	"// gobigo| Additional space: Θ(1)\n" +
+	"// gobigo| Output space: Θ(1)\n" +
 	"// gobigo:end:sep\n" +
 	"\n" +
 	"// Add sums two counts.\n" +
@@ -60,6 +63,8 @@ const addStatements = "package demo\n" +
 	"// gobigo:begin\n" +
 	"// gobigo| Function: Add\n" +
 	"// gobigo| Time: Θ(1)\n" +
+	"// gobigo| Additional space: Θ(1)\n" +
+	"// gobigo| Output space: Θ(1)\n" +
 	"// gobigo:end:sep\n" +
 	"\n" +
 	"// Add sums two counts.\n" +
@@ -165,6 +170,67 @@ func TestPublishThenStripRestoresTheOriginal(t *testing.T) {
 	if !stripped.Files[0].Changed {
 		t.Error("Changed = false on strip, want true")
 	}
+	if got := get(t, path); got != addFixture {
+		t.Errorf("round trip =\n%q\nwant\n%q", got, addFixture)
+	}
+}
+
+// TestRefreshUpgradesATimeOnlySummary covers the migration of a file annotated before
+// the storage measures existed: a refresh replaces the time-only summary with the one
+// the current analysis produces, a second run changes nothing, and stripping the
+// result restores the original bytes.
+//
+// Reasoning: the refresh lifecycle removes the annotations a file already holds before
+// it places the provider's requests, so an old block is rewritten rather than appended
+// to. The old block is the published time-only form of addFixture, written out here
+// literally so the expectation does not depend on what this revision emits.
+func TestRefreshUpgradesATimeOnlySummary(t *testing.T) {
+	const timeOnly = "package demo\n" +
+		"\n" +
+		"// gobigo:begin\n" +
+		"// gobigo| Function: Add\n" +
+		"// gobigo| Time: Θ(1)\n" +
+		"// gobigo:end:sep\n" +
+		"\n" +
+		"// Add sums two counts.\n" +
+		"func Add(a, b int) int {\n" +
+		"\t// gobigo Time: Θ(1)\n" +
+		"\ttotal := a + b\n" +
+		"\t// gobigo Time: Θ(1)\n" +
+		"\treturn total\n" +
+		"}\n"
+
+	dir := physicalDir(t)
+	path := put(t, dir, "demo.go", timeOnly)
+
+	report := runAnnotate(t, dir, "demo.go", annotationplan.Statements, false)
+	requireClean(t, report)
+	if !report.Files[0].Changed {
+		t.Fatal("Changed = false on the first refresh, want true")
+	}
+	if got := get(t, path); got != addStatements {
+		t.Errorf("the refreshed file =\n%q\nwant\n%q", got, addStatements)
+	}
+	for _, stale := range []string{"Additional space", "Output space"} {
+		if count := strings.Count(get(t, path), stale); count != 1 {
+			t.Errorf("%q appears %d times after one refresh, want once", stale, count)
+		}
+	}
+
+	again := runAnnotate(t, dir, "demo.go", annotationplan.Statements, false)
+	requireClean(t, again)
+	if again.Files[0].Changed {
+		t.Error("Changed = true on the repeat refresh, want the run to be a no-op")
+	}
+	if got := get(t, path); got != addStatements {
+		t.Errorf("the repeat refresh changed the file to\n%q", got)
+	}
+
+	stripped, err := workflow.Strip(dir, []string{"demo.go"}, false)
+	if err != nil {
+		t.Fatalf("Strip: %v", err)
+	}
+	requireClean(t, stripped)
 	if got := get(t, path); got != addFixture {
 		t.Errorf("round trip =\n%q\nwant\n%q", got, addFixture)
 	}
@@ -440,6 +506,8 @@ func TestUnsafePlacementIsSkippedNotSuppressed(t *testing.T) {
 		"// gobigo:begin\n" +
 		"// gobigo| Function: Add\n" +
 		"// gobigo| Time: Θ(1)\n" +
+		"// gobigo| Additional space: Θ(1)\n" +
+		"// gobigo| Output space: Θ(1)\n" +
 		"// gobigo:end:sep\n" +
 		"\n" +
 		"func Add(a, b int) int {\n" +

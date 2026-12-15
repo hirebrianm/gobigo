@@ -151,8 +151,10 @@
 // supported scalar functions. The working storage includes a logical call
 // frame and excludes inputs and the result. The result counts as output.
 // The proof uses the checked signature and the body independently of Time.
-// An absent measure is unknown. These estimates do not predict heap usage,
-// stack bytes, compiler decisions or garbage collection.
+// An absent measure is unknown, and Space.Supported is the one gate the
+// terminal report and the annotation plan both read before rendering either.
+// These estimates do not predict heap usage, stack bytes, compiler decisions
+// or garbage collection.
 //
 // # Cost model
 //
