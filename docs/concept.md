@@ -11,7 +11,7 @@ decide whether a budget finding deserves further investigation.
 
 ## 2. Scope and non-goals
 
-GoBigO runs locally without an AI model. It analyzes source one file at a time.
+GoBigO runs locally without an AI model. It can check individual files or a package directory.
 It can add or remove its own comments without rewriting executable code.
 
 Whole-program proofs, arbitrary recurrence solving, general alias and concurrency
@@ -24,12 +24,12 @@ Commands accept explicit Go files, directories and recursive patterns such as `.
 Overlapping targets are deduplicated. An invalid explicit target produces an error.
 A standalone file needs neither a module nor a Git repository.
 
-The analyzer checks syntax and types in each file independently. It does not load imports
-or neighboring files. Missing type information can limit a result. Stripping valid
-annotations needs no type information. Neither editing command rewrites malformed Go source.
+By default each file supplies its own type evidence. With [package analysis](cli.md#package-analysis),
+read-only commands can also use active sibling files. Neither mode resolves imports.
+Stripping valid annotations needs no type information. Neither editing command rewrites
+malformed Go source.
 
-Only selected files are eligible for edits. Any future package loader must preserve that
-boundary even if it reads dependencies. At or below the resolution base, GoBigO skips
+Only selected files are eligible for edits. At or below the resolution base, GoBigO skips
 symbolic links. It allows operating-system aliases above the base, such as macOS `/tmp`.
 Path checks reduce the risk of concurrent substitution but cannot eliminate it. See the
 [architecture guide](architecture.md) for the selection and publication checks.
@@ -179,8 +179,9 @@ When placement would disturb source structure, GoBigO skips the insertion.
 
 ## 5. Proposed architecture
 
-The diagram shows a possible package-aware design. The current analyzer uses Go tooling on one file
-at a time. See the [implementation guide](architecture.md) for the current package boundaries.
+The diagram shows how evidence reaches different outputs. Package context is available
+only to read-only commands. Annotation planning still uses single-file evidence.
+See the [implementation guide](architecture.md) for the current package boundaries.
 
 ```mermaid
 flowchart TD
@@ -195,9 +196,8 @@ flowchart TD
     F --> J[Future structured reports and integrations]
 ```
 
-The implementation uses `go/parser`, `go/ast`, `go/token` and `go/types`. A future loader
-could use `golang.org/x/tools/go/packages` to resolve siblings and imports. Control-flow graphs or SSA may
-help with specific proofs that need them.
+The implementation uses `go/parser`, `go/ast`, `go/token`, `go/build` and `go/types`.
+It does not invoke the Go command to select package files or resolve imports.
 
 Analysis is independent of output formatting. Source edits follow an explicit plan.
 Reprinting an entire file could change unrelated whitespace and comments.
@@ -246,26 +246,23 @@ Additional implemented rules extend those reference cases.
 - [Flat integer switches](analysis.md#one-flat-integer-switch) and
   [fixed-count loops](analysis.md#fixed-count-loops)
 
-### Planned milestone for package-aware analysis
+### Package analysis and next milestones
 
-The [budget check](check.md#when-selected-files-disagree-about-a-type) can withhold
-a verdict when selected files disagree about a type. Resolving the actual operation
-requires package context. The next analysis milestone will address that distinction.
+M6.5 adds [read-only package analysis](cli.md#package-analysis). Shared type information
+resolves sibling aliases and [direct calls to scalar leaves](analysis.md#one-call-one-leaf).
+The standalone commands keep their original defaults. Test packages and imported
+dependencies remain outside this mode.
 
-- Define which files belong to a build, including build constraints, test packages
-  and generated files. Keep explicit standalone files usable without a module.
-- Resolve types across files and report gaps when the package context is incomplete.
-  Keep dependency loading predictable and state which files the analyzer inspected.
-- Keep the edit boundary at the selected files, even when a proof needs other sources.
-- Test split and combined versions of the same package. Verify that file order,
-  overlapping selections and unrelated packages cannot change a proven result.
+| Milestone | Focus |
+| --- | --- |
+| M6.6 | Prove more common Go patterns. Track gains and false positives on real code. |
+| M6.7 | Compare more involved algorithms and examples from other analyzers. Keep rules with clear evidence and useful scope. |
+| M7 | Structured reports, integration and regression checks across revisions. |
+| M8 | Performance, hardening and broader validation against real projects and difficult inputs. |
+| M9 | Simplify the code and guides, verify the quickstart and review release readiness. |
 
-### M7 options
-
-Possible integrations include structured reports, regression checks between revisions,
-editor support and scaling experiments. The [self-check](development.md#the-advisory-self-check-trial)
-remains advisory. Enforcing budgets across projects would require better proof coverage
-and evidence that the results are stable.
+The [self-check](development.md#the-advisory-self-check-trial) stays advisory while we
+measure proof coverage and stability.
 
 ## 8. Initial correctness strategy
 

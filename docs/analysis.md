@@ -179,7 +179,9 @@ constant time. Both functions meet the constant-time budget.
 
 GoBigO only propagates this bound through a direct call with an argument of established constant
 cost. A third function calling `Next` would still see an unknown call cost because `Next` calls
-another function. Only `Twice` meets the storage rule. Run `gobigo explain call.go` for the evidence.
+another function. With [package analysis](cli.md#package-analysis), moving `Twice` into
+an active sibling file preserves the call bound. Only `Twice` meets the storage rule.
+Run `gobigo explain call.go` for the evidence.
 This excerpt comes from `gobigo analyze call.go`.
 
 ```text
@@ -427,7 +429,7 @@ Run `gobigo explain sum.go` for the loop's cost. With the built-in `len`, each a
 The loop checks the guard once even for a nil or empty slice. That accounts for the `1` in `Θ(1 + n)`.
 If the parameter is named `n`, GoBigO uses `m` for its length.
 
-GoBigO checks one file at a time. Another file could redefine `len`, so the loop and function bounds
+The default analysis checks one file at a time. Another file could redefine `len`, so the loop and function bounds
 are conditional. `gobigo check --max-time=constant sum.go` reports an inconclusive result and exits 3.
 
 This rule requires a non-generic function with one `[]int` parameter and one unnamed `int` result.
@@ -808,12 +810,11 @@ that touch neither slice. Reassigning either slice before the loop prevents a fu
 The loop still has a local bound based on the lengths at outer entry.
 See [the annotation specification](annotations.md) for details.
 
-**The single-file model is stated once, and its consequences at the file.** Every report opens with the model that
-bounds it: bounds are inclusive, per invocation of a function or closure and per execution of a statement or
-expression, and files are checked in isolation. What that could not establish for a particular file — the imports it
-declares and the type problems the checker reported — is reported at that file, which is what distinguishes an
-analysis that succeeded with limited evidence from one that failed. The first is a successful run; the second, and
-any invalid invocation, invalid target, or output write failure, exits 1.
+**Each report names its scope.** Bounds include nested work per invocation of a function or
+closure and per execution of a statement or expression. The default mode checks each file
+independently. [Package analysis](cli.md#package-analysis) checks active files together in
+each directory. Both modes identify unloaded imports and gaps in type information.
+Conditional results still depend on the assumptions they list.
 
 **`analyze` summarizes checker diagnostics; `explain` lists them.** Checking a file in isolation makes the type
 checker report a diagnostic for operations whose cost depends on code it cannot read, so a large file — or a whole

@@ -89,7 +89,7 @@ func (r Result) Cases() *SearchCases {
 func (f SearchCases) Valid() bool {
 	if f.Scope != searchScope || f.Certainty != CertaintyConditional ||
 		!plausibleDimension(f.Size) || len(f.Assumptions) != 1 ||
-		f.Assumptions[0] != searchAssumption {
+		!isLenNamedShadowAssumption(f.Assumptions[0]) {
 		return false
 	}
 	if !f.Best.valid(searchBest, GrowthConstant, "1") ||

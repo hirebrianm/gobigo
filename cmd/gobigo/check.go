@@ -62,7 +62,12 @@ const noBudgetNote = "no budget selected; this release evaluates a constant time
 // Nothing is written, built, executed, or resolved, and no source file is read
 // through a write workflow.
 func runCheck(args []string, stdout, stderr io.Writer) int {
-	budget, help, list, problem := parseCheckArgs(args)
+	rest, packageMode, problem := takePackageFlag(args)
+	if problem != "" {
+		failWriter(stderr, "gobigo: check: "+problem)
+		return exitFailure
+	}
+	budget, help, list, problem := parseCheckArgs(rest)
 	if problem != "" {
 		failWriter(stderr, "gobigo: check: "+problem)
 		return exitFailure
@@ -71,7 +76,7 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 		return printCheckUsage(stdout)
 	}
 
-	r := runner{stdout: stdout, stderr: stderr, targets: list}
+	r := runner{stdout: stdout, stderr: stderr, targets: list, packageMode: packageMode}
 	origin, err := paths.Base(base)
 	if err != nil {
 		r.fail("gobigo: check: cannot resolve the current directory: " + report.Escape(err.Error()))
@@ -91,19 +96,28 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 		return exitFailure
 	}
 	r.diagnostics(selected.Diagnostics)
-	r.note(r.stdout, checkNote)
+	note := checkNote
+	if r.packageMode {
+		note = checkPackageNote
+	}
+	r.note(r.stdout, note)
 	// Every selected file is processed, and so is every diagnostic selection
 	// produced: a target that could not be honoured does not stop the files that
 	// were resolved, so naming a missing file with three good ones still evaluates
 	// the three. Their failures are reported as they happen and outrank every
 	// outcome at the end.
-	checked := r.evaluate(budget, selected.Files)
+	var result checked
+	if r.packageMode {
+		result = r.evaluatePackage(budget, selected.Files)
+	} else {
+		result = r.evaluate(budget, selected.Files)
+	}
 	// The findings the files that did load produced are reported even when another
 	// file failed: a finding that does not name the declaration it is about is not
 	// actionable, and a failed target does not make the proven findings of the
 	// siblings untrue. They are stated before the run's ending either way, because
 	// the tally they belong to is only complete once every file is processed.
-	summary := complexityqa.Aggregate(budget, checked.run, checked.gaps, checked.typeGaps)
+	summary := complexityqa.Aggregate(budget, result.run, result.gaps, result.typeGaps)
 	if r.failed {
 		// A run with an operational failure states no outcome at all. Printing
 		// "outcome: pass" or "outcome: inconclusive" beneath a file that could not
@@ -250,6 +264,32 @@ func (r *runner) evaluate(budget complexityqa.Budget, files []string) checked {
 	for _, evidence := range collected {
 		result.run = merge(result.run, complexityqa.Budgeted(budget, evidence.declarations))
 	}
+	return result
+}
+
+// Type gaps in context files also prevent a pass. The checker resolves
+// sibling declarations, so the single-file shadow guard is unnecessary.
+func (r *runner) evaluatePackage(budget complexityqa.Budget, files []string) checked {
+	var result checked
+	r.runPackage(files, func(found packageEvidence) {
+		if typeGap(found.report) {
+			result.typeGaps++
+			r.fileTypeGap(found.display, found.report)
+		}
+		r.fileLimitations(found.display, found.file, found.report)
+		if !found.selected {
+			return
+		}
+		exemptions := exemption.Recognize(found.snapshot, found.file)
+		if r.directives(found.display, exemptions) {
+			// An attempted exclusion that is not a valid directive fails the run and
+			// leaves the file unevaluated, exactly as it does in isolated mode.
+			result.gaps++
+			return
+		}
+		declarations, _ := named(found.report, nil, exemptions, found.file, found.display)
+		result.run = merge(result.run, complexityqa.Budgeted(budget, declarations))
+	})
 	return result
 }
 
@@ -443,6 +483,10 @@ func (r *runner) fileLimitations(display string, file syntax.File, result analys
 			}
 			r.write(r.stdout, report.WrapUnder("    ", text)+"\n")
 		}
+		if r.packageMode {
+			// The report already identifies the scope and the type error.
+			return
+		}
 		// The checker establishes the types of one file alone, with no importer and
 		// no sibling declaration of the file's package loaded, so it lacks the
 		// context to establish every type here. What it reports is a limit of that
@@ -525,7 +569,10 @@ func named(result analysis.Report, usages []analysis.DeclarationUsage, exemption
 		// A declaration target this renderer does not know carries no exclusion,
 		// because a directive cannot bind to it, and is evaluated whole.
 		declarations = append(declarations, declaration)
-		universe = append(universe, usages[i])
+		// Only isolated analysis tracks usage for the shadow guard.
+		if usages != nil {
+			universe = append(universe, usages[i])
+		}
 	}
 	return declarations, universe
 }
@@ -835,15 +882,13 @@ func outcomeText(summary complexityqa.Summary) string {
 
 // checkUsage is the help check prints for itself.
 func checkUsage() string {
-	return `gobigo check [--max-time=constant] [--] TARGET...
+	return `gobigo check [--package] [--max-time=constant] [--] TARGET...
 
 Report the time complexity of the named functions and methods of the selected
 targets, and — when a budget is selected — whether each is within it.
 
-check is read-only. It selects the targets once, loads each selected file once,
-discovers its syntax, analyzes it in isolation, and evaluates the declarations it
-found. It writes nothing, builds nothing, executes nothing, resolves no
-dependency, and reads no file outside the selected set.
+check is read-only. By default, it analyzes selected files independently.
+It never builds or executes your source or loads dependencies.
 
 Budget:
   --max-time=` + budgetToken + `  Evaluate the named functions and methods against a constant time budget
@@ -945,12 +990,9 @@ declaration the problem sits in has no established cost, and although the
 file's independent declarations keep their findings and their within-budget
 verdict, the run cannot pass over that file. The gap is reported at the file it
 concerns, and it keeps the run inconclusive rather than failing it, because the
-file loaded and was analyzed. The checker establishes types in isolation, with no
-importer and no sibling declaration of the file's package loaded, so it lacks the
-context to establish every type in one file: what it reports is a limit of that
-evidence and not a claim about the file, and a valid file is never read as ill
-typed for a sibling it did not load. Unresolved imports stay a stated
-single-file limitation for the same reason.
+file loaded and was analyzed. A missing sibling declaration can limit
+single-file analysis. In package mode a type error in any active file prevents a
+pass, even when the file only supplies context. Neither mode loads imports.
 
 Only the constant time budget is supported. An established bound that grows
 with an input size exceeds this budget. Examples include a full slice traversal,
@@ -962,10 +1004,13 @@ or missing evidence leaves the finding inconclusive.
 Targets: Go files, directories, and recursive patterns such as ./..., in any mix
 and with overlapping targets, resolved against the current directory. Standalone
 files work without a module or a Git repository. A symbolic link is never
-followed: naming one is a notice, not a failure, and a run that selects nothing
-else evaluates nothing and is inconclusive.
+followed. By default, selecting only a symbolic link produces a notice and
+the outcome is inconclusive.
 
 Flags:
+  --package    Check active non-test files together in each directory.
+               Generated files can supply context. The budget applies only
+               to selected active files. If none are active, check exits 1.
   -h, --help   Show this help and exit.
   --           Treat every remaining argument as a target, so a file whose name
                begins with "-" can be named. Targets named before -- are kept.

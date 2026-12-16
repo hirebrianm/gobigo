@@ -8,7 +8,7 @@ the [annotation specification](annotations.md) and [development notes](developme
 
 - **Require evidence.** Describe what the analyzer can prove, including the input sizes
   and assumptions. Loop depth alone cannot establish a bound.
-- **Keep analysis local and deterministic.** Use Go syntax and single-file type information.
+- **Keep analysis local and deterministic.** Use Go syntax and local type information.
   Analyzing a file requires no network access or execution of its code.
 - **Preserve source.** A successful annotation and strip cycle restores the original
   annotation-free bytes. Inserting comments shifts subsequent line numbers, which can
@@ -94,13 +94,18 @@ classifies runtime cost, resolves types, or analyzes control or data flow.
 
 ### Selected files and type names
 
-The [budget check](check.md#when-selected-files-disagree-about-a-type) compares type
+The default [budget check](check.md#when-selected-files-disagree-about-a-type) compares type
 names across selected files after single-file analysis. A package-level declaration
 in one file can hide a predeclared type such as `int` in another. The check withholds
 affected bounds before comparing them with the budget. It never loads extra files
 or changes the underlying analysis reports.
 
 ### Package type evidence
+
+For [`--package`](cli.md#package-analysis), the [loader](../internal/packageinput/load.go)
+groups active non-test source in one directory. It passes the same bytes to `go/build`
+for build constraints and to syntax discovery. The CLI separates context from selected
+declarations. Neither editing command uses this loader.
 
 The internal [package analyzer](../internal/analysis/package.go) accepts a selection
 from `syntax.DiscoverTogether`. A shared file set gives every tree distinct positions.
@@ -128,9 +133,9 @@ one discovered file. The model, rules and evidence are documented in the package
 - **Bounds carry their evidence.** Each `Result.Time` includes a kind, a growth class, a symbolic expression and the
   dimensions it depends on; a supported bound records its certainty, evidence and assumptions, and an unfilled bound
   defaults to `Unknown` and `GrowthNone`. An unknown result gives no evidence that a cost grows.
-- **Single-file evidence.** The engine uses `go/types` to distinguish the built-in `len` and `cap` from same-file
-  declarations. The checker has no importer, so a sibling file could shadow either name and such bounds stay
-  conditional, and every import is recorded as a limitation.
+- **Built-ins.** The checker resolves `len` and `cap` against the files it receives.
+  Bounds that depend on these names remain conditional on no other source shadowing them.
+  Every unloaded import is recorded as a limitation.
 - **Composition requires proof.** Constant-time composition rejects a child whose cost grows
   with input size. Whole-body rules can establish other bounds for specific loops, recursion,
   integer switches and guard returns. The first-match scan has separate best and worst cases.

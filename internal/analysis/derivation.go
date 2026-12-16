@@ -46,7 +46,7 @@ func triangularOuterTarget(r Result) bool {
 func triangularFactCohesive(fact *Triangular) bool {
 	if fact.Scope != triangularScope || fact.Certainty != CertaintyConditional ||
 		!hasEvidence(fact.Evidence) || len(fact.Assumptions) != 1 ||
-		fact.Assumptions[0] != triangularAssumption {
+		!isLenNamedShadowAssumption(fact.Assumptions[0]) {
 		return false
 	}
 	symbol, outer := fact.Size.Symbol, fact.Outer

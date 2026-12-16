@@ -80,9 +80,10 @@ declarations without choosing a budget, so it exits with `3` on a successful inv
 
 ## Status and documentation
 
-The reference examples through M6 are implemented. GoBigO checks each file independently.
-It reports assumptions for conditional bounds and explains when the available evidence
-leaves a cost unknown.
+The reference examples through M6 are implemented. GoBigO checks each file independently
+by default. For types and simple calls defined in neighboring files, try
+[`gobigo analyze --package .`](docs/cli.md#package-analysis). Conditional bounds list their
+assumptions. Work without enough evidence stays unknown.
 
 - [Run seven examples](examples/README.md), including two ways to count equal pairs.
 - [Understand a result](docs/analysis.md) and see which Go patterns the analyzer recognizes.

@@ -7,6 +7,7 @@ Start with the [quickstart](../README.md#quickstart) or [run the examples](../ex
 | I want to… | Read |
 | --- | --- |
 | Choose a command, target or flag | [CLI reference](cli.md) |
+| Resolve types and simple calls across files | [Package analysis](cli.md#package-analysis) |
 | Understand time, storage and assumptions | [Analysis guide](analysis.md) |
 | See a complete analysis | [Worked report](analysis-report.md) |
 | Check a budget or document an exception | [Budget checks](check.md) |
@@ -22,8 +23,9 @@ Start with the [quickstart](../README.md#quickstart) or [run the examples](../ex
 
 ## Known limits
 
-Analysis uses one file at a time. Unresolved calls, dynamic dispatch, concurrency and
-data-dependent work can leave costs unknown. A [budget check](check.md#when-selected-files-disagree-about-a-type)
-can detect a conflicting type name only when both files are selected. Some results depend on assumptions such as
-a built-in name being unshadowed elsewhere in the package. A complexity bound describes
+GoBigO checks each file independently unless you request [package analysis](cli.md#package-analysis).
+Neither mode loads dependencies. Unresolved calls, dynamic dispatch, concurrency and
+data-dependent work can leave costs unknown. Check the assumptions beside each result,
+especially when another file could [change the meaning of a name](check.md#when-selected-files-disagree-about-a-type).
+A complexity bound describes
 how work grows with input size. Use measurements for elapsed time on a particular system.

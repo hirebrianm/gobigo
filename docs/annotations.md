@@ -1146,12 +1146,12 @@ and only to eligible files in the selection.
 
 ### 6.2 Analysis scope versus modification scope
 
-- **Analysis scope.** The current analyzer checks each file independently. It does
-  not load sibling files or resolve dependencies. A future loader may inspect those
-  sources as read-only context, subject to section 5.7.
+- **Analysis scope.** Annotation planning checks each file independently. Only
+  [read-only commands](cli.md#package-analysis) can opt into sibling context.
+  Neither mode resolves imports.
 - **Modification scope.** The resolved, deduplicated selection sets the maximum
   write scope. If a selected file calls a function in an unselected sibling file,
-  that sibling must remain unchanged even if a future analyzer reads it.
+  that sibling must remain unchanged even when a read-only command uses it as context.
 
 Modification isolation is verified by test `ISO-1` in section 9.
 

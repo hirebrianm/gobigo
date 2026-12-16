@@ -48,9 +48,9 @@ The comparison never depends on the wording of a reason.
 when applicable. Growing bounds show input sizes and scope. Conditional and unknown results
 identify the assumptions or missing evidence. The summary separates budget verdicts,
 evidence counts, gaps and any statement-level results. Reports go to stdout and diagnostics
-to stderr. The single-file model note appears once per invocation.
+to stderr. The analysis model note appears once per invocation.
 
-Files are checked independently. An unresolved import or a missing sibling declaration may
+By default, files are checked independently. An unresolved import or a missing sibling declaration may
 limit the evidence even for a package that builds. A type-checking gap prevents a pass
 while preserving independent findings. See [the analysis guide](analysis.md) for details.
 
@@ -88,11 +88,21 @@ exceed the budget. Independent proven violations still take precedence.
 A statement exemption keeps the remaining statements in an affected function
 inconclusive. Whole-declaration exemptions still apply.
 
-**Selection matters.** Selecting only `ops.go` can still give a constant-time pass.
-The check never looks for unselected siblings. The inventory without a budget,
-`analyze`, `explain` and generated annotations still use each file's own evidence.
-[Package-aware analysis](concept.md#planned-milestone-for-package-aware-analysis)
-is planned.
+**Selection matters.** Without `--package`, selecting only `ops.go` can still give a
+constant-time pass. To resolve the alias while evaluating just `Join`, run
+
+```bash
+gobigo check --package --max-time=constant ops.go
+```
+
+The checker now sees `names.go`. The string concatenation has no established constant
+bound, so the check exits 3. If you change the alias to `type int = int64`, the same
+command recognizes fixed-width addition and exits 0.
+
+[Package analysis](cli.md#package-analysis) checks active sources in the directory
+together. Only selected active declarations count toward the budget. Exemptions apply
+to those declarations. A type error in a context file still prevents a pass. With no
+budget, the same flag gives an inventory based on the shared type information.
 
 ## An actual budget report
 

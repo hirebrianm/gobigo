@@ -586,7 +586,7 @@ func (a *analyzer) classifyReturn(returnStmt *ast.ReturnStmt) classification {
 //
 // The enclosing declaration or function literal is what a return hands its value
 // to, so the result signature is part of the return's own cost, and a signature
-// this isolated file cannot resolve is not trusted. A function with no declared
+// the checker cannot resolve is not trusted. A function with no declared
 // results accepts a bare return and nothing else.
 func (a *analyzer) checkResultTypes(stmt ast.Stmt, haveResults bool) classification {
 	fields, ok := a.enclosingResults(stmt)
@@ -637,6 +637,9 @@ func (a *analyzer) resultTypeCause(expr ast.Expr) string {
 	}
 	typ := a.evidence.typeNameOf(expr)
 	if typ == nil {
+		if a.packageMode {
+			return "a type the checker cannot resolve in the active files"
+		}
 		return "a type this isolated file cannot resolve"
 	}
 	if !isFixedWidthScalar(typ) {

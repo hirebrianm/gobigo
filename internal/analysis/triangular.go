@@ -122,7 +122,7 @@ func (b Bound) ValidTriangularTime() bool {
 		return false
 	}
 	if b.Certainty != CertaintyConditional ||
-		len(b.Assumptions) != 1 || b.Assumptions[0] != triangularAssumption {
+		len(b.Assumptions) != 1 || !isLenNamedShadowAssumption(b.Assumptions[0]) {
 		return false
 	}
 	if !hasEvidence(b.Evidence) || !plausibleDimension(b.Dimension) {

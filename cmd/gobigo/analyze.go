@@ -40,7 +40,14 @@ const triangularReason = "the iteration counts of this loop are known under an a
 func runAnalysis(command string, args []string, stdout, stderr io.Writer) int {
 	r := runner{stdout: stdout, stderr: stderr, detail: command == "explain"}
 
-	list, help, problem := parseTargets(args)
+	rest, packageMode, problem := takePackageFlag(args)
+	if problem != "" {
+		r.fail("gobigo: " + command + ": " + problem)
+		return exitFailure
+	}
+	r.packageMode = packageMode
+
+	list, help, problem := parseTargets(rest)
 	if problem != "" {
 		r.fail("gobigo: " + command + ": " + problem)
 		return exitFailure
@@ -69,11 +76,21 @@ func runAnalysis(command string, args []string, stdout, stderr io.Writer) int {
 		return exitFailure
 	}
 	r.diagnostics(selected.Diagnostics)
-	if len(selected.Files) == 0 {
+	if len(selected.Files) == 0 && !r.packageMode {
 		// Nothing was selected. A target selection refused to honour has already
 		// failed the run above; when selection only skipped what it is designed to
 		// skip, the notices above are the whole answer and the run is clean, because
-		// there is no report to give for a file it was told not to read.
+		// there is no report to give for a file it was told not to read. A
+		// --package run falls through instead: the group runner fails it when no
+		// selected file is an active source.
+		if r.failed {
+			return exitFailure
+		}
+		return exitSuccess
+	}
+	if r.packageMode {
+		r.note(r.stdout, packageModel)
+		r.runPackage(selected.Files, r.packageSection)
 		if r.failed {
 			return exitFailure
 		}
@@ -87,6 +104,33 @@ func runAnalysis(command string, args []string, stdout, stderr io.Writer) int {
 		return exitFailure
 	}
 	return exitSuccess
+}
+
+// Context files contribute limitations but no results of their own. Analyze
+// summarizes them; explain lists every type error, so it states the file's path
+// and the full detail instead of pointing at explain, which is already running.
+func (r *runner) packageSection(found packageEvidence) {
+	if found.selected {
+		r.section(found.display, found.file, found.report)
+		return
+	}
+	if !r.detail {
+		r.fileLimitations(found.display, found.file, found.report)
+		return
+	}
+	imports := importsOf(found.file)
+	if len(imports) == 0 && !typeGap(found.report) {
+		return
+	}
+	text := report.WrapUnder("",
+		fmt.Sprintf("%s: analyzed with limitations:", report.Escape(found.display))) + "\n"
+	if len(imports) > 0 {
+		text += block("    ", "imports were not loaded", imports)
+	}
+	if len(found.report.TypeErrors) > 0 {
+		text += r.typeErrors(found.report.TypeErrors)
+	}
+	r.write(r.stdout, text)
 }
 
 // parseTargets validates a command's arguments and returns its targets. Only -h,
@@ -128,6 +172,8 @@ type runner struct {
 	// argument shape differs from analyze and explain's so they can share the
 	// selection, loading, and diagnostic flow below.
 	targets []string
+	// packageMode enables read-only sibling context.
+	packageMode bool
 }
 
 // write reports whether text reached its stream.

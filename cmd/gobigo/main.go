@@ -27,9 +27,11 @@ const (
 const usage = `gobigo - understand algorithmic complexity in Go source code.
 
 Commands
-  gobigo analyze TARGET...    Report time and supported space bounds per call.
-  gobigo explain TARGET...    Show statement and expression costs with evidence.
-  gobigo check [--max-time=constant] TARGET...
+  gobigo analyze [--package] TARGET...
+                              Report time and supported space bounds per call.
+  gobigo explain [--package] TARGET...
+                              Show statement and expression costs with evidence.
+  gobigo check [--package] [--max-time=constant] TARGET...
                               Check a budget or list results without judging.
   gobigo annotate [--dry-run] [--detail=LEVEL] TARGET...
                               Insert or refresh complexity comments.
@@ -88,11 +90,14 @@ Exit status
      no eligible files.
 
 Analysis limits
-  GoBigO checks each file in isolation. Uncovered work stays unknown.
+  GoBigO checks files independently by default. With --package, analyze,
+  explain and check resolve types and simple calls across active non-test
+  files in each directory. Only selected active files contribute findings.
+  Imports stay unloaded. Uncovered work stays unknown.
   A sibling file could shadow a built-in such as len. Conditional results
   name their assumptions. See docs/analysis.md for supported patterns.
 
-  A direct call to a scalar leaf in this file takes Θ(1) when evaluating
+  A direct call to a scalar leaf takes Θ(1) when evaluating
   the argument has established constant cost. Calls to wrappers, methods
   and closures remain unknown. The math/bits models cover direct wrappers
   of OnesCount64 and Reverse64 under stated assumptions.
@@ -147,7 +152,7 @@ func commandUsage(command string) string {
 			"together with the evidence and assumptions behind each result and behind each\n" +
 			"space measure"
 	}
-	return fmt.Sprintf(`gobigo %s TARGET...
+	return fmt.Sprintf(`gobigo %s [--package] TARGET...
 
 Report %s.
 
@@ -161,8 +166,8 @@ on.
 Targets: Go files, directories, and recursive patterns such as ./..., in any mix
 and with overlapping targets, resolved against the current directory. Standalone
 files work without a module or a Git repository. A symbolic link is never
-followed: naming one is a notice, not a failure, and a run that selects nothing
-else exits 0 with no report.
+followed. By default, selecting only a symbolic link produces a notice and
+exits 0 with no report.
 
 Time bounds cover one invocation or one execution. For supported functions,
 analyze and explain also report logical storage. The slice sum includes total
@@ -172,13 +177,16 @@ two lengths beside its output and cumulative allocation. None of these
 estimates predicts runtime bytes, and neither command writes, builds or
 executes the selected source.
 
-GoBigO uses single-file type checking without loading imports. The two
+GoBigO defaults to single-file checks. Neither mode loads imports. The two
 math/bits models for OnesCount64 and Reverse64 and bounds that
 depend on built-ins are conditional.
 Other import-dependent work stays unknown. Checking a single file can
 report type errors when definitions in other files are unavailable.
 
 Flags:
+  --package    Check active non-test files together in each directory.
+               Generated files can supply context. Only selected active
+               files get results. If none are active, the command exits 1.
   -h, --help   Show this help and exit.
   --           Treat every remaining argument as a target, so a file whose name
                begins with "-" can be named. Targets named before -- are kept.

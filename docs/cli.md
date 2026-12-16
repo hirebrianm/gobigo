@@ -73,9 +73,9 @@ Implemented commands:
 | `gobigo` (no arguments) | Print help to standard output; exit status 0. |
 | `gobigo --help`, `gobigo -h`, `gobigo help` | Print help to standard output; exit status 0. |
 | `gobigo --version`, `gobigo -v`, `gobigo version` | Print the version to standard output; exit status 0. |
-| `gobigo analyze TARGET...` | Report the time complexity of the named functions and methods; read-only; exit status 0, or 1 on an invalid invocation or target, a load, parse, or analysis failure, or an output write failure. |
-| `gobigo explain TARGET...` | Show the evidence for each result, exact loop counts, and cumulative work for supported operations. Read-only, with the same exit statuses as `analyze`. |
-| `gobigo check [--max-time=constant] TARGET...` | Report the named declarations and evaluate them against an explicitly selected budget; read-only. See [Budget checks](check.md) for the outcomes and their exit statuses. |
+| `gobigo analyze [--package] TARGET...` | Report the time complexity of the named functions and methods; read-only; exit status 0, or 1 on an invalid invocation or target, a load, parse, or analysis failure, or an output write failure. |
+| `gobigo explain [--package] TARGET...` | Show the evidence for each result, exact loop counts, and cumulative work for supported operations. Read-only, with the same exit statuses as `analyze`. |
+| `gobigo check [--package] [--max-time=constant] TARGET...` | Report the named declarations and evaluate them against an explicitly selected budget; read-only. See [Budget checks](check.md) for the outcomes and their exit statuses. |
 | `gobigo annotate [--dry-run] [--detail=LEVEL] TARGET...` | Insert or refresh supported GoBigO annotations at `summary`, `blocks`, `statements` (default), `expressions`, or `educational` detail; dry-run diffs go to stdout and all status, including the model note, to stderr. |
 | `gobigo strip [--dry-run] TARGET...` | Remove validated GoBigO-owned annotation units without analyzing; dry-run diffs go to stdout and all status to stderr. |
 | `gobigo analyze -h`, `gobigo explain --help`, `gobigo check --help`, `gobigo annotate -h`, `gobigo strip --help` | Print that command's help to standard output; exit status 0. |
@@ -83,7 +83,7 @@ Implemented commands:
 All five source commands accept Go files, directories, and recursive patterns such as `./...`, in any mix, resolved
 against the current directory. A standalone file needs no module or Git repository, a missing target is a usage error
 rather than an implicit current directory, and a symbolic link is never followed: naming one is a notice, not a
-failure. A run whose only target was such a link exits 0 with the notice and no report, except `check`, which
+failure. By default, a run targeting only a link exits 0 with the notice and no report, except `check`, which
 evaluates nothing and reports inconclusive.
 
 `--` separates flags from targets, so a file whose name begins with `-` can be named and the targets before it are
@@ -98,6 +98,37 @@ skip. Exit status 1 covers unknown commands, unknown flags, extra arguments to `
 invocation or target, an attempted exclusion that is not a valid directive, and a load, parse, analysis, or output
 write failure — including a failure writing help, version, a report, or a diagnostic. It outranks every `check`
 outcome; `check` also reports 2 and 3, described in [Budget checks](check.md).
+
+## Package analysis
+
+Use `--package` when a type or a simple function is defined in a neighboring file.
+For example, from the repository root, try the following read-only commands.
+
+```bash
+gobigo analyze --package internal/preview
+gobigo explain --package internal/preview/diff.go
+gobigo check --package --max-time=constant internal/preview/diff.go
+```
+
+The last two commands report declarations from `diff.go` only. All three list the
+active files used as evidence. See [how sibling declarations affect a budget](check.md#when-selected-files-disagree-about-a-type).
+The budget command can exit 2 or 3 even when the analysis ran successfully.
+
+- **Inputs.** GoBigO checks each directory separately using the default Go build
+  context, including platform suffixes, build constraints and whether cgo is enabled.
+  It skips test files, hidden files and names starting with an underscore.
+  It reads active generated files as context and reports their declarations only
+  when explicitly selected. It never runs cgo, builds the package or loads imports.
+- **Selection.** A file target adds sibling evidence without adding sibling findings.
+  A notice identifies an inactive selection. If no selected file is active, the
+  command exits 1. Use the default single-file mode to inspect an excluded source.
+- **Failures.** A candidate source symlink, conflicting package names or invalid active
+  syntax fails that directory. Other directories can still report results. A type
+  error in any active file prevents a budget pass, even in a file used only for context.
+
+The flag is optional and takes no value. Use it once, before `--`. The default commands
+work on standalone files, including files outside a module. `annotate` and `strip` reject
+`--package` and retain their existing edit boundaries.
 
 ## Annotate and strip commands
 

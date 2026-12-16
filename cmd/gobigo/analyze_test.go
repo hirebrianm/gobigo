@@ -854,7 +854,7 @@ func TestSubcommandHelp(t *testing.T) {
 			if stderr != "" {
 				t.Errorf("%s %s: stderr = %q, want empty", command, flag, stderr)
 			}
-			if want := "gobigo " + command + " TARGET..."; !strings.Contains(stdout, want) {
+			if want := "gobigo " + command + " [--package] TARGET..."; !strings.Contains(stdout, want) {
 				t.Errorf("%s %s: stdout does not begin with %q:\n%s", command, flag, want, stdout)
 			}
 			for _, section := range []string{"Exit status", "Flags", "single-file"} {

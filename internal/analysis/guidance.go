@@ -2,7 +2,6 @@ package analysis
 
 import (
 	"go/ast"
-	"slices"
 	"strings"
 )
 
@@ -50,7 +49,7 @@ func guidanceTiesToResult(guidance *Optimization, r Result) bool {
 // Valid checks the advice fields and their supporting evidence.
 func (g Optimization) Valid() bool {
 	if !plausibleDimension(g.Size) ||
-		!slices.Equal(g.Assumptions, []string{triangularAssumption}) ||
+		len(g.Assumptions) != 1 || !isLenNamedShadowAssumption(g.Assumptions[0]) ||
 		!hasEvidence(g.Evidence) {
 		return false
 	}

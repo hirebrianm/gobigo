@@ -65,8 +65,8 @@
 //
 // Test files and files excluded by build constraints are included: this is
 // source-oriented selection, not build-oriented selection. It does not
-// reproduce the active build file set of `go list`; build-context-aware
-// resolution belongs to a later milestone.
+// reproduce the active build file set of `go list`. Read-only package
+// analysis applies its own build filtering after target selection.
 package targets
 
 import (

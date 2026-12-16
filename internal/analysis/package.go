@@ -7,6 +7,7 @@ import (
 	"go/token"
 	"go/types"
 	"path/filepath"
+	"slices"
 	"sort"
 
 	"github.com/hirebrianm/gobigo/internal/syntax"
@@ -52,7 +53,73 @@ func AnalyzePackage(files []syntax.File, fset *token.FileSet) ([]Report, error) 
 		prepared[index].classify(selected[index].parsed)
 		reports[index] = prepared[index].report(selected[index].file)
 	}
+	scopeBuiltInAssumptions(reports)
 	return reports, nil
+}
+
+// The caller may supply a subset of the package. A proof can only
+// rule out shadowing in the files the checker actually saw.
+const (
+	packageLenShadowAssumption      = "no unchecked source shadows the built-in slice length operation"
+	packageLenNamedShadowAssumption = "no file outside the checked set shadows the predeclared len"
+	packageCapShadowAssumption      = "no file outside the checked set shadows the predeclared cap"
+)
+
+// Adjust reports after classification so the same rules apply in both
+// modes. Counts, search cases and advice retain the bound’s assumptions.
+func scopeBuiltInAssumptions(reports []Report) {
+	for index := range reports {
+		for position := range reports[index].Results {
+			report := &reports[index].Results[position]
+			report.Time.Assumptions = scopeAssumptions(report.Time.Assumptions)
+			if report.Indexed != nil {
+				report.Indexed.Assumptions = scopeAssumptions(report.Indexed.Assumptions)
+			}
+			if report.Triangular != nil {
+				report.Triangular.Assumptions = scopeAssumptions(report.Triangular.Assumptions)
+			}
+			if report.Search != nil {
+				report.Search.Assumptions = scopeAssumptions(report.Search.Assumptions)
+			}
+			if report.Optimization != nil {
+				report.Optimization.Assumptions = scopeAssumptions(report.Optimization.Assumptions)
+			}
+		}
+	}
+}
+
+// Translate only the three known built-in preconditions. Preserve the input
+// slice in case another record shares it: clone once the first known
+// translation is found, and return the original when there is none.
+func scopeAssumptions(list []string) []string {
+	var scoped []string
+	for position, assumption := range list {
+		var restated string
+		switch assumption {
+		case lenShadowAssumption:
+			restated = packageLenShadowAssumption
+		case lenNamedShadowAssumption:
+			restated = packageLenNamedShadowAssumption
+		case capShadowAssumption:
+			restated = packageCapShadowAssumption
+		default:
+			continue
+		}
+		if scoped == nil {
+			scoped = slices.Clone(list)
+		}
+		scoped[position] = restated
+	}
+	if scoped == nil {
+		return list
+	}
+	return scoped
+}
+
+// isLenNamedShadowAssumption reports whether one value is the len precondition,
+// in the wording of either scope. The cap and unnamed variants are not it.
+func isLenNamedShadowAssumption(assumption string) bool {
+	return assumption == lenNamedShadowAssumption || assumption == packageLenNamedShadowAssumption
 }
 
 // Keep diagnostics, imports and source positions local to their file.
