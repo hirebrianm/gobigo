@@ -11,53 +11,145 @@ const (
 	occupiedIntegerSymbol = "M"
 )
 
-// integerTraversalFacts checks the whole function before either scope
-// gets a bound. Only the accumulator changes inside the loop body.
-func (a *analyzer) integerTraversalFacts(declaration *ast.FuncDecl) (ast.Stmt, Dimension, bool) {
+type integerProof struct {
+	loop      ast.Stmt
+	dimension Dimension
+	paired    bool
+}
+
+// Both scopes require the full traversal. Only the accumulator or the
+// two local values may change inside the body.
+func (a *analyzer) proveIntegerTraversal(declaration *ast.FuncDecl) (integerProof, bool) {
 	if declaration.Body == nil || !a.integerSignature(declaration) || a.declarationHasProblems(declaration) {
-		return nil, Dimension{}, false
+		return integerProof{}, false
 	}
 	body := declaration.Body.List
 	if len(body) != 3 {
-		return nil, Dimension{}, false
+		return integerProof{}, false
 	}
 	parameter, ok := a.searchParameter(declaration.Type.Params.List[0])
 	if !ok {
-		return nil, Dimension{}, false
+		return integerProof{}, false
 	}
-	accumulator, ok := a.zeroedAccumulator(body[0], declaration, body[1])
-	if !ok || !a.returnsAccumulator(body[2], accumulator) {
-		return nil, Dimension{}, false
-	}
-	if !a.integerLoop(body[1], parameter, accumulator) {
-		return nil, Dimension{}, false
+	accumulator, isAccumulator := a.zeroedAccumulator(body[0], declaration, body[1])
+	first, second, isPair := a.pairInitialization(body[0])
+	paired := false
+	switch {
+	case isAccumulator && a.returnsAccumulator(body[2], accumulator) &&
+		a.integerLoop(body[1], parameter, accumulator):
+	case isPair && (a.returnsAccumulator(body[2], first) || a.returnsAccumulator(body[2], second)) &&
+		a.integerPairLoop(body[1], parameter, first, second):
+		paired = true
+	default:
+		return integerProof{}, false
 	}
 	if !constantPerExecution(a.classifyStatement(body[0])) ||
 		!constantPerExecution(a.classifyStatement(body[2])) {
-		return nil, Dimension{}, false
+		return integerProof{}, false
 	}
-	return body[1], integerDimension(parameter), true
+	return integerProof{loop: body[1], dimension: integerDimension(parameter), paired: paired}, true
 }
 
 func (a *analyzer) composeIntegerTraversal(declaration *ast.FuncDecl) (classification, bool) {
-	_, dimension, ok := a.integerTraversalFacts(declaration)
+	proof, ok := a.proveIntegerTraversal(declaration)
 	if !ok {
 		return classification{}, false
 	}
-	return linear(integerDeclarationEvidence(dimension), dimension,
-		integerDeclarationReason(dimension)), true
+	if proof.paired {
+		return linear(integerPairDeclarationEvidence(proof.dimension), proof.dimension,
+			integerPairDeclarationReason(proof.dimension)), true
+	}
+	return linear(integerDeclarationEvidence(proof.dimension), proof.dimension,
+		integerDeclarationReason(proof.dimension)), true
 }
 
-func (a *analyzer) integerLoopDimension(loop ast.Stmt) (Dimension, bool) {
+// Both variables must be fresh. A parameter reused in a short declaration
+// retains its original position and could change the loop limit.
+func (a *analyzer) pairInitialization(statement ast.Stmt) (*types.Var, *types.Var, bool) {
+	assign, ok := statement.(*ast.AssignStmt)
+	if !ok || assign.Tok != token.DEFINE || len(assign.Lhs) != 2 || len(assign.Rhs) != 2 {
+		return nil, nil, false
+	}
+	variables := [2]*types.Var{}
+	for position, lhs := range assign.Lhs {
+		ident, ok := lhs.(*ast.Ident)
+		if !ok || ident.Name == "_" {
+			return nil, nil, false
+		}
+		variable := a.objectOf(lhs)
+		literal, isLiteral := assign.Rhs[position].(*ast.BasicLit)
+		if variable == nil || !isInt(variable.Type()) || !isLiteral || literal.Kind != token.INT {
+			return nil, nil, false
+		}
+		if variable.Pos() != lhs.Pos() {
+			return nil, nil, false
+		}
+		if variables[0] == variable || variables[1] == variable {
+			return nil, nil, false
+		}
+		variables[position] = variable
+	}
+	return variables[0], variables[1], true
+}
+
+// The assignment must be the only work in the body.
+func (a *analyzer) integerPairLoop(loop ast.Stmt, parameter, first, second *types.Var) bool {
+	if _, ok := a.integerIndex(loop, parameter); !ok {
+		return false
+	}
+	body := loopBody(loop)
+	if body == nil || len(body.List) != 1 || !a.integerPairUpdate(body.List[0], first, second) {
+		return false
+	}
+	return constantPerExecution(a.classifyStatement(body.List[0]))
+}
+
+// Match both destinations in declaration order.
+func (a *analyzer) integerPairUpdate(statement ast.Stmt, first, second *types.Var) bool {
+	assign, ok := statement.(*ast.AssignStmt)
+	if !ok || assign.Tok != token.ASSIGN || len(assign.Lhs) != 2 || len(assign.Rhs) != 2 {
+		return false
+	}
+	if a.objectOf(assign.Lhs[0]) != first || a.objectOf(assign.Lhs[1]) != second {
+		return false
+	}
+	return a.pairOperand(assign.Rhs[0], first, second) && a.pairOperand(assign.Rhs[1], first, second)
+}
+
+// Each right-hand side reads one local or combines two local reads.
+func (a *analyzer) pairOperand(expr ast.Expr, first, second *types.Var) bool {
+	if operand := a.objectOf(expr); operand != nil {
+		return operand == first || operand == second
+	}
+	operation, ok := expr.(*ast.BinaryExpr)
+	if !ok {
+		return false
+	}
+	switch operation.Op {
+	case token.ADD, token.SUB, token.MUL:
+	default:
+		return false
+	}
+	left, right := a.objectOf(operation.X), a.objectOf(operation.Y)
+	return (left == first || left == second) && (right == first || right == second)
+}
+
+// Reuse the declaration proof only for the exact loop it covers.
+func (a *analyzer) integerLoopBound(loop ast.Stmt) (classification, bool) {
 	declaration, ok := a.directDeclaration(loop, loopBody(loop))
 	if !ok {
-		return Dimension{}, false
+		return classification{}, false
 	}
-	proved, dimension, ok := a.integerTraversalFacts(declaration)
-	if !ok || proved != loop {
-		return Dimension{}, false
+	proof, ok := a.proveIntegerTraversal(declaration)
+	if !ok || proof.loop != loop {
+		return classification{}, false
 	}
-	return dimension, true
+	if proof.paired {
+		return linear(integerPairLoopEvidence(proof.dimension), proof.dimension,
+			integerLoopReason(proof.dimension)), true
+	}
+	return linear(integerLoopEvidence(proof.dimension), proof.dimension,
+		integerLoopReason(proof.dimension)), true
 }
 
 func (a *analyzer) integerSignature(declaration *ast.FuncDecl) bool {
@@ -188,5 +280,26 @@ func integerDeclarationEvidence(dimension Dimension) []string {
 	return []string{
 		"the parameter is unchanged and determines all " + dimension.Symbol + " constant-time steps",
 		"the function initializes and returns the accumulator even when the loop makes no passes",
+	}
+}
+
+func integerPairLoopEvidence(dimension Dimension) []string {
+	return []string{
+		"the loop makes " + dimension.Symbol + " passes and skips the body for a nonpositive limit",
+		"the last index is strictly below the limit, so advancing it cannot overflow",
+		"each update takes constant time and cannot change the iteration count, even on overflow",
+	}
+}
+
+func integerPairDeclarationReason(dimension Dimension) string {
+	return "each call takes Θ(1 + " + dimension.Symbol + ") for a single traversal plus constant work " +
+		"to initialize two values and return one of them"
+}
+
+func integerPairDeclarationEvidence(dimension Dimension) []string {
+	return []string{
+		"the parameter is unchanged and determines all " + dimension.Symbol + " constant-time steps",
+		"each pass updates two fixed-width integers in one simultaneous assignment",
+		"the function initializes both values and returns one even when the loop makes no passes",
 	}
 }

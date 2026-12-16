@@ -63,8 +63,8 @@ func (a *analyzer) classifyFor(loop *ast.ForStmt) classification {
 	}
 	// A counted loop over an integer parameter is proved as the whole of its
 	// declaration, so its own per-entry bound comes from that same proof.
-	if dimension, ok := a.integerLoopDimension(loop); ok {
-		return linear(integerLoopEvidence(dimension), dimension, integerLoopReason(dimension))
+	if class, ok := a.integerLoopBound(loop); ok {
+		return class
 	}
 	// The counter form is proved as the whole of its declaration, so it is recognized
 	// only where that whole shape holds and nowhere else.

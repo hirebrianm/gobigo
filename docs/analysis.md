@@ -356,18 +356,36 @@ For `Count(5)` the increment runs five times. For `Count(0)` and `Count(-5)` the
 but the function still initializes and returns the counter. The size measures the value of the
 integer. A parameter named `N` uses `M` for its size. Here `max` is mathematical notation.
 
-The equivalent `for i := 0; i < n; i++ { c++ }` also qualifies. Either form can add the current
-index with `c += i` when the loop declares a fresh index. Only the accumulator may change in the
-body. If the sum overflows, it still takes the same number of steps.
+GoBigO recognizes these forms in a non-generic function with one `int` parameter and one
+unnamed `int` result. It reports time for the loop and the function. There is no separate
+iteration count or space estimate. With a constant budget, `gobigo check --max-time=constant count.go`
+exits 2 because work grows with `N`.
 
-The counter itself can control the loop. Replacing `for range n { c++ }` with
-`for c < n { c++ }` gives the same bound. The comparison must be strict. With `c <= n`,
-incrementing the largest possible `int` could wrap the counter and prevent termination.
+- **One counter or sum.** Start at zero and return that variable directly. The loop can use
+  `for range n` or `for i := 0; i < n; i++`. Its only statement increments the counter or adds
+  a fresh index with `c += i`. The latter also works with `for i := range n`.
+- **A counter that controls the loop.** Replacing `for range n { c++ }` with
+  `for c < n { c++ }` gives the same bound. With `c <= n`, incrementing the largest possible
+  `int` could wrap the counter and prevent termination.
+- **Two running values.** Start two fresh locals with integer literals. Update both in one
+  assignment, in declaration order, then return either one after the loop. Each right-hand
+  expression can read one of the locals or combine two such reads with `+`, `-` or `*`.
 
-This rule requires a non-generic function with one `int` parameter and one unnamed `int` result.
-The accumulator starts at zero, the loop performs just the increment or addition, and the function
-returns that accumulator directly. GoBigO reports time without a separate iteration count or
-space estimate. `gobigo check --max-time=constant count.go` exits 2 because work grows with `N`.
+For example, the following loop computes successive terms using the previous two values.
+Both expressions read the old values before either variable changes. Even if the sum overflows,
+the loop still takes `Θ(1 + N)` time because neither value controls the number of passes.
+
+```go
+package demo
+
+func Term(n int) int {
+    prev, curr := 2, 3
+    for range n {
+        prev, curr = curr, prev+curr
+    }
+    return prev
+}
+```
 
 ### Indexed slice sums
 

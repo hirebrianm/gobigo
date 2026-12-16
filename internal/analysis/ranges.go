@@ -44,8 +44,8 @@ func (a *analyzer) classifyRange(loop *ast.RangeStmt) classification {
 	}
 	// A range over an integer parameter is proved as the whole of its declaration, so
 	// the loop's own per-entry bound comes from that same proof.
-	if dimension, ok := a.integerLoopDimension(loop); ok {
-		return linear(integerLoopEvidence(dimension), dimension, integerLoopReason(dimension))
+	if class, ok := a.integerLoopBound(loop); ok {
+		return class
 	}
 	// Handle a supported conditional increment before the straight-line check.
 	if shape, ok := a.conditionalFacts(loop); ok {

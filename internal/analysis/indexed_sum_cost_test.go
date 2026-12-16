@@ -29,25 +29,35 @@ func Sum(xs []int) int {
 }
 
 func TestIntegerTraversalRequiresEveryCost(t *testing.T) {
-	const src = `package p
+	for _, src := range []string{
+		`package p
 func Count(n int) int {
  c := 0
  for range n { c++ }
  return c
-}`
-	a, fn := costFixture(t, src)
-	if _, _, ok := a.integerTraversalFacts(fn); !ok {
-		t.Fatal("valid traversal rejected")
-	}
-	body := fn.Body.List
-	for _, stmt := range []ast.Stmt{body[0], body[1].(*ast.RangeStmt).Body.List[0], body[2]} {
-		saved := a.statements[stmt]
-		a.statements[stmt] = unknown("missing statement cost")
-		if _, _, ok := a.integerTraversalFacts(fn); ok {
-			t.Errorf("accepted traversal without cost of %T", stmt)
+}`,
+		`package p
+func Term(n int) int {
+ a, b := 2, 3
+ for range n { a, b = b, a+b }
+ return a
+}`,
+	} {
+		a, fn := costFixture(t, src)
+		if _, ok := a.proveIntegerTraversal(fn); !ok {
+			t.Fatalf("valid traversal rejected: %s", fn.Name)
 		}
-		a.statements[stmt] = saved
+		body := fn.Body.List
+		for _, stmt := range []ast.Stmt{body[0], body[1].(*ast.RangeStmt).Body.List[0], body[2]} {
+			saved := a.statements[stmt]
+			a.statements[stmt] = unknown("missing statement cost")
+			if _, ok := a.proveIntegerTraversal(fn); ok {
+				t.Errorf("%s accepted without cost of %T", fn.Name, stmt)
+			}
+			a.statements[stmt] = saved
+		}
 	}
+
 }
 
 func costFixture(t *testing.T, src string) (*analyzer, *ast.FuncDecl) {
@@ -72,17 +82,17 @@ func Count(n int) int {
 }`
 	a, fn := costFixture(t, src)
 	loop := fn.Body.List[1].(*ast.ForStmt)
-	if _, _, ok := a.integerTraversalFacts(fn); !ok {
+	if _, ok := a.proveIntegerTraversal(fn); !ok {
 		t.Fatal("valid counter rejected")
 	}
 	guard := a.expressions[loop.Cond]
 	a.expressions[loop.Cond] = unknown("missing guard")
-	if _, _, ok := a.integerTraversalFacts(fn); ok {
+	if _, ok := a.proveIntegerTraversal(fn); ok {
 		t.Error("accepted unpriced guard")
 	}
 	a.expressions[loop.Cond] = guard
 	a.statements[loop.Body.List[0]] = unknown("missing increment")
-	if _, _, ok := a.integerTraversalFacts(fn); ok {
+	if _, ok := a.proveIntegerTraversal(fn); ok {
 		t.Error("accepted unpriced increment")
 	}
 }
