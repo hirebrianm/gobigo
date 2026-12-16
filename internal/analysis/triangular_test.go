@@ -21,7 +21,7 @@ const (
 // fixture gives it, so a case can edit the if without touching the loops around it.
 const triangularBlock = "if values[i] == values[j] {\n\t\t\t\tcount++\n\t\t\t}"
 
-// triangularFixture is the README's CountEqualPairs pair of loops, with each case's
+// triangularFixture is the analysis guide's CountEqualPairs pair of loops, with each case's
 // substitutions applied in order.
 func triangularFixture(options ...nestedFixtureOption) string {
 	src := `package demo

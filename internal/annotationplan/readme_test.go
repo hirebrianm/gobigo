@@ -9,10 +9,10 @@ import (
 	"github.com/hirebrianm/gobigo/internal/workflow"
 )
 
-// The README's "An actual example" section claims to show the real output of the
-// implemented analysis and mapping. This test holds it to that claim: the documented
-// block must be what a published run produces over the source it came from, and
-// stripping that output must restore the source.
+// The worked annotation examples' "An actual example" section claims to show the real
+// output of the implemented analysis and mapping. This test holds it to that claim:
+// the documented block must be what a published run produces over the source it came
+// from, and stripping that output must restore the source.
 //
 // A documented example is the first thing a reader trusts and the last thing anyone
 // re-runs, so it is the one place where a drift between the prose and the engine is
@@ -26,9 +26,9 @@ import (
 // are annotated, in which form, with which fields, wrapped where the serializer
 // wraps — is compared exactly.
 
-// readmeExampleSource is the source the README example annotates: a slice length read
+// documentedExampleSource is the source the documented example annotates: a slice length read
 // conditionally, an empty case guarded by a branch, and a column count returned.
-const readmeExampleSource = "package demo\n" +
+const documentedExampleSource = "package demo\n" +
 	"\n" +
 	"// Width reports the width of a row drawn from xs: zero for an empty row, and\n" +
 	"// otherwise one column per element plus one column for the trailing border.\n" +
@@ -40,10 +40,10 @@ const readmeExampleSource = "package demo\n" +
 	"\treturn n + 1\n" +
 	"}\n"
 
-// TestReadmeExampleIsTheRealOutput checks the documented example against a real run.
-func TestReadmeExampleIsTheRealOutput(t *testing.T) {
+// TestAnnotationExampleIsTheRealOutput checks the documented example against a real run.
+func TestAnnotationExampleIsTheRealOutput(t *testing.T) {
 	dir := physicalDir(t)
-	path := put(t, dir, "demo.go", readmeExampleSource)
+	path := put(t, dir, "demo.go", documentedExampleSource)
 
 	report := runAnnotate(t, dir, "demo.go", annotationplan.Statements, false)
 	requireClean(t, report)
@@ -54,10 +54,10 @@ func TestReadmeExampleIsTheRealOutput(t *testing.T) {
 			len(skips), describeSkips(skips))
 	}
 
-	documented := annotationCodeBlock(t, "../../README.md", "#### An actual example")
+	documented := annotationCodeBlock(t, "../../docs/annotation-examples.md", "## An actual example")
 	published := documentIndent(get(t, path))
 	if documented != published {
-		t.Errorf("the README example is not what a run produces.\ndocumented:\n%s\npublished:\n%s",
+		t.Errorf("the documented example is not what a run produces.\ndocumented:\n%s\npublished:\n%s",
 			documented, published)
 	}
 
@@ -69,13 +69,13 @@ func TestReadmeExampleIsTheRealOutput(t *testing.T) {
 		t.Fatalf("Strip: %v", err)
 	}
 	requireClean(t, stripped)
-	if got := get(t, path); got != readmeExampleSource {
+	if got := get(t, path); got != documentedExampleSource {
 		t.Errorf("stripping the published example did not restore the source:\n%q\nwant\n%q",
-			got, readmeExampleSource)
+			got, documentedExampleSource)
 	}
 }
 
-// documentIndent restates Go source in the indentation the README's code blocks use:
+// documentIndent restates Go source in the indentation the documentation's code blocks use:
 // four spaces per level instead of the tab Go source indents with. It rewrites only
 // the leading run of tabs on each line, so an annotation's text, the point where the
 // serializer wrapped it, and the order the mapping produced it in are untouched.

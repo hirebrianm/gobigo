@@ -248,8 +248,8 @@ func Copied(rounds, values []int) int {
 	}
 }
 
-// TestReadmeLifetimeExampleIsTheRealOutput holds the README's allocation lifetime
-// example to its claim that both blocks are the actual source and the actual
+// TestLifetimeExampleIsTheRealOutput holds the allocation lifetime example in the
+// analysis guide to its claim that both blocks are the actual source and the actual
 // report the command produces over it.
 //
 // Reasoning: a documented example is the first thing a reader trusts and the last
@@ -258,9 +258,9 @@ func Copied(rounds, values []int) int {
 // because Go source indents with tabs and the document indents its blocks with
 // spaces. Everything the renderer decides — the reason, the size line, the three
 // measures and the conditions — is compared exactly.
-func TestReadmeLifetimeExampleIsTheRealOutput(t *testing.T) {
-	source := readmeBlock(t, "Working space for an allocation lifetime.", "go")
-	report := readmeBlock(t, "Working space for an allocation lifetime.", "text")
+func TestLifetimeExampleIsTheRealOutput(t *testing.T) {
+	source := analysisGuideBlock(t, "Working space for an allocation lifetime.", "go")
+	report := analysisGuideBlock(t, "Working space for an allocation lifetime.", "text")
 
 	workspace(t, map[string]string{"lifetime.go": strings.ReplaceAll(source, "    ", "\t")})
 	stdout, stderr, code := execute(t, "analyze", "lifetime.go")
@@ -271,22 +271,23 @@ func TestReadmeLifetimeExampleIsTheRealOutput(t *testing.T) {
 	// the other examples and leaves out of this one excerpt.
 	excerpt := stdout[strings.Index(stdout, "lifetime.go"):]
 	if got, want := excerpt, report; got != want {
-		t.Errorf("the README excerpt is not what analyze produces.\nproduced:\n%s\ndocumented:\n%s", got, want)
+		t.Errorf("the documented excerpt is not what analyze produces.\nproduced:\n%s\ndocumented:\n%s", got, want)
 	}
 }
 
-// readmeBlock returns the first fenced code block of the named language at or after
-// a heading in the README, failing the test when either is missing.
-func readmeBlock(t *testing.T, heading, language string) string {
+// analysisGuideBlock returns the first fenced code block of the named language at or after
+// a heading in the analysis guide, where the documented command examples live,
+// failing the test when either is missing.
+func analysisGuideBlock(t *testing.T, heading, language string) string {
 	t.Helper()
-	readme, err := os.ReadFile("../../README.md") // #nosec G304 -- the document under test.
+	guide, err := os.ReadFile("../../docs/analysis.md") // #nosec G304 -- the document under test.
 	if err != nil {
-		t.Fatalf("read README.md: %v", err)
+		t.Fatalf("read docs/analysis.md: %v", err)
 	}
-	doc := string(readme)
+	doc := string(guide)
 	index := strings.Index(doc, heading)
 	if index < 0 {
-		t.Fatalf("README.md has no %q paragraph", heading)
+		t.Fatalf("docs/analysis.md has no %q paragraph", heading)
 	}
 	rest := doc[index:]
 	fence := "```" + language + "\n"

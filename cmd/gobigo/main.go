@@ -330,7 +330,7 @@ result is annotated as unknown with its reason, never as a bound.
 
 Not yet implemented: complexity budgets other than the constant time budget,
 per-project policy configuration, and comparing a revision against an earlier
-one. See README.md for the planned interface and the current status.
+one. See docs/README.md for the guides and README.md for project status.
 
 Exit status:
   0  success, including a full read-only analysis whose evidence is limited,

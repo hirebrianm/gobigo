@@ -72,7 +72,7 @@ func TestAnalyzeAndExplainReportTheCapRead(t *testing.T) {
 	}
 }
 
-// TestReadmeCapacityExampleIsTheRealOutput holds the README's capacity example to its
+// TestGuideCapacityExampleIsTheRealOutput holds the analysis guide's capacity example to its
 // claim that the two blocks are the actual source and the actual report the command
 // produces over it.
 //
@@ -81,10 +81,10 @@ func TestAnalyzeAndExplainReportTheCapRead(t *testing.T) {
 // through analyze here. The one difference the comparison allows is indentation,
 // because Go source indents with tabs and the document indents its blocks with spaces.
 // The bound and the condition are compared exactly.
-func TestReadmeCapacityExampleIsTheRealOutput(t *testing.T) {
+func TestGuideCapacityExampleIsTheRealOutput(t *testing.T) {
 	const heading = "**A capacity read is one descriptor load.**"
-	source := readmeBlock(t, heading, "go")
-	report := readmeBlock(t, heading, "text")
+	source := analysisGuideBlock(t, heading, "go")
+	report := analysisGuideBlock(t, heading, "text")
 
 	workspace(t, map[string]string{"capacity.go": strings.ReplaceAll(source, "    ", "\t")})
 	stdout, stderr, code := execute(t, "analyze", "capacity.go")
@@ -99,7 +99,7 @@ func TestReadmeCapacityExampleIsTheRealOutput(t *testing.T) {
 	}
 	excerpt := stdout[start:]
 	if got, want := excerpt, report; got != want {
-		t.Errorf("the README excerpt is not what analyze produces.\nproduced:\n%s\ndocumented:\n%s", got, want)
+		t.Errorf("the analysis guide excerpt is not what analyze produces.\nproduced:\n%s\ndocumented:\n%s", got, want)
 	}
 }
 

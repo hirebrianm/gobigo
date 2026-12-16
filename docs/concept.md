@@ -322,7 +322,7 @@ gobigo/
 └── LICENSE
 ```
 
-The [README](../README.md) lists the implemented packages. The
+The [architecture](architecture.md) describes the implemented packages. The
 [`examples` package](../examples/README.md) contains runnable exercises.
 A separate `testdata` directory remains proposed.
 
@@ -377,21 +377,21 @@ M4 covers three kinds of calls.
 
 - The built-ins `len` and `cap` read fixed-width fields of a slice. These bounds assume that no sibling
   file shadows the name. Capacity alone establishes no traversal count.
-- [Direct calls to scalar leaves](../README.md#one-call-one-leaf) take established constant time when the
+- [Direct calls to scalar leaves](analysis.md#one-call-one-leaf) take established constant time when the
   checker resolves the declaration in this file and the argument has established constant cost.
   A further call to the wrapper remains unknown.
-- [Two math/bits wrappers](../README.md#two-modeled-standard-operations) carry conditional bounds.
+- [Two math/bits wrappers](analysis.md#two-modeled-standard-operations) carry conditional bounds.
   The analyzer checks the import binding and wrapper signature locally. It assumes the standard
   signature and fixed-width cost of the selected operation without loading any dependency.
   The constant-time budget remains inconclusive for those wrappers.
 
-M5 covers the following reference cases. The [halving recursion](../README.md#one-halving-recursion) has an established
+M5 covers the following reference cases. The [halving recursion](analysis.md#one-halving-recursion) has an established
 time of `Θ(1 + log₂ N)` per invocation for `N = max(1, n)`. The proof checks one base case and a single
 direct call on half the input. The declaration reports `Θ(1)` output space and `Θ(1 + log₂ N)`
 working space, including the stack. At the peak, `1 + ⌊log₂ N⌋` fixed-size logical frames are
 active, including the base case.
 
-For the [triangular traversal](../README.md#example), the function and its outer loop take
+For the [triangular traversal](analysis.md#equal-pair-scan), the function and its outer loop take
 `Θ(1 + n²)` time assuming built-in `len`. Each of the `n·(n - 1)/2` comparisons costs constant
 time whether or not the values match.
 
@@ -400,12 +400,12 @@ has separate conditional time bounds. The best case takes Θ(1) and the worst ta
 A match at the front stops the scan immediately. An absent target requires all n comparisons.
 Both cases assume built-in len. The constant-time budget remains inconclusive.
 
-The [binary carry example](../README.md#amortized-time-for-binary-carries) treats a whole inner
+The [binary carry example](analysis.md#amortized-time-for-binary-carries) treats a whole inner
 traversal as one operation. For `n > 0` the `n` operations in one invocation perform Θ(n) work
 in total. This gives Θ(1) amortized per operation. For `n ≤ 0` there is no average. The budget
 remains inconclusive because no single-execution time follows from this average.
 
-M6 adds guidance and runnable exercises. For the [equal-pair example](../README.md#example), `explain` and
+M6 adds guidance and runnable exercises. For the [equal-pair example](analysis.md#equal-pair-scan), `explain` and
 educational annotations derive the quadratic cost on the outer loop and describe a
 one-pass alternative on the function. The suggestion requires both the exact comparison
 count and the time proof. The map's expected time depends on a hashing model.
@@ -447,8 +447,8 @@ Initial fixtures should include:
 | --- | --- |
 | Fixed-width arithmetic | Constant local time and additional storage. |
 | Short-circuit boolean predicate | Θ(1) when both operands have constant cost, retaining any assumptions from either side. |
-| [Integer switch](../README.md#one-flat-integer-switch) | Θ(1) per invocation when a single switch selects a literal label from fixed integer cases. |
-| [Scalar guard return](../README.md#one-scalar-guard-return) | Θ(1) per invocation when one `if` has a constant-cost condition and both return statements take constant time. |
+| [Integer switch](analysis.md#one-flat-integer-switch) | Θ(1) per invocation when a single switch selects a literal label from fixed integer cases. |
+| [Scalar guard return](analysis.md#one-scalar-guard-return) | Θ(1) per invocation when one `if` has a constant-cost condition and both return statements take constant time. |
 | Slice length and indexing | Constant local cost for ordinary supported operations. |
 | Linear traversal | Θ(n) traversal time for a constant-cost body. |
 | Independent nested traversals | Θ(nm) for a constant-cost inner body when both dimensions grow. |

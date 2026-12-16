@@ -1,0 +1,28 @@
+# GoBigO documentation
+
+Start with the [quickstart](../README.md#quickstart) or [run the examples](../examples/README.md).
+
+## Use the CLI
+
+| I want to… | Read |
+| --- | --- |
+| Choose a command, target or flag | [CLI reference](cli.md) |
+| Understand time, storage and assumptions | [Analysis guide](analysis.md) |
+| See a complete analysis | [Worked report](analysis-report.md) |
+| Check a budget or document an exception | [Budget checks](check.md) |
+| Preview, insert or remove comments | [Annotation commands](cli.md#annotate-and-strip-commands) |
+| See what generated comments look like | [Annotated examples](annotation-examples.md) |
+
+## Contribute
+
+- [Development and QA](development.md) covers local tools, required checks and CI.
+- [Architecture](architecture.md) follows source selection, analysis and safe writes.
+- [Annotation specification](annotations.md) defines ownership, formatting and preservation guarantees.
+- [Design and roadmap](concept.md) explains the cost model, scope and planned work.
+
+## Known limits
+
+Analysis uses one file at a time. Unresolved calls, dynamic dispatch, concurrency and
+data-dependent work can leave costs unknown. Some results depend on assumptions such as
+a built-in name being unshadowed elsewhere in the package. A complexity bound describes
+how work grows with input size. Use measurements for elapsed time on a particular system.

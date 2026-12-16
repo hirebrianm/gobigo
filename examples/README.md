@@ -34,7 +34,7 @@ The map stores two keys. Each time it sees `7`, it adds the number of earlier
 occurrences, giving `0 + 1 + 2 = 3`. Both functions leave the input unchanged and
 return zero for nil or empty slices. A large count can overflow an `int`.
 
-The [suggestion on the scan](../README.md#example) describes expected O(1 + n)
+The [suggestion on the scan](../docs/analysis.md#equal-pair-scan) describes expected O(1 + n)
 time under uniform hashing and expected amortized constant-time map operations.
 Go gives no worst-case guarantee for those operations. The analyzer leaves
 the map function's time unknown.

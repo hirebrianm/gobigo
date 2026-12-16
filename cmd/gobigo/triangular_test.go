@@ -25,7 +25,7 @@ func annotationLabels(block string) []string {
 	return labels
 }
 
-// triangularFixture is the README's CountEqualPairs pair of loops, the dependent shape
+// triangularFixture is the analysis guide's CountEqualPairs pair of loops, the dependent shape
 // whose inner length is what the outer index leaves of the same slice.
 const triangularFixture = `package demo
 

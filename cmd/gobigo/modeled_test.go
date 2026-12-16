@@ -84,7 +84,7 @@ func TestAnalyzeAndExplainReportTheModeledOperation(t *testing.T) {
 	}
 }
 
-// TestReadmeModeledExampleIsTheRealOutput holds the README's modeled example to its
+// TestGuideModeledExampleIsTheRealOutput holds the analysis guide's modeled example to its
 // claim that the two blocks are the actual source and the actual report the command
 // produces over it.
 //
@@ -94,10 +94,10 @@ func TestAnalyzeAndExplainReportTheModeledOperation(t *testing.T) {
 // because Go source indents with tabs and the document indents its blocks with
 // spaces. Everything after the file name is compared exactly, the limitations
 // block included, because that block is what keeps the unloaded import visible.
-func TestReadmeModeledExampleIsTheRealOutput(t *testing.T) {
+func TestGuideModeledExampleIsTheRealOutput(t *testing.T) {
 	const heading = "**A modeled operation of an unloaded import is conditional.**"
-	source := readmeBlock(t, heading, "go")
-	report := readmeBlock(t, heading, "text")
+	source := analysisGuideBlock(t, heading, "go")
+	report := analysisGuideBlock(t, heading, "text")
 
 	workspace(t, map[string]string{"bits.go": strings.ReplaceAll(source, "    ", "\t")})
 	stdout, stderr, code := execute(t, "analyze", "bits.go")
@@ -109,7 +109,7 @@ func TestReadmeModeledExampleIsTheRealOutput(t *testing.T) {
 		t.Fatalf("missing bits.go in analyze output: %q", stdout)
 	}
 	if got, want := stdout[start:], report; got != want {
-		t.Errorf("the README excerpt is not what analyze produces.\nproduced:\n%s\ndocumented:\n%s", got, want)
+		t.Errorf("the analysis guide excerpt is not what analyze produces.\nproduced:\n%s\ndocumented:\n%s", got, want)
 	}
 }
 

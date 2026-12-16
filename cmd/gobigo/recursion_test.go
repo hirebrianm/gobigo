@@ -209,7 +209,7 @@ func TestAnnotateCarriesTheRecursionSizeAndStripRemovesIt(t *testing.T) {
 	}
 }
 
-// TestReadmeRecursionExampleIsTheRealOutput holds the README's recursion example to its
+// TestGuideRecursionExampleIsTheRealOutput holds the analysis guide's recursion example to its
 // claim that the two blocks are the actual source and the actual report the command
 // produces over it.
 //
@@ -217,10 +217,10 @@ func TestAnnotateCarriesTheRecursionSizeAndStripRemovesIt(t *testing.T) {
 // anyone re-runs, so the source is taken from the document itself and run here. The one
 // difference the comparison allows is indentation, because Go source indents with tabs
 // and the document indents its blocks with spaces.
-func TestReadmeRecursionExampleIsTheRealOutput(t *testing.T) {
+func TestGuideRecursionExampleIsTheRealOutput(t *testing.T) {
 	const heading = "**One direct halving recursion costs logarithmic time.**"
-	source := readmeBlock(t, heading, "go")
-	report := readmeBlock(t, heading, "text")
+	source := analysisGuideBlock(t, heading, "go")
+	report := analysisGuideBlock(t, heading, "text")
 
 	workspace(t, map[string]string{"recursion.go": strings.ReplaceAll(source, "    ", "\t")})
 	stdout, stderr, code := execute(t, "analyze", "recursion.go")
@@ -232,7 +232,7 @@ func TestReadmeRecursionExampleIsTheRealOutput(t *testing.T) {
 		t.Fatalf("missing recursion.go in analyze output: %q", stdout)
 	}
 	if got, want := stdout[start:], report; got != want {
-		t.Errorf("the README excerpt is not what analyze produces.\nproduced:\n%s\ndocumented:\n%s", got, want)
+		t.Errorf("the analysis guide excerpt is not what analyze produces.\nproduced:\n%s\ndocumented:\n%s", got, want)
 	}
 }
 

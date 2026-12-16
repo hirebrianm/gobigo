@@ -93,7 +93,7 @@ func TestCheckPassesBothFunctionsOfALeafCall(t *testing.T) {
 	}
 }
 
-// TestReadmeLeafCallExampleIsTheRealOutput holds the README's leaf-call example to
+// TestGuideLeafCallExampleIsTheRealOutput holds the analysis guide's leaf-call example to
 // its claim that the two blocks are the actual source and the actual report the
 // command produces over it.
 //
@@ -101,10 +101,10 @@ func TestCheckPassesBothFunctionsOfALeafCall(t *testing.T) {
 // thing anyone re-runs, so the source is taken from the document itself and run here.
 // The one difference the comparison allows is indentation, because Go source indents
 // with tabs and the document indents its blocks with spaces.
-func TestReadmeLeafCallExampleIsTheRealOutput(t *testing.T) {
+func TestGuideLeafCallExampleIsTheRealOutput(t *testing.T) {
 	const heading = "**A direct call to a scalar leaf carries its cost.**"
-	source := readmeBlock(t, heading, "go")
-	report := readmeBlock(t, heading, "text")
+	source := analysisGuideBlock(t, heading, "go")
+	report := analysisGuideBlock(t, heading, "text")
 
 	workspace(t, map[string]string{"call.go": strings.ReplaceAll(source, "    ", "\t")})
 	stdout, stderr, code := execute(t, "analyze", "call.go")
@@ -116,7 +116,7 @@ func TestReadmeLeafCallExampleIsTheRealOutput(t *testing.T) {
 		t.Fatalf("missing call.go in analyze output: %q", stdout)
 	}
 	if got, want := stdout[start:], report; got != want {
-		t.Errorf("the README excerpt is not what analyze produces.\nproduced:\n%s\ndocumented:\n%s", got, want)
+		t.Errorf("the analysis guide excerpt is not what analyze produces.\nproduced:\n%s\ndocumented:\n%s", got, want)
 	}
 }
 

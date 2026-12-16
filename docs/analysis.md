@@ -1,0 +1,692 @@
+# Read-only analysis
+
+`gobigo analyze` and `gobigo explain` report the time and logical storage cost of the named declarations in a
+file. They never change it, build it, resolve a dependency, or execute what they read.
+
+## How analyze and explain report
+
+Use `gobigo analyze FILE` for a summary and `gobigo explain FILE` to see the evidence
+for each statement. Start with [worked reports](analysis-report.md) or jump to
+[time and storage rules](#the-supported-rules).
+
+**Selection is shared with the writing commands, and used once.** A single `targets.Select` call resolves every
+target form — explicit `.go` files, directories, recursive patterns, and any overlapping mix — against the physical
+current directory, and
+each selected file is then loaded, discovered, and analyzed independently. A file that cannot be loaded, does not
+parse completely, or cannot be analyzed is reported and the remaining files are still processed; a partial parse
+never presents a confident result, because the parser's recovered tree is not proof of anything. Reports go to
+standard output and every diagnostic to standard error, including the informational notices selection produces, so
+nothing is swallowed.
+
+**Analyze summarizes, explain explains.** `analyze` reports the named functions and methods in discovery order, each
+with its physical source position, its inclusive time per invocation, and — for a result the rules do not support —
+the specific reason, or for a supported bound, the condition it rests on. A supported tight bound is rendered `Θ(1)`,
+and the proved growing bounds are rendered `Θ(1 + n)`, `Θ(1 + log₂ N)` and `Θ(1 + n·(m + 1))`, each with the size it
+grows in and the scope it is measured over. Nothing else is rendered as a bound, and no probabilistic or case
+claim is invented.
+`explain` adds the per-execution result of every statement and expression, reports known children inside constructs
+the rules do not support, gives each function literal its own scope rather than folding it into the enclosing
+declaration, and shows the evidence and assumptions behind each result.
+
+## Equal-pair scan
+
+This function counts unordered pairs of equal integers. Running
+`gobigo annotate --detail=summary pairs.go` adds the [summary block](annotations.md)
+above the original doc comment.
+
+```go
+package demo
+
+// gobigo:begin
+// gobigo| Function: CountEqualPairs
+// gobigo| Input size: n = len(values)
+// gobigo| Time: Θ(1 + n²) (conditional)
+// gobigo| Assumptions: the predeclared len is not shadowed by a declaration in another file of the
+// gobigo+ same package, which this analysis cannot read
+// gobigo:end:sep
+
+// CountEqualPairs counts unordered equal pairs.
+func CountEqualPairs(values []int) int {
+    n := len(values)
+    count := 0
+    for i := 0; i < n; i++ {
+        for j := i + 1; j < n; j++ {
+            if values[i] == values[j] {
+                count++
+            }
+        }
+    }
+    return count
+}
+```
+
+For each index `i`, the inner loop compares one value with every value to its right.
+The final outer iteration makes no comparison. Run `gobigo explain pairs.go` to see the
+counts on the outer loop. They assume that `len` is the built-in function. Another
+file in the package could shadow it.
+
+| Operation | Per outer iteration `i` | Over the entire traversal |
+| --- | --- | --- |
+| Inner loop guard | `n - i` | `n·(n + 1)/2` |
+| Pair comparison | `n - i - 1` | `n·(n - 1)/2` |
+| Increment on equality | `0` to `n - i - 1` | `0` to `n·(n - 1)/2` |
+
+For four elements there are six comparisons and ten inner guard evaluations. Four distinct values
+produce zero increments. Four equal values produce six. The outer guard runs five times either way.
+These are mathematical counts. They make no guarantee that the result fits in an `int`.
+
+**From comparisons to time.** The two equations in `explain` show how to add up the
+comparisons and account for the rest of the work.
+
+```text
+Σ(0 ≤ i < n) (n - i - 1) = n·(n - 1)/2
+Θ(1 + n + n·(n - 1)/2) = Θ(1 + n²)
+```
+
+The first sum counts every pair once. Each pair costs constant time, whether or not
+the values match. The `n` term covers the outer iterations, including the final failed
+guard of each inner traversal. The `1` covers setup even for an empty slice.
+`annotate --detail=educational` puts both equations in one `Bound` field on the outer loop.
+
+Use `--detail=blocks` to see the counts next to both loops and the comparison.
+With `--detail=statements`, the increment also gets its own block, including
+`Executions: 0 to n·(n - 1)/2 (total)`. Each increment takes constant time.
+Only the number of increments depends on the values. The inner loop and the `if` have
+no separate time bounds.
+
+`check --max-time=constant` stays inconclusive because it cannot verify the assumption about `len`.
+
+**When would a frequency map help?** If you only need the count and can afford additional
+memory, `explain` and `annotate --detail=educational` suggest counting earlier occurrences.
+For example, the three copies of `7` in `[7, 2, 7, 7]` contribute zero, one and two pairs.
+Reading the frequency before incrementing it counts each matching pair once.
+
+Here is the alternative implementation for comparison.
+
+```go
+func CountEqualPairs(values []int) int {
+    seen := make(map[int]int)
+    count := 0
+
+    for _, value := range values {
+        count += seen[value]
+        seen[value]++
+    }
+
+    return count
+}
+```
+
+The pairwise scan uses constant working storage. The map stores one entry for each of the
+`d` distinct values, taking `Θ(1 + d)` additional space if `make` is the built-in and allocation
+succeeds. Both return zero for empty or nil input. Both counters can overflow.
+
+The map takes expected `O(1 + n)` time under uniform hashing and expected amortized constant
+map operations. Go provides no worst-case guarantee for those operations. GoBigO describes
+this trade-off on the original function. When you analyze the [map implementation](#logical-storage)
+itself, GoBigO reports conditional storage and leaves its time unknown.
+
+Try [both implementations](../examples/pairs.go) with `./bin/gobigo explain examples/pairs.go`.
+
+## The supported rules
+
+Each rule states the source shape it proves, the assumptions the bound rests on, and what it leaves unknown.
+
+### Slice capacity
+
+**A capacity read is one descriptor load.** Save this example as `capacity.go`.
+
+```go
+package demo
+
+// Capacity reports the longest slice xs can be resliced to without allocating.
+func Capacity(xs []int) int {
+    capacity := cap(xs)
+    return capacity
+}
+```
+
+The built-in `cap` reads one field of the slice descriptor in `Θ(1)` time. For a slice of length 3
+and capacity 8, `cap` returns 8. Five more elements fit before the backing array must grow.
+A sibling file could shadow `cap`, so the bound remains conditional and `check` reports an
+inconclusive result. This excerpt comes from `gobigo analyze capacity.go`.
+
+```text
+capacity.go
+  func Capacity, line 4: Θ(1) (conditional)
+    conditional on: the predeclared cap is not shadowed by a declaration in another file
+                    of the same package, which this analysis cannot read
+```
+
+### One call, one leaf
+
+**A direct call to a scalar leaf carries its cost.** Save this example as `call.go`.
+
+```go
+package demo
+
+// Next adds one to the doubled value of x.
+func Next(x int) int {
+    return Twice(x) + 1
+}
+
+// Twice doubles a scalar.
+func Twice(x int) int {
+    return x + x
+}
+```
+
+`Twice` is a leaf function. It takes one fixed-width scalar and returns one scalar expression
+without calling another function. The type checker links the call in `Next` to that declaration,
+even though it appears later in the file. Reading `x`, executing `Twice` and adding one each take
+constant time. Both functions meet the constant-time budget.
+
+GoBigO only propagates this bound through a direct call with an argument of established constant
+cost. A third function calling `Next` would still see an unknown call cost because `Next` calls
+another function. Only `Twice` meets the storage rule. Run `gobigo explain call.go` for the evidence.
+This excerpt comes from `gobigo analyze call.go`.
+
+```text
+call.go
+  func Next, line 4: Θ(1)
+  func Twice, line 9: Θ(1)
+    additional space: Θ(1) per invocation
+    output space: Θ(1) per invocation
+```
+
+### Two modeled standard operations
+
+**A modeled operation of an unloaded import is conditional.** Save this example as `bits.go`.
+
+```go
+package demo
+
+import "math/bits"
+
+// Count reports how many bits of x are set.
+func Count(x uint64) int {
+    return bits.OnesCount64(x)
+}
+```
+
+The type checker identifies the imported package without loading it. GoBigO assumes the standard
+signature and a constant cost for each fixed-width operation. `OnesCount64` counts set bits and
+returns an `int`. `Reverse64` reverses the bits and returns a `uint64`.
+
+The file must import only `math/bits`. An explicit package alias is fine. Each wrapper must take
+one named `uint64`, return one unnamed value of the matching type and pass its parameter directly
+to the operation in a single return statement. A call to the wrapper still has unknown cost.
+
+The call, return and declaration are conditional `Θ(1)`, so `check --max-time=constant` remains
+inconclusive. This excerpt comes from `gobigo analyze bits.go`.
+
+```text
+bits.go
+  func Count, line 6: Θ(1) (conditional)
+    conditional on: the import of math/bits was not loaded, so the model assumes
+                    math/bits.OnesCount64 has the standard signature of one uint64
+                    argument and one int result and takes Θ(1) under the fixed-width
+                    model
+  analyzed with limitations:
+    imports were not loaded: math/bits
+```
+
+### One flat integer switch
+
+How much work does it take to turn a mode into a label? Save this as `label.go`.
+
+```go
+package demo
+
+// Mode controls verbosity.
+type Mode int
+
+const (
+    Quiet Mode = iota
+    Loud
+)
+
+// Name returns the label of one mode.
+func (m Mode) Name() string {
+    switch m {
+    case Quiet:
+        return "quiet"
+    case Loud:
+        return "loud"
+    default:
+        return "unknown"
+    }
+}
+```
+
+Run `./bin/gobigo explain label.go`. The method takes `Θ(1)` time per call. The source
+fixes the number of possible comparisons, and every path returns a string literal.
+GoBigO makes no claim about the exact comparison count or storage.
+
+The proof covers the whole declaration. The switch statement itself still reports
+`unknown` when viewed in isolation. To qualify, the switch must be the entire body,
+with no initializer. Its tag must be the only parameter or a parameterless method's
+value receiver. The input must be a non-generic integer. Cases use integer or rune
+literals or same-file constants. At least one case and a default are required.
+Each clause returns one literal and the result must be an unnamed, built-in `string`.
+A computed label such as `fmt.Sprintf("mode %d", m)` makes the proof inapplicable.
+
+### One scalar guard return
+
+Consider a function that returns the larger of two integers.
+
+```go
+func Larger(a, b int) int {
+    if a > b {
+        return a
+    }
+    return b
+}
+```
+
+Each call makes one comparison and returns one integer, so it takes `Θ(1)` time on either path.
+The second return can also be in an `else` block. GoBigO checks the condition and both returns
+independently. A call with unknown cost on either path keeps the function's time unknown.
+Assumptions about built-ins such as `len` or `cap` carry through to the function.
+
+This rule covers a single `if` without an initializer and one return per path. It requires
+a non-generic, non-variadic function with named scalar or slice parameters and one unnamed
+fixed-width scalar result. The bound applies to the function. The standalone `if` stays unknown.
+
+### One halving recursion
+
+**One direct halving recursion costs logarithmic time.** Save this example as `recursion.go`.
+
+```go
+package demo
+
+// Depth counts the halvings of n down to one.
+func Depth(n int) int {
+    if n <= 1 {
+        return 0
+    }
+    return 1 + Depth(n/2)
+}
+```
+
+For `n <= 1`, including negative inputs, `Depth` returns zero immediately. Otherwise it calls
+itself once with `⌊n/2⌋` and adds one. The comparison, division, addition and return take constant
+work around that call. This gives `T(n) = T(⌊n/2⌋) + Θ(1)`.
+
+Let `N = max(1, n)`. There are `1 + ⌊log₂ N⌋` invocations, including the base case. For example,
+`Depth(9)` visits 9, 4, 2 and 1, then returns 3. The declaration exceeds the constant-time budget.
+
+GoBigO checks that the recursive call refers to this function and halves the same parameter.
+The proof applies to the whole declaration. The call itself, the return containing it and
+calls from other functions still have unknown cost.
+
+Each call to `Depth` keeps one fixed-size logical frame. At the deepest point, `Depth(9)` has
+four active frames, including the base case. In general the peak is `1 + ⌊log₂ N⌋` frames.
+`Additional space` already includes `Stack space`. The returned `int` takes constant output space.
+These are logical estimates and make no prediction about runtime stack bytes.
+
+This excerpt comes from `gobigo analyze recursion.go`.
+
+```text
+recursion.go
+  func Depth, line 4: Θ(1 + log₂ N)
+    size: N = max(1, n), measured over one invocation of the declaration
+    additional space: Θ(1 + log₂ N) per invocation
+    output space: Θ(1) per invocation
+    stack space: Θ(1 + log₂ N) per invocation
+```
+
+### Amortized time for binary carries
+
+When a binary number increases by one, each trailing one produces a carry.
+Save this example as `carries.go` and run `gobigo explain carries.go`.
+
+```go
+package demo
+
+func CountCarries(n int) int {
+    total := 0
+    for i := 0; i < n; i++ {
+        for x := i; x % 2 == 1; x /= 2 {
+            total++
+        }
+    }
+    return total
+}
+```
+
+One operation is a complete traversal of the inner loop, including initialization and the
+final failed guard. For `n = 8` the operation costs vary even though the code is the same.
+
+| Outer index `i` | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Binary | 000 | 001 | 010 | 011 | 100 | 101 | 110 | 111 |
+| Inner body executions | 0 | 1 | 0 | 2 | 0 | 1 | 0 | 3 |
+
+Those eight operations execute the body seven times. In general, an index has at least
+`k` trailing ones exactly when `i + 1` is divisible by `2^k`. For `n > 0`, summing over all
+positions gives fewer than `n` inner body executions.
+
+```text
+⌊n/2⌋ + ⌊n/4⌋ + ⌊n/8⌋ + ... < n
+```
+
+Each operation also pays for setup and one failed guard. With constant work per step,
+the full sequence takes `Θ(n)` time. Dividing by `n` gives **`Θ(1)` amortized per operation**.
+For `n ≤ 0` there are no operations and no average.
+
+`annotate --detail=blocks` puts `Time (amortized): Θ(1)` on the inner loop and names the
+sequence in `Assumptions`. Its single-execution time and the function's own time remain
+unknown. The constant-time budget remains inconclusive.
+
+### Logical storage
+
+**Space per invocation.** For a supported scalar function, `analyze` and `explain` report two measures
+independently of the time bound, and `annotate` renders both into that declaration's summary block as
+`Additional space` and `Output space`. Additional space covers the logical call frame and working storage,
+excluding inputs and the result. Output space covers the returned scalar. Both are `Θ(1)`.
+Use `explain` to see the evidence. Missing measures mean the storage cost is unknown, and no field is rendered
+for them.
+
+This rule covers non-generic functions without receivers or variadic parameters. It accepts zero or more
+fixed-width scalar inputs, one unnamed scalar result and straight-line local scalar operations ending in
+an explicit return. A function can consist of the return alone. Calls, loops and branches fall outside
+this rule. The estimates describe logical storage. They do not predict heap allocation, stack bytes
+or garbage collection.
+
+**Total space for the canonical slice sum.** The supported function takes one `[]int`, initializes
+a local to zero, adds each value to that local in one range loop and returns the resulting `int`.
+A single accumulator and one element at a time suffice, so working storage stays constant.
+Counting the existing `n` input elements once gives `Θ(1 + n)` total logical space. An empty or nil
+slice still needs the fixed working storage and result. The estimate excludes unused capacity
+and makes no claim about runtime allocations.
+
+**Cumulative allocation for a slice clone.** Save this example as `clone.go`.
+
+```go
+package demo
+
+// Clone copies values into a fresh slice.
+func Clone(values []int) []int {
+    out := make([]int, len(values))
+    copy(out, values)
+    return out
+}
+```
+
+The result contains `n` elements. The call to `make` allocates storage for those elements once,
+and `copy` fills it. Output space and cumulative allocation describe the same backing storage.
+Adding them would count it twice. An empty input produces zero output elements while the call
+frame and slice descriptors still take constant space.
+
+A sibling file could shadow any of the three built-ins. The space estimates assume the built-ins
+are available and the allocation succeeds. Time and total space remain unknown. The following
+excerpt comes from `gobigo analyze clone.go`.
+
+```text
+clone.go
+  func Clone, line 4: unknown
+    Clone is not a supported constant-time function: out holds storage that is not
+    fixed-width; call to make is not a supported operation; the cost of a call belongs
+    to its callee, which this analysis does not read; call to copy is not a supported
+    operation; the cost of a call belongs to its callee, which this analysis does not
+    read; and 1 more unsupported parts
+    size: n = len(values), measured over one invocation of the declaration
+    additional space: Θ(1) (conditional) per invocation
+    output space: Θ(n) (conditional) per invocation
+    cumulative allocation: Θ(n) (conditional) per invocation
+    conditional on:
+        make, len and copy resolve to the built-ins
+        allocation succeeds
+```
+
+The [generated summary](annotations.md#76-slice-allocation-and-copying) includes the input size,
+all three conditional measures and both assumptions. It leaves time unknown and omits total space.
+
+The estimate describes logical backing elements. It does not predict heap bytes, spare capacity, or garbage
+collection.
+
+**Conditional storage for the frequency map.** Save this example as `pairs.go`.
+
+```go
+package demo
+
+// CountEqualPairs counts the equal pairs in values.
+func CountEqualPairs(values []int) int {
+    seen := make(map[int]int)
+    count := 0
+    for _, v := range values {
+        count += seen[v]
+        seen[v]++
+    }
+    return count
+}
+```
+
+The map holds one logical entry per distinct value, and duplicates update an existing entry, so the peak is
+`Θ(1 + d)` additional space, where `d` counts the distinct input values and stays between zero and the input
+length. The one returned counter is `Θ(1)` output space. An empty input leaves the constant frame, map header
+and counter alone. The estimate needs no uniform hashing assumption and says nothing about hashing cost. Time
+remains unknown. The following is the real output of `gobigo analyze pairs.go`.
+
+```text
+Note: Bounds are inclusive: per invocation of a function or closure, and per execution
+      of a statement or expression. Files are checked in isolation, so uncovered work
+      stays unknown.
+pairs.go
+  func CountEqualPairs, line 4: unknown
+    CountEqualPairs is not a supported constant-time function: seen holds storage that
+    is not fixed-width; call to make is not a supported operation; the cost of a call
+    belongs to its callee, which this analysis does not read; the inclusive cost of a
+    range loop is not composed
+    size: d = number of distinct values in values, 0 <= d <= len(values), measured over
+          one invocation of the declaration
+    additional space: Θ(1 + d) (conditional) per invocation
+    output space: Θ(1) (conditional) per invocation
+    conditional on:
+        make resolves to the built-in
+        allocation succeeds
+```
+
+The [generated summary](annotations.md#77-map-based-optimization-and-time-space-trade-off)
+lists the size, both measures and their shared assumptions.
+
+**Working space for an allocation lifetime.** Save this example as `lifetime.go`.
+
+```go
+package demo
+
+// Copied counts how many elements the loop copied into a throwaway buffer.
+func Copied(rounds, values []int) int {
+    total := 0
+    for range rounds {
+        tmp := make([]int, len(values))
+        total += copy(tmp, values)
+    }
+    return total
+}
+```
+
+Let `n = len(rounds)` and `m = len(values)`. Each iteration copies `m` elements into a fresh buffer.
+Only the integer returned by `copy` reaches the accumulator. No reference to the buffer survives
+the iteration, so the peak includes at most one buffer.
+
+Working space is `Θ(1 + min(1, n)·m)`. The frame contributes constant space even when `rounds` is
+empty. Cumulative allocation counts all `n` buffers over the invocation, or `Θ(n·m)` elements.
+The returned counter takes `Θ(1)` space.
+
+A sibling file could shadow any of the three built-ins, so the estimates assume they are available and that
+the allocation succeeds. Time and total space remain unknown. The following excerpt comes from
+`gobigo analyze lifetime.go`.
+
+```text
+lifetime.go
+  func Copied, line 4: unknown
+    Copied is not a supported constant-time function: the inclusive cost of a range loop
+    is not composed
+    size: n = len(rounds) and m = len(values), measured over one invocation of the
+          declaration
+    additional space: Θ(1 + min(1, n)·m) (conditional) per invocation
+    output space: Θ(1) (conditional) per invocation
+    cumulative allocation: Θ(n·m) (conditional) per invocation
+    conditional on:
+        make, len and copy resolve to the built-ins
+        allocation succeeds
+```
+
+`explain` adds the evidence behind the three measures, each stated in the letters the proof assigned to the two
+lengths. Those are the first two of `n`, `m`, `p` and `q` that name neither parameter, so a declaration whose
+parameters are already named `n` and `m` states its sizes in `p` and `q` instead.
+
+These estimates describe logical reachability. They exclude heap bytes, spare capacity and the timing
+of garbage collection. The [generated summary](annotations.md#76-slice-allocation-and-copying)
+includes both size definitions, all three conditional measures and both assumptions. It leaves time unknown and
+omits total space.
+
+**A loop's body count is a frequency, not a bound.** The first increment of loop analysis counts exactly how many
+times the body of a bounded range loop is entered per entry into that loop, and `explain` states it under `body
+entries`. A range statement is reported as the statement it is; the count is an optional extra fact on that result,
+never a separate kind of target.
+
+**A body statement's cumulative work is a separate optional fact too.** Where a loop's time is proved, each direct
+statement of its body carries `Result.Cumulative` — the loop's physical line, the kind of loop that holds it, the
+scope of one entry into it, the very dimension the loop's count and bound carry, the relation and growth it adds up
+to, the number of runs, and the evidence — which `explain` renders under `cumulative work`. The growth and the
+count are separate facts and a record carries both. It is not a `Bound`: it is a total over one entry and never an
+inclusive time, so it cannot be read as one or compared with a per-invocation budget.
+
+For a guarded increment, the `if` records `n` evaluations and `Θ(n)` cumulative work. The increment
+records a count of `0 to n` and an upper bound of `O(n)`. The range body must be a single `if` without
+an initializer or `else`. Compare the fresh signed integer range value with literal `0` using
+`==`, `!=`, `<`, `<=`, `>` or `>=`. The only guarded statement must increment a local integer
+counter declared before the loop.
+
+The straight-line range rule requires a direct statement in a non-generic
+function declaration or method, over that declaration's own slice parameter of fixed-width scalar elements, with a
+header that declares fresh iteration variables, and every statement of the body on an allowlist of straight-line
+fixed-width scalar operations that complete. That rule excludes a loop inside a function literal, a
+conditional, a nested block, or another loop; a generic function or a method with a generic receiver, the pointer form
+included — `func (b *Box[T])` is unwrapped to the type it points at and judged on that type's own type parameters, while
+`func (p *Plain)` is admitted; a header that
+assigns to existing storage; a body that could end early, block, panic, or divide — a `return`, `break`, `continue`,
+`goto`, a call, a `defer`, a `go`, an index, a dereference, division, a remainder, a shift; a store into the loop's own
+iteration variables or into storage the declaration does not own; a range over an array, a pointer, a map, a string,
+a channel, an integer, a function, or a type parameter; a slice whose elements are not fixed-width scalars, such as
+`[]string` or `[]any`; a ranged expression that is a local, a field, a package-level slice, a call result, or a
+shadowed name; and any declaration the checker reported a problem anywhere in, which is refused for that declaration
+alone while the file's other declarations are reasoned about on their own.
+
+The size is the length the slice held at range entry, so a nil or empty slice gives zero, and it is the parameter's
+length rather than a `len` call in the source, a value at function entry, or a cumulative cost. It is stated in the
+symbol `n` unless the ranged parameter is itself named `n`, in which case it is stated in `m` and the definition is
+`m = len(n)` — one letter never names two quantities at once. The symbol is carried on the count as its own fact and
+is the same one the definition, the evidence, and the rendered sentence all use. Every match is made through
+`go/types` object and type identity, never by name or by position arithmetic on rendered source. The count never
+becomes a bound on its own: no bound is multiplied by it. Where the loop qualifies for the linear proof — exactly one
+direct, fully proved range whose body statements each carry an established, unconditional `Θ(1)` bound with real
+evidence — the loop's inclusive time is proved `Θ(1 + n)` per entry into it, and the enclosing declaration lifts that
+bound under a narrow composition; everywhere else the count stands alone, and the loop's time and the enclosing
+declaration's bound stay unknown. The analyzer's `Result.Trips` carries the count as a typed record — its scope, its
+input dimension, its certainty, and its evidence — so a consumer reads the fact without reparsing prose.
+
+**Two exact counts of an integer-halving loop are a third optional fact.** The canonical loop `for n > 1 { n /= 2 }`
+— or the same loop written `n = n / 2` — carries `Result.Halving`: exactly `⌊log₂ N⌋` body executions and exactly
+`⌊log₂ N⌋ + 1` condition evaluations per entry into it, which `explain` renders under `halving counts`. The guard is
+evaluated once before every body entry and once more when it fails, so the two differ by one and both are worth
+stating. n is the value that declaration's own fixed-width integer parameter held when the loop was entered — a
+statement before the loop may already have changed it — and `N = max(1, n)` is that value clamped from below at one,
+a mathematical definition and not a call, a floating-point logarithm, or anything this tool evaluates. N equals the
+entry value when it is at least one. For zero or negative inputs, N is one. Every input at or below one gives zero
+iterations and one guard evaluation, because `⌊log₂ 1⌋` is zero. The symbol is `N` unless the parameter is itself
+named `N`, in which case it is `M`.
+
+The rule is narrow. The loop must be a direct statement of one non-generic function declaration's or method's own
+body, with no init or post clause, exactly one body statement — the halving — and no other work or control transfer.
+Every reference to the parameter, in the guard and in the body, is matched through `go/types` object identity with a
+parameter that declaration declares, so a local, a field, a package-level variable, a receiver, a call result, a
+selector, a shadowed name, and a non-integer type are all refused. Ordinary signed and unsigned widths and a named
+integer type are admitted, and a normal pointer receiver is: `func (b *Box[T])` is refused as a generic receiver
+exactly as `func (b Box[T])` is, while `func (p *Plain)` is admitted. A generic declaration, a loop inside a function
+literal, another loop, a conditional, or a label, and a declaration the checker reported a problem anywhere in all
+state no counts. A short declaration `n := n / 2` is not a halving of the parameter the guard tests, and a shift, a
+different literal, or a reversed comparison is a different loop.
+
+Time is proved separately from the counts, and no time claim follows from either count on its own. Where the guard
+comparison and the one halving step each carry an established unconditional `Θ(1)` bound with real evidence and no
+assumption, the loop's inclusive time is proved `Θ(1 + log₂ N)` per execution: one fixed setup, then one condition
+evaluation and one halving step per body entry, at unit cost for fixed-width integer operations, so the growth is in
+the numeric value the parameter holds and not in the length of an encoding of it. A loop whose body the rules cannot
+cost keeps its counts and stays unknown. The enclosing declaration lifts the same bound only in the narrow shape the
+lift is sound for: the loop is the body's first statement, so nothing before it can have changed the parameter the
+size is the value of, and the one statement that may follow it is an ordinary return of the same parameter or an
+integer literal. A preceding reassignment, a return before the loop, a second loop beside it, a mixed body, a function
+literal, or a declaration the checker reported a problem in keeps the declaration at whatever the ordinary composition
+reports, and `check --max-time=constant` over a declaration holding nothing but such a loop whose proof does not hold
+is inconclusive rather than a verdict; over the proved shape it is a proven exceedance of the constant budget. The
+counts live in `Result.Halving` as a typed record — scope, dimension, both formulas, certainty, and evidence — and the
+time proof rests on the same established facts, the loop's own dimension and the cost of its two operations. Nothing
+parses rendered output.
+
+For a proved halving loop, `Result.Cumulative` records the exact count separately from the time bound for each
+operation. Both cost `Θ(1)` each time they run. The figures cover one entry into the loop and exclude setup.
+
+| Operation | Exact count | Cumulative time |
+| --- | --- | --- |
+| Assignment | `⌊log₂ N⌋` | `Θ(log₂ N)` |
+| Comparison | `⌊log₂ N⌋ + 1` | `Θ(1 + log₂ N)` |
+
+The assignment's annotation includes `Cumulative time` and `Executions`. The comparison's cumulative time
+appears only in `explain`. Neither total adds cost to the loop or its enclosing declaration.
+
+**Nested slice ranges.** For an outer slice of length `n` and an inner slice of length `m`, the inner loop
+is entered `n` times. Its body runs `m` times per entry and `n·m` times in total. The outer statement carries
+`Result.NestedRanges` with both dimensions measured at outer entry. The first two symbols in `n, m, p, q`
+that differ from both parameter names identify these dimensions.
+
+When every direct statement of the inner body has an unconditional `Θ(1)` bound, each inner traversal
+costs `Θ(1 + m)`. Even an empty body still incurs range control for all `m` iterations. Including outer
+setup and the `n` traversals gives `Θ(1 + n·(m + 1))`. The two sizes may differ.
+
+That same proof reports the inner range's own time and count, in the pair's symbol rather than the one a
+single range picks. The inner statement carries `Θ(1 + m)` and `Iterations: m (per outer iteration)`, with
+its size measured at outer range entry. The same proof records each direct inner body statement's cumulative
+work, `Θ(n·m)` over one entry into the outer range, with the exact count `n·m`. A pair the proof refuses
+leaves the inner range unknown, and no cumulative record belongs to it.
+
+The outer range must appear directly in a non-generic function or method. Its only body statement must be a
+range over a different slice parameter. Both slices must have fixed-width scalar elements. Iteration variables
+must be fresh or omitted. The inner body must complete without changing either slice or writing to iteration
+variables. Calls, indexing, division, early exits and branches fall outside this rule. The function
+inherits the bound only if surrounding statements are straight-line, constant-time scalar operations
+that touch neither slice. Reassigning either slice before the loop prevents a function-wide proof.
+The loop still has a local bound based on the lengths at outer entry.
+See [the annotation specification](annotations.md) for details.
+
+**The single-file model is stated once, and its consequences at the file.** Every report opens with the model that
+bounds it: bounds are inclusive, per invocation of a function or closure and per execution of a statement or
+expression, and files are checked in isolation. What that could not establish for a particular file — the imports it
+declares and the type problems the checker reported — is reported at that file, which is what distinguishes an
+analysis that succeeded with limited evidence from one that failed. The first is a successful run; the second, and
+any invalid invocation, invalid target, or output write failure, exits 1.
+
+**`analyze` summarizes checker diagnostics; `explain` lists them.** Checking a file in isolation makes the type
+checker report a diagnostic for operations whose cost depends on code it cannot read, so a large file — or a whole
+project — can carry thousands of them, and repeating each one buries the summaries that answer the question the
+command was asked. `analyze` therefore states how many the checker reported for the file, gives the first as an
+example with its physical position, and, when more remain, points at `gobigo explain` for the full list; the count
+comes from the checker's own report, not from parsing its prose, and a single diagnostic is reported on its own
+without the hint. `explain` keeps the complete list. Import limitations and per-result conditions are stated as
+before by both commands, and no diagnostic is dropped by either.
+
+**Display is safe by construction.** Filenames, targets, import paths, and diagnostics can carry text the file system
+or the source supplied, so every control character — C0, DEL, and the C1 range — and every invalid UTF-8 byte is
+rendered visibly rather than passed through, escaped once on the way out, and a report is a deterministic function of
+its inputs: no time, environment, or random data appears in it.
+
+## A full report
+
+[An actual report](analysis-report.md) is the real `analyze` and `explain` output for a declaration these rules
+leave unknown, the storage measures for a scalar function and the annotated summary they produce, the full
+`explain` report for the canonical slice sum, and how each command states the checker's diagnostics.
+
+[Documentation index](README.md)

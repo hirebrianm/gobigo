@@ -147,8 +147,8 @@ assumptions, reasoning, derivations, and optimization trade-offs.
 
 ### 2.5 Detail levels and form selection
 
-Annotation detail levels align with the levels planned in the README. The level selects which targets are
-annotated and which form is used:
+Annotation detail levels align with the levels the [command-line interface](cli.md) documents. The level selects
+which targets are annotated and which form is used:
 
 | Level | Declaration targets | Statement targets |
 | --- | --- | --- |
@@ -416,7 +416,7 @@ Rules the analyzer must follow:
   explicitly stated in `Assumptions`.
 - The compact form renders the case qualifier in the label, e.g. `Time (worst): Θ(n)`.
 
-**Binary carries.** For the [carry-counting loop](../README.md#amortized-time-for-binary-carries),
+**Binary carries.** For the [carry-counting loop](analysis.md#amortized-time-for-binary-carries),
 one operation includes the entire inner traversal. In one invocation with `n > 0`, the outer
 index visits `0` through `n - 1` in order. The inner body executes fewer than `n` times in
 total, although it executes three times for `i = 7`. Setup and the final guard contribute
@@ -460,9 +460,9 @@ Four distinctions are mandatory, and the vocabulary keeps them separate:
    iterations has cumulative allocation `Θ(n·k)`. If the analysis proves that no reference survives each
    iteration, the buffers contribute `Θ(n)` to the peak for positive `k`, and zero for `k = 0`. Otherwise the
    peak remains `unknown` and `Limitations` should explain the uncertainty. The temporary buffer example
-   in the [README](../README.md) uses the first slice length for the iteration count and the second for
-   the buffer length. Only the integer result of the built-in `copy` survives each iteration. Logical
-   reachability makes no prediction about garbage collection or physical memory.
+   in the [analysis guide](analysis.md#logical-storage) uses the first slice length for the iteration count and
+   the second for the buffer length. Only the integer result of the built-in `copy` survives each iteration.
+   Logical reachability makes no prediction about garbage collection or physical memory.
 4. **Total space versus the sum of the parts.** Total space is peak logical storage without double-counting
    storage shared between categories; it is not the arithmetic sum of auxiliary, output, and stack space.
 
@@ -783,8 +783,8 @@ Only the section 2.2 grammar decides ownership. A developer comment that merely 
 Ordinary comments are invisible to annotation planning except where placement rules (section 5.3) require
 keeping a safe distance from them.
 
-The `gobigo` token is a reserved contract published in the README and this document: developers are asked not to
-write comments beginning with `gobigo` by hand. The consequences are deliberate and documented:
+The `gobigo` token is a reserved contract published in this document: developers are asked not to write comments
+beginning with `gobigo` by hand. The consequences are deliberate and documented:
 
 - **A hand-written comment that matches the grammar exactly is owned.** `strip` removes it exactly like a
   generated one, because the tool cannot tell the two apart and the reservation is published. This is the
@@ -1134,8 +1134,8 @@ original cannot be established by comparing positions. The specified comparison 
 
 These checks are to be implemented in the test package using only the standard library; no comparison
 dependency is required. Where exact positions matter, a `//line` directive can re-anchor them, but introducing
-or adjusting line directives is the developer's decision, never the tool's. This caveat is stated in the README
-and must appear in `annotate` output for every file it modifies.
+or adjusting line directives is the developer's decision, never the tool's. This caveat is stated in the
+[command-line interface](cli.md) and must appear in `annotate` output for every file it modifies.
 
 ### 5.7 Read-only loading and modification scope
 
@@ -1437,7 +1437,7 @@ where the loop already reports its count as `Evaluations`. Section 3.7 defines t
 
 ### 7.4a One direct halving recursion
 
-For the [halving example](../README.md#one-halving-recursion), `annotate --detail=statements`
+For the [halving example](analysis.md#one-halving-recursion), `annotate --detail=statements`
 produces this output, shown with four spaces per indentation level.
 
 ```go
@@ -1514,7 +1514,7 @@ Two edge cases the accounting exposes. When `m = 0`, the body executes zero time
 still evaluated `n + 1` times, so the construct costs `Θ(1 + n) = Θ(n)` for `n ≥ 1` — reporting `Θ(n·m)` for
 the whole construct would be wrong. When `n = 0` as well, the formula yields `Θ(1)`.
 
-In the [triangular example](../README.md#example), the inner loop starts at `i + 1`.
+In the [triangular example](analysis.md#equal-pair-scan), the inner loop starts at `i + 1`.
 The declaration and outer loop each take `Θ(1 + n²) (conditional)`. Each affected block
 defines `n = len(values)` and states the assumption that `len` is the built-in function.
 The declaration summary gives the time bound. The first detail levels that add counts are
@@ -1536,7 +1536,7 @@ The formulas use mathematical integers. The returned counter may overflow withou
 which pairs are compared.
 
 When both the count and time proofs hold, `explain` gives the
-[derivation](../README.md#example) on the outer loop. At `educational` detail the two
+[derivation](analysis.md#equal-pair-scan) on the outer loop. At `educational` detail the two
 equations share one `Bound` field after any `Subexpression` groups and before `Assumptions`.
 The sum counts comparisons, including pairs whose values differ. An empty sum is zero.
 
@@ -1684,9 +1684,10 @@ func Clone(values []int) []int {
 }
 ```
 
-**The temporary-buffer reference shape.** The allocation-lifetime example in the README produces this summary at
-every detail level. It states modeled logical storage under the shared assumptions and makes no physical memory or
-garbage-collection prediction.
+**The temporary-buffer reference shape.** The allocation-lifetime example in the
+[analysis guide](analysis.md#logical-storage) produces this summary at every detail
+level. It states modeled logical storage under the shared assumptions and makes no
+physical memory or garbage-collection prediction.
 
 ```go
 // gobigo:begin
@@ -1703,7 +1704,7 @@ garbage-collection prediction.
 
 ### 7.7 Map-based optimization and time-space trade-off
 
-**Advice on the original scan.** For the [equal-pair scan](../README.md#example), `explain`
+**Advice on the original scan.** For the [equal-pair scan](analysis.md#equal-pair-scan), `explain`
 shows the suggestion once on the declaration. At `educational` detail, the declaration block
 adds three fields after `Reason`.
 
@@ -1797,10 +1798,10 @@ even when GoBigO cannot establish the total cost. The following line illustrates
 
 A direct call to a same-file scalar leaf can carry an established `Θ(1)` bound when evaluating the
 argument also takes established constant time. The checker must resolve the function object.
-The [reference example](../README.md#one-call-one-leaf) shows why a wrapper can have a bound
+The [reference example](analysis.md#one-call-one-leaf) shows why a wrapper can have a bound
 even though a further call to that wrapper stays unknown.
 
-GoBigO can model [two standard library operations](../README.md#two-modeled-standard-operations)
+GoBigO can model [two standard library operations](analysis.md#two-modeled-standard-operations)
 without loading the imported package. The single-return wrappers for `OnesCount64` and `Reverse64`
 retain the signature and cost assumptions in the summary. The following block is the generated
 summary for `Count`. Calls to `Count` still have unknown cost.
@@ -2064,5 +2065,5 @@ the concept document's correctness strategy.
 ## 10. References
 
 - [Project concept](concept.md) — mission, complexity model outline, annotation contract, milestones.
-- [README](../README.md) — project status, planned CLI, QA workflow, and the annotation examples the format
-  in this document codifies.
+- [Documentation index](README.md) — the analysis, budget, CLI, architecture, and development guides.
+- [README](../README.md) — quickstart, project status, and license.
