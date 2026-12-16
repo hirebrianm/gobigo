@@ -315,6 +315,45 @@ empty or perform supported local scalar operations. It cannot write to the index
 `total += i` with a call to an unknown function leaves the time unknown even though the bound is still 12.
 The rule supplies no separate iteration count or space estimate.
 
+### Indexed slice sums
+
+This sum reads each element of `xs` once. Save the example as `sum.go`.
+
+```go
+package demo
+
+// Sum adds every element of xs by index.
+func Sum(xs []int) int {
+    total := 0
+    for i := 0; i < len(xs); i++ {
+        total += xs[i]
+    }
+    return total
+}
+```
+
+Run `gobigo analyze sum.go` to see the time per call.
+
+```text
+sum.go
+  func Sum, line 4: Θ(1 + n) (conditional)
+    size: n = len(xs), measured over one invocation of the declaration
+    conditional on: the predeclared name is not shadowed by a declaration in another
+                    file of the same package, which this analysis cannot read
+```
+
+Run `gobigo explain sum.go` for the loop's cost. With the built-in `len`, each access is in bounds.
+The loop checks the guard once even for a nil or empty slice. That accounts for the `1` in `Θ(1 + n)`.
+If the parameter is named `n`, GoBigO uses `m` for its length.
+
+GoBigO checks one file at a time. Another file could redefine `len`, so the loop and function bounds
+are conditional. `gobigo check --max-time=constant sum.go` reports an inconclusive result and exits 3.
+
+This rule requires a non-generic function with one `[]int` parameter and one unnamed `int` result.
+The zeroed accumulator, loop and return must match the example apart from names. Changing the index,
+writing to the slice or adding work to the body leaves the sum unproved. The rule supplies no separate
+count or space estimate.
+
 ### One halving recursion
 
 **One direct halving recursion costs logarithmic time.** Save this example as `recursion.go`.

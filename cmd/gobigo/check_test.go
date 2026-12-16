@@ -321,13 +321,29 @@ func TestCheckBadTargetsAndInvalidFlagsAreDistinct(t *testing.T) {
 	requireTreeUnchanged(t, root, before)
 }
 
-// TestCheckReportsEachDeclarationsOwnReason covers the reason a finding carries:
-// the specific cause the analysis reported, not one generic paragraph repeated for
-// every declaration. len(s) names the shadowing assumption it rests on, and an
-// opaque or unsupported operation names its own cause.
+// TestCheckReportsEachDeclarationsOwnReason distinguishes a conditional
+// length read, a conditional indexed sum and an unsupported loop.
 func TestCheckReportsEachDeclarationsOwnReason(t *testing.T) {
-	sources := "package demo\n\n// Length reports a slice length.\nfunc Length(xs []int) int {\n\tn := len(xs)\n\treturn n\n}\n\n" +
-		"// Total sums a slice by index.\nfunc Total(xs []int) int {\n\ttotal := 0\n\tfor i := 0; i < len(xs); i++ {\n\t\ttotal += xs[i]\n\t}\n\treturn total\n}\n"
+	const sources = `package demo
+
+func Length(xs []int) int { return len(xs) }
+
+func Total(xs []int) int {
+	total := 0
+	for i := 0; i < len(xs); i++ {
+		total += xs[i]
+	}
+	return total
+}
+
+func Doubled(xs []int) int {
+	total := 0
+	for i := 0; i < len(xs); i++ {
+		total += 2 * xs[i]
+	}
+	return total
+}
+`
 	root := workspace(t, map[string]string{"demo.go": sources})
 	before := snapshotTree(t, root)
 	stdout, stderr, code := execute(t, "check", "--max-time="+budgetToken, "demo.go")
@@ -335,11 +351,7 @@ func TestCheckReportsEachDeclarationsOwnReason(t *testing.T) {
 	if code != checkInconclusive {
 		t.Errorf("exit code = %d, want %d (stderr %q)", code, checkInconclusive, stderr)
 	}
-	// The conditional declaration names the assumption its bound rests on, and the
-	// loop names the loop. Neither is the sentence the first implementation
-	// repeated on every line. A finding is one declaration line with the deeper
-	// indented lines beneath it, so a continuation line belongs to the reason above
-	// it rather than standing as a finding of its own.
+	// Join each declaration line with its indented explanation.
 	var findings []string
 	var current []string
 	for _, line := range strings.Split(stdout, "\n") {
@@ -366,26 +378,22 @@ func TestCheckReportsEachDeclarationsOwnReason(t *testing.T) {
 	if len(current) > 0 {
 		findings = append(findings, strings.Join(current, " "))
 	}
-	// Both inconclusive declarations carry a reason, and neither of the two within
-	// the budget does, so a reason is stated only where it says something.
-	reasons := findings
-	if len(reasons) != 2 {
-		t.Fatalf("stated %d reasons for 2 inconclusive declarations, want 2:\n%s", len(reasons), stdout)
+	if len(findings) != 3 {
+		t.Fatalf("got %d findings, want 3:\n%s", len(findings), stdout)
 	}
-	joined := strings.Join(reasons, "\n")
-	if !strings.Contains(joined, "shadowed") {
-		t.Errorf("the conditional finding does not name the shadowing assumption:\n%s", stdout)
+	for i, want := range [][]string{
+		{"func Length,", "Θ(1) (conditional)", "shadowed"},
+		{"func Total,", "Θ(1 + n) (conditional)", "n = len(xs)", "shadowed"},
+		{"func Doubled,", "unknown", "loop"},
+	} {
+		for _, part := range want {
+			if !strings.Contains(findings[i], part) {
+				t.Errorf("finding %q is missing %q", findings[i], part)
+			}
+		}
 	}
-	if !strings.Contains(joined, "loop") {
-		t.Errorf("the unknown finding does not name the loop:\n%s", stdout)
-	}
-	if reasons[0] == reasons[1] {
-		t.Errorf("the two findings share one repeated paragraph: %q", reasons)
-	}
-	// "no budget selected" is stated once for the run, not on every line, and this
-	// run did select one.
-	if strings.Contains(joined, "no budget") {
-		t.Errorf("a run with a budget repeats the no-budget explanation per declaration:\n%s", stdout)
+	if strings.Contains(strings.Join(findings, " "), "no budget") {
+		t.Errorf("unexpected no-budget explanation with a selected budget:\n%s", stdout)
 	}
 	requireTreeUnchanged(t, root, before)
 }

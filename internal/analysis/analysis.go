@@ -171,6 +171,15 @@
 // A declaration may inherit the pair's bound under the same straight-line rules as
 // a single range.
 //
+// # Indexed sums
+//
+// A function that sums one []int by index takes Θ(1 + n) per call,
+// conditional on len being the built-in. The loop has the same cost
+// per entry. A nil or empty slice still incurs the initial comparison.
+// The rule checks the entire function, from the zeroed accumulator
+// through the single addition total += xs[i] to the final return.
+// It supplies no separate count or storage estimate.
+//
 // # Indexed products
 //
 // For the canonical product of two independent []int parameters, the loops

@@ -39,7 +39,6 @@ func Named(limit int) int { total := 0; for i := 0; i < limit; i++ { total += i 
 func AlienPost(step int) int { total := 0; for i := 0; i < 5; step++ { total += i }; return total }
 func Fraction() int { total := 0; for i := 0; i < 4.0; i++ { total += i }; return total }
 func Elsewhere() int { total := 0; for i := 0; i < Max; i++ { total += i }; return total }
-func Scanned(xs []int) int { total := 0; for i := 0; i < len(xs); i++ { total += xs[i] }; return total }
 func StartFromInput(n int) int { total := 0; for i := -n; i < 8; i++ { total += i }; return total }
 func Started() int { total := 0; for i := 1; i < 12; i++ { total += i }; return total }
 func Assigned() int { total := 0; var i int; for i = 0; i < 12; i++ { total += i }; return total }
@@ -56,6 +55,10 @@ func Guarded() int { total := 0; for k := 0; k < 12; k++ { k++ }; return total }
 func Reset() int { total := 0; for k := 0; k < 5; k++ { k = 0; total += k }; return total }
 func Opaque(f func(int) int) int { total := 0; for k := 0; k < 5; k++ { total += k; total += f(k) }; return total }
 func Indexed(xs []int) int { total := 0; for k := 0; k < 12; k++ { total += xs[k] }; return total }
+
+// Scanned is the indexed sum's near miss: the element read is xs[i+1], not xs[i], so
+// neither the fixed-count rule nor the indexed-sum rule accepts this body.
+func Scanned(xs []int) int { total := 0; for i := 0; i < len(xs); i++ { total += xs[i+1] }; return total }
 func Called() int { total := 0; for k := 0; k < 12; k++ { total += twice(k) }; return total }
 func Branched() int { total := 0; for k := 0; k < 12; k++ { if k > 3 { total++ } }; return total }
 func Layered() int { total := 0; for k := 0; k < 12; k++ { for j := 0; j < 4; j++ { total += j } }; return total }

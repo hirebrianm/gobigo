@@ -44,11 +44,15 @@ const (
 // to obtain either count.
 func halvingFormula(symbol string) string { return "⌊log₂ " + symbol + "⌋" }
 
-// classifyFor tries indexed, triangular, carry, fixed-count and halving
-// proofs. A halving loop can have exact counts even when its cost is unknown.
+// classifyFor tries indexed, indexed-sum, triangular, carry, fixed-count and
+// halving proofs. A halving loop can have exact counts even when its cost is unknown.
 func (a *analyzer) classifyFor(loop *ast.ForStmt) classification {
 	if shape, ok := a.indexedFacts(loop); ok {
 		return a.indexedLoop(shape)
+	}
+	if dimension, ok := a.indexedSumOfLoop(loop); ok {
+		return conditionalLinear(indexedSumLoopEvidence(dimension), indexedSumAssumptions(), dimension,
+			indexedSumLoopReason(dimension))
 	}
 	if shape, ok := a.triangularFacts(loop); ok {
 		return a.triangularLoop(shape)

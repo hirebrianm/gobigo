@@ -285,19 +285,13 @@ func (a *analyzer) indexedSlices(declaration *ast.FuncDecl) (*types.Var, *types.
 //
 // The statement has to accumulate a product into the declaration's own accumulator, and
 // each of the two factors has to read one element of one slice at that loop's own index.
-// Every one of those four references is matched by the checker's object, so an operand
-// of another operator, an index belonging to the other loop, a store anywhere but the
-// accumulator, and a second statement are each refused.
+// Every one of those references is matched by the checker's object, so an operand of
+// another operator, an index belonging to the other loop, and a store anywhere but the
+// accumulator are each refused.
 func (a *analyzer) indexedProduct(body *ast.BlockStmt, accumulator *types.Var, outerSlice, outerIndex,
 	innerSlice, innerIndex *types.Var) (ast.Stmt, bool) {
-	if body == nil || len(body.List) != 1 {
-		return nil, false
-	}
-	assign, ok := body.List[0].(*ast.AssignStmt)
-	if !ok || assign.Tok != token.ADD_ASSIGN || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
-		return nil, false
-	}
-	if a.objectOf(assign.Lhs[0]) != accumulator {
+	assign, ok := a.addendInto(body, accumulator)
+	if !ok {
 		return nil, false
 	}
 	product, ok := assign.Rhs[0].(*ast.BinaryExpr)
@@ -308,6 +302,19 @@ func (a *analyzer) indexedProduct(body *ast.BlockStmt, accumulator *types.Var, o
 		return nil, false
 	}
 	return assign, true
+}
+
+// addendInto requires one loop body to be a single += into the declaration's own
+// accumulator and returns that statement.
+func (a *analyzer) addendInto(body *ast.BlockStmt, accumulator *types.Var) (*ast.AssignStmt, bool) {
+	if body == nil || len(body.List) != 1 {
+		return nil, false
+	}
+	assign, ok := body.List[0].(*ast.AssignStmt)
+	if !ok || assign.Tok != token.ADD_ASSIGN || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
+		return nil, false
+	}
+	return assign, a.objectOf(assign.Lhs[0]) == accumulator
 }
 
 // indexedTerm reports whether one factor reads one element of one slice at one loop's
@@ -421,5 +428,89 @@ func indexedDeclarationEvidence() []string {
 	return []string{
 		"The only work outside the pair initializes and returns a local integer.",
 		"Neither slice changes and control reaches the pair exactly once.",
+	}
+}
+
+// indexedSumFacts checks the entire function for both scopes. Object
+// identity ties the bound and access to the same slice and index.
+// The addition also needs its own established constant cost.
+func (a *analyzer) indexedSumFacts(declaration *ast.FuncDecl) (Dimension, bool) {
+	if declaration.Body == nil || !a.sumSignature(declaration) || a.declarationHasProblems(declaration) {
+		return Dimension{}, false
+	}
+	body := declaration.Body.List
+	if len(body) != 3 {
+		return Dimension{}, false
+	}
+	loop, ok := body[1].(*ast.ForStmt)
+	if !ok {
+		return Dimension{}, false
+	}
+	// sumSignature has already established one field with one name, so this is the
+	// one parameter object of the declaration.
+	parameter, ok := a.searchParameter(declaration.Type.Params.List[0])
+	if !ok {
+		return Dimension{}, false
+	}
+	accumulator, ok := a.zeroedAccumulator(body[0], declaration, loop)
+	if !ok || !a.returnsAccumulator(body[2], accumulator) {
+		return Dimension{}, false
+	}
+	index, ok := a.indexedHeader(loop, parameter)
+	if !ok {
+		return Dimension{}, false
+	}
+	assign, ok := a.addendInto(loop.Body, accumulator)
+	if !ok || !a.indexedTerm(assign.Rhs[0], parameter, index) ||
+		!constantPerExecution(a.classifyStatement(assign)) {
+		return Dimension{}, false
+	}
+	return traversal{parameter: parameter}.dimension(), true
+}
+
+// indexedSumOfLoop accepts only a direct loop in a matching function.
+func (a *analyzer) indexedSumOfLoop(loop *ast.ForStmt) (Dimension, bool) {
+	declaration, ok := a.directDeclaration(loop, loop.Body)
+	if !ok {
+		return Dimension{}, false
+	}
+	return a.indexedSumFacts(declaration)
+}
+
+// composeIndexedSum accounts for initialization and return as well as the loop.
+func (a *analyzer) composeIndexedSum(declaration *ast.FuncDecl) (classification, bool) {
+	dimension, ok := a.indexedSumFacts(declaration)
+	if !ok {
+		return classification{}, false
+	}
+	return conditionalLinear(indexedSumDeclarationEvidence(dimension), indexedSumAssumptions(), dimension,
+		indexedSumDeclarationReason(dimension)), true
+}
+
+func indexedSumAssumptions() []string { return []string{lenShadowAssumption} }
+
+func indexedSumLoopReason(dimension Dimension) string {
+	return "each loop entry costs Θ(1 + " + dimension.Symbol + ") for setup, one addition per element " +
+		"and the final guard check"
+}
+
+func indexedSumDeclarationReason(dimension Dimension) string {
+	return "each call costs Θ(1 + " + dimension.Symbol + ") for a single traversal plus constant work " +
+		"to initialize and return the sum"
+}
+
+func indexedSumLoopEvidence(dimension Dimension) []string {
+	return []string{
+		"the index advances from zero by one while below len(" + dimension.Name + "), " +
+			"so every access is in bounds and the increment cannot overflow",
+		"each of the " + dimension.Symbol + " additions takes constant time",
+		"a nil or empty slice still requires setup and one guard check",
+	}
+}
+
+func indexedSumDeclarationEvidence(dimension Dimension) []string {
+	return []string{
+		"the loop visits all " + dimension.Symbol + " elements once with constant work per element",
+		"setup, the final guard check and the return take constant time even for an empty slice",
 	}
 }
