@@ -316,11 +316,12 @@
 // # Fixed-count loops
 //
 // A direct loop such as for i := 0; i < 12; i++ { total += i } costs
-// Θ(1) per entry in a non-generic function or method. The limit must be
-// an integer literal representable as an int. The body can read the
-// fresh index but cannot write it. Each statement must complete in
-// established constant time using supported local scalar operations.
-// Ordinary body composition accounts for the surrounding statements.
+// Θ(1) per entry in a non-generic function or method. Integer ranges
+// such as for i := range 12 { total += i } and for range 5 { x++ }
+// qualify under the same body restrictions. The limit must be an
+// integer literal representable as an int. The body may read a fresh
+// index but cannot write it. Each statement must complete in established
+// constant time using supported local scalar operations.
 // This rule supplies no iteration count or space measure.
 //
 // # One flat integer switch

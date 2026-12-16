@@ -331,6 +331,10 @@ empty or perform supported local scalar operations. It cannot write to the index
 `total += i` with a call to an unknown function leaves the time unknown even though the bound is still 12.
 The rule supplies no separate iteration count or space estimate.
 
+The shorter `for i := range 12 { total += i }` gives the same result. A loop that needs no index,
+such as `for range 5 { x += 2 }`, also qualifies. Both forms require an integer literal and the
+same restrictions on the body.
+
 ### Indexed slice sums
 
 This sum reads each element of `xs` once. Save the example as `sum.go`.

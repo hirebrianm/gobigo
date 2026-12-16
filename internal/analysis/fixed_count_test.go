@@ -195,3 +195,55 @@ func TestFixedCountLoopRefusalsKeepTheOrdinaryReason(t *testing.T) {
 		}
 	}
 }
+
+func TestIntegerRangeTime(t *testing.T) {
+	const header = `package demo
+const Max = 4
+func twice(n int) int { return n + n }
+func Probe(n int) int {
+	total := 0
+`
+	for _, tc := range []struct {
+		code string
+		want string
+	}{
+		{"for range 5 { total += 2 }", establishedBound},
+		{"for i := range 12 { total += i }", establishedBound},
+		{"for i := range 0 { total += i }", establishedBound},
+		{"for i := range 9223372036854775807 { total += i }", establishedBound},
+		{"for range 9223372036854775808 { total++ }", boundUnknown},
+		{"for range n { total++ }", boundUnknown},
+		{"for range -5 { total++ }", boundUnknown},
+		{"for range 'x' { total++ }", boundUnknown},
+		{"for range int64(5) { total++ }", boundUnknown},
+		{"for range Max { total++ }", boundUnknown},
+		{"for n = range 5 { total += n }", boundUnknown},
+		{"for i := range 5 { i++; total += i }", boundUnknown},
+		{"for i := range 5 { total += twice(i) }", boundUnknown},
+		{"for i := range 5 { if i > 2 { total++ } }", boundUnknown},
+		{"for range 5 { for range 3 { total++ } }", boundUnknown},
+		{"for i := range 5 { total += i }; total += missing", boundUnknown},
+	} {
+		src := header + tc.code + "\nreturn total\n}"
+		report, _ := analyzeSource(t, src)
+		decl := findResult(t, report, src, analysis.TargetFunction, "func Probe")
+		loop := findResult(t, report, src, analysis.TargetStatement, "for ")
+		if decl == nil || loop == nil {
+			t.Fatalf("%s missing declaration or loop", tc.code)
+		}
+		for _, result := range []*analysis.Result{decl, loop} {
+			if got := describeBound(*result); got != tc.want {
+				t.Errorf("%s got %s, want %s (%s)", tc.code, got, tc.want, result.Reason)
+			}
+			if tc.want == establishedBound && len(result.Time.Evidence) == 0 {
+				t.Errorf("%s missing evidence", tc.code)
+			}
+			if len(result.Time.Assumptions) != 0 || carriesAForeignFact(*result) {
+				t.Errorf("%s has unexpected assumptions or additional facts", tc.code)
+			}
+		}
+		if tc.want == boundUnknown && !strings.Contains(loop.Reason, "range loop is not established") {
+			t.Errorf("%s unexpected refusal reason %q", tc.code, loop.Reason)
+		}
+	}
+}

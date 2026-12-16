@@ -25,6 +25,31 @@ func (a *analyzer) classifyFixedCount(loop *ast.ForStmt) (classification, bool) 
 	return constant(fixedCountEvidence(), fixedCountReason()), true
 }
 
+// classifyIntRange checks the body of a range over an integer literal.
+// A fresh index can be read but is protected from writes.
+func (a *analyzer) classifyIntRange(loop *ast.RangeStmt) (classification, bool) {
+	declaration, ok := a.directDeclaration(loop, loop.Body)
+	if !ok || a.declarationHasProblems(declaration) {
+		return classification{}, false
+	}
+	if !declaresFreshVariables(loop) {
+		return classification{}, false
+	}
+	state := traversal{declaration: declaration}
+	if !a.collectRangedVariables(loop, &state) {
+		return classification{}, false
+	}
+	for _, variable := range state.ranged {
+		if !isFixedWidthScalar(variable.Type()) {
+			return classification{}, false
+		}
+	}
+	if !a.straightLine(loop.Body.List, &state) {
+		return classification{}, false
+	}
+	return constant(intRangeEvidence(), intRangeReason()), true
+}
+
 // fixedCountBound requires an integer literal converted to the index type
 // by the checker. A leading minus would make the operand a unary expression.
 func (a *analyzer) fixedCountBound(operand ast.Expr, index *types.Var) bool {
@@ -45,5 +70,16 @@ func fixedCountEvidence() []string {
 		"the fresh index starts at zero and increases by one while it is strictly below K",
 		"K fits in the index type, so the increment cannot overflow. At K = 0 only setup and the first comparison run",
 		"each body statement completes in constant time and leaves the index unchanged",
+	}
+}
+
+func intRangeReason() string {
+	return "the literal fixes the number of passes, each with constant work, so the loop takes Θ(1) per entry"
+}
+
+func intRangeEvidence() []string {
+	return []string{
+		"the loop performs setup even when the literal is zero and the body never runs",
+		"each statement completes in constant time without changing the iteration variable, if present",
 	}
 }

@@ -174,3 +174,9 @@ func dumpResults(report analysis.Report) string {
 	}
 	return out.String()
 }
+
+func carriesAForeignFact(result analysis.Result) bool {
+	return result.Space != nil || result.Trips != nil || result.Cumulative != nil || result.Halving != nil ||
+		result.NestedRanges != nil || result.Indexed != nil || result.Triangular != nil ||
+		result.Search != nil || result.Amortized != nil || result.Optimization != nil
+}

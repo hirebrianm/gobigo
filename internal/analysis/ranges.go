@@ -38,23 +38,18 @@ const (
 	occupiedTripsSymbol = "m"
 )
 
-// classifyRange classifies one range loop as the construct it is, reports the exact
-// number of times its body is entered per entry into it when the rules recognize the
-// shape, and — when the body's own cost is proved too — the loop's inclusive time.
-//
-// The count and the bound are separate facts and neither is inferred from the other.
-// The count never becomes a bound on its own, and the bound is never read back out of
-// the count's text: it is established by asking what one body entry costs of every
-// statement in the body. A loop that carries a count but whose time is not proved
-// keeps the count and stays unknown, exactly as a loop with neither did.
-//
-// A nested pair records both frequencies on the outer statement. Its time
-// also requires a separate proof of constant work in the inner body.
+// classifyRange checks iteration counts and costs separately. An integer
+// literal can give a constant cost without a count. A slice traversal can
+// have an exact count even when its cost is unknown.
 func (a *analyzer) classifyRange(loop *ast.RangeStmt) classification {
-	// The one conditional increment inside a proved range body is recognized before
-	// anything else, because the ordinary path refuses the very if that rule accounts
-	// for: a conditional body statement does not complete the traversal, so the loop
-	// would report no count and no time for the shape this proof does establish.
+	// The remaining proofs all require a slice parameter.
+	if literal, ok := loop.X.(*ast.BasicLit); ok && literal.Kind == token.INT {
+		if class, ok := a.classifyIntRange(loop); ok {
+			return class
+		}
+		return classification{reason: rangeLoopReason, cause: rangeLoopCause}
+	}
+	// Handle a supported conditional increment before the straight-line check.
 	if shape, ok := a.conditionalFacts(loop); ok {
 		return a.conditionalRange(shape)
 	}
