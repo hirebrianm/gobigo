@@ -360,6 +360,10 @@ The equivalent `for i := 0; i < n; i++ { c++ }` also qualifies. Either form can 
 index with `c += i` when the loop declares a fresh index. Only the accumulator may change in the
 body. If the sum overflows, it still takes the same number of steps.
 
+The counter itself can control the loop. Replacing `for range n { c++ }` with
+`for c < n { c++ }` gives the same bound. The comparison must be strict. With `c <= n`,
+incrementing the largest possible `int` could wrap the counter and prevent termination.
+
 This rule requires a non-generic function with one `int` parameter and one unnamed `int` result.
 The accumulator starts at zero, the loop performs just the increment or addition, and the function
 returns that accumulator directly. GoBigO reports time without a separate iteration count or

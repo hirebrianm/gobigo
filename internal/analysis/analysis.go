@@ -317,8 +317,8 @@
 //
 // A zeroed accumulator, one loop and a direct return of the accumulator
 // take Θ(1 + N) for N = max(0, n) when the loop counts or sums
-// the indices below n. Both integer range and strict counted
-// loops qualify. The function must take one plain int and return one
+// the indices below n. A range, a counted loop or a condition-only
+// loop such as for i < n { i++ } can qualify. The function must take one plain int and return one
 // unnamed int. This rule supplies time only, with no separate count.
 //
 // # Fixed-count loops

@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"go/ast"
+	"go/token"
 	"go/types"
 )
 
@@ -73,6 +74,9 @@ func (a *analyzer) integerSignature(declaration *ast.FuncDecl) bool {
 // The increment and addition have separate shape checks. Both must
 // have an unconditional constant cost in the current model.
 func (a *analyzer) integerLoop(loop ast.Stmt, parameter, accumulator *types.Var) bool {
+	if a.integerConditionLoop(loop, parameter, accumulator) {
+		return true
+	}
 	index, ok := a.integerIndex(loop, parameter)
 	if !ok {
 		return false
@@ -85,6 +89,24 @@ func (a *analyzer) integerLoop(loop ast.Stmt, parameter, accumulator *types.Var)
 		}
 	}
 	return constantPerExecution(a.classifyStatement(body.List[0]))
+}
+
+// The counter is also the result. The strict comparison stops the loop
+// before incrementing MaxInt. No initializer or post can change its progress.
+func (a *analyzer) integerConditionLoop(loop ast.Stmt, parameter, accumulator *types.Var) bool {
+	node, ok := loop.(*ast.ForStmt)
+	if !ok || node.Init != nil || node.Post != nil {
+		return false
+	}
+	condition, ok := node.Cond.(*ast.BinaryExpr)
+	if !ok || condition.Op != token.LSS || a.objectOf(condition.X) != accumulator ||
+		a.objectOf(condition.Y) != parameter {
+		return false
+	}
+	if !a.carriesBody(node.Body, accumulator) || !constantPerExecution(a.classifyExpr(condition)) {
+		return false
+	}
+	return constantPerExecution(a.classifyStatement(node.Body.List[0]))
 }
 
 func (a *analyzer) integerIndex(loop ast.Stmt, parameter *types.Var) (*types.Var, bool) {

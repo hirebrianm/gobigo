@@ -62,3 +62,27 @@ func costFixture(t *testing.T, src string) (*analyzer, *ast.FuncDecl) {
 	a.index(file.Nodes)
 	return &a, parsed.Decls[0].(*ast.FuncDecl)
 }
+
+func TestCounterRequiresGuardAndIncrementCosts(t *testing.T) {
+	const src = `package p
+func Count(n int) int {
+ i:=0
+ for i<n { i++ }
+ return i
+}`
+	a, fn := costFixture(t, src)
+	loop := fn.Body.List[1].(*ast.ForStmt)
+	if _, _, ok := a.integerTraversalFacts(fn); !ok {
+		t.Fatal("valid counter rejected")
+	}
+	guard := a.expressions[loop.Cond]
+	a.expressions[loop.Cond] = unknown("missing guard")
+	if _, _, ok := a.integerTraversalFacts(fn); ok {
+		t.Error("accepted unpriced guard")
+	}
+	a.expressions[loop.Cond] = guard
+	a.statements[loop.Body.List[0]] = unknown("missing increment")
+	if _, _, ok := a.integerTraversalFacts(fn); ok {
+		t.Error("accepted unpriced increment")
+	}
+}
