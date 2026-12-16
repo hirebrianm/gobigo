@@ -313,8 +313,36 @@ independently. A call with unknown cost on either path keeps the function's time
 Assumptions about built-ins such as `len` or `cap` carry through to the function.
 
 This rule covers a single `if` without an initializer and one return per path. It requires
-a non-generic, non-variadic function with named scalar or slice parameters and one unnamed
-fixed-width scalar result. The bound applies to the function. The standalone `if` stays unknown.
+a non-generic, non-variadic function with named parameters and one unnamed, fixed-width
+scalar result. The bound applies to the function. The standalone `if` stays unknown.
+
+### Comparisons with nil
+
+In addition to scalars and slices, a guard may take pointer, map, channel or interface
+parameters when the condition tests each of them directly against `nil`.
+
+```go
+package demo
+
+type Node struct{ Size int }
+
+func Size(p *Node) int {
+    if p == nil {
+        return 0
+    }
+    return p.Size
+}
+```
+
+The test and both returns take constant time. The bound for `Size` is conditional
+because an unchecked file could shadow `nil`. A test on a field such as `p.next == nil`
+does not count as a test on `p`.
+
+GoBigO recognizes `==` and `!=` in either order for a variable or a resolved field.
+It does not follow calls or indexes to obtain the value. For an interface, the test
+asks whether the dynamic type is absent. If `var p *Node` has its zero value, then
+`p == nil` is true, while `any(p) == nil` is false because the interface holds a
+typed pointer. This rule does not cover that conversion or general interface equality.
 
 ### Constant string returns
 

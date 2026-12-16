@@ -760,7 +760,14 @@ func (a *analyzer) classifyExprOnce(expr ast.Expr) classification {
 // model. A boolean operand has no arithmetic meaning but is a fixed-width
 // scalar, so a comparison of two booleans is constant. Both operands are
 // classified before either is judged, so none is dropped.
+//
+// A test of a reference against the predeclared nil is judged before that
+// rejection, because one of its operands is the nil literal, which is neither a
+// scalar nor a variable and so has no classification of its own.
 func (a *analyzer) classifyBinary(binary *ast.BinaryExpr) classification {
+	if tested, ok := a.classifyNilCompare(binary); ok {
+		return tested
+	}
 	left := a.classifyExpr(binary.X)
 	right := a.classifyExpr(binary.Y)
 	var failed causeSet

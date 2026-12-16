@@ -63,6 +63,7 @@ const (
 	packageLenShadowAssumption      = "no unchecked source shadows the built-in slice length operation"
 	packageLenNamedShadowAssumption = "no file outside the checked set shadows the predeclared len"
 	packageCapShadowAssumption      = "no file outside the checked set shadows the predeclared cap"
+	packageNilShadowAssumption      = "no file outside the checked set shadows the predeclared nil"
 )
 
 // Adjust reports after classification so the same rules apply in both
@@ -88,7 +89,7 @@ func scopeBuiltInAssumptions(reports []Report) {
 	}
 }
 
-// Translate only the three known built-in preconditions. Preserve the input
+// Translate only the known built-in preconditions. Preserve the input
 // slice in case another record shares it: clone once the first known
 // translation is found, and return the original when there is none.
 func scopeAssumptions(list []string) []string {
@@ -102,6 +103,8 @@ func scopeAssumptions(list []string) []string {
 			restated = packageLenNamedShadowAssumption
 		case capShadowAssumption:
 			restated = packageCapShadowAssumption
+		case nilShadowAssumption:
+			restated = packageNilShadowAssumption
 		default:
 			continue
 		}

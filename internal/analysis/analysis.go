@@ -331,6 +331,14 @@
 // have constant cost. The second return may follow the if or appear in
 // an else block. The declaration retains all three sets of assumptions.
 //
+// # Nil comparisons
+//
+// A direct comparison of a pointer, slice, map, channel or interface
+// variable or field with nil takes constant time under the assumption
+// that nil retains its predeclared meaning. A scalar guard can take
+// additional reference parameters when it tests each directly for nil.
+// This proves no general bound for comparing two interfaces.
+//
 // # Constant string returns
 //
 // A non-generic function or method with no parameters can return

@@ -8,9 +8,8 @@ import (
 // composeGuard proves the condition and both possible returns separately.
 // Only one return runs. Either path must have constant cost.
 func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool) {
-	// The cheap structural refusals come first, so a declaration that is not this
-	// shape never costs a signature resolution or a scan of the diagnostics. An
-	// empty body holds no if to guard, and reading body.List[0] of one panics.
+	// Cheap structural refusals come first, so a declaration that is not this
+	// shape never costs a signature resolution or a scan of the diagnostics.
 	body := declaration.Body
 	if body == nil || len(body.List) == 0 || len(body.List) > 2 {
 		return classification{}, false
@@ -19,7 +18,7 @@ func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool
 	if !ok || ifStmt.Init != nil || !isBooleanType(a.evidence.typeOf(ifStmt.Cond)) {
 		return classification{}, false
 	}
-	if !a.guardSignature(declaration) {
+	if !a.guardSignature(declaration, ifStmt.Cond) {
 		return classification{}, false
 	}
 	arms, ok := guardArms(body, ifStmt)
@@ -36,10 +35,9 @@ func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool
 	return promote(guardEvidence(), guardReason(declaration.Name.Name), parts[:]...), true
 }
 
-// guardArms collects one guard's two returns: the one the guard holds, and the one
-// an explicit else holds or the body falls through to. An else-if is an if rather
-// than a block, so it is refused instead of unwrapped into a second guard, and a
-// body holding both arms plus a third statement would have a third arm.
+// guardArms collects one guard's two returns: the one the guard holds, and the
+// one an explicit else holds or the body falls through to. An else-if is
+// refused rather than unwrapped into a second guard.
 func guardArms(body *ast.BlockStmt, ifStmt *ast.IfStmt) ([2]*ast.ReturnStmt, bool) {
 	missing := [2]*ast.ReturnStmt{}
 	guarded := guardReturn(ifStmt.Body)
@@ -66,8 +64,8 @@ func guardArms(body *ast.BlockStmt, ifStmt *ast.IfStmt) ([2]*ast.ReturnStmt, boo
 }
 
 // guardReturn reports the one return of one block, or nil when the block is not
-// exactly that. One result expression is asked for, so the shape is decided by the
-// syntax and not by whatever diagnostics the checker happened to report.
+// exactly that. One result expression is asked for, so the shape is decided by
+// the syntax alone.
 func guardReturn(statement ast.Stmt) *ast.ReturnStmt {
 	block, ok := statement.(*ast.BlockStmt)
 	if !ok || block == nil || len(block.List) != 1 {
@@ -80,25 +78,49 @@ func guardReturn(statement ast.Stmt) *ast.ReturnStmt {
 	return closing
 }
 
-// guardSignature requires the signature the scalar rules already ask for — an
-// ordinary non-generic function of no receiver with one unnamed fixed-width scalar
-// result — plus the one condition this rule adds: every parameter must be named
-// and hold a fixed-width scalar or a slice, because a rule that reads a
-// parameter's width or its container says nothing about an unnamed one.
-func (a *analyzer) guardSignature(declaration *ast.FuncDecl) bool {
+// Beyond scalars and slices, admit only references the condition tests
+// directly against nil. The full condition must also have constant cost.
+func (a *analyzer) guardSignature(declaration *ast.FuncDecl, condition ast.Expr) bool {
 	function, ok := a.evidence.defs[declaration.Name].(*types.Func)
 	if !ok || !scalarResult(function) {
 		return false
 	}
 	parameters := function.Signature().Params()
+	var tested map[*types.Var]bool
 	for index := 0; index < parameters.Len(); index++ {
 		parameter := parameters.At(index)
-		if name := parameter.Name(); name == "" || name == "_" ||
-			!isFixedWidthScalar(parameter.Type()) && !isSliceType(parameter.Type()) {
+		if name := parameter.Name(); name == "" || name == "_" {
+			return false
+		}
+		if isFixedWidthScalar(parameter.Type()) || isSliceType(parameter.Type()) {
+			continue
+		}
+		if tested == nil {
+			tested = a.nilTestedParameters(condition)
+		}
+		if !nilComparable(parameter.Type()) || !tested[parameter] {
 			return false
 		}
 	}
 	return true
+}
+
+// Match by variable identity. A test of p.next says nothing about p itself.
+func (a *analyzer) nilTestedParameters(condition ast.Expr) map[*types.Var]bool {
+	tests := map[*types.Var]bool{}
+	ast.Inspect(condition, func(node ast.Node) bool {
+		binary, ok := node.(*ast.BinaryExpr)
+		if !ok {
+			return true
+		}
+		if operand, isTest := a.nilTestOperand(binary); isTest {
+			if variable := a.objectOf(ast.Unparen(operand)); variable != nil {
+				tests[variable] = true
+			}
+		}
+		return true
+	})
+	return tests
 }
 
 func guardEvidence() []string {
