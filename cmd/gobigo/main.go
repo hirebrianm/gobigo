@@ -86,9 +86,10 @@ that selects nothing else exits 0 with no report, except check, which evaluates
 nothing and reports inconclusive.
 
 What the analysis reports today:
-  Time bounds cover constant-time operations, linear slice traversals,
-  logarithmic integer-halving loops, one direct halving recursion, one flat
-  integer switch, one scalar guard return and selected pairs of nested loops.
+  Time bounds cover constant-time operations, fixed-count loops, linear
+  slice traversals, logarithmic integer-halving loops, one direct halving
+  recursion, one flat integer switch, one scalar guard return and selected
+  pairs of nested loops.
   Each growing bound names its inputs and scope. Unsupported work stays
   unknown with a reason. A slice's length and capacity are each one
   constant-time read of its descriptor, conditional on len and cap being

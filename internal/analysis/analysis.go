@@ -304,6 +304,16 @@
 // argument evaluation has established constant cost. A wrapper can have
 // a constant body, but calls to the wrapper itself remain unknown.
 //
+// # Fixed-count loops
+//
+// A direct loop such as for i := 0; i < 12; i++ { total += i } costs
+// Θ(1) per entry in a non-generic function or method. The limit must be
+// an integer literal representable as an int. The body can read the
+// fresh index but cannot write it. Each statement must complete in
+// established constant time using supported local scalar operations.
+// Ordinary body composition accounts for the surrounding statements.
+// This rule supplies no iteration count or space measure.
+//
 // # One flat integer switch
 //
 // A non-generic integer parameter or value receiver can select a string

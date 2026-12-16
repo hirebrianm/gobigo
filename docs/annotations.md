@@ -538,21 +538,12 @@ Consequences the analyzer must respect:
 - **Unconditional traversal is deterministic; conditional execution is not.** A loop whose body always runs has
   an exact trip count. A loop or branch whose body runs conditionally has an input-dependent execution count:
   report it as a bound with its case, or as an exact range, and never as a single exact number.
-- **A body count is a frequency and never a bound.** The `Iterations` field counts body entries and carries its
-  mandatory scope qualifier; the `Time` field of the same loop is a separate result about cost. The first increment of
-  loop analysis establishes one such count — exactly how many times the body of a range statement is entered per entry
-  into that loop, where `n` is the length the ranged slice held at range entry and a nil or empty slice gives zero.
-  The count is established only for a range statement that is a direct statement of the body of one non-generic
-  function declaration or method, over that declaration's own slice parameter of fixed-width scalar elements;
-  everything else states none. The second increment composes that count with a per-execution body cost exactly once:
-  where a body holds exactly one such fully proved range — every body statement carrying an established,
-  unconditional `Θ(1)` bound with real evidence and no assumption — and nothing the loop's bound does not already
-  cover, the loop's inclusive time is proved `Θ(1 + n)` per entry, the enclosing declaration lifts that bound under a
-  narrow composition in which every other direct statement is the same kind of straight-line scalar work and an
-  optional closing return hands back only operands on that same allowlist, and the annotation carries the `Input size`
-  and `Iterations` fields the proof establishes.
-  Every other loop states its count, or nothing, and its time and the enclosing function's bound stay unknown; no
-  annotation field is emitted from a count alone.
+- **Iteration count and execution time answer different questions.** `Iterations` counts body entries within
+  the stated scope. `Time` includes setup, control and the work of the body. For a supported range over a slice
+  parameter of length `n`, a nil or empty slice gives zero iterations. The loop still pays its setup cost.
+  When each body statement completes in established constant time, the traversal takes `Θ(1 + n)` per entry.
+  The function inherits that bound only if the surrounding work also qualifies. A [fixed-count
+  loop](analysis.md#fixed-count-loops) can have a time bound without a separate `Iterations` field.
 - **Cumulative time is the count taken over one entry, and it is not an inclusive time.** The third increment reports
   it for a direct statement of a proved body: `Cumulative time` is that statement's established `Θ(1)` per execution
   carried over the exactly known number of executions one entry into the loop performs — `Θ(n)` for the accumulator

@@ -289,6 +289,32 @@ This rule covers a single `if` without an initializer and one return per path. I
 a non-generic, non-variadic function with named scalar or slice parameters and one unnamed
 fixed-width scalar result. The bound applies to the function. The standalone `if` stays unknown.
 
+### Fixed-count loops
+
+The loop below runs 12 times for every call. Save the example as `fixed.go`.
+
+```go
+package demo
+
+// Sum adds the integers from 0 through 11.
+func Sum() int {
+    total := 0
+    for i := 0; i < 12; i++ {
+        total += i
+    }
+    return total
+}
+```
+
+Run `gobigo analyze fixed.go`. GoBigO reports `Θ(1)` for `Sum`. Run `gobigo explain fixed.go` to see the
+loop's cost. Each of the 12 additions takes constant time, and the loop tests its condition 13 times.
+
+This rule covers a loop directly inside a non-generic function or method. A fresh index starts at zero,
+stays below a nonnegative integer literal that fits in an `int`, and advances with `i++`. The body may be
+empty or perform supported local scalar operations. It cannot write to the index. Replacing `i` in
+`total += i` with a call to an unknown function leaves the time unknown even though the bound is still 12.
+The rule supplies no separate iteration count or space estimate.
+
 ### One halving recursion
 
 **One direct halving recursion costs logarithmic time.** Save this example as `recursion.go`.

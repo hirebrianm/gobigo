@@ -119,34 +119,38 @@ func (a *analyzer) composeIndexed(declaration *ast.FuncDecl) (classification, bo
 	), true
 }
 
-// indexedHeader checks i := 0; i < len(parameter); i++ and returns the fresh index.
+// indexedHeader checks the indexed loop's own header and returns the fresh index.
 func (a *analyzer) indexedHeader(loop *ast.ForStmt, parameter *types.Var) (*types.Var, bool) {
-	if loop.Init == nil || loop.Cond == nil || loop.Post == nil {
-		return nil, false
-	}
-	init, ok := loop.Init.(*ast.AssignStmt)
-	if !ok || init.Tok != token.DEFINE || len(init.Lhs) != 1 || len(init.Rhs) != 1 {
-		return nil, false
-	}
-	index := a.objectOf(init.Lhs[0])
-	if index == nil || !isInteger(index.Type()) || !zeroLiteral(init.Rhs[0]) {
-		return nil, false
-	}
-	condition, ok := loop.Cond.(*ast.BinaryExpr)
-	if !ok || condition.Op != token.LSS {
-		return nil, false
-	}
-	if a.objectOf(condition.X) != index || !a.indexedLengthGuard(condition.Y, parameter) {
-		return nil, false
-	}
-	if !constantGuardCost(a.classifyExpr(condition)) {
-		return nil, false
-	}
-	post, ok := loop.Post.(*ast.IncDecStmt)
-	if !ok || post.Tok != token.INC || a.objectOf(post.X) != index {
+	index, bound, ok := a.strictLoopHeader(loop)
+	if !ok || !a.indexedLengthGuard(bound, parameter) || !constantGuardCost(a.classifyExpr(loop.Cond)) {
 		return nil, false
 	}
 	return index, true
+}
+
+// strictLoopHeader matches for i := 0; i < limit; i++ by object identity.
+// The caller checks the limit against its own cost rule.
+func (a *analyzer) strictLoopHeader(loop *ast.ForStmt) (*types.Var, ast.Expr, bool) {
+	if loop.Init == nil || loop.Cond == nil || loop.Post == nil {
+		return nil, nil, false
+	}
+	init, ok := loop.Init.(*ast.AssignStmt)
+	if !ok || init.Tok != token.DEFINE || len(init.Lhs) != 1 || len(init.Rhs) != 1 {
+		return nil, nil, false
+	}
+	index, ok := a.declaredInteger(init)
+	if !ok || !zeroLiteral(init.Rhs[0]) {
+		return nil, nil, false
+	}
+	condition, ok := loop.Cond.(*ast.BinaryExpr)
+	if !ok || condition.Op != token.LSS || a.objectOf(condition.X) != index {
+		return nil, nil, false
+	}
+	post, ok := loop.Post.(*ast.IncDecStmt)
+	if !ok || post.Tok != token.INC || a.objectOf(post.X) != index {
+		return nil, nil, false
+	}
+	return index, condition.Y, true
 }
 
 // indexedLengthGuard reports whether one guard operand is a call to the predeclared

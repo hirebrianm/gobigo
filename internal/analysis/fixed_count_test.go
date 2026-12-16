@@ -1,0 +1,194 @@
+package analysis_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/hirebrianm/gobigo/internal/analysis"
+)
+
+const fixedCountFile = `package demo
+
+const Max = 4
+
+type Rank int
+
+func twice(n int) int { return n + n }
+
+// Supported: the bound is the header's own literal, the index is declared fresh, and
+// every body statement is straight-line local scalar work the allowlist covers.
+func Fixed() int { total := 0; for i := 0; i < 12; i++ { total += i }; return total }
+func Work(x int) int { for j := 0; j < 8; j++ { x++ }; return x }
+func Blank() int { total := 0; for k := 0; k < 3; k++ { }; return total }
+func Never() int { total := 0; for k := 0; k < 0; k++ { total++ }; return total }
+func Grouped() int { total := 0; for k := 0; k < 1_0; k++ { total += k }; return total }
+func (r Rank) Steps() int { total := 0; for k := 0; k < 6; k++ { total += k }; return total }
+
+// Supported with a local the body declares itself: a short declaration of a scalar
+// literal is on the same allowlist of straight-line work a range body is held to.
+func Local() int { total := 0; for k := 0; k < 12; k++ { step := 1; total += step }; return total }
+
+// Supported with a precondition beside the loop: the len read keeps its assumption, and
+// the composition carries it into the declaration while the loop stays unconditional.
+func Padded(xs []int) int { total := len(xs); for i := 0; i < 4; i++ { total += i }; return total }
+
+// Refused headers: a bound that is not the header's own literal, an index the header
+// does not declare fresh, a post statement over another counter, a bound written as a
+// float literal, and a guard of another shape.
+func Named(limit int) int { total := 0; for i := 0; i < limit; i++ { total += i }; return total }
+func AlienPost(step int) int { total := 0; for i := 0; i < 5; step++ { total += i }; return total }
+func Fraction() int { total := 0; for i := 0; i < 4.0; i++ { total += i }; return total }
+func Elsewhere() int { total := 0; for i := 0; i < Max; i++ { total += i }; return total }
+func Scanned(xs []int) int { total := 0; for i := 0; i < len(xs); i++ { total += xs[i] }; return total }
+func StartFromInput(n int) int { total := 0; for i := -n; i < 8; i++ { total += i }; return total }
+func Started() int { total := 0; for i := 1; i < 12; i++ { total += i }; return total }
+func Assigned() int { total := 0; var i int; for i = 0; i < 12; i++ { total += i }; return total }
+func Ceiled() int { total := 0; for i := 0; i <= 12; i++ { total += i }; return total }
+func Strided() int { total := 0; for i := 0; i < 12; i += 2 { total += i }; return total }
+func Backed() int { total := 0; for i := 0; i < 12; i-- { total += i }; return total }
+func Alien(i int) int { total := 0; for k := 0; i < 4; k++ { total++ }; return total }
+func Overflow() int { total := 0; for k := 0; k < 9223372036854775808; k++ { total++ }; return total }
+
+// Refused bodies: the index is stored into or reset, and work that reads or writes
+// somewhere the allowlist does not cover, whether it is the body's first statement or
+// one it follows.
+func Guarded() int { total := 0; for k := 0; k < 12; k++ { k++ }; return total }
+func Reset() int { total := 0; for k := 0; k < 5; k++ { k = 0; total += k }; return total }
+func Opaque(f func(int) int) int { total := 0; for k := 0; k < 5; k++ { total += k; total += f(k) }; return total }
+func Indexed(xs []int) int { total := 0; for k := 0; k < 12; k++ { total += xs[k] }; return total }
+func Called() int { total := 0; for k := 0; k < 12; k++ { total += twice(k) }; return total }
+func Branched() int { total := 0; for k := 0; k < 12; k++ { if k > 3 { total++ } }; return total }
+func Layered() int { total := 0; for k := 0; k < 12; k++ { for j := 0; j < 4; j++ { total += j } }; return total }
+func Early() int { total := 0; for k := 0; k < 12; k++ { return total }; return total }
+
+// Refused declarations: a type error, and a loop that is not a direct statement of the
+// body of a non-generic declaration.
+func Broken() int { total := 0; for k := 0; k < 12; k++ { total += k }; return total + missing }
+func Wrapped() int { if true { for k := 0; k < 4; k++ { }; return 0 }; return 0 }
+`
+
+func TestFixedCountLoopConstantTime(t *testing.T) {
+	report, _ := analyzeSource(t, fixedCountFile)
+	for _, expectation := range []struct {
+		anchor      string
+		bound       string
+		assumptions int
+	}{
+		{"func Fixed", establishedBound, 0},
+		{"func Work", establishedBound, 0},
+		{"func Blank", establishedBound, 0},
+		{"func Never", establishedBound, 0},
+		{"func Grouped", establishedBound, 0},
+		{"func (r Rank) Steps", establishedBound, 0},
+		{"func Local", establishedBound, 0},
+		{"func Padded", conditionalBound, 1},
+		{"func Named", boundUnknown, 0},
+		{"func AlienPost", boundUnknown, 0},
+		{"func Fraction", boundUnknown, 0},
+		{"func Elsewhere", boundUnknown, 0},
+		{"func Scanned", boundUnknown, 0},
+		{"func StartFromInput", boundUnknown, 0},
+		{"func Started", boundUnknown, 0},
+		{"func Assigned", boundUnknown, 0},
+		{"func Ceiled", boundUnknown, 0},
+		{"func Strided", boundUnknown, 0},
+		{"func Backed", boundUnknown, 0},
+		{"func Alien", boundUnknown, 0},
+		{"func Overflow", boundUnknown, 0},
+		{"func Guarded", boundUnknown, 0},
+		{"func Reset", boundUnknown, 0},
+		{"func Opaque", boundUnknown, 0},
+		{"func Indexed", boundUnknown, 0},
+		{"func Called", boundUnknown, 0},
+		{"func Branched", boundUnknown, 0},
+		{"func Layered", boundUnknown, 0},
+		{"func Early", boundUnknown, 0},
+		{"func Broken", boundUnknown, 0},
+		{"func Wrapped", boundUnknown, 0},
+	} {
+		result := findResult(t, report, fixedCountFile, analysis.TargetFunction, expectation.anchor)
+		if result == nil {
+			t.Fatalf("no function result for %q", expectation.anchor)
+		}
+		if got := describeBound(*result); got != expectation.bound {
+			t.Errorf("%s: bound = %s, want %s\n  reason: %s",
+				expectation.anchor, got, expectation.bound, result.Reason)
+		}
+		if expectation.bound != boundUnknown && len(result.Time.Evidence) == 0 {
+			t.Errorf("%s: a supported bound carries no evidence", expectation.anchor)
+		}
+		if got := len(result.Time.Assumptions); got != expectation.assumptions {
+			t.Errorf("%s: %d assumptions, want %d: %v", expectation.anchor, got,
+				expectation.assumptions, result.Time.Assumptions)
+		}
+		if result.Space != nil {
+			t.Errorf("%s: unexpected space measure", expectation.anchor)
+		}
+	}
+}
+
+// TestFixedCountLoopStatesOnlyItsOwnTime covers what this proof adds and nothing
+// else: the loop reports its own constant per entry, and no count, cumulative work or
+// storage record rides beside it.
+func TestFixedCountLoopStatesOnlyItsOwnTime(t *testing.T) {
+	report, _ := analyzeSource(t, fixedCountFile)
+	loop := findResult(t, report, fixedCountFile, analysis.TargetStatement, "for i := 0; i < 12; i++ {")
+	if loop == nil {
+		t.Fatal("no statement result for the loop of Fixed")
+	}
+	if got := describeBound(*loop); got != establishedBound {
+		t.Errorf("the loop reports %s, want %s\n  reason: %s", got, establishedBound, loop.Reason)
+	}
+	if loop.Trips != nil || loop.Cumulative != nil || loop.Halving != nil || loop.Indexed != nil ||
+		loop.Triangular != nil || loop.NestedRanges != nil || loop.Space != nil {
+		t.Errorf("the fixed-count loop carries a fact this proof does not establish: trips=%v cumulative=%v "+
+			"halving=%v indexed=%v triangular=%v nested=%v space=%v",
+			loop.Trips, loop.Cumulative, loop.Halving, loop.Indexed, loop.Triangular, loop.NestedRanges,
+			loop.Space)
+	}
+	if len(loop.Time.Assumptions) != 0 {
+		t.Errorf("the loop carries assumptions it does not depend on: %v", loop.Time.Assumptions)
+	}
+}
+
+// TestFixedCountLoopRefusalsKeepTheOrdinaryReason covers what a loop this rule declines
+// is told. None of them is left with a reason of its own, so each names the ordinary
+// unknown for a loop.
+func TestFixedCountLoopRefusalsKeepTheOrdinaryReason(t *testing.T) {
+	report, _ := analyzeSource(t, fixedCountFile)
+	for _, anchor := range []string{
+		"for i := 0; i < limit; i++ {",
+		"for i := 0; i < 5; step++ {",
+		"for i := 0; i < 4.0; i++ {",
+		"for i := 0; i < Max; i++ {",
+		"for i := 0; i < len(xs); i++ {",
+		"for i := 1; i < 12; i++ {",
+		"for i = 0; i < 12; i++ {",
+		"for i := 0; i <= 12; i++ {",
+		"for i := 0; i < 12; i += 2 {",
+		"for i := 0; i < 12; i-- {",
+		"for k := 0; i < 4; k++ {",
+		"for k := 0; k < 12; k++ { k++ }",
+		"for k := 0; k < 5; k++ { k = 0; total += k }",
+		"for k := 0; k < 5; k++ { total += k; total += f(k) }",
+		"for k := 0; k < 12; k++ { total += xs[k] }",
+		"for k := 0; k < 12; k++ { total += twice(k) }",
+		"for k := 0; k < 12; k++ { if k > 3 { total++ } }",
+		"for k := 0; k < 12; k++ { for j := 0; j < 4; j++ { total += j } }",
+		"for k := 0; k < 12; k++ { return total }",
+		// A problem elsewhere in the declaration leaves this loop's own shape intact, so
+		// only the declaration's health check can refuse it.
+		"for k := 0; k < 12; k++ { total += k }",
+	} {
+		loop := findResult(t, report, fixedCountFile, analysis.TargetStatement, anchor)
+		if loop == nil {
+			t.Fatalf("no statement result for %q", anchor)
+		}
+		if describeBound(*loop) != boundUnknown {
+			t.Errorf("%s: loop reports %s, want it to stay unknown", anchor, describeBound(*loop))
+		}
+		if !strings.Contains(loop.Reason, "loops are not supported") {
+			t.Errorf("%s: reason %q does not name the ordinary unknown for a loop", anchor, loop.Reason)
+		}
+	}
+}
