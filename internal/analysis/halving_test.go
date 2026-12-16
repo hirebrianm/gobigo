@@ -1294,3 +1294,288 @@ func Halve(N int) int {
 		})
 	}
 }
+
+func TestCounterHalvingLoopIsProved(t *testing.T) {
+	cases := map[string]struct {
+		src    string
+		body   string
+		name   string
+		symbol string
+	}{
+		"the divide-assign spelling": {
+			src: `package demo
+
+func Depth(n int) int {
+	count := 0
+	for n > 1 {
+		n /= 2
+		count++
+	}
+	return count
+}
+`,
+			body: "n /= 2", name: "n", symbol: "N",
+		},
+		"the division spelling": {
+			src: `package demo
+
+func Depth(n int) int {
+	count := 0
+	for n > 1 {
+		n = n / 2
+		count++
+	}
+	return count
+}
+`,
+			body: "n = n / 2", name: "n", symbol: "N",
+		},
+		"a parameter that already owns the symbol": {
+			src: `package demo
+
+func Depth(N int) int {
+	count := 0
+	for N > 1 {
+		N /= 2
+		count++
+	}
+	return count
+}
+`,
+			body: "N /= 2", name: "N", symbol: "M",
+		},
+	}
+	for name, testCase := range cases {
+		t.Run(name, func(t *testing.T) {
+			report, _ := analyzeSource(t, testCase.src)
+			declaration := onlyFunction(t, report)
+			if declaration.Time.Growth != analysis.GrowthLogarithmic {
+				t.Fatalf("%s reports growth %d (%s), want the logarithmic class", name, declaration.Time.Growth,
+					describeBound(*declaration))
+			}
+			if want := "1 + log₂ " + testCase.symbol; declaration.Time.Expression != want {
+				t.Errorf("%s: expression = %q, want %q", name, declaration.Time.Expression, want)
+			}
+			if want := testCase.symbol + " = max(1, " + testCase.name + ")"; declaration.Time.Dimension.Definition !=
+				want {
+				t.Errorf("%s: dimension = %+v, want the definition %q", name, declaration.Time.Dimension, want)
+			}
+			if declaration.Time.Certainty != analysis.CertaintyEstablished ||
+				len(declaration.Time.Assumptions) != 0 || len(declaration.Time.Evidence) == 0 {
+				t.Errorf("%s: bound is not established with real evidence and no assumption: %+v", name,
+					declaration.Time)
+			}
+			if !strings.Contains(declaration.Reason, "counter") {
+				t.Errorf("reason %q does not name the counter the declaration zeroes", declaration.Reason)
+			}
+			if declaration.Trips != nil || declaration.Cumulative != nil || declaration.Halving != nil {
+				t.Errorf("%s: the declaration carries a per-statement fact: %+v", name, declaration)
+			}
+
+			loop := findResult(t, report, testCase.src, analysis.TargetStatement,
+				"for "+testCase.name+" > 1 {")
+			if loop == nil {
+				t.Fatal("no statement result begins with the loop")
+			}
+			checkHalving(t, *loop, testCase.name, testCase.symbol)
+			if loop.Time.Growth != analysis.GrowthLogarithmic {
+				t.Errorf("%s: the loop reports growth %d (%s)", name, loop.Time.Growth, describeBound(*loop))
+			}
+			if want := "1 + log₂ " + testCase.symbol; loop.Time.Expression != want {
+				t.Errorf("%s: the loop's expression = %q, want %q", name, loop.Time.Expression, want)
+			}
+			if !strings.Contains(loop.Reason, "halving loop") {
+				t.Errorf("the loop's reason %q does not name the halving loop", loop.Reason)
+			}
+			if !strings.Contains(loop.Reason, "counter") {
+				t.Errorf("the loop's reason %q does not name the counter it increments", loop.Reason)
+			}
+
+			// Each of the loop's three operations states the work it performs over one
+			// entry into it: the guard once more than the body ran, the halving and the
+			// increment each exactly as often as the body ran.
+			guard := findResult(t, report, testCase.src, analysis.TargetExpression, testCase.name+" > 1")
+			halving := findResult(t, report, testCase.src, analysis.TargetStatement, testCase.body)
+			increment := findResult(t, report, testCase.src, analysis.TargetStatement, "count++")
+			if guard == nil || halving == nil || increment == nil {
+				t.Fatalf("the loop's operations are not all reported: guard %v halving %v increment %v",
+					guard != nil, halving != nil, increment != nil)
+			}
+			checkChildWork(t, guard, loop, "1 + log₂ "+testCase.symbol, "⌊log₂ "+testCase.symbol+"⌋ + 1")
+			checkChildWork(t, halving, loop, "log₂ "+testCase.symbol, "⌊log₂ "+testCase.symbol+"⌋")
+			checkChildWork(t, increment, loop, "log₂ "+testCase.symbol, "⌊log₂ "+testCase.symbol+"⌋")
+			for i := range report.Results {
+				result := &report.Results[i]
+				if result.Cumulative != nil && result != guard && result != halving && result != increment {
+					t.Errorf("result %d (%s line %d) carries a cumulative record: %+v", i, result.Kind,
+						result.Target.Range.Start.Line, *result.Cumulative)
+				}
+			}
+		})
+	}
+}
+
+// Change one feature at a time without weakening the evidence checks.
+func TestCounterHalvingRefusals(t *testing.T) {
+	const valid = `package demo
+func Depth(n int) int {
+	count := 0
+	for n > 1 {
+		n /= 2
+		count++
+	}
+	return count
+}
+`
+	change := func(old, replacement string) string {
+		t.Helper()
+		if strings.Count(valid, old) != 1 {
+			t.Fatalf("invalid fixture replacement %q", old)
+		}
+		return strings.Replace(valid, old, replacement, 1)
+	}
+	cases := map[string]string{
+		"nonzero start":        change("count := 0", "count := 1"),
+		"decrement":            change("count++", "count--"),
+		"addition":             change("count++", "count += 1"),
+		"reversed order":       change("n /= 2\n\t\tcount++", "count++; n /= 2"),
+		"wrong increment":      change("count++", "n++"),
+		"extra work":           change("count++", "count++; _ = count"),
+		"local":                change("n int) int {", "limit int) int { n := limit"),
+		"initializer and post": change("for n > 1", "for i := 0; n > 1; i++"),
+		"initializer":          change("for n > 1", "for n = 2; n > 1;"),
+		"post":                 change("for n > 1", "for ; n > 1; n++"),
+		"wrong return":         change("return count", "return n"),
+		"computed return":      change("return count", "return count + n"),
+		"receiver":             change("func Depth", "type depth struct{}\nfunc (d depth) Depth"),
+		"generic":              change("Depth(n int) int", "Depth[T ~int](n T) int"),
+		"floating point":       change("n int) int", "n float64) int"),
+		"named result":         change("int {\n\tcount := 0", "(count int) { count = 0"),
+		"closure":              change("count := 0", "run := func() int { count := 0") + "return run()\n}",
+		"ill typed":            change("return count", "return count + undefinedName"),
+		"sibling loop":         change("return count", "for count > 3 { count-- }; return count"),
+		"wrong guard":          change("n > 1", "count > 1"),
+		"wrong divisor":        change("n /= 2", "n /= 3"),
+		"wrong operand":        change("n /= 2", "n = count / 2"),
+	}
+	for name, src := range cases {
+		t.Run(name, func(t *testing.T) {
+			report, _ := analyzeSource(t, src)
+			for i, result := range report.Results {
+				if result.Halving != nil {
+					t.Errorf("result %d (%s line %d) carries counts: %+v", i, result.Kind,
+						result.Target.Range.Start.Line, *result.Halving)
+				}
+				if result.Cumulative != nil {
+					t.Errorf("result %d (%s line %d) carries a cumulative record: %+v", i, result.Kind,
+						result.Target.Range.Start.Line, *result.Cumulative)
+				}
+			}
+			if declaration := onlyFunction(t, report); declaration.Time.Growth == analysis.GrowthLogarithmic {
+				t.Errorf("%s lifts a logarithmic bound: %s", name, describeBound(*declaration))
+			}
+		})
+	}
+}
+
+func TestCounterHalvingLeavesTheSiblingUnknown(t *testing.T) {
+	const src = `package demo
+
+func Depth(n int) int {
+	count := 0
+	for n > 1 {
+		n /= 2
+		count++
+	}
+	for count > 3 {
+		count--
+	}
+	return count
+}
+`
+	report, _ := analyzeSource(t, src)
+	sibling := findResult(t, report, src, analysis.TargetStatement, "for count > 3 {")
+	if sibling == nil {
+		t.Fatal("no statement result begins with the sibling loop")
+	}
+	if !strings.Contains(sibling.Reason, "loops are not supported") {
+		t.Errorf("reason %q does not name the ordinary unknown for a loop", sibling.Reason)
+	}
+}
+
+// TestPlainHalvingOutputIsUnchanged pins the wording the counter form did not touch:
+// the plain form's loop reason, its two counts' evidence and its bound's evidence are
+// the same text they were before, clause for clause.
+func TestPlainHalvingOutputIsUnchanged(t *testing.T) {
+	const src = `package demo
+
+func Halve(n int) int {
+	for n > 1 {
+		n /= 2
+	}
+	return n
+}
+`
+	report, _ := analyzeSource(t, src)
+	loop := findResult(t, report, src, analysis.TargetStatement, "for n > 1 {")
+	if loop == nil {
+		t.Fatal("no statement result begins with the loop")
+	}
+	if want := "the inclusive cost of this halving loop is Θ(1 + log₂ N): one fixed setup, then one condition " +
+		"evaluation and one halving step per body entry, both at unit cost, where N = max(1, n)"; loop.Reason !=
+		want {
+		t.Errorf("the loop's reason =\n%q\nwant\n%q", loop.Reason, want)
+	}
+	wantCounts := []string{
+		"the loop is a direct statement of a non-generic function declaration's own body, so every statement " +
+			"of that body belongs to one invocation and none of them is shared",
+		"the loop tests that declaration's own fixed-width integer parameter above the integer literal 1 and " +
+			"its one body statement halves the very same parameter by the integer literal 2, matched by the " +
+			"checker's own object identity on every reference and never by name",
+		"integer division by 2 on a value above 1 strictly decreases it and reaches 1, where the guard fails, " +
+			"so the body runs ⌊log₂ N⌋ times per entry into this loop",
+		"the guard is evaluated once before every body entry and once more when it fails, so its evaluation " +
+			"count is exactly ⌊log₂ N⌋ + 1, one more than the body count",
+		"N = max(1, n) is a mathematical definition taking the value that parameter held when the loop was " +
+			"entered — which a statement before the loop may already have changed — clamped from below at 1, " +
+			"so N is that entry value only where it was already at least 1; it is not a call this analysis or " +
+			"the loop performs, and a value at or below 1 gives zero body entries and one guard evaluation",
+		"the checker reported no problem anywhere in the enclosing declaration, so its evidence is complete " +
+			"rather than partly missing",
+	}
+	if loop.Halving == nil {
+		t.Fatal("the loop carries no counts")
+	}
+	for index, clause := range wantCounts {
+		if index >= len(loop.Halving.Evidence) {
+			t.Fatalf("the counts hold %d clauses, want %d", len(loop.Halving.Evidence), len(wantCounts))
+		}
+		if loop.Halving.Evidence[index] != clause {
+			t.Errorf("count evidence %d =\n%q\nwant\n%q", index, loop.Halving.Evidence[index], clause)
+		}
+	}
+	wantTime := []string{
+		"the loop performs ⌊log₂ N⌋ halvings and ⌊log₂ N⌋ + 1 comparisons per entry into it, the last " +
+			"comparison failing and ending the loop",
+		"the condition is one comparison of that declaration's own fixed-width integer parameter against the " +
+			"integer literal 1, and the one body statement is the halving of that same parameter by the " +
+			"integer literal 2, and each carries an established unconditional Θ(1) bound with real evidence " +
+			"and no assumption",
+		"each comparison and each division is constant time under the unit-cost integer model, so the bound is " +
+			"one unit per comparison and one unit per halving summed over those two counts, plus the loop's " +
+			"fixed setup",
+		"at a size of one the body is never entered, the single comparison is evaluated once and fails, and " +
+			"that one guard is what the 1 in the bound counts",
+		"growth is measured in the numeric value the parameter held at entry, not in the length of an encoding " +
+			"of it and not in the machine time of the operations, and the width of the Go type limits the " +
+			"values that parameter can hold",
+	}
+	if len(loop.Time.Evidence) != len(wantTime) {
+		t.Fatalf("the bound holds %d evidence clauses, want %d", len(loop.Time.Evidence), len(wantTime))
+	}
+	for index, clause := range wantTime {
+		if loop.Time.Evidence[index] != clause {
+			t.Errorf("time evidence %d =\n%q\nwant\n%q", index, loop.Time.Evidence[index], clause)
+		}
+	}
+}

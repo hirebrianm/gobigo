@@ -68,6 +68,11 @@ func (a *analyzer) classifyFor(loop *ast.ForStmt) classification {
 	if dimension, ok := a.integerLoopDimension(loop); ok {
 		return linear(integerLoopEvidence(dimension), dimension, integerLoopReason(dimension))
 	}
+	// The counter form is proved as the whole of its declaration, so it is recognized
+	// only where that whole shape holds and nowhere else.
+	if class, ok := a.counterHalvingLoop(loop); ok {
+		return class
+	}
 	facts, ok := a.halvingFacts(loop)
 	if !ok {
 		return unknown(forLoopReason)
@@ -106,49 +111,27 @@ func (a *analyzer) halvingFacts(loop *ast.ForStmt) (halvingState, bool) {
 		return halvingState{}, false
 	}
 	dimension := halvingDimension(parameter)
-	return halvingState{
-		fact: Halving{
-			Scope:     halvingScope,
-			Dimension: dimension,
-			Body:      halvingFormula(dimension.Symbol),
-			Guards:    halvingFormula(dimension.Symbol) + " + 1",
-			Certainty: CertaintyEstablished,
-			Evidence:  halvingEvidence(dimension.Symbol, parameter.Name()),
-		},
-		declaration: declaration,
-		loop:        loop,
-		parameter:   parameter,
-	}, true
+	return newHalvingState(loop, declaration, dimension, parameter,
+		halvingEvidence(dimension.Symbol, parameter.Name())), true
 }
 
-// recordHalvingWork records the cumulative work of the two operations that already
-// carry the loop's proved time: its condition expression and its one body assignment.
-//
-// Each record is that operation's own established Θ(1) per execution carried over the
-// count the same proof established — the body count for the assignment, the guard
-// count for the comparison — so nothing is recomposed and no operation here is asked a
-// second question. The loop's own bound keeps its setup, which is what makes the
-// assignment's growth Θ(log₂ symbol) and the comparison's Θ(1 + log₂ symbol), while
-// each Count stays the exact frequency the proof established. halvingTime has already
-// required both Θ(1) bounds. The statement keeps its per-execution Time, the loop keeps
-// its own bound, and the declaration keeps its own, so no cost is counted twice.
-//
-// Both nodes are the very ones the shape was matched on — loop.Cond and the body's only
-// statement — so the records land on those targets and on nothing else.
+// Each proved body statement runs once per pass. The guard runs one
+// extra time, and no cumulative record includes the loop's setup.
 func (a *analyzer) recordHalvingWork(state halvingState) {
 	fact := state.fact
 	symbol := fact.Dimension.Symbol
-	assign := state.loop.Body.List[0]
-	a.cumulative[assign] = &Cumulative{
-		Loop:       a.nodes[state.loop].Range.Start.Line,
-		Over:       CumulativeHalving,
-		Scope:      cumulativeScope(CumulativeHalving),
-		Dimension:  fact.Dimension,
-		Kind:       Theta,
-		Expression: "log₂ " + symbol,
-		Count:      fact.Body,
-		Certainty:  CertaintyEstablished,
-		Evidence:   halvingBodyEvidence(fact),
+	for _, statement := range state.loop.Body.List {
+		a.cumulative[statement] = &Cumulative{
+			Loop:       a.nodes[state.loop].Range.Start.Line,
+			Over:       CumulativeHalving,
+			Scope:      cumulativeScope(CumulativeHalving),
+			Dimension:  fact.Dimension,
+			Kind:       Theta,
+			Expression: "log₂ " + symbol,
+			Count:      fact.Body,
+			Certainty:  CertaintyEstablished,
+			Evidence:   halvingBodyEvidence(fact),
+		}
 	}
 	a.cumulative[state.loop.Cond] = &Cumulative{
 		Loop:       a.nodes[state.loop].Range.Start.Line,
@@ -163,8 +146,6 @@ func (a *analyzer) recordHalvingWork(state halvingState) {
 	}
 }
 
-// halvingBodyEvidence names the facts that establish the halving assignment's cumulative
-// work over one entry into the loop, one clause per fact.
 func halvingBodyEvidence(fact Halving) []string {
 	return []string{
 		"the enclosing halving loop is proved, so the exact number of body entries one entry into it performs " +
@@ -214,19 +195,28 @@ type halvingState struct {
 	parameter *types.Var
 }
 
-// halvingTime establishes the inclusive time of one recognized halving loop: one fixed
-// setup, then the guard and the halving step of every body entry, at unit cost per
-// fixed-width integer operation.
-//
-// The counts alone establish nothing here either. What the count says is how many times
-// the body ran, and the cost is asked of the loop's own two operations directly: the
-// guard comparison the loop evaluates once before every entry and once more when it
-// fails, and the one assignment that divides the parameter by two. Each must carry an
-// established, unconditional Θ(1) bound with real evidence and no assumption, so the
-// growth in the bound is the count and nothing else.
-//
-// Nothing is counted twice. The body's Θ(1) is per entry, the loop's bound is the sum
-// over its entries, and the loop's own result keeps its counts beside the bound.
+// newHalvingState builds that state for one recognized halving shape: the two counts and
+// the certainty they carry are the same for every shape, and only the evidence naming
+// the shape the counts were established for differs, so each rule keeps its own.
+func newHalvingState(loop *ast.ForStmt, declaration *ast.FuncDecl, dimension Dimension,
+	parameter *types.Var, evidence []string) halvingState {
+	return halvingState{
+		fact: Halving{
+			Scope:     halvingScope,
+			Dimension: dimension,
+			Body:      halvingFormula(dimension.Symbol),
+			Guards:    halvingFormula(dimension.Symbol) + " + 1",
+			Certainty: CertaintyEstablished,
+			Evidence:  evidence,
+		},
+		declaration: declaration,
+		loop:        loop,
+		parameter:   parameter,
+	}
+}
+
+// halvingTime covers the original single-statement form. It requires
+// an independent cost for the guard and the assignment.
 func (a *analyzer) halvingTime(state halvingState) (classification, bool) {
 	if !constantPerExecution(a.classifyExpr(state.loop.Cond)) {
 		return classification{}, false
@@ -260,7 +250,7 @@ func halvingTimeReason(dimension Dimension) string {
 // final test that fails — and never reads as the size itself. The cost clauses say what
 // one unit of the bound is measured against, and say nothing about machine time.
 func halvingTimeEvidence(fact Halving) []string {
-	return []string{
+	return append([]string{
 		"the loop performs " + fact.Body + " halvings and " + fact.Guards +
 			" comparisons per entry into it, the last comparison failing and ending the loop",
 		"the condition is one comparison of that declaration's own fixed-width integer parameter against the " +
@@ -270,6 +260,13 @@ func halvingTimeEvidence(fact Halving) []string {
 		"each comparison and each division is constant time under the unit-cost integer model, so the bound is " +
 			"one unit per comparison and one unit per halving summed over those two counts, plus the loop's " +
 			"fixed setup",
+	}, halvingTimeTailEvidence()...)
+}
+
+// halvingTimeTailEvidence names the two facts every halving loop's bound shares: what
+// happens where the size is one, and what its growth is measured in.
+func halvingTimeTailEvidence() []string {
+	return []string{
 		"at a size of one the body is never entered, the single comparison is evaluated once and fails, and " +
 			"that one guard is what the 1 in the bound counts",
 		"growth is measured in the numeric value the parameter held at entry, not in the length of an encoding " +
@@ -427,10 +424,14 @@ func (a *analyzer) halvingParameter(loop *ast.ForStmt, declaration *ast.FuncDecl
 // not, because `n := n / 2` declares fresh storage instead of halving the parameter
 // the guard tests.
 func (a *analyzer) halvingBody(body *ast.BlockStmt, parameter *types.Var, declaration *ast.FuncDecl) bool {
-	if len(body.List) != 1 {
-		return false
-	}
-	assign, ok := body.List[0].(*ast.AssignStmt)
+	return len(body.List) == 1 && a.halvingAssign(body.List[0], parameter, declaration)
+}
+
+// halvingAssign reports whether one statement is the halving assignment: an assignment
+// whose destination and whose dividend are both the loop's own parameter and whose
+// divisor is the integer literal two.
+func (a *analyzer) halvingAssign(statement ast.Stmt, parameter *types.Var, declaration *ast.FuncDecl) bool {
+	assign, ok := statement.(*ast.AssignStmt)
 	if !ok || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
 		return false
 	}
@@ -548,13 +549,26 @@ func isIdentifier(name string) bool { return name != "" && name != "_" && token.
 // halvingEvidence names the facts that establish one halving loop's two counts, one
 // clause per fact.
 func halvingEvidence(symbol, name string) []string {
+	return halvingCountEvidence(symbol, name, "its one body statement halves the very same parameter by the "+
+		"integer literal "+halvingDivisor)
+}
+
+// halvingCounterEvidence names the same two counts of the counter form, whose body
+// halves the parameter and then increments the declaration's own counter.
+func halvingCounterEvidence(symbol, name string) []string {
+	return halvingCountEvidence(symbol, name, "its body halves that very same parameter by the integer literal "+
+		halvingDivisor+" and then increments the declaration's own counter zeroed before the loop")
+}
+
+// halvingCountEvidence names the facts that establish one halving loop's two counts,
+// with the loop's body stated by the caller, one clause per fact.
+func halvingCountEvidence(symbol, name, body string) []string {
 	return []string{
 		"the loop is a direct statement of a non-generic function declaration's own body, so every statement " +
 			"of that body belongs to one invocation and none of them is shared",
 		"the loop tests that declaration's own fixed-width integer parameter above the integer literal " +
-			halvingGuard + " and its one body statement halves the very same parameter by the integer literal " +
-			halvingDivisor + ", matched by the checker's own object identity on every reference and never by " +
-			"name",
+			halvingGuard + " and " + body + ", matched by the checker's own object identity on every reference " +
+			"and never by name",
 		"integer division by " + halvingDivisor + " on a value above " + halvingGuard + " strictly decreases " +
 			"it and reaches " + halvingGuard + ", where the guard fails, so the body runs " + halvingFormula(symbol) +
 			" times per entry into this loop",
@@ -567,5 +581,126 @@ func halvingEvidence(symbol, name string) []string {
 			"value at or below " + halvingGuard + " gives zero body entries and one guard evaluation",
 		"the checker reported no problem anywhere in the enclosing declaration, so its evidence is complete " +
 			"rather than partly missing",
+	}
+}
+
+// The counter form requires a healthy function that initializes,
+// increments and returns the same local counter. The input is unchanged
+// before the loop, so both scopes use the same size.
+func (a *analyzer) counterFacts(declaration *ast.FuncDecl) (halvingState, bool) {
+	if declaration.Body == nil || !a.integerSignature(declaration) || a.declarationHasProblems(declaration) {
+		return halvingState{}, false
+	}
+	// The body is exactly three statements: the zeroing, the loop, and the return.
+	body := declaration.Body.List
+	if len(body) != 3 {
+		return halvingState{}, false
+	}
+	parameter, ok := a.searchParameter(declaration.Type.Params.List[0])
+	if !ok {
+		return halvingState{}, false
+	}
+	counter, ok := a.zeroedAccumulator(body[0], declaration, body[1])
+	if !ok || !a.returnsAccumulator(body[2], counter) {
+		return halvingState{}, false
+	}
+	loop, ok := body[1].(*ast.ForStmt)
+	if !ok || loop.Init != nil || loop.Post != nil {
+		return halvingState{}, false
+	}
+	// The guard is matched by the rule the plain halving form uses, and the parameter
+	// it guards has to be the very one the declaration declares.
+	guarded, ok := a.halvingParameter(loop, declaration)
+	if !ok || guarded != parameter || !a.counterBody(loop.Body, parameter, counter, declaration) {
+		return halvingState{}, false
+	}
+	dimension := halvingDimension(parameter)
+	return newHalvingState(loop, declaration, dimension, parameter,
+		halvingCounterEvidence(dimension.Symbol, parameter.Name())), true
+}
+
+func (a *analyzer) counterBody(body *ast.BlockStmt, parameter, counter *types.Var,
+	declaration *ast.FuncDecl) bool {
+	if len(body.List) != 2 || !a.halvingAssign(body.List[0], parameter, declaration) {
+		return false
+	}
+	increment, ok := body.List[1].(*ast.IncDecStmt)
+	return ok && increment.Tok == token.INC && a.objectOf(increment.X) == counter
+}
+
+// Verify all operation costs before publishing either cumulative record
+// for the body or the cumulative record for the guard.
+func (a *analyzer) counterHalvingLoop(loop *ast.ForStmt) (classification, bool) {
+	declaration, ok := a.directDeclaration(loop, loop.Body)
+	if !ok {
+		return classification{}, false
+	}
+	state, ok := a.counterFacts(declaration)
+	if !ok || state.loop != loop {
+		return classification{}, false
+	}
+	if !a.counterCostsEstablished(state) {
+		return classification{}, false
+	}
+	fact := state.fact
+	reason := counterLoopReason(fact.Dimension)
+	a.recordHalvingWork(state)
+	return classification{
+		bound:   logarithmic(counterTimeEvidence(fact), fact.Dimension, reason).bound,
+		reason:  reason,
+		cause:   logarithmicCause,
+		halving: &fact,
+	}, true
+}
+
+func (a *analyzer) composeCounterHalving(declaration *ast.FuncDecl) (classification, bool) {
+	state, ok := a.counterFacts(declaration)
+	if !ok || !a.classifyStatement(state.loop).halvingSupported() {
+		return classification{}, false
+	}
+	dimension := state.fact.Dimension
+	return logarithmic(counterDeclarationEvidence(), dimension, counterDeclarationReason(dimension)), true
+}
+
+func (a *analyzer) counterCostsEstablished(state halvingState) bool {
+	body := state.declaration.Body
+	if !constantPerExecution(a.classifyStatement(body.List[0])) ||
+		!constantPerExecution(a.classifyStatement(body.List[2])) {
+		return false
+	}
+	if !constantPerExecution(a.classifyExpr(state.loop.Cond)) {
+		return false
+	}
+	for _, statement := range state.loop.Body.List {
+		if !constantPerExecution(a.classifyStatement(statement)) {
+			return false
+		}
+	}
+	return true
+}
+
+func counterLoopReason(dimension Dimension) string {
+	return "the halving loop takes Θ(1 + log₂ " + dimension.Symbol +
+		") per entry, including one counter increment per halving and a final comparison"
+}
+
+func counterTimeEvidence(fact Halving) []string {
+	return append([]string{
+		"each entry performs " + fact.Body + " divisions, " + fact.Body + " increments and " +
+			fact.Guards + " comparisons",
+		"each operation has established constant cost under the fixed-width integer model",
+	}, halvingTimeTailEvidence()...)
+}
+
+func counterDeclarationReason(dimension Dimension) string {
+	return "initializing and returning the counter add constant work to the halving loop, " +
+		"so each call takes Θ(1 + log₂ " + dimension.Symbol + ")"
+}
+
+func counterDeclarationEvidence() []string {
+	return []string{
+		"the loop runs once with the original parameter value",
+		"the counter starts at zero, advances after each halving and is returned directly",
+		"the loop accounts for all growing work under the fixed-width integer model",
 	}
 }

@@ -33,7 +33,7 @@ type analyzer struct {
 	// modeledOperation records whether any call matched the model.
 	modeledOperation bool
 	// cumulative records the per-entry work each direct statement of a proved loop
-	// body performs, and the two operations of a proved halving loop, keyed by the
+	// body performs, and the operations of a proved halving loop, keyed by the
 	// node each belongs to — a statement node or, for one halving guard, the
 	// condition's own expression node. Every node belongs to at most one loop body,
 	// so one key holds one fact.

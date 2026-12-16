@@ -57,7 +57,7 @@ func costFixture(t *testing.T, src string) (*analyzer, *ast.FuncDecl) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := analyzer{nodes: map[ast.Node]*syntax.Node{}, statements: map[ast.Stmt]classification{},
+	a := analyzer{nodes: map[ast.Node]*syntax.Node{}, cumulative: map[ast.Node]*Cumulative{}, statements: map[ast.Stmt]classification{},
 		expressions: map[ast.Expr]classification{}, evidence: collectEvidence(parsed, file.TokenFileSet())}
 	a.index(file.Nodes)
 	return &a, parsed.Decls[0].(*ast.FuncDecl)
@@ -84,5 +84,32 @@ func Count(n int) int {
 	a.statements[loop.Body.List[0]] = unknown("missing increment")
 	if _, _, ok := a.integerTraversalFacts(fn); ok {
 		t.Error("accepted unpriced increment")
+	}
+}
+
+func TestHalvingCounterRequiresEveryCost(t *testing.T) {
+	const src = `package p
+func Steps(n int) int {
+ c:=0
+ for n>1 { n/=2; c++ }
+ return c
+}`
+	a, fn := costFixture(t, src)
+	body := fn.Body.List
+	loop := body[1].(*ast.ForStmt)
+	if _, ok := a.counterHalvingLoop(loop); !ok {
+		t.Fatal("valid counter rejected")
+	}
+	for _, step := range []ast.Stmt{body[0], loop.Body.List[0], loop.Body.List[1], body[2]} {
+		saved := a.statements[step]
+		a.statements[step] = unknown("missing cost")
+		if _, ok := a.counterHalvingLoop(loop); ok {
+			t.Errorf("accepted missing cost of %T", step)
+		}
+		a.statements[step] = saved
+	}
+	a.expressions[loop.Cond] = unknown("missing guard")
+	if _, ok := a.counterHalvingLoop(loop); ok {
+		t.Fatal("accepted missing guard cost")
 	}
 }

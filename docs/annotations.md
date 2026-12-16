@@ -558,37 +558,16 @@ Consequences the analyzer must respect:
   so no cost is counted twice. A cumulative total is scoped to one entry into that loop and says nothing about how
   many times the enclosing invocation reaches it; nothing outside a proved body — no other statement, no expression,
   no declaration, no unproved loop — carries any of these fields.
-- **A halving loop's counts are exact too, and are still not a bound.** The fourth increment establishes two counts
-  for the canonical integer-halving loop — `for n > 1 { n = n / 2 }` or `for n > 1 { n /= 2 }`, with no init or post
-  clause and exactly one body statement: `⌊log₂ N⌋` body executions and `⌊log₂ N⌋ + 1` condition evaluations per entry
-  into it, where n is the value that declaration's own fixed-width integer parameter held when the loop was entered
-  and `N = max(1, n)` is that value clamped from below at one. N equals the entry value when it is at least one. For
-  zero or negative inputs, N is one. Every input at or below one gives zero iterations and one guard evaluation,
-  because `⌊log₂ 1⌋` is zero. The two counts differ by one because the guard is evaluated once before every body
-  entry and once more when it fails, so `Evaluations` and `Iterations` are reported separately for it as they are
-  for a bounded loop. The counts are established only for a direct statement of one non-generic function declaration's
-  or method's own body whose guard and whose one body statement operate on the same parameter, matched by the
-  checker's own object
-  identity on every reference. Everything else states no counts. The fifth increment proves the loop's time separately,
-  from the loop's own two operations: where the guard comparison and the one halving step each carry an established
-  unconditional `Θ(1)` bound with real evidence and no assumption, the loop's inclusive time is `Θ(1 + log₂ N)` per
-  entry into it — one fixed setup, then one condition evaluation and one halving step per body entry, at unit cost for
-  fixed-width integer operations — and the annotation carries `Input size`, `Time`, `Iterations`, and `Evaluations`
-  for that loop alone, both counts with their exact floor formulas and the mandatory `per execution` scope. The
-  enclosing declaration lifts the same bound only in the narrow shape the lift is sound for: the loop is the body's
-  first statement, so nothing before it can change the input, and the one statement that may follow it is an ordinary
-  return of the same parameter or an integer literal. **Neither count is a bound and neither becomes one on its
-  own:** where the proof does not hold, the loop keeps its counts and stays `unknown`, the declaration keeps whatever
-  the ordinary composition reports, no `Θ(log n)` is emitted from a frequency or an unproved shape, and no annotation
-  field carries either count for any other loop.
-- **Cumulative work in a halving loop.** After the loop's time is proved, both of its operations carry cumulative
-  work. Both cost `Θ(1)` per execution. Over one entry the assignment runs `⌊log₂ N⌋` times for `Θ(log₂ N)` work,
-  which is the annotation section 7.4 shows. The guard runs `⌊log₂ N⌋ + 1` times for `Θ(1 + log₂ N)` work, and stays
-  in `explain`, because it is one expression and never a target and the loop already reports that count as
-  `Evaluations`. When the parameter starts at one or below, only the final comparison runs. Neither total includes
-  setup. The reports identify the loop by physical line and use its input dimension. A local proof survives even if
-  the enclosing declaration has an unknown bound. These totals never enter a budget comparison or add to the
-  loop's inclusive bound.
+- **Integer halving.** The [halving rules](analysis.md#halving-an-integer) check the guard, parameter
+  identity and body. For `N = max(1, n)` at loop entry, the loop reports `Iterations: ⌊log₂ N⌋ (per execution)`
+  and `Evaluations: ⌊log₂ N⌋ + 1 (per execution)`. For a parameter named `N`, use `M`. A value at or below
+  one gives zero iterations and one comparison. The loop also reports `Input size` and `Time`.
+  The counts alone cannot establish a time bound. Each operation needs its own constant-cost proof.
+- **Cumulative work in a halving loop.** The assignment and any supported step counter increment each
+  cost `Θ(1)` per execution. Over one loop entry each runs `⌊log₂ N⌋` times for `Θ(log₂ N)` work.
+  The guard runs once more, for `Θ(1 + log₂ N)` work. Its cumulative cost appears only in `explain`.
+  The records name the loop by physical line and use its size at entry. They exclude setup and add
+  nothing to the inclusive time or budget. A local proof can survive an unknown declaration bound.
 - **Conditional increment.** The range body can consist of a single `if v > 0 { count++ }` with no initializer
   or `else`. The left operand must resolve to the fresh signed integer range value, the right operand must be
   the literal `0`, and the operator must be `==`, `!=`, `<`, `<=`, `>` or `>=`. The counter must be a local

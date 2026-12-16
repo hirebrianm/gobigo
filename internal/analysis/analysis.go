@@ -87,42 +87,23 @@
 //
 // # Exact counts of a halving loop
 //
-// A recognized integer-halving loop — `for n > 1 { n = n / 2 }` or its `n /= 2`
-// spelling, with no init or post clause — carries Result.Halving: exactly
-// ⌊log₂ N⌋ body executions and exactly ⌊log₂ N⌋ + 1 condition evaluations per entry
-// into it, where n is the value the integer parameter held when that loop was entered
-// and N = max(1, n) is that value clamped from below at one. N is therefore not
-// literally the entry value for a nonpositive entry. The clamp is a definition and not
-// a computation: nothing here calls a floating-point logarithm, evaluates the loop, or
-// assumes the parameter still holds the value it had at invocation. A parameter at
-// zero, one, or below therefore enters the body zero times and evaluates its guard
-// once.
+// For n > 1, the loop halves an integer parameter using n /= 2 or
+// n = n / 2. Its size is N = max(1, n) at loop entry. Result.Halving
+// reports ⌊log₂ N⌋ body executions and one extra guard evaluation.
+// Inputs at or below one require just the initial comparison.
 //
-// The counts belong to the loop statement alone, over that declaration's own
-// fixed-width integer parameter matched by the checker's object identity on every
-// reference, in a non-generic function declaration or method whose body holds the
-// loop as a direct statement. Everything else keeps the ordinary unknown. No time
-// claim follows from a count on its own: the loop's inclusive time is proved
-// separately, from the loop's own guard and halving step where each carries an
-// established unconditional constant bound, and the enclosing declaration is lifted
-// only in the narrow shape the lift rules state. Where that proof does not hold, the
-// loop's time and the enclosing declaration's bound stay unknown beside the counts,
-// and a budget comparison reads the bound and never these counts.
+// A direct loop in a non-generic function or method can consist solely
+// of the halving. The function inherits its time if the loop comes
+// first and only an optional return of the parameter or a literal follows.
 //
-// Where that time is proved, the loop's two operations also carry Result.Cumulative,
-// each over one entry into the loop and in the same size the counts are stated in.
-// A record states two different facts, and neither stands for the other. Count is
-// the exact number of times the operation runs, ⌊log₂ N⌋ for the halving assignment
-// and ⌊log₂ N⌋ + 1 for the guard whose last evaluation fails and ends the loop, while
-// Expression is the growth those runs add up to, Θ(log₂ N) and Θ(1 + log₂ N)
-// respectively. The size is clamped at one, so a parameter value at or below one at
-// loop entry gives the assignment zero runs and no work at all, and gives the guard
-// the one comparison it always performs. Neither child carries the loop's setup,
-// both stay Θ(1) per execution, and neither is summed back into the loop or the
-// declaration. These records belong to the guard's own condition expression and to the
-// body's own assignment, and to nothing else: not the loop itself, not a statement
-// inside either, not a declaration, and not a sibling statement. A loop the declaration
-// lift refuses keeps both records exactly as a proved one does.
+// A function taking and returning one int may instead initialize a local
+// counter to zero, increment it immediately after each halving and return
+// that counter. This second proof checks the whole function.
+//
+// Each operation needs an established constant cost to prove logarithmic
+// time. Result.Cumulative covers each body statement and the guard over
+// one loop entry, excluding setup. These costs explain the inclusive
+// bound and are never added to it a second time.
 //
 // # One direct halving recursion
 //
@@ -806,7 +787,7 @@ type Cumulative struct {
 	// Count is the number of times the operation runs over one entry into that loop.
 	// It is a proved frequency and not a growth, so it is either one figure or the
 	// span a data-dependent count covers. A range body statement runs the dimension's
-	// symbol times, a halving loop's assignment its body count, its guard its
+	// symbol times, each halving body statement its body count, its guard its
 	// evaluation count, and a conditional block's increment its span from zero to
 	// that symbol.
 	Count string
@@ -845,18 +826,10 @@ type Trips struct {
 // Halving is the pair of exact counts one recognized integer-halving loop performs
 // per entry into it.
 //
-// The loop guards on a value above one and halves it in its one body statement, so
-// the number of body entries and the number of guard evaluations are both determined
-// by the value the integer parameter held when the loop was entered. They are two
-// counts and not one: the guard is evaluated once before every body entry and once
-// more when it fails, so the two differ by exactly one.
-//
-// A Halving is not a Bound and never becomes one. It says nothing about the cost of
-// a body entry, so no logarithmic time claim follows from it on its own: the loop's
-// time is proved separately from the loop's own guard and halving step, and the
-// enclosing declaration is lifted only in the narrow shape the lift rules state.
-// Where that proof does not hold, the loop's time and the enclosing declaration's
-// bound stay unknown beside it.
+// The entry value determines both counts. The guard runs once per body
+// entry and once more when it fails. An optional step counter changes
+// neither count. Establishing the time bound also requires the cost of
+// each operation.
 //
 // A nil Halving on a Result states no counts, which is the case for every statement
 // the rules do not recognize as a halving loop.

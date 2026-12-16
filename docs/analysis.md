@@ -704,54 +704,58 @@ bound under a narrow composition; everywhere else the count stands alone, and th
 declaration's bound stay unknown. The analyzer's `Result.Trips` carries the count as a typed record — its scope, its
 input dimension, its certainty, and its evidence — so a consumer reads the fact without reparsing prose.
 
-**Two exact counts of an integer-halving loop are a third optional fact.** The canonical loop `for n > 1 { n /= 2 }`
-— or the same loop written `n = n / 2` — carries `Result.Halving`: exactly `⌊log₂ N⌋` body executions and exactly
-`⌊log₂ N⌋ + 1` condition evaluations per entry into it, which `explain` renders under `halving counts`. The guard is
-evaluated once before every body entry and once more when it fails, so the two differ by one and both are worth
-stating. n is the value that declaration's own fixed-width integer parameter held when the loop was entered — a
-statement before the loop may already have changed it — and `N = max(1, n)` is that value clamped from below at one,
-a mathematical definition and not a call, a floating-point logarithm, or anything this tool evaluates. N equals the
-entry value when it is at least one. For zero or negative inputs, N is one. Every input at or below one gives zero
-iterations and one guard evaluation, because `⌊log₂ 1⌋` is zero. The symbol is `N` unless the parameter is itself
-named `N`, in which case it is `M`.
+### Halving an integer
 
-The rule is narrow. The loop must be a direct statement of one non-generic function declaration's or method's own
-body, with no init or post clause, exactly one body statement — the halving — and no other work or control transfer.
-Every reference to the parameter, in the guard and in the body, is matched through `go/types` object identity with a
-parameter that declaration declares, so a local, a field, a package-level variable, a receiver, a call result, a
-selector, a shadowed name, and a non-integer type are all refused. Ordinary signed and unsigned widths and a named
-integer type are admitted, and a normal pointer receiver is: `func (b *Box[T])` is refused as a generic receiver
-exactly as `func (b Box[T])` is, while `func (p *Plain)` is admitted. A generic declaration, a loop inside a function
-literal, another loop, a conditional, or a label, and a declaration the checker reported a problem anywhere in all
-state no counts. A short declaration `n := n / 2` is not a halving of the parameter the guard tests, and a shift, a
-different literal, or a reversed comparison is a different loop.
+For `for n > 1 { n /= 2 }`, GoBigO counts body entries and guard evaluations separately.
+Writing `n = n / 2` gives the same result. Both references must resolve to the same fixed-width
+integer parameter. The loop must appear directly inside a non-generic function or method, with no
+initializer or post statement. A shift, a different divisor, a local copy or a different guard
+falls outside this rule.
 
-Time is proved separately from the counts, and no time claim follows from either count on its own. Where the guard
-comparison and the one halving step each carry an established unconditional `Θ(1)` bound with real evidence and no
-assumption, the loop's inclusive time is proved `Θ(1 + log₂ N)` per execution: one fixed setup, then one condition
-evaluation and one halving step per body entry, at unit cost for fixed-width integer operations, so the growth is in
-the numeric value the parameter holds and not in the length of an encoding of it. A loop whose body the rules cannot
-cost keeps its counts and stays unknown. The enclosing declaration lifts the same bound only in the narrow shape the
-lift is sound for: the loop is the body's first statement, so nothing before it can have changed the parameter the
-size is the value of, and the one statement that may follow it is an ordinary return of the same parameter or an
-integer literal. A preceding reassignment, a return before the loop, a second loop beside it, a mixed body, a function
-literal, or a declaration the checker reported a problem in keeps the declaration at whatever the ordinary composition
-reports, and `check --max-time=constant` over a declaration holding nothing but such a loop whose proof does not hold
-is inconclusive rather than a verdict; over the proved shape it is a proven exceedance of the constant budget. The
-counts live in `Result.Halving` as a typed record — scope, dimension, both formulas, certainty, and evidence — and the
-time proof rests on the same established facts, the loop's own dimension and the cost of its two operations. Nothing
-parses rendered output.
+The size uses the value at loop entry. Earlier work might have changed the parameter.
+`N = max(1, n)` keeps the logarithm defined even for nonpositive inputs. GoBigO uses `M` if the
+parameter is named `N`. The formula describes the source program without running it.
 
-For a proved halving loop, `Result.Cumulative` records the exact count separately from the time bound for each
-operation. Both cost `Θ(1)` each time they run. The figures cover one entry into the loop and exclude setup.
+For the single-statement loop, the function inherits the loop's time when the loop comes first
+and the only following work is an optional return of that parameter or an integer literal.
+See the [worked report](analysis-report.md#halving-an-integer).
 
-| Operation | Exact count | Cumulative time |
+A second form counts the steps. Save this example as `halves.go` and run `gobigo explain halves.go`.
+
+```go
+package demo
+
+func Halves(n int) int {
+    steps := 0
+    for n > 1 {
+        n /= 2
+        steps++
+    }
+    return steps
+}
+```
+
+For `Halves(9)`, the successive values are 9, 4, 2 and 1. The division and increment each run
+three times. The guard runs four times. At `n <= 1` only the initial guard runs inside the loop.
+
+The counter form requires a non-generic function with one `int` parameter and one unnamed `int`
+result. A fresh counter starts at zero, advances once after each halving and is returned directly.
+Other work or a different order of operations prevents this proof.
+
+| Operation | Exact count per loop entry | Cumulative time |
 | --- | --- | --- |
-| Assignment | `⌊log₂ N⌋` | `Θ(log₂ N)` |
-| Comparison | `⌊log₂ N⌋ + 1` | `Θ(1 + log₂ N)` |
+| Halving assignment | `⌊log₂ N⌋` | `Θ(log₂ N)` |
+| Counter increment, when present | `⌊log₂ N⌋` | `Θ(log₂ N)` |
+| Guard comparison | `⌊log₂ N⌋ + 1` | `Θ(1 + log₂ N)` |
 
-The assignment's annotation includes `Cumulative time` and `Executions`. The comparison's cumulative time
-appears only in `explain`. Neither total adds cost to the loop or its enclosing declaration.
+`Result.Halving` holds the counts. Each operation must also have established constant cost.
+With that evidence the loop takes `Θ(1 + log₂ N)` per entry. A matching function takes the same
+time per call and exceeds a constant budget. Growth is in the numeric value of the input under
+the fixed-width integer cost model.
+
+`Result.Cumulative` reports work over one loop entry, excluding setup. Statement annotations show
+`Cumulative time` and `Executions` for each body statement. The guard's cumulative time appears
+only in `explain`. These figures explain the loop's inclusive cost and are never added to it again.
 
 **Nested slice ranges.** For an outer slice of length `n` and an inner slice of length `m`, the inner loop
 is entered `n` times. Its body runs `m` times per entry and `n·m` times in total. The outer statement carries

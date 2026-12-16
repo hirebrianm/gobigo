@@ -280,7 +280,7 @@ func (r *runner) result(res analysis.Result, depth int) {
 		}
 	}
 	if res.Cumulative != nil {
-		text += block(body, "cumulative work", []string{cumulativeWork(res.Cumulative, res.Kind)})
+		text += block(body, "cumulative work", []string{cumulativeWork(res)})
 	}
 	if res.Supported() && r.detail {
 		text += block(body, "because", res.Time.Evidence)
@@ -689,10 +689,11 @@ func searchCaseEvidence(cases *analysis.SearchCases) []string {
 // for a halving record the target's own kind says whether the operation is the loop's
 // statement or its condition expression. No rendered figure is matched to decide
 // either.
-func cumulativeWork(cumulative *analysis.Cumulative, kind analysis.TargetKind) string {
+func cumulativeWork(res analysis.Result) string {
+	cumulative := res.Cumulative
 	switch cumulative.Over {
 	case analysis.CumulativeHalving:
-		return halvingCumulativeWork(cumulative, kind)
+		return halvingCumulativeWork(res.Target.Node, cumulative, res.Kind)
 	case analysis.CumulativeNested:
 		return nestedCumulativeWork(cumulative)
 	}
@@ -737,16 +738,10 @@ func nestedCumulativeWork(cumulative *analysis.Cumulative) string {
 		cumulative.Dimension.Definition, cumulative.InnerDimension.Definition, cumulative.Count)
 }
 
-// halvingCumulativeWork states the cumulative work one of a proved halving loop's two
-// operations performs over one entry into that loop, in short and separate sentences.
-//
-// The two differ in more than their figure. The halving step runs once per body entry,
-// so it performs no work at all where the parameter starts at or below one, since the
-// size clamps at one there and the body is never entered. The comparison runs once
-// before every body entry and once more when it fails, so its count never falls to
-// zero. Both keep their own Θ(1) per execution, and neither says how often the
-// enclosing declaration reaches the loop.
-func halvingCumulativeWork(cumulative *analysis.Cumulative, kind analysis.TargetKind) string {
+// The guard runs once more than each body statement. At or below
+// one, the initial comparison is the only operation that runs.
+func halvingCumulativeWork(target ast.Node, cumulative *analysis.Cumulative,
+	kind analysis.TargetKind) string {
 	figure := cumulative.Kind.String() + "(" + cumulative.Expression + ")"
 	dimension := cumulative.Dimension
 	head := fmt.Sprintf("%s over %s at line %d, where %s at entry. ",
@@ -756,8 +751,12 @@ func halvingCumulativeWork(cumulative *analysis.Cumulative, kind analysis.Target
 			"the final failed test. It runs once when %s starts at one or below.",
 			cumulative.Count, dimension.Name)
 	}
-	return head + fmt.Sprintf("This assignment costs Θ(1) per execution and runs exactly %s times. It does no work "+
-		"when %s starts at one or below.", cumulative.Count, dimension.Name)
+	operation := "assignment"
+	if _, isIncrement := target.(*ast.IncDecStmt); isIncrement {
+		operation = "increment"
+	}
+	return head + fmt.Sprintf("This %s costs Θ(1) per execution and runs exactly %s times. It does no work "+
+		"when %s starts at one or below.", operation, cumulative.Count, dimension.Name)
 }
 
 // label names the construct a result describes. A declaration is named by its

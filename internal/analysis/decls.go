@@ -70,12 +70,9 @@ func (a *analyzer) recordFunction(decl ast.Node) {
 // operation, through the same memo the statement enclosing it composes, so the
 // expression is evaluated once and reported once.
 //
-// One record can sit on an expression. A proved halving loop leaves the cumulative
-// work of its guard comparison there, beside the statement record its body assignment
-// carries, because a comparison is an expression and not a statement. The loop is
-// visited first, so the record is here already and it rides along beside the
-// classification and changes none of it. Only the very node the shape matched on
-// carries one, never a subexpression of that guard.
+// A proved halving loop records cumulative work on the guard expression
+// and its direct body statements. Only the matched guard carries this
+// record. Its subexpressions retain their own per-evaluation costs.
 func (a *analyzer) recordExpression(expr ast.Expr) {
 	if discovered := a.nodes[expr]; discovered != nil {
 		classified := a.classifyExpr(expr)
@@ -181,9 +178,9 @@ func (a *analyzer) classifyDeclaration(funcDecl *ast.FuncDecl) classification {
 		return unknown(fmt.Sprintf("%s is generic; its cost depends on type arguments this analysis does not see",
 			funcDecl.Name.Name))
 	}
-	lifts := []func(*ast.FuncDecl) (classification, bool){a.composeLoop, a.composeHalving, a.composeRecursion,
-		a.composeIndexed, a.composeIndexedSum, a.composeIntegerTraversal, a.composeTriangular,
-		a.composeSwitch, a.composeGuard,
+	lifts := []func(*ast.FuncDecl) (classification, bool){a.composeLoop, a.composeHalving, a.composeCounterHalving,
+		a.composeRecursion, a.composeIndexed, a.composeIndexedSum, a.composeIntegerTraversal,
+		a.composeTriangular, a.composeSwitch, a.composeGuard,
 		a.composeStringConst}
 	for _, lift := range lifts {
 		if lifted, ok := lift(funcDecl); ok {

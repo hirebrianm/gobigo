@@ -173,7 +173,7 @@ func foldsExpressions(level Detail) bool { return level.width() >= widthExpressi
 //     its condition, both scoped `per execution`, beside the size the value at loop
 //     entry is stated in and its proved bound.
 //   - Cumulative work over one entry into an enclosing proved loop. A direct
-//     statement of a proved range body, and the halving assignment of a proved
+//     statement of a proved range body, and the direct body statements of a proved
 //     halving loop, carry the size their loop is stated in, their own `Time`, and the
 //     `Cumulative time` and `Executions` the analysis established for them over that
 //     one entry. The size field is block-only and names the entry the work is counted
@@ -406,10 +406,8 @@ func innerScoped(result analysis.Result) bool {
 	return result.Trips != nil && result.Trips.Scope == analysis.NestedInnerScope
 }
 
-// cumulativeWork selects the kinds of proved body work that annotations can
-// display: a range body statement, a nested pair's inner body statement, and a
-// halving loop's two operations. targetKind has already excluded expression
-// targets, including the halving guard. Its count appears on the loop as Evaluations.
+// cumulativeWork selects supported body statements. The guard is an
+// expression, so its count appears on the loop under Evaluations.
 func cumulativeWork(result analysis.Result) *analysis.Cumulative {
 	cumulative := result.Cumulative
 	if cumulative == nil {

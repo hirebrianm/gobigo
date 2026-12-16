@@ -1575,6 +1575,100 @@ func TestExplainStatesBothHalvingCounts(t *testing.T) {
 	}
 }
 
+// counterFixture holds the counter form of the halving loop beside the plain one, so
+// the two renderings of a proved halving loop body sit in one report.
+const counterFixture = `package demo
+
+// Count halves n and counts the halvings.
+func Count(n int) int {
+	step := 0
+	for n > 1 {
+		n /= 2
+		step++
+	}
+	return step
+}
+
+// Halve divides n by two while n is greater than one.
+func Halve(n int) int {
+	for n > 1 {
+		n /= 2
+	}
+	return n
+}
+`
+
+// Compare the three operations of a step counter with the two operations
+// of a plain halving loop. Each must have the right label and count.
+func TestExplainNamesAHalvingLoopIncrementBesideItsAssignment(t *testing.T) {
+	workspace(t, map[string]string{"demo.go": counterFixture})
+	stdout, stderr, code := execute(t, "explain", "demo.go")
+
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	lines := struct{ counterLoop, counterStep, counterHalve, legacyLoop, legacyHalve int }{
+		lineOf(t, counterFixture, "\tfor n > 1 {\n\t\tn /= 2\n\t\tstep++"),
+		lineOf(t, counterFixture, "step++"),
+		lineOf(t, counterFixture, "n /= 2"),
+		lineOf(t, counterFixture, "for n > 1 {\n\t\tn /= 2\n\t}"),
+		lineOf(t, counterFixture, "n /= 2\n\t}\n\treturn n"),
+	}
+	for _, want := range []struct {
+		entry string
+		role  string
+		facts []string
+	}{
+		{fmt.Sprintf("statement, line %d:3:", lines.counterStep), "the counter form's increment", []string{
+			fmt.Sprintf("cumulative work: Θ(log₂ N) over one entry into the enclosing halving loop at line %d",
+				lines.counterLoop),
+			"This increment costs Θ(1) per execution and runs exactly ⌊log₂ N⌋ times",
+		}},
+		{fmt.Sprintf("statement, line %d:3:", lines.counterHalve), "the counter form's halving step", []string{
+			fmt.Sprintf("cumulative work: Θ(log₂ N) over one entry into the enclosing halving loop at line %d",
+				lines.counterLoop),
+			"This assignment costs Θ(1) per execution and runs exactly ⌊log₂ N⌋ times",
+		}},
+		{fmt.Sprintf("expression, line %d:6:", lines.counterLoop), "the counter form's comparison", []string{
+			fmt.Sprintf("cumulative work: Θ(1 + log₂ N) over one entry into the enclosing halving loop at line %d",
+				lines.counterLoop),
+			"This comparison costs Θ(1) per evaluation and runs exactly ⌊log₂ N⌋ + 1 times",
+		}},
+		{fmt.Sprintf("statement, line %d:3:", lines.legacyHalve), "the plain form's halving step", []string{
+			fmt.Sprintf("cumulative work: Θ(log₂ N) over one entry into the enclosing halving loop at line %d",
+				lines.legacyLoop),
+			"This assignment costs Θ(1) per execution and runs exactly ⌊log₂ N⌋ times",
+		}},
+		{fmt.Sprintf("expression, line %d:6:", lines.legacyLoop), "the plain form's comparison", []string{
+			fmt.Sprintf("cumulative work: Θ(1 + log₂ N) over one entry into the enclosing halving loop at line %d",
+				lines.legacyLoop),
+			"This comparison costs Θ(1) per evaluation and runs exactly ⌊log₂ N⌋ + 1 times",
+		}},
+	} {
+		entry := flatten(entryOf(t, stdout, want.entry))
+		for _, fact := range want.facts {
+			if !strings.Contains(entry, fact) {
+				t.Errorf("%s's entry does not state %q:\n%s", want.role, fact, entry)
+			}
+		}
+	}
+	// The two loops between them hold one increment, two assignments and two
+	// comparisons, and each is named exactly once.
+	flat := flatten(stdout)
+	for _, want := range []struct {
+		phrase string
+		count  int
+	}{
+		{"This increment costs", 1},
+		{"This assignment costs", 2},
+		{"This comparison costs", 2},
+	} {
+		if count := strings.Count(flat, want.phrase); count != want.count {
+			t.Errorf("the report names %q %d times, want %d:\n%s", want.phrase, count, want.count, stdout)
+		}
+	}
+}
+
 // nestedFixture is the pair of nested ranges over two independent slice parameters the
 // nested counts are reasoned against.
 const nestedFixture = `package demo
