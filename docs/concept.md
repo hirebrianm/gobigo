@@ -284,6 +284,7 @@ rule. A test expectation for a proposed rule does not imply that the analyzer pr
 | Linear traversal | `Θ(1 + n)` including setup for a constant-cost body. |
 | Independent nested traversals | `Θ(1 + n·(m + 1))` with setup and a constant-cost inner body. |
 | First-match scan | Best Θ(1), worst Θ(1 + n), conditional on built-in len. |
+| [Iterative binary search](analysis.md#iterative-binary-search) | Best Θ(1), worst Θ(1 + log₂(1 + n)), conditional on built-in len. |
 | Binary carries | For n > 0, fewer than n successful inner iterations across n operations. Θ(1) amortized per operation. |
 | Triangular traversal | Θ(1 + n²) assuming built-in len. Exactly n(n-1)/2 comparisons and at most as many increments. |
 | Doubling loop (proposed) | Θ(log n) under a documented termination/no-overflow assumption. |

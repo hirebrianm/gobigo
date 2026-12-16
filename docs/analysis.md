@@ -601,6 +601,41 @@ The zeroed accumulator, loop and return must match the example apart from names.
 writing to the slice or adding work to the body leaves the sum unproved. The rule supplies no separate
 count or space estimate.
 
+### Iterative binary search
+
+Save the following as `locate.go` and run `gobigo explain locate.go`.
+
+```go
+package demo
+
+func Locate(a []int, key int) int {
+    low, high := 0, len(a)-1
+    for low <= high {
+        center := low + (high-low)/2
+        switch {
+        case a[center] == key:
+            return center
+        case a[center] < key:
+            low = center + 1
+        default:
+            high = center - 1
+        }
+    }
+    return -1
+}
+```
+
+With `n = len(a)`, an empty slice or a match at the first midpoint takes **Θ(1)**.
+A longest miss takes **Θ(1 + log₂(1 + n))**. For example, if all four elements
+are smaller than the key, the remaining lengths are 4, 2, 1 and 0. That takes
+three passes through the loop.
+
+Both cases assume the built-in `len`. The midpoint calculation avoids adding
+the endpoints, and either update discards at least half of the remaining
+candidates. GoBigO checks this specific loop and switch. It leaves the
+[constant budget](check.md) inconclusive. Sorted input matters for finding
+the key, but the interval shrinks even on unsorted input.
+
 ### One halving recursion
 
 **One direct halving recursion costs logarithmic time.** Save this example as `recursion.go`.

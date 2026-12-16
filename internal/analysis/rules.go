@@ -65,10 +65,8 @@ type classification struct {
 	// to the outer loop statement alone, and like Indexed it is conditional, so it
 	// carries the assumptions its size rests on and is never composed into a bound.
 	triangular *Triangular
-	// search is the pair of conditional time cases one recognized first-match scan
-	// states, or nil for every declaration the rules do not recognize. It belongs
-	// to the declaration alone, rides beside an unknown bound that is never replaced
-	// by one of the cases, and is never composed into anything.
+	// search holds case bounds for the declaration only. They cannot
+	// replace the unknown time of an arbitrary invocation.
 	search *SearchCases
 	// amortized is one justified amortized time bound over one named sequence of
 	// operations, or nil for every target the rules prove no such bound about. It

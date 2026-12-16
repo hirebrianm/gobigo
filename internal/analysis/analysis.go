@@ -17,10 +17,9 @@
 //     does not include the cost of declaring the function, and it never includes
 //     a nested closure's body unless that body is actually invoked.
 //
-// Result.Time describes individual executions. Two shapes carry other
-// measures beside an unknown single time. The first-match scan has
-// separate best and worst cases. The binary carry loop has an amortized
-// time over a specified sequence. Neither assumes an input distribution.
+// Result.Time describes individual executions. A linear or binary search
+// may carry separate best and worst cases. The binary carry loop has an
+// amortized time over a specified sequence. Neither assumes a distribution.
 //
 // # Loop trip counts and linear time
 //
@@ -258,6 +257,11 @@
 // remains unknown, so neither case can determine a budget verdict.
 // The rule checks each reference by object identity and requires the
 // exact control flow shown above.
+//
+// An iterative binary search using inclusive endpoints can carry the
+// same pair of cases. A first midpoint match takes Θ(1). A longest miss
+// takes Θ(1 + log₂(1 + n)), where n is the length at invocation. The
+// proof uses a safe midpoint and strict progress on both continuations.
 //
 // # Amortized time for binary carries
 //
@@ -684,8 +688,8 @@ type Result struct {
 	// Triangular holds conditional dependent counts on the outer loop of a pair
 	// whose inner length is what the outer index leaves of the same slice.
 	Triangular *Triangular
-	// Search holds the two conditional time cases of one recognized first-match
-	// scan. It belongs to the declaration alone, never to a statement or an
+	// Search holds the conditional best and worst times of a linear or binary
+	// search. It belongs to the declaration alone, never to a statement or an
 	// expression inside it, and Result.Time stays unknown beside it. Consumers
 	// read it through Result.Cases, which refuses a record that is absent,
 	// unsound, or contradicted by a supported bound.
@@ -958,9 +962,27 @@ type Triangular struct {
 	Evidence []string
 }
 
-// SearchCases gives tight best and worst times for a first-match scan.
+// SearchStrategy identifies which recognized search shape a SearchCases record was
+// proved for. The two shapes state different worst bounds over the same size, so the
+// gate reads the strategy to decide which growth class and expression a record may
+// state, and a record pairing one shape's strategy with the other's bound is refused.
+type SearchStrategy int
+
+const (
+	// SearchScan is the first-match linear scan, whose worst case is one comparison
+	// per element. It is the zero value, the shape the record first stated cases for.
+	SearchScan SearchStrategy = iota
+	// SearchBisect is the bounded iterative binary search, whose worst case is the
+	// longest halving path.
+	SearchBisect
+)
+
+// SearchCases gives tight best and worst times for one recognized search shape.
 // Both depend on the same input length and built-in len assumption.
 type SearchCases struct {
+	// Strategy identifies which recognized search shape the pair was proved for,
+	// and which growth class and expression the worst case must state.
+	Strategy SearchStrategy
 	// Scope states what both bounds are measured against, which is one invocation
 	// of the declaration they belong to.
 	Scope string

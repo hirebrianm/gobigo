@@ -40,7 +40,9 @@ A loop's local cost alone cannot establish the cost of the enclosing declaration
   [integer loop](analysis.md#loops-over-an-integer-parameter) takes `Θ(1 + N)` for `N = max(0, n)`.
   It exceeds the constant budget even though the loop skips its body for nonpositive inputs.
 - **Inconclusive.** An opaque call, an unproved cost, a conditional indexed traversal or
-  incomplete evidence leaves the unit unclassified against the budget. An exclusion can
+  incomplete evidence leaves the unit unclassified against the budget. A
+  [binary search](analysis.md#iterative-binary-search) with separate best and worst cases
+  also lacks a single time bound for the budget. An exclusion can
   document why expensive work is necessary. It supplies no evidence of a cheaper cost.
 
 The evaluator uses typed growth, certainty, evidence and size fields. Symbols and expressions

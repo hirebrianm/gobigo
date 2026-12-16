@@ -44,22 +44,17 @@ const searchCause = "the inclusive time of a first-match scan has two separate c
 const searchReason = "the scan stops at the first match, so its inclusive time depends on where the target " +
 	"is and is stated as two separate conditional cases rather than as one tight bound"
 
-// searchSymbols are the size symbols the two cases may be stated in, tried in this order.
-var searchSymbols = []string{"n", "m", "N", "M"}
+// At most five names are taken by the parameters, endpoints and midpoint.
+var searchSymbols = []string{"n", "m", "N", "M", "k", "L"}
 
-// searchSymbolFor returns the first candidate the source does not already use for one of
-// the objects a size definition would otherwise read as a length: the slice parameter,
-// the target parameter and the loop's own index.
-//
-// A symbol the source spends on another object states two quantities with one letter, and
-// the definition built from it reads as a claim about whichever the reader meets first.
+// searchSymbolFor chooses a size symbol distinct from the source variables.
 func searchSymbolFor(taken ...string) string {
 	for _, symbol := range searchSymbols {
 		if !slices.Contains(taken, symbol) {
 			return symbol
 		}
 	}
-	// Three objects cannot take all four candidates, so this last one is never reached.
+	// At most five objects are ever taken, so this fallback is unreachable.
 	return searchSymbols[len(searchSymbols)-1]
 }
 
@@ -82,18 +77,30 @@ func (r Result) Cases() *SearchCases {
 // Valid reports whether both cases and the pair around them state one coherent
 // answer, and is the gate Result.Cases reads before it hands a record to a consumer.
 //
-// Every half of the record is checked: the one scope, the certainty, the size and its
-// canonical definition, the one shared precondition, and the kind, growth class,
-// expression, evidence and explanation of each case. A record that fails states
+// Every half of the record is checked: the strategy, the one scope, the certainty, the
+// size and its canonical definition, the one shared precondition, and the kind, growth
+// class, expression, evidence and explanation of each case. The strategy fixes the
+// growth class and expression the worst case must state, so a record pairing one
+// shape's strategy with the other shape's bound is refused. A record that fails states
 // nothing, so an incomplete or contradictory pair is never rendered as a bound.
 func (f SearchCases) Valid() bool {
 	if f.Scope != searchScope || f.Certainty != CertaintyConditional ||
 		!plausibleDimension(f.Size) || len(f.Assumptions) != 1 ||
-		!isLenNamedShadowAssumption(f.Assumptions[0]) {
+		!isLenNamedShadowAssumption(f.Assumptions[0]) ||
+		!f.Best.valid(searchBest, GrowthConstant, "1") {
 		return false
 	}
-	if !f.Best.valid(searchBest, GrowthConstant, "1") ||
-		!f.Worst.valid(searchWorst, GrowthLinear, linearExpression(f.Size.Symbol)) {
+	var growth Growth
+	var expression string
+	switch f.Strategy {
+	case SearchScan:
+		growth, expression = GrowthLinear, linearExpression(f.Size.Symbol)
+	case SearchBisect:
+		growth, expression = GrowthLogarithmic, binarySearchWorstExpression(f.Size.Symbol)
+	default:
+		return false
+	}
+	if !f.Worst.valid(searchWorst, growth, expression) {
 		return false
 	}
 	return f.Best.Expression != f.Worst.Expression
@@ -108,18 +115,21 @@ func (c SearchCase) valid(caseName string, growth Growth, expression string) boo
 	return hasEvidence(c.Evidence) && strings.TrimSpace(c.Reason) != ""
 }
 
-// searchCase reports the two conditional time cases of one recognized scan
+// searchCase reports the two conditional time cases of one recognized search
 // declaration, with the declaration's own single time left unknown beside them.
 //
-// The shape proof is the whole declaration and runs once per declaration, so no
-// target inside the body is asked about this rule and no statement, expression or
-// child carries the record.
+// The linear scan is tried first and the bounded binary search beside it; the two
+// shapes are disjoint, so at most one of them can hold. The shape proof is the whole
+// declaration and runs once per declaration, so no target inside the body is asked
+// about this rule and no statement, expression or child carries the record.
 func (a *analyzer) searchCase(declaration *ast.FuncDecl) (classification, bool) {
-	fact, ok := a.searchFacts(declaration)
-	if !ok {
-		return classification{}, false
+	if fact, ok := a.searchFacts(declaration); ok {
+		return classification{reason: searchReason, cause: searchCause, search: &fact}, true
 	}
-	return classification{reason: searchReason, cause: searchCause, search: &fact}, true
+	if fact, ok := a.binarySearchFacts(declaration); ok {
+		return classification{reason: binarySearchReason, cause: binarySearchCause, search: &fact}, true
+	}
+	return classification{}, false
 }
 
 // searchFacts verifies the canonical scan declaration and returns the two cases it
@@ -256,8 +266,9 @@ func (a *analyzer) searchGuard(body *ast.BlockStmt, values, target, index *types
 func searchCases(values *types.Var, symbol string) SearchCases {
 	size := searchDimension(values, symbol)
 	return SearchCases{
-		Scope: searchScope,
-		Size:  size,
+		Strategy: SearchScan,
+		Scope:    searchScope,
+		Size:     size,
 		Best: SearchCase{
 			Case:       searchBest,
 			Kind:       Theta,

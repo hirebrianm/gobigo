@@ -138,7 +138,7 @@ one discovered file. The model, rules and evidence are documented in the package
   Every unloaded import is recorded as a limitation.
 - **Composition requires proof.** Constant-time composition rejects a child whose cost grows
   with input size. Whole-body rules can establish other bounds for specific loops, recursion,
-  integer switches and guard returns. The first-match scan has separate best and worst cases.
+  integer switches and guard returns. A linear or binary search can have separate best and worst cases.
   The binary carry loop has an amortized measure. Neither supplies one overall time to the
   [budget checker](check.md).
 
@@ -198,8 +198,8 @@ visible in `PlanResult.Report`, and an unknown control-flow cost never erases th
 A request is never pre-filtered for placement safety, so a declined statement is still requested and skipped.
 
 **What annotations report.** `Time` measures one execution or invocation, a declaration summary also states the
-storage measures the analysis proved, and a proved first-match scan is the one declaration whose summary states
-`Time (best)` and `Time (worst)` and no unqualified `Time`. The mapping's worked output is in
+storage measures the analysis proved. A supported linear or binary search reports
+`Time (best)` and `Time (worst)` in place of an unqualified `Time`. The mapping's worked output is in
 [annotation-examples.md](annotation-examples.md).
 
 ## Annotation ownership and in-memory stripping

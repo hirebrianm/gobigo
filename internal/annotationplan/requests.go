@@ -183,7 +183,7 @@ func foldsExpressions(level Detail) bool { return level.width() >= widthExpressi
 //   - The outer loop, inner loop, condition and guarded increment of a
 //     triangular traversal each get their own counts and a shared size
 //     definition and assumption. The counts leave each time bound intact.
-//   - A recognized first-match scan. Its declaration states `Time (best)` and
+//   - A recognized linear or binary search. Its declaration states `Time (best)` and
 //     `Time (worst)` instead of `Time`, because the analysis proved two
 //     conditional bounds of the scan and no single one, and it names the one
 //     size both are stated in and the one precondition they share.

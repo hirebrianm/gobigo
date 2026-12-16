@@ -63,10 +63,9 @@
 // annotations a file already holds.
 //
 // Time covers one execution or invocation. Iterations, evaluations and
-// cumulative work have separate fields and scopes. A recognized first-match
-// scan is the one declaration whose summary states two cases, `Time (best)`
-// and `Time (worst)`, and no unqualified `Time`, because the analysis proves
-// two conditional bounds of the scan and no single one.
+// cumulative work have separate fields and scopes. A recognized linear or
+// binary search reports `Time (best)` and `Time (worst)` in its summary.
+// Neither case determines the time of an arbitrary call.
 // A declaration summary includes Additional space and Output space only when the
 // analysis supports both measures, and Total space only when it also proves an
 // input measure.

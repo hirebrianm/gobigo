@@ -287,7 +287,7 @@ func (r *runner) result(res analysis.Result, depth int) {
 	cases := res.Cases()
 	text := indent + entry(res, cases) + "\n"
 	body := strings.Repeat("  ", depth+2)
-	// A scan states its two cases and no single bound, so its generic reason is not
+	// A search states its two cases and no single bound, so its generic reason is not
 	// printed beside them: it would repeat in prose what the block below renders, and
 	// a second reason for one target says nothing the first did not.
 	if cases == nil && (!res.Supported() || r.detail) {
@@ -510,7 +510,7 @@ func noun(count int, one, many string) string {
 	return many
 }
 
-// searchHeading is what a scan's own line states in place of a bound. The declaration
+// searchHeading is what a search's own line states in place of a bound. The declaration
 // proves none, and "unknown" beside a pair of proved cases would read as though neither
 // case were proved.
 const searchHeading = "two conditional cases"
@@ -673,7 +673,7 @@ func amortizedLines(measure *analysis.Amortized) []string {
 	return append(lines, measure.Evidence...)
 }
 
-// searchCaseLines states the two cases of one recognized scan, each on its own line, with
+// searchCaseLines states the two cases of one recognized search, each on its own line, with
 // the one size and the one precondition both share.
 //
 // Neither case is the cost of the declaration and neither covers the other, so they are
