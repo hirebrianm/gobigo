@@ -55,6 +55,8 @@ Its goal is to make complexity analysis a practical part of writing, reviewing, 
 >   constant cost. The result retains the assumptions of both operands.
 > - **[Integer switches](#one-flat-integer-switch)** — `Θ(1)` for a single switch that selects a
 >   string literal from a fixed set of integer cases.
+> - **[Scalar guard returns](#one-scalar-guard-return)** — `Θ(1)` when a single condition and both
+>   possible returns have constant cost.
 > - **Direct halving recursion** — `Θ(1 + log₂ N)` per invocation for a base case and one recursive
 >   call on half the input, where `N` is the input value clamped at one.
 > - **Dependent pair of indexed loops** — `Θ(1 + n²) (conditional)` per invocation for the equal-pair
@@ -911,8 +913,9 @@ GoBigO can still recognize two `math/bits` wrappers under explicit assumptions a
 **What the rules cover.** Constant-time operations include fixed-width scalar arithmetic and comparison,
 slice length and capacity reads, supported scalar indexing, a direct call to a scalar leaf of the same
 file, a short-circuit `&&` or `||` over two independently proved constant boolean operands, and the
-two modeled `math/bits` wrappers. The [integer switch rule](#one-flat-integer-switch)
-covers whole declarations. Separate rules handle the loop shapes listed above.
+two modeled `math/bits` wrappers. The [integer switch](#one-flat-integer-switch) and
+[scalar guard return](#one-scalar-guard-return) rules cover whole declarations. Separate rules
+handle the loop shapes listed above.
 Opaque calls, other imported operations, unsupported conversions and ill-typed subtrees remain
 unknown. An unknown result gives no evidence that a cost grows.
 
@@ -1463,6 +1466,28 @@ value receiver. The input must be a non-generic integer. Cases use integer or ru
 literals or same-file constants. At least one case and a default are required.
 Each clause returns one literal and the result must be an unnamed, built-in `string`.
 A computed label such as `fmt.Sprintf("mode %d", m)` makes the proof inapplicable.
+
+#### One scalar guard return
+
+Consider a function that returns the larger of two integers.
+
+```go
+func Larger(a, b int) int {
+    if a > b {
+        return a
+    }
+    return b
+}
+```
+
+Each call makes one comparison and returns one integer, so it takes `Θ(1)` time on either path.
+The second return can also be in an `else` block. GoBigO checks the condition and both returns
+independently. A call with unknown cost on either path keeps the function's time unknown.
+Assumptions about built-ins such as `len` or `cap` carry through to the function.
+
+This rule covers a single `if` without an initializer and one return per path. It requires
+a non-generic, non-variadic function with named scalar or slice parameters and one unnamed
+fixed-width scalar result. The bound applies to the function. The standalone `if` stays unknown.
 
 #### One halving recursion
 

@@ -312,6 +312,13 @@
 // source fixes the maximum number of cases. Only the declaration gets
 // this time bound. Individual statement results remain unchanged.
 //
+// # One scalar guard return
+//
+// A non-generic, non-variadic function can return a scalar in Θ(1) on
+// both paths through a single if. Its condition and both returns must
+// have constant cost. The second return may follow the if or appear in
+// an else block. The declaration retains all three sets of assumptions.
+//
 // # Logical storage
 //
 // Result.Space distinguishes working storage from output per invocation.

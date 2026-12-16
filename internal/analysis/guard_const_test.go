@@ -1,0 +1,203 @@
+package analysis_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/hirebrianm/gobigo/internal/analysis"
+)
+
+const guardFile = `package demo
+
+type Rank int
+type Grid struct{ X int }
+
+var text = "alpha"
+
+func twice(n int) int { return n + n }
+
+func clamp(lo, hi int) int { if lo > hi { return lo }; return hi }
+func high(lo, hi int) int { if lo > hi { return lo } else { return hi } }
+func bothWays(lo, hi int) int { if lo > hi { return lo } else { return hi }; return lo }
+
+// Conditions and returns the rules do cover: a boolean parameter, a named
+// integer type, calls of a scalar leaf, and reads carried as assumptions.
+func sign(ok bool) int { if !ok { return 0 }; return 1 }
+func rank(r Rank) int { if r < 0 { return -1 }; return 1 }
+func leafy(a, b int) int { if a > b { return twice(a) }; return twice(b) }
+func head(xs []int, fallback int) int { if len(xs) == 0 { return fallback }; return xs[0] }
+func mixed(xs []int, ys []int) int { if len(xs) == cap(ys) { return 1 }; return 0 }
+
+// Refused bodies and signatures: no if to guard, a condition that is not a
+// boolean, an arm handing back anything but one value, and every shape the
+// scalar signature rules already turn away.
+func nothing() {}
+func missingResult() int {}
+func capacity(flag bool, xs []int) int { if flag { return 0 }; return cap(xs) }
+func bothArms(flag bool, xs []int) int { if flag {return len(xs)} else {return cap(xs)} }
+func another(lo,hi int) int {if lo > hi {return lo}; return hi; return 0}
+func missingCall(flag bool) int {if flag {return mystery()};return 0}
+func mystery() int
+
+func words(word string) int { if word { return 1 }; return 0 }
+func pairedArm(lo, hi int) int { if lo > hi { return lo, hi }; return hi }
+func pairedElse(lo, hi int) int { if lo > hi { return lo }; return hi, hi }
+func (r Rank) own() int { if r < 0 { return 0 }; return int(r) }
+func generic[T ~int](a, b T) int { if a > b { return 1 }; return 0 }
+func spread(a int, rest ...int) int { if a > 0 { return 1 }; return 0 }
+func anonymous(int, int) int { if true { return 1 }; return 0 }
+func blanked(_ int, c int) int { if c > 0 { return 1 }; return 0 }
+func indexed(idx map[int]int) int { if len(idx) == 0 { return 0 }; return 1 }
+func pointed(g Grid) int { if g.X > 0 { return 1 }; return 0 }
+func named(lo, hi int) (out int) { if lo > hi { return lo }; return hi }
+func listy(lo, hi int) []int { if lo > hi { return nil }; return nil }
+
+// Refused arms and conditions: a type error, a string comparison, an arm that
+// does only something else, an else holding two statements, an else-if, an
+// initializer, and arms that no rule can bound.
+func broken(lo, hi int) int { if lo > hi { return "wide" }; return hi }
+func widened(lo, hi int) int { if text == "beta" { return 1 }; return 0 }
+func guarded(lo, hi int) int { if lo > hi { println(lo) }; return hi }
+func otherwise(lo, hi int) int { if lo > hi { return lo } else { println(hi); return hi } }
+func chained(lo, mid, hi int) int { if lo > mid { return lo } else if mid > hi { return mid } else { return hi } }
+func seeded(lo, hi int) int { if mid := lo; mid > hi { return mid }; return hi }
+func extra(lo, hi int) int { total := lo; if lo > hi { return total }; return hi }
+func opaque(lo, hi int) int { if lo > hi { return opaqueCall(lo) }; return hi }
+
+// Not a scalar leaf, so a call of it carries no bound and no arm can be proved.
+func opaqueCall(n int) int { total := n; return total }
+
+func stepped(lo int) int { if lo <= 0 { return 0 }; return 1 + stepped(lo-1) }
+
+// The repeated parameter is a type error inside the declaration, while the
+// condition and both arms still classify, so only the declaration's own
+// problem check can refuse this one.
+func dup(lo, lo int) int { if lo > 0 { return 1 }; return 2 }
+`
+
+func TestGuardReturnConstantTime(t *testing.T) {
+	report, _ := analyzeSource(t, guardFile)
+	for _, expectation := range []struct {
+		anchor string
+		bound  string
+	}{
+		{"func clamp", establishedBound},
+		{"func high", establishedBound},
+		{"func bothWays", boundUnknown},
+		{"func sign", establishedBound},
+		{"func rank", establishedBound},
+		{"func leafy", establishedBound},
+		{"func head", conditionalBound},
+		{"func mixed", conditionalBound},
+		{"func nothing", establishedBound},
+		{"func missingResult", boundUnknown},
+		{"func capacity", conditionalBound},
+		{"func bothArms", conditionalBound},
+		{"func another", boundUnknown},
+		{"func missingCall", boundUnknown},
+		{"func words", boundUnknown},
+		{"func pairedArm", boundUnknown},
+		{"func pairedElse", boundUnknown},
+		{"func (r Rank) own", boundUnknown},
+		{"func generic", boundUnknown},
+		{"func spread", boundUnknown},
+		{"func anonymous", boundUnknown},
+		{"func blanked", boundUnknown},
+		{"func indexed", boundUnknown},
+		{"func pointed", boundUnknown},
+		{"func named", boundUnknown},
+		{"func listy", boundUnknown},
+		{"func broken", boundUnknown},
+		{"func widened", boundUnknown},
+		{"func guarded", boundUnknown},
+		{"func otherwise", boundUnknown},
+		{"func chained", boundUnknown},
+		{"func seeded", boundUnknown},
+		{"func opaque", boundUnknown},
+		{"func stepped", boundUnknown},
+		{"func extra", boundUnknown},
+		{"func dup", boundUnknown},
+	} {
+		result := findResult(t, report, guardFile, analysis.TargetFunction, expectation.anchor)
+		if result == nil {
+			t.Fatalf("no function result for %q", expectation.anchor)
+		}
+		if got := describeBound(*result); got != expectation.bound {
+			t.Errorf("%s: bound = %s, want %s\n  reason: %s",
+				expectation.anchor, got, expectation.bound, result.Reason)
+		}
+		if expectation.bound != boundUnknown && len(result.Time.Evidence) == 0 {
+			t.Errorf("%s: a supported bound carries no evidence", expectation.anchor)
+		}
+		if result.Space != nil {
+			t.Errorf("%s: unexpected space measure", expectation.anchor)
+		}
+	}
+}
+
+// TestGuardReturnCarriesEveryPrecondition covers the union of assumptions: a
+// condition reading both built-ins lists both, however few arms each one reaches.
+func TestGuardReturnCarriesEveryPrecondition(t *testing.T) {
+	report, _ := analyzeSource(t, guardFile)
+	for _, expectation := range []struct {
+		anchor      string
+		assumptions int
+	}{
+		{"func clamp", 0},
+		{"func high", 0},
+		{"func head", 1},
+		{"func mixed", 2},
+		{"func capacity", 1},
+		{"func bothArms", 2},
+	} {
+		result := findResult(t, report, guardFile, analysis.TargetFunction, expectation.anchor)
+		if result == nil {
+			t.Fatalf("no function result for %q", expectation.anchor)
+		}
+		if got := len(result.Time.Assumptions); got != expectation.assumptions {
+			t.Errorf("%s: %d assumptions, want %d: %v", expectation.anchor, got,
+				expectation.assumptions, result.Time.Assumptions)
+		}
+		want := analysis.CertaintyConditional
+		if expectation.assumptions == 0 {
+			want = analysis.CertaintyEstablished
+		}
+		if result.Time.Certainty != want {
+			t.Errorf("%s: certainty = %s, want %s", expectation.anchor, result.Time.Certainty, want)
+		}
+	}
+}
+
+// TestGuardReturnRefusalsKeepTheOrdinaryReason covers what a declaration this
+// rule declines is told. One whose arm cannot be proved, one holding a type
+// error, and one that recurses are all left to the ordinary composition, so the
+// reason names the shape that failed rather than this rule's claim.
+func TestGuardReturnRefusalsKeepTheOrdinaryReason(t *testing.T) {
+	report, _ := analyzeSource(t, guardFile)
+	for _, name := range []string{"opaque", "stepped", "dup", "broken"} {
+		result := findResult(t, report, guardFile, analysis.TargetFunction, "func "+name)
+		if result == nil {
+			t.Fatalf("no function result for %q", "func "+name)
+		}
+		if !strings.Contains(result.Reason, name+" is not a supported constant-time function") {
+			t.Errorf("%s: reason %q does not name the ordinary composition", name, result.Reason)
+		}
+	}
+}
+
+// TestGuardReturnLeavesLocalFactsUnchanged covers the two facts this proof must
+// not disturb: the if statement stays unknown in isolation, and the arm returns
+// keep the constant cost they already had.
+func TestGuardReturnLeavesLocalFactsUnchanged(t *testing.T) {
+	report, _ := analyzeSource(t, guardFile)
+	if statement := findResult(t, report, guardFile, analysis.TargetStatement, "if lo > hi {"); statement == nil {
+		t.Fatal("no statement result for the guard of clamp")
+	} else if describeBound(*statement) != boundUnknown {
+		t.Errorf("the if statement reports %s, want it to stay unknown", describeBound(*statement))
+	}
+	if arm := findResult(t, report, guardFile, analysis.TargetStatement, "return lo"); arm == nil {
+		t.Fatal("no statement result for the guarded return of clamp")
+	} else if describeBound(*arm) != establishedBound {
+		t.Errorf("the guarded return reports %s, want %s", describeBound(*arm), establishedBound)
+	}
+}

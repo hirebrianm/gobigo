@@ -88,7 +88,7 @@ nothing and reports inconclusive.
 What the analysis reports today:
   Time bounds cover constant-time operations, linear slice traversals,
   logarithmic integer-halving loops, one direct halving recursion, one flat
-  integer switch and selected pairs of nested loops.
+  integer switch, one scalar guard return and selected pairs of nested loops.
   Each growing bound names its inputs and scope. Unsupported work stays
   unknown with a reason. A slice's length and capacity are each one
   constant-time read of its descriptor, conditional on len and cap being
@@ -108,6 +108,10 @@ What the analysis reports today:
   in Θ(1) per call. The switch must be the entire body, with fixed
   cases, a default and one literal return per clause. The proof
   applies to the declaration as a whole.
+
+  A function with one if and a return on each path takes Θ(1) when
+  the condition and both returns have constant cost. The second
+  return can follow the if or appear in an else block.
 
   GoBigO models math/bits.OnesCount64 and math/bits.Reverse64 when
   math/bits is the only import. Each wrapper takes one named uint64

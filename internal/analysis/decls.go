@@ -169,8 +169,9 @@ func (a *analyzer) parentOf(n ast.Node) *syntax.Node {
 // invocation.
 //
 // Try whole-body proofs before ordinary statement composition. A loop
-// can contribute growing work, and a switch or a recursive call can be
-// unknown in isolation even when the full body has a proven cost.
+// can contribute growing work, and a switch, a guard return or a
+// recursive call can be unknown in isolation even when the full body
+// has a proven cost.
 func (a *analyzer) classifyDeclaration(funcDecl *ast.FuncDecl) classification {
 	if funcDecl.Body == nil {
 		return unknown(fmt.Sprintf("%s is declared without a body; its cost is not established by this file",
@@ -181,7 +182,7 @@ func (a *analyzer) classifyDeclaration(funcDecl *ast.FuncDecl) classification {
 			funcDecl.Name.Name))
 	}
 	lifts := []func(*ast.FuncDecl) (classification, bool){a.composeLoop, a.composeHalving, a.composeRecursion,
-		a.composeIndexed, a.composeTriangular, a.composeSwitch}
+		a.composeIndexed, a.composeTriangular, a.composeSwitch, a.composeGuard}
 	for _, lift := range lifts {
 		if lifted, ok := lift(funcDecl); ok {
 			return lifted

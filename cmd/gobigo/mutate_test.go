@@ -799,7 +799,8 @@ func B(n int) int {
 		t.Errorf("real-run stdout = %q, want it empty", realOut)
 	}
 	for _, want := range []string{
-		"analysis: 3 established, 0 conditional, 7 unknown",
+		// B has two constant-time returns. A still depends on an unloaded import.
+		"analysis: 4 established, 0 conditional, 6 unknown",
 		"more unknown results not listed; use gobigo explain for the full list",
 		"imports were not loaded: 1 import",
 		"warning: annotation can shift source positions",
