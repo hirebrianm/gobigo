@@ -298,6 +298,11 @@
 // argument evaluation has established constant cost. A wrapper can have
 // a constant body, but calls to the wrapper itself remain unknown.
 //
+// A function returning a direct call to a proven linear slice scan can
+// inherit its time. Both functions take one []int and return one int.
+// The caller passes its own slice unchanged. The declaration, return
+// and call each describe that same work in the caller's input length.
+//
 // # Loops over an integer parameter
 //
 // A single loop can take Θ(1 + N) time for N = max(0, n) when

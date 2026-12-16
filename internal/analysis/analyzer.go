@@ -30,6 +30,13 @@ type analyzer struct {
 	// file it was given; AnalyzePackage shares one index of the whole selection,
 	// filled before any traversal begins.
 	scalarLeaves map[*types.Func]bool
+	// scanHelpers marks the functions declared with a body whose complete scalar
+	// slice traversal the rules proved, kept separate from scalar leaf eligibility.
+	// It is prepared after the scalar leaves and before any file is classified, and
+	// AnalyzePackage shares one index of the whole selection across its prepared
+	// analyzers. A forwarded scan resolves the callee by this object identity and
+	// reads the parameter it ranges over from the callee's own signature.
+	scanHelpers map[*types.Func]bool
 	// modelsMathBits indicates an eligible import binding.
 	modelsMathBits bool
 	// modeledOperation records whether any call matched the model.
@@ -76,9 +83,10 @@ func analyze(file syntax.File, usage *FileUsage) (Report, error) {
 			"cannot be gathered", file.Path)
 	}
 
-	a := newAnalyzer(file, collectEvidence(parsed, fset), map[*types.Func]bool{})
+	a := newAnalyzer(file, collectEvidence(parsed, fset), map[*types.Func]bool{}, map[*types.Func]bool{})
 	a.modelsMathBits = modelsMathBitsImport(parsed)
 	a.indexScalarLeaves(parsed)
+	a.indexScanHelpers(parsed)
 	a.classify(parsed)
 	if usage != nil {
 		collectUsage(a, parsed, usage)
@@ -103,16 +111,17 @@ func validatedTree(file syntax.File) (*ast.File, error) {
 // newAnalyzer prepares the state one file's analysis needs around its evidence.
 //
 // Every map it creates belongs to that file alone, so a file never reads another
-// file's nodes, classifications or caches. The evidence it holds and the leaf
-// index it is given may be shared with a sibling, because both are keyed by
+// file's nodes, classifications or caches. The evidence it holds and the two
+// indexes it is given may be shared with a sibling, because all are keyed by
 // objects that are distinct per declaration.
-func newAnalyzer(file syntax.File, ev evidence, scalarLeaves map[*types.Func]bool) *analyzer {
+func newAnalyzer(file syntax.File, ev evidence, scalarLeaves, scanHelpers map[*types.Func]bool) *analyzer {
 	a := &analyzer{
 		evidence:     ev,
 		nodes:        map[ast.Node]*syntax.Node{},
 		statements:   map[ast.Stmt]classification{},
 		expressions:  map[ast.Expr]classification{},
 		scalarLeaves: scalarLeaves,
+		scanHelpers:  scanHelpers,
 		cumulative:   map[ast.Node]*Cumulative{},
 	}
 	a.index(file.Nodes)

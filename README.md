@@ -80,8 +80,9 @@ declarations without choosing a budget, so it exits with `3` on a successful inv
 
 ## Status and documentation
 
-The reference examples through M6 are implemented. GoBigO checks each file independently
-by default. For types and simple calls defined in neighboring files, try
+[Milestones through M6.7](docs/concept.md#package-analysis-and-next-milestones) are implemented.
+GoBigO checks each file independently by default. For types and simple calls defined in
+neighboring files, try
 [`gobigo analyze --package .`](docs/cli.md#package-analysis). Conditional bounds list their
 assumptions. Work without enough evidence stays unknown.
 

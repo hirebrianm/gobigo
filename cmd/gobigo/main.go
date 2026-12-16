@@ -99,9 +99,10 @@ Analysis limits
 
   A direct call to a scalar leaf takes Θ(1) when evaluating
   the argument has established constant cost. Calls to wrappers, methods
-  and closures remain unknown. The math/bits models cover direct wrappers
-  of OnesCount64 and Reverse64 under stated assumptions.
-  Calls to these wrappers stay unknown.
+  and closures remain unknown. A function that passes its own []int to
+  a proven scan and returns its int result can inherit the scan's cost.
+  The math/bits models cover direct wrappers of OnesCount64 and Reverse64
+  under stated assumptions. Calls to these wrappers stay unknown.
 
   Integer counters use N = max(0, n). Fixed limits can give constant time
   only when the loop body also qualifies. The analyzer supports one direct

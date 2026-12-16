@@ -248,15 +248,22 @@ Additional implemented rules extend those reference cases.
 
 ### Package analysis and next milestones
 
-M6.5 adds [read-only package analysis](cli.md#package-analysis). Shared type information
-resolves sibling aliases and [direct calls to scalar leaves](analysis.md#one-call-one-leaf).
-The standalone commands keep their original defaults. Test packages and imported
-dependencies remain outside this mode.
+The following milestones are implemented.
 
-| Milestone | Focus |
+- **M6.5** adds [read-only package analysis](cli.md#package-analysis). Sibling files
+  can resolve aliases and [scalar calls](analysis.md#one-call-one-leaf). Imported
+  dependencies and test packages remain outside this mode.
+- **M6.6** covers [scalar conversions](analysis.md#fixed-width-scalar-conversions),
+  [direct returns](analysis.md#direct-returns-of-existing-values),
+  [nil comparisons](analysis.md#comparisons-with-nil) and
+  [rune counts](analysis.md#counting-runes-in-a-string).
+- **M6.7** covers [sequential traversals](analysis.md#two-sequential-traversals),
+  [fixed work per element](analysis.md#fixed-work-per-slice-element),
+  [iterative binary search](analysis.md#iterative-binary-search) and
+  [a direct call to a slice scan](analysis.md#returning-the-result-of-a-slice-scan).
+
+| Planned milestone | Focus |
 | --- | --- |
-| M6.6 | Common Go patterns, including [rune counts](analysis.md#counting-runes-in-a-string). |
-| M6.7 | Algorithm coverage, starting with [sequential traversals](analysis.md#two-sequential-traversals). |
 | M7 | Structured reports, integration and regression checks across revisions. |
 | M8 | Performance, hardening and broader validation against real projects and difficult inputs. |
 | M9 | Simplify the code and guides, verify the quickstart and review release readiness. |

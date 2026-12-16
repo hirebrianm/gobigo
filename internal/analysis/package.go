@@ -39,14 +39,19 @@ func AnalyzePackage(files []syntax.File, fset *token.FileSet) ([]Report, error) 
 	typeCheck(fset, &shared, selected[order[0]].parsed.Name.Name, trees, func(err error) {
 		attribute(owners, fset, selected, err)
 	})
-	// Build one leaf index before classifying any callers. Each analyzer
-	// checks its own declarations with its own syntax and diagnostics.
+	// Build the leaf index and then the scan helper index before classifying any
+	// file, so resolution never depends on declaration or file order. Each
+	// analyzer checks its own declarations with its own syntax and diagnostics.
 	prepared := make([]*analyzer, len(selected))
 	leaves := map[*types.Func]bool{}
+	helpers := map[*types.Func]bool{}
 	for _, index := range order {
-		a := preparePackageFile(&selected[index], shared, leaves)
+		a := preparePackageFile(&selected[index], shared, leaves, helpers)
 		a.indexScalarLeaves(selected[index].parsed)
 		prepared[index] = a
+	}
+	for _, index := range order {
+		prepared[index].indexScanHelpers(selected[index].parsed)
 	}
 	reports := make([]Report, len(files))
 	for index := range selected {
@@ -240,15 +245,16 @@ func mark(evidence *evidence, position syntax.Position) {
 }
 
 // Each file has its own classification state, discovery nodes and import
-// modeling, backed by the shared checker maps and the one leaf index of the
-// selection.
-func preparePackageFile(selected *packageFile, shared evidence, scalarLeaves map[*types.Func]bool) *analyzer {
+// modeling, backed by the shared checker maps and the one leaf and scan helper
+// index of the selection.
+func preparePackageFile(selected *packageFile, shared evidence, scalarLeaves, scanHelpers map[*types.Func]bool,
+) *analyzer {
 	selected.evidence.types = shared.types
 	selected.evidence.defs = shared.defs
 	selected.evidence.uses = shared.uses
 	selected.evidence.selections = shared.selections
 	selected.evidence.collectImports(selected.parsed)
-	a := newAnalyzer(selected.file, selected.evidence, scalarLeaves)
+	a := newAnalyzer(selected.file, selected.evidence, scalarLeaves, scanHelpers)
 	a.packageMode = true
 	a.modelsMathBits = modelsMathBitsImport(selected.parsed)
 	return a

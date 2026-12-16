@@ -217,6 +217,40 @@ call.go
     output space: Θ(1) per invocation
 ```
 
+### Returning the result of a slice scan
+
+Save both functions in `total.go` and run `gobigo explain total.go`.
+
+```go
+package demo
+
+func Total(values []int) int {
+    return sum(values)
+}
+
+func sum(items []int) int {
+    total := 0
+    for _, v := range items {
+        total += v
+    }
+    return total
+}
+```
+
+Passing `values` copies a slice descriptor. The helper visits every element,
+so `Total` takes **Θ(1 + n)** with `n = len(values)`. The return and the call
+show the same work at different levels. Adding those costs would count the
+scan twice.
+
+Each function must take one named `[]int` parameter and return one unnamed
+`int`. The caller must return the direct call with its own parameter unchanged.
+GoBigO needs an established linear traversal in the helper. A subslice, a
+function variable or a second forwarding call falls outside this rule.
+
+Move `sum` to `sum.go` in the same package. Now use
+`gobigo explain --package total.go` to resolve the helper. The report still
+shows only the selected file. Without `--package`, the caller's cost is unknown.
+
 ### Two modeled standard operations
 
 **A modeled operation of an unloaded import is conditional.** Save this example as `bits.go`.
