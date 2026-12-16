@@ -189,12 +189,7 @@ func (ev *evidence) isBuiltin(ident *ast.Ident) bool {
 	return ok
 }
 
-// isConversion reports whether a call's function name denotes a type.
-//
-// A conversion is spelled exactly like a call, so the checker is what tells them
-// apart: the name resolves to a *types.TypeName rather than to a function. The
-// rules treat a conversion as unsupported, and this is what lets the reason say
-// "conversion" instead of naming a callee that does not exist.
+// A type and a function can have the same spelling in different scopes.
 func (ev *evidence) isConversion(ident *ast.Ident) bool {
 	_, ok := ev.object(ident).(*types.TypeName)
 	return ok

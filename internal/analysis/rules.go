@@ -894,9 +894,10 @@ func isScalarUnary(op token.Token) bool {
 	}
 }
 
-// classifyCall recognizes slice length and capacity, modeled imports and
-// direct calls to scalar leaves in the checked files. A type name denotes
-// a conversion, even when it shadows a built-in.
+// classifyCall recognizes slice length and capacity, modeled imports, explicit
+// conversions between fixed-width scalars and direct calls to scalar leaves in
+// the checked files. A type name denotes a conversion, even when it shadows a
+// built-in.
 func (a *analyzer) classifyCall(call *ast.CallExpr) classification {
 	if class, ok := a.classifyModeledCall(call); ok {
 		return class
@@ -916,8 +917,7 @@ func (a *analyzer) classifyCall(call *ast.CallExpr) classification {
 		}
 	}
 	if a.evidence.isConversion(ident) {
-		return unknown(fmt.Sprintf("conversion to %s is not a supported operation; its cost depends on "+
-			"the types it converts, and the rules classify no conversion", ident.Name))
+		return a.classifyConversion(ident, call)
 	}
 	if class, ok := a.classifyLeafCall(ident, call); ok {
 		return class

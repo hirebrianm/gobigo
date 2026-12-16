@@ -128,6 +128,31 @@ Try [both implementations](../examples/pairs.go) with `./bin/gobigo explain exam
 
 Each rule states the source shape it proves, the assumptions the bound rests on, and what it leaves unknown.
 
+### Fixed-width scalar conversions
+
+In the following example, both input values fit a fixed amount of storage.
+Converting them takes constant time, even if the destination has fewer bits.
+The time bound says nothing about precision or overflow.
+
+```go
+package demo
+
+type Count int32
+
+func Narrow(x int64) Count { return Count(x) }
+func AsByte(x int64) byte { return byte(x) }
+```
+
+Save the code as `convert.go` and run `gobigo explain convert.go`. The checker
+resolves `Count` to the type declared here. `Narrow` takes Θ(1). The bound for
+`AsByte` is conditional because an unchecked file could declare a function named
+`byte`. A conditional result cannot pass a constant-time budget on its own.
+
+The operand has to qualify too. For example, `Count(fetch())` has unknown cost
+when the cost of `fetch` is unknown. This rule covers numeric and boolean scalar
+types, including named types and aliases. It excludes strings, slices, interfaces,
+pointers and type parameters. It gives no storage bound.
+
 ### Slice capacity
 
 **A capacity read is one descriptor load.** Save this example as `capacity.go`.

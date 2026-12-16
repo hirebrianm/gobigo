@@ -1,0 +1,81 @@
+package analysis
+
+import (
+	"fmt"
+	"go/ast"
+	"go/types"
+)
+
+// conversionReason states the cost one supported conversion carries.
+const conversionReason = "explicit conversion between fixed-width scalar types"
+
+// Include the cost and the preconditions of evaluating the operand.
+func (a *analyzer) classifyConversion(ident *ast.Ident, call *ast.CallExpr) classification {
+	name := ident.Name
+	argument, refusal := a.conversionOperands(name, call)
+	if refusal != "" {
+		return unknown(refusal)
+	}
+	operand := a.classifyExpr(argument)
+	if operand.failed() {
+		return unsupported("the conversion cannot be classified because its operand cannot", operand.cause)
+	}
+	class := promote(conversionEvidence(name, argument), conversionReason, operand)
+	if class.failed() {
+		return class
+	}
+	// An unchecked file can shadow a predeclared name with a function.
+	if object := a.evidence.object(ident); object != nil && object.Parent() == types.Universe {
+		return conditionalConstant(class.bound.Evidence,
+			appendAssumptions(operand.assumptions, "no unchecked source shadows the predeclared type "+name),
+			class.reason)
+	}
+	return class
+}
+
+// Require a valid one-argument scalar conversion with complete type evidence.
+func (a *analyzer) conversionOperands(name string, call *ast.CallExpr) (ast.Expr, string) {
+	if call.Ellipsis.IsValid() {
+		return nil, fmt.Sprintf("%s is called with an ellipsis, so the conversion is not the supported form", name)
+	}
+	if len(call.Args) != 1 {
+		return nil, fmt.Sprintf("%s is called with the wrong number of arguments, so the conversion is not the "+
+			"supported form", name)
+	}
+	argument := call.Args[0]
+	if !a.evidence.resolved(argument) {
+		return nil, fmt.Sprintf("the operand %s of the conversion to %s is not resolved by the checker, so no width "+
+			"is established for it", describe(argument), name)
+	}
+	if !a.evidence.resolved(call) {
+		return nil, fmt.Sprintf("the checker established no type for the conversion to %s, so its cost is not "+
+			"classified", name)
+	}
+	destination, source := a.evidence.typeOf(call), a.evidence.typeOf(argument)
+	if !isFixedWidthScalar(destination) {
+		return nil, fmt.Sprintf("conversion to %s is not a supported fixed-width scalar conversion", name)
+	}
+	if !isFixedWidthScalar(source) {
+		return nil, fmt.Sprintf("converting %s to %s is not a supported fixed-width scalar conversion",
+			describe(argument), name)
+	}
+	// Check convertibility even if the checker recovered a result type.
+	if !types.ConvertibleTo(source, destination) {
+		return nil, fmt.Sprintf("%s is not convertible to %s, so no cost is established for the conversion",
+			describe(argument), name)
+	}
+	if discovered := a.nodes[call]; discovered != nil && a.unsound(discovered) {
+		return nil, "the conversion is inside a subtree the type checker reported a problem for, so its cost is not " +
+			"classified"
+	}
+	return argument, ""
+}
+
+// conversionEvidence names the facts one supported conversion rests on, one clause per fact.
+func conversionEvidence(name string, argument ast.Expr) []string {
+	return []string{
+		"the checker resolved " + name + " to a type",
+		"both types have fixed width and Go permits this conversion",
+		"the bound includes the cost of evaluating " + describe(argument),
+	}
+}

@@ -404,12 +404,13 @@
 //   - Assigning a fixed-width scalar copies a fixed number of bytes, so it is
 //     Θ(1). Copying an aggregate is a different question the model does not
 //     answer, so such a copy is reported unknown rather than bounded.
+//   - An explicit conversion between fixed-width scalar types takes constant
+//     time plus the cost of its operand. For a predeclared type, the proof
+//     assumes no unchecked source shadows its name with a function or a
+//     different type.
 //
-// The model says nothing about allocation, garbage collection, caching, or
-// scheduling, and this package makes no claim about any of them. It also does not
-// reach every operation whose cost it could describe: a conversion, for instance,
-// is reported unknown because the rules classify none yet, not because the model
-// has costed one.
+// The model does not predict allocation, garbage collection, caching or
+// scheduling. An unknown result means the rules could not prove a bound.
 //
 // # Scope of type evidence
 //

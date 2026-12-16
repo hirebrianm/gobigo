@@ -154,11 +154,7 @@ func TestAnnotateCarriesTheLeafCallAndStripRemovesIt(t *testing.T) {
 
 // TestHelpDescribesTheLeafCall covers what the help claims about calls.
 //
-// Reasoning: the help is the first statement of what the analysis does, so it has to
-// name the leaf call, say what makes a callee a leaf, and say that a wrapper, a
-// method, a closure, a conversion, an imported function and an unresolved name all
-// stay unknown. A help text that claimed general propagation would overstate the
-// rule.
+// The help must distinguish direct scalar leaves from arbitrary calls.
 func TestHelpDescribesTheLeafCall(t *testing.T) {
 	for _, want := range []string{
 		"A direct call to a scalar leaf takes Θ(1)",

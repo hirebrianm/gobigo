@@ -142,8 +142,6 @@ func TestCapReadIsRefusedElsewhere(t *testing.T) {
 				`func (c counter) Get() int { return c.n }`, `func Capacity(c counter) int { return c.Get() }`),
 			"c.Get()", "call through Get is not resolved to a supported operation",
 		},
-		{"conversion", decl(`func Width(x float64) int { return int(x) }`), "int(x)",
-			"conversion to int is not a supported operation"},
 		{
 			"type parameter",
 			decl(`func Capacity[T any](xs T) int { return cap(xs) }`),
@@ -176,16 +174,19 @@ func TestCapReadIsRefusedElsewhere(t *testing.T) {
 	}
 }
 
-// TestTypeNamedCapIsAConversion covers a type declared under a built-in's name. The
-// invocation is a conversion, so the reason says so instead of calling the name a
-// shadowed built-in.
+// A declared type called cap gives a conversion without a built-in assumption.
 func TestTypeNamedCapIsAConversion(t *testing.T) {
 	src := decl("type cap int", `func Width(v int) cap { return cap(v) }`)
 	report, _ := analyzeSource(t, src)
 	result := wantResult(t, report, src, analysis.TargetExpression, "cap(v)")
-	wantUnknown(t, result, "conversion to cap is not a supported operation")
+	if got := describeBound(result); got != establishedBound {
+		t.Errorf("bound = %s, want %s\n  reason: %s", got, establishedBound, result.Reason)
+	}
 	if strings.Contains(result.Reason, "shadowed") {
 		t.Errorf("the reason calls a type a shadowed built-in: %s", result.Reason)
+	}
+	if len(result.Time.Assumptions) != 0 {
+		t.Errorf("assumptions = %v, want none", result.Time.Assumptions)
 	}
 }
 
