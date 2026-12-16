@@ -12,7 +12,7 @@ import (
 // analyzer holds the state of one Analyze call. It is created by Analyze,
 // discarded when Analyze returns, and never stored anywhere reachable later.
 type analyzer struct {
-	// evidence is the single-file evidence gathered by the checker.
+	// evidence carries the checker bindings and diagnostics for this file.
 	evidence evidence
 	// nodes maps a syntax node to its discovered *syntax.Node, so a result
 	// carries the exact node discovery reported rather than a copy.
@@ -40,6 +40,10 @@ type analyzer struct {
 	cumulative map[ast.Node]*Cumulative
 	// results accumulates the report's results in discovery order.
 	results []Result
+	// packageMode reports that the evidence came from one go/types run over a
+	// selection of files of one package. It is false for Analyze, which checks one
+	// file as an isolated package, and the report states whichever boundary applies.
+	packageMode bool
 }
 
 // Analyze classifies the time complexity of the operations one discovered file
@@ -60,13 +64,9 @@ func Analyze(file syntax.File) (Report, error) {
 
 // Collect type dependencies only for callers that request them.
 func analyze(file syntax.File, usage *FileUsage) (Report, error) {
-	parsed, err := fileTree(file)
+	parsed, err := validatedTree(file)
 	if err != nil {
 		return Report{}, err
-	}
-	if !file.Complete {
-		return Report{}, fmt.Errorf("gobigo: %s: the file did not parse completely; an incomplete tree "+
-			"supports no classification", file.Path)
 	}
 	fset := file.TokenFileSet()
 	if fset == nil {
@@ -74,15 +74,7 @@ func analyze(file syntax.File, usage *FileUsage) (Report, error) {
 			"cannot be gathered", file.Path)
 	}
 
-	a := &analyzer{
-		nodes:        map[ast.Node]*syntax.Node{},
-		statements:   map[ast.Stmt]classification{},
-		expressions:  map[ast.Expr]classification{},
-		scalarLeaves: map[*types.Func]bool{},
-		cumulative:   map[ast.Node]*Cumulative{},
-	}
-	a.index(file.Nodes)
-	a.evidence = collectEvidence(parsed, fset)
+	a := newAnalyzer(file, collectEvidence(parsed, fset))
 	a.modelsMathBits = modelsMathBitsImport(parsed)
 	a.indexScalarLeaves(parsed)
 	a.classify(parsed)
@@ -90,6 +82,39 @@ func analyze(file syntax.File, usage *FileUsage) (Report, error) {
 		collectUsage(a, parsed, usage)
 	}
 	return a.report(file), nil
+}
+
+// validatedTree returns the file's own syntax tree, refusing a result that holds
+// no tree and a tree that did not parse completely.
+func validatedTree(file syntax.File) (*ast.File, error) {
+	parsed, err := fileTree(file)
+	if err != nil {
+		return nil, err
+	}
+	if !file.Complete {
+		return nil, fmt.Errorf("gobigo: %s: the file did not parse completely; an incomplete tree "+
+			"supports no classification", file.Path)
+	}
+	return parsed, nil
+}
+
+// newAnalyzer prepares the state one file's analysis needs around its evidence.
+//
+// Every map it creates belongs to that file alone, so a file never reads another
+// file's nodes, classifications or caches. The evidence it holds may be shared
+// with a sibling, because it is keyed by the syntax nodes of one tree, which are
+// distinct per file.
+func newAnalyzer(file syntax.File, ev evidence) *analyzer {
+	a := &analyzer{
+		evidence:     ev,
+		nodes:        map[ast.Node]*syntax.Node{},
+		statements:   map[ast.Stmt]classification{},
+		expressions:  map[ast.Expr]classification{},
+		scalarLeaves: map[*types.Func]bool{},
+		cumulative:   map[ast.Node]*Cumulative{},
+	}
+	a.index(file.Nodes)
+	return a
 }
 
 // fileTree returns the file's own *ast.File from its discovery result.
@@ -201,21 +226,20 @@ func (a *analyzer) report(file syntax.File) Report {
 
 // limitations states what the analysis could not establish about the file.
 //
-// The single-file assumption is always stated, because it bounds every result in
-// the report: the evidence comes from checking this file alone with no importer
-// installed, so a claim about a predeclared identifier or an imported package is
-// only as strong as this file's own view of it.
+// The evidence boundary is always stated first, because it bounds every result in
+// the report: whatever the checker saw, it saw with no importer installed, so a
+// claim about a predeclared identifier or an imported package is only as strong
+// as that selection's own view of it.
 func (a *analyzer) limitations() []string {
-	limitations := []string{
-		"evidence is single-file: the file was type-checked as an isolated package with no importer installed, so " +
-			"no result claims a package-wide property, and a claim depending on an identifier or an imported " +
-			"package the file cannot settle is conditional",
-	}
+	limitations := []string{a.evidenceScope()}
 	if len(a.evidence.unresolvedImports) > 0 {
 		imports := strings.Join(a.evidence.unresolvedImports, ", ")
 		// A call the rules model by name is the one operation of an unloaded import
 		// this analysis does bound, and it stays conditional on the assumption it carries.
-		dependents := "every import is outside this isolated analysis, so the operations that depend on one are unknown"
+		dependents := "no imported dependency is loaded, so the operations that depend on one are unknown"
+		if !a.packageMode {
+			dependents = "every import is outside this isolated analysis, so the operations that depend on one are unknown"
+		}
 		if a.modeledOperation {
 			dependents = "modeled calls have conditional bounds and all other import-dependent work is unknown"
 		}
@@ -227,6 +251,16 @@ func (a *analyzer) limitations() []string {
 				"not classified, and the problems are listed in TypeErrors")
 	}
 	return limitations
+}
+
+// State exactly which sources contributed to the type evidence.
+func (a *analyzer) evidenceScope() string {
+	if !a.packageMode {
+		return "evidence is single-file: the file was type-checked as an isolated package with no importer " +
+			"installed, so no result claims a package-wide property, and a claim depending on an identifier or an " +
+			"imported package the file cannot settle is conditional"
+	}
+	return "the selected package files were checked together without loading imports or other files"
 }
 
 // formatProblem renders one type problem with its position when one is known.

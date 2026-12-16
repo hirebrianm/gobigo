@@ -100,6 +100,17 @@ in one file can hide a predeclared type such as `int` in another. The check with
 affected bounds before comparing them with the budget. It never loads extra files
 or changes the underlying analysis reports.
 
+### Package type evidence
+
+The internal [package analyzer](../internal/analysis/package.go) accepts a selection
+from `syntax.DiscoverTogether`. A shared file set gives every tree distinct positions.
+It checks a single package in path order and returns reports in the caller's order.
+Each file owns its diagnostics. This matters when two files have a declaration at
+the same byte offset or a line directive assigns a different filename.
+
+Imports remain unloaded. The caller chooses which snapshots belong together.
+Single-file analysis and annotation continue to use the original file alone.
+
 ## Conservative constant-time analysis
 
 **`analysis.Analyze`** ([analyzer.go](../internal/analysis/analyzer.go)) classifies the time and logical space of

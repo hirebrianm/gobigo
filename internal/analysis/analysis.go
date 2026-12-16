@@ -1,6 +1,6 @@
-// Package analysis classifies time and logical space for one discovered Go file.
-// Analyze relies on the supplied syntax and single-file type evidence. It never
-// loads dependencies, executes analyzed code or retains state between calls.
+// Package analysis classifies time and logical space from discovered Go syntax.
+// Analyze checks a single file. AnalyzePackage checks selected files together.
+// Neither loads dependencies, executes the source or retains state across calls.
 //
 // # What "time" means
 //
@@ -411,28 +411,19 @@
 // is reported unknown because the rules classify none yet, not because the model
 // has costed one.
 //
-// # Single-file evidence
+// # Scope of type evidence
 //
-// Evidence comes from go/types run over the one file's own syntax tree, against
-// a file set built from that tree's existing token positions
-// (syntax.File.TokenFileSet). No other file is read and no import is resolved, so
-// the checker sees the file as an isolated package.
+// Analyze and AnalyzeWithUsage check one tree in isolation. AnalyzePackage
+// uses the shared token positions from syntax.DiscoverTogether to resolve
+// names across supplied files. The caller determines the selection. Each
+// result points to its original node, with physical offsets in its own file.
 //
-// That isolation is a limitation, and it is reported rather than hidden:
+// No importer is installed. Report.Limitations names unloaded imports.
+// Two wrappers for math/bits.OnesCount64 and math/bits.Reverse64 can
+// carry conditional bounds. Other import-dependent work stays unknown.
 //
-//   - No importer is installed. Report.Limitations lists the imports
-//     without reading any dependency from disk, a cache or the network.
-//     Two direct wrappers can carry conditional bounds under a model for
-//     math/bits.OnesCount64 and math/bits.Reverse64. All other work that
-//     depends on an unloaded import remains unknown.
-//   - A predeclared identifier such as len or cap can be shadowed by any declaration in
-//     the same package, including in a file this analysis never sees. The
-//     checker resolves a name against the file it is given, which settles
-//     shadowing inside this file but never shadowing in a sibling one, so every
-//     claim that rests on a built-in meaning what it usually means is conditional
-//     and lists that assumption.
-//   - Nothing here establishes a package-wide property. No result claims that
-//     the rest of a package behaves the way this file's results describe.
+// A declaration outside the selection could shadow a built-in such as
+// len or cap. Bounds that require those built-ins retain their assumptions.
 //
 // # Ill-typed files
 //

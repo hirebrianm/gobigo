@@ -1,0 +1,175 @@
+package analysis
+
+import (
+	"errors"
+	"fmt"
+	"go/ast"
+	"go/token"
+	"go/types"
+	"path/filepath"
+	"sort"
+
+	"github.com/hirebrianm/gobigo/internal/syntax"
+)
+
+// AnalyzePackage checks complete files in one directory and package.
+// The caller selects the files and supplies their shared file set from
+// syntax.DiscoverTogether. No imports or additional sources are loaded.
+//
+// The checker sees trees in path order. Reports follow the input order,
+// retain the original nodes and use physical positions. A type error is
+// a finding. An invalid selection returns no reports and an error.
+func AnalyzePackage(files []syntax.File, fset *token.FileSet) ([]Report, error) {
+	selected, order, err := selectPackage(files, fset)
+	if err != nil {
+		return nil, err
+	}
+	shared := newEvidence()
+	// One owner per token file, built once, so a diagnostic is attributed by a map
+	// lookup instead of a walk over the whole selection.
+	owners := make(map[*token.File]*packageFile, len(selected))
+	for index := range selected {
+		owners[selected[index].owning] = &selected[index]
+	}
+	trees := make([]*ast.File, 0, len(selected))
+	for _, index := range order {
+		trees = append(trees, selected[index].parsed)
+	}
+	typeCheck(fset, &shared, selected[order[0]].parsed.Name.Name, trees, func(err error) {
+		attribute(owners, fset, selected, err)
+	})
+	reports := make([]Report, len(files))
+	for index := range selected {
+		reports[index] = classifyFile(&selected[index], shared)
+	}
+	return reports, nil
+}
+
+// Keep diagnostics, imports and source positions local to their file.
+type packageFile struct {
+	file     syntax.File
+	parsed   *ast.File
+	owning   *token.File
+	imports  []syntax.Range
+	evidence evidence
+}
+
+// Validate the input and sort indices so the caller's slice stays intact.
+func selectPackage(files []syntax.File, fset *token.FileSet) ([]packageFile, []int, error) {
+	if len(files) == 0 {
+		return nil, nil, errors.New("gobigo: no files were selected; there is nothing to analyze")
+	}
+	if fset == nil {
+		return nil, nil, errors.New("gobigo: the selection carries no file set; type evidence cannot be gathered")
+	}
+	selected := make([]packageFile, 0, len(files))
+	seen := make(map[string]bool, len(files))
+	var pkg, dir string
+	for _, file := range files {
+		parsed, err := validatedTree(file)
+		if err != nil {
+			return nil, nil, err
+		}
+		if seen[file.Path] {
+			return nil, nil, fmt.Errorf("gobigo: %s: the file is selected twice; a file is checked once per package",
+				file.Path)
+		}
+		seen[file.Path] = true
+		owning, err := fileOwning(fset, file, parsed)
+		if err != nil {
+			return nil, nil, err
+		}
+		if name := owning.Name(); name != file.Path {
+			return nil, nil, fmt.Errorf("gobigo: %s: the file set resolves this tree to %s; the physical path and "+
+				"the token filename must name the same file", file.Path, name)
+		}
+		if pkg == "" {
+			pkg = parsed.Name.Name
+		} else if parsed.Name.Name != pkg {
+			return nil, nil, fmt.Errorf("gobigo: %s: the selection mixes package %s and package %s; one package "+
+				"cannot be checked in two clauses at once", file.Path, pkg, parsed.Name.Name)
+		}
+		if dir == "" {
+			dir = filepath.Dir(file.Path)
+		} else if filepath.Dir(file.Path) != dir {
+			return nil, nil, fmt.Errorf("gobigo: %s: the selection mixes the directories %s and %s; the files of one "+
+				"package are checked as files of one directory", file.Path, dir, filepath.Dir(file.Path))
+		}
+		selected = append(selected, packageFile{
+			file:    file,
+			parsed:  parsed,
+			owning:  owning,
+			imports: importRanges(parsed, fset),
+		})
+	}
+	order := make([]int, len(selected))
+	for index := range order {
+		order[index] = index
+	}
+	// The check order is by path so a batch is checked the same way every time and
+	// never depends on the order the caller happened to list its files in. The
+	// input slice itself is left untouched.
+	sort.SliceStable(order, func(i, j int) bool {
+		return selected[order[i]].file.Path < selected[order[j]].file.Path
+	})
+	return selected, order, nil
+}
+
+// Equal positions in different file sets can refer to unrelated source.
+// Check the identity of the token file that owns the root.
+func fileOwning(fset *token.FileSet, file syntax.File, parsed *ast.File) (*token.File, error) {
+	fresh := file.TokenFileSet()
+	if fresh == nil {
+		return nil, fmt.Errorf("gobigo: %s: the discovery result carries no token file; type evidence "+
+			"cannot be gathered", file.Path)
+	}
+	owning := fresh.File(parsed.Pos())
+	if owning == nil {
+		return nil, fmt.Errorf("gobigo: %s: the file set holds no token file for this tree; type evidence "+
+			"cannot be gathered", file.Path)
+	}
+	if fset.File(parsed.Pos()) != owning {
+		return nil, fmt.Errorf("gobigo: %s: the tree belongs to a different file set than the one supplied; type "+
+			"evidence cannot be gathered across two file sets", file.Path)
+	}
+	return owning, nil
+}
+
+// Resolve the owning file before testing byte offsets against import ranges.
+// An unlocated error cannot safely be confined to a single file.
+func attribute(owners map[*token.File]*packageFile, fset *token.FileSet, selected []packageFile, err error) {
+	var checkerErr types.Error
+	errors.As(err, &checkerErr)
+	position := physical(fset, checkerErr.Pos)
+	if position.Valid() {
+		if owner := owners[fset.File(checkerErr.Pos)]; owner != nil {
+			if !inRanges(owner.imports, position.Offset) {
+				mark(&owner.evidence, position)
+			}
+			return
+		}
+	}
+	for index := range selected {
+		mark(&selected[index].evidence, syntax.Position{})
+	}
+}
+
+func mark(evidence *evidence, position syntax.Position) {
+	evidence.illTyped = true
+	evidence.problems = append(evidence.problems, newProblem(position))
+}
+
+// Each file has its own classification state backed by shared checker maps.
+func classifyFile(selected *packageFile, shared evidence) Report {
+	selected.evidence.types = shared.types
+	selected.evidence.defs = shared.defs
+	selected.evidence.uses = shared.uses
+	selected.evidence.selections = shared.selections
+	selected.evidence.collectImports(selected.parsed)
+	a := newAnalyzer(selected.file, selected.evidence)
+	a.packageMode = true
+	a.modelsMathBits = modelsMathBitsImport(selected.parsed)
+	a.indexScalarLeaves(selected.parsed)
+	a.classify(selected.parsed)
+	return a.report(selected.file)
+}

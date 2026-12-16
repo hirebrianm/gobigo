@@ -10,14 +10,8 @@ import (
 	"github.com/hirebrianm/gobigo/internal/syntax"
 )
 
-// evidence is what a single go/types run over the file establishes.
-//
-// Discovery parses with parser.SkipObjectResolution, so a name in the tree says
-// nothing about what it denotes: len may be the built-in or an ordinary
-// declaration in the same package. The checker resolves each identifier against
-// the file it is given, which is what makes a claim about a built-in possible at
-// all. Everything it cannot see from this one file is recorded as a limitation
-// rather than assumed away.
+// A checker pass resolves the identifiers and types in the selected trees.
+// Each file keeps its own diagnostics and imports.
 type evidence struct {
 	// types maps every expression to its checked type.
 	types map[ast.Expr]types.TypeAndValue
@@ -60,14 +54,44 @@ type problem struct {
 // printed, so a file with type problems still yields evidence for the parts that
 // resolved.
 func collectEvidence(parsed *ast.File, fset *token.FileSet) evidence {
-	ev := evidence{
+	ev := newEvidence()
+	imports := importRanges(parsed, fset)
+	typeCheck(fset, &ev, parsed.Name.Name, []*ast.File{parsed}, func(err error) {
+		found := summarizeTypeError(fset, err)
+		if found.Position.Valid() && inRanges(imports, found.Position.Offset) {
+			// The checker could not load the import. That is the limitation
+			// collectImports records, not a defect in the file.
+			return
+		}
+		ev.illTyped = true
+		ev.problems = append(ev.problems, found)
+	})
+	ev.collectImports(parsed)
+	return ev
+}
+
+// newEvidence creates the maps one go/types run fills. A caller that checks a
+// selection of files together shares one set of them across the whole batch,
+// because each is keyed by the syntax node it records and no node belongs to two
+// trees.
+func newEvidence() evidence {
+	return evidence{
 		types:      map[ast.Expr]types.TypeAndValue{},
 		defs:       map[*ast.Ident]types.Object{},
 		uses:       map[*ast.Ident]types.Object{},
 		selections: map[*ast.SelectorExpr]*types.Selection{},
 	}
-	imports := importRanges(parsed, fset)
+}
 
+// typeCheck runs one go/types check over the given trees against the file set,
+// reporting every diagnostic through report.
+//
+// A nil importer is deliberate: it loads nothing, so an import is always
+// unresolved and nothing is read from a build list, a cache, or a network. The
+// aggregate error Check returns is discarded because the callback already holds
+// every diagnostic, and the package result is not needed: the rules read
+// individual expression types, not the package as a whole.
+func typeCheck(fset *token.FileSet, ev *evidence, pkg string, files []*ast.File, report func(error)) {
 	info := &types.Info{
 		Types:      ev.types,
 		Defs:       ev.defs,
@@ -75,29 +99,8 @@ func collectEvidence(parsed *ast.File, fset *token.FileSet) evidence {
 		Scopes:     map[ast.Node]*types.Scope{},
 		Selections: ev.selections,
 	}
-	conf := types.Config{
-		// A nil importer is deliberate: it loads nothing, so an import is always
-		// unresolved and nothing is read from a build list, a cache, or a network.
-		Importer: nil,
-		Error: func(err error) {
-			found := summarizeTypeError(fset, err)
-			if found.Position.Valid() && inRanges(imports, found.Position.Offset) {
-				// The checker could not load the import. That is the limitation
-				// collectImports records, not a defect in the file.
-				return
-			}
-			ev.illTyped = true
-			ev.problems = append(ev.problems, found)
-		},
-	}
-	// The Error callback above records every diagnostic as a problem and marks
-	// the file ill-typed, so the aggregate error Check returns carries nothing
-	// this evidence does not already hold, and the package result is not needed:
-	// the rules read individual expression types, not the package as a whole.
-	_, _ = conf.Check(parsed.Name.Name, fset, []*ast.File{parsed}, info)
-
-	ev.collectImports(parsed)
-	return ev
+	conf := types.Config{Importer: nil, Error: report}
+	_, _ = conf.Check(pkg, fset, files, info)
 }
 
 // importRanges returns the byte ranges the file's import specifications occupy,
@@ -249,6 +252,12 @@ func summarizeTypeError(fset *token.FileSet, err error) problem {
 		// one, which is not where a reader would look.
 		position = physical(fset, checkerErr.Pos)
 	}
+	return newProblem(position)
+}
+
+// newProblem states one type problem the checker reported in the analyzer's own
+// words, never the checker's prose, with the physical position it names.
+func newProblem(position syntax.Position) problem {
 	return problem{
 		Position: position,
 		Message:  "type error reported for this operation; its cost is not classified",
