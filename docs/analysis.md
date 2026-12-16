@@ -425,6 +425,33 @@ The shorter `for i := range 12 { total += i }` gives the same result. A loop tha
 such as `for range 5 { x += 2 }`, also qualifies. Both forms require an integer literal and the
 same restrictions on the body.
 
+### Fixed work per slice element
+
+A loop inside another loop can still take linear time overall. Save this example
+as `weighted.go` and run `gobigo explain weighted.go`.
+
+```go
+package demo
+
+func Weighted(xs []int) int {
+    total := 0
+    for _, x := range xs {
+        for j := 0; j < 4; j++ {
+            total += j * x
+        }
+    }
+    return total
+}
+```
+
+For a slice of length `n`, the inner loop runs `n` times and performs four
+additions each time. Its cost is Θ(1) per entry and Θ(n) across the scan.
+The function takes **Θ(1 + n)** including setup for an empty slice.
+
+This proof requires the counted loop to be the only statement in the range
+body. Its limit must be a literal. The body may read the iteration variables
+but cannot assign to them. An input-dependent limit needs a separate proof.
+
 ### Loops over an integer parameter
 
 Save this example as `count.go` and run `gobigo explain count.go`.

@@ -248,3 +248,77 @@ func Probe(n int) int {
 		}
 	}
 }
+
+func TestFixedBodyRangeScopes(t *testing.T) {
+	for _, body := range []string{
+		"for _,v:=range xs {for i:=0;i<4;i++ {total+=i*v}}",
+		"for range xs {for i:=0;i<3;i++ {total+=i}}",
+		"for k,v:=range xs {for i:=0;i<2;i++ {total+=k+v+i}}",
+		"for range xs {for i:=0;i<0;i++ {total++}}",
+		"for k:=range xs {for i:=0;i<4;i++ {total+=k}}",
+	} {
+		src := decl("func F(xs []int)int{total:=0;" + body + ";return total}")
+		report, _ := analyzeSource(t, src)
+		f := declarationOf(t, report, "F")
+		outer := resultAt(t, report, src, "for ")
+		inner := resultAt(t, report, src, "for i:=0")
+		statement := resultAt(t, report, src, "total+")
+		if describeBound(f) != linearBound || carriesAForeignFact(f) ||
+			len(f.Time.Evidence) == 0 || len(f.Time.Assumptions) != 0 {
+			t.Fatalf("%s: declaration: %+v", body, f)
+		}
+		trips := outer.Trips
+		if describeBound(outer) != linearBound || trips == nil || trips.Dimension != f.Time.Dimension ||
+			trips.Dimension.Symbol != "n" || trips.Certainty != analysis.CertaintyEstablished ||
+			trips.Scope != "per entry into this loop" || len(outer.Time.Evidence) == 0 ||
+			len(outer.Time.Assumptions) != 0 || outer.Cumulative != nil || outer.NestedRanges != nil || outer.Space != nil {
+			t.Fatalf("%s: traversal: %+v", body, outer)
+		}
+		evidence := strings.Join(trips.Evidence, " ")
+		if !strings.Contains(evidence, "fixed-count") || strings.Contains(evidence, "straight-line") {
+			t.Errorf("%s: traversal evidence: %s", body, evidence)
+		}
+		work := inner.Cumulative
+		if describeBound(inner) != establishedBound || work == nil || work.Count != "n" ||
+			work.Expression != "n" || work.Over != analysis.CumulativeRange || work.Dimension != trips.Dimension ||
+			inner.Trips != nil || inner.NestedRanges != nil || inner.Space != nil || len(inner.Time.Assumptions) != 0 {
+			t.Errorf("%s: counted loop: %+v, work: %+v", body, inner, work)
+		}
+		if describeBound(statement) != establishedBound || carriesAForeignFact(statement) {
+			t.Errorf("%s: inner statement: %+v", body, statement)
+		}
+	}
+}
+
+func TestFixedBodyRangeRefusals(t *testing.T) {
+	const prefix = "func F(xs []int,limit int)int{total:=0;"
+	for _, body := range []string{
+		"for _,v:=range xs {for i:=0;i<4;i++ {total+=i*v};total++}",
+		"for range xs {for i:=0;i<4;i++ {for j:=0;j<2;j++ {total+=i*j}}}",
+		"for range xs {for i:=0;i<limit;i++ {total+=i}}",
+		"for range xs {for i:=1;i<4;i++ {total+=i}}",
+		"for _,v:=range xs {for i:=0;i<4;i++ {v=i;total+=v}}",
+		"for k,v:=range xs {for i:=0;i<4;i++ {k=i;total+=v+k}}",
+		"for range xs {for i:=0;i<4;i++ {i=0;total+=i}}",
+		"for range xs {for i:=0;i<4;i++ {total+=twice(i)}}",
+		"for range xs {for i:=0;i<4;i++ {total+=xs[i]}}",
+		"for range xs {for i:=0;i<4;i++ {if i>1{total+=i}}}",
+		"for range xs {for i:=0;i<4;i++ {total+=i}};total+=missing",
+		"var i int;for i=range xs {for j:=0;j<4;j++ {total+=i+j}}",
+		"local:=xs;for range local {for i:=0;i<4;i++ {total+=i}}",
+	} {
+		src := decl("func twice(n int)int{return n+n}", prefix+body+";return total}")
+		report, _ := analyzeSource(t, src)
+		f := declarationOf(t, report, "F")
+		loop := resultAt(t, report, src, "for ")
+		if f.Supported() || len(f.Time.Assumptions) != 0 || loop.Supported() || loop.Trips != nil || loop.Cumulative != nil ||
+			!strings.Contains(loop.Reason, "the total cost of this range loop is not established") {
+			t.Errorf("%s: unexpected declaration or loop proof: %s / %s", body, f.Reason, loop.Reason)
+		}
+	}
+	src := decl("type Box[T any] struct{}", "func (b Box[T]) Probe(xs []int){for range xs {for i:=0;i<4;i++ {}}}")
+	report, _ := analyzeSource(t, src)
+	if r := resultAt(t, report, src, "for range"); r.Supported() || r.Trips != nil {
+		t.Errorf("generic receiver: %+v", r)
+	}
+}

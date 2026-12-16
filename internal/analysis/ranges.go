@@ -51,6 +51,11 @@ func (a *analyzer) classifyRange(loop *ast.RangeStmt) classification {
 	if shape, ok := a.conditionalFacts(loop); ok {
 		return a.conditionalRange(shape)
 	}
+	// A fixed-count loop as the whole body costs a fixed number of steps per entry, so
+	// the traversal is counted even though its body is not straight-line work.
+	if class, ok := a.classifyFixedBodyRange(loop); ok {
+		return class
+	}
 	trips, state, ok := a.rangeFacts(loop)
 	class := classification{reason: rangeLoopReason, cause: rangeLoopCause, trips: trips}
 	if fact, inner, nested := a.nestedFacts(loop); nested {
@@ -117,19 +122,26 @@ func (a *analyzer) rangeFacts(loop *ast.RangeStmt) (*Trips, traversal, bool) {
 		Scope:     "per entry into this loop",
 		Dimension: state.dimension(),
 		Certainty: CertaintyEstablished,
-		Evidence: []string{
-			"the loop is a direct statement of a non-generic function declaration's own body, so every " +
-				"statement of that body belongs to one invocation and none of them is shared",
-			"the ranged expression is that declaration's own slice parameter of fixed-width scalar elements, " +
-				"matched by the checker's own object identity and never by name",
-			"Go evaluates the range expression once, so " + symbol + " is the length the slice held at range " +
-				"entry, and a nil or empty slice gives zero",
-			"every statement of the body is on the allowlist of straight-line fixed-width scalar operations " +
-				"that complete, so no path leaves the traversal early",
-			"the checker reported no problem anywhere in the enclosing declaration, so its evidence is " +
-				"complete rather than partly missing",
-		},
+		Evidence: traversalEvidence(symbol,
+			"every statement of the body is on the allowlist of straight-line fixed-width scalar operations "+
+				"that complete, so no path leaves the traversal early"),
 	}, state, true
+}
+
+// traversalEvidence combines the shared range facts with the reason
+// this particular body completes every iteration.
+func traversalEvidence(symbol, body string) []string {
+	return []string{
+		"the loop is a direct statement of a non-generic function declaration's own body, so every " +
+			"statement of that body belongs to one invocation and none of them is shared",
+		"the ranged expression is that declaration's own slice parameter of fixed-width scalar elements, " +
+			"matched by the checker's own object identity and never by name",
+		"Go evaluates the range expression once, so " + symbol + " is the length the slice held at range " +
+			"entry, and a nil or empty slice gives zero",
+		body,
+		"the checker reported no problem anywhere in the enclosing declaration, so its evidence is " +
+			"complete rather than partly missing",
+	}
 }
 
 // dimension states the input size this loop's count and its bound are stated in.
@@ -199,18 +211,8 @@ func linearTimeEvidence(symbol string) []string {
 // recordBodyWork records the cumulative work of every direct statement of one proved
 // range body, keyed by each statement's own node.
 //
-// A record is this statement's own Θ(1) per execution carried over the exactly known
-// number of executions one entry into the loop performs, which is the count the same
-// proof established. rangeTime has already required that Θ(1) bound of every statement
-// of the body — established, unconditional, evidenced, and free of assumption — so the
-// shape it records is settled by the time the proof stands, and no statement here is
-// asked a second question. Nothing is recomposed: the statement keeps its own per
-// execution Time, the loop keeps its own Θ(1 + symbol) including setup and control, and
-// the enclosing declaration keeps its own bound, so no cost is counted twice.
-//
-// The enclosing loop is necessarily a discovered node here: the traversal that reached
-// this proof was built from that node's own record, so its physical position is the
-// position to name the loop by, and no source is rescanned to find it.
+// Callers establish Θ(1) per statement and an exact count for the range.
+// The cumulative cost explains the loop total and is already included in it.
 func (a *analyzer) recordBodyWork(loop *ast.RangeStmt, state traversal) {
 	dimension := state.dimension()
 	for _, statement := range loop.Body.List {

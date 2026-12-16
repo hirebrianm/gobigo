@@ -41,8 +41,10 @@
 // A single range must directly belong to a non-generic function or method,
 // traverse its own slice parameter of fixed-width scalars, and use fresh or
 // omitted iteration variables. The body must pass the completion checks.
-// Generic receivers, failed type checks and nested statements are excluded
-// from this rule. The separate nested rule below handles an inner range.
+// The body may consist of one fixed-count for loop. Each entry costs
+// constant time, so its cumulative work is linear in the slice length.
+// Two ranges over separate slices use the nested rule below. Failed type
+// checks and generic receivers prevent these proofs.
 //
 // A pointer receiver is not a way past that last refusal. It is unwrapped to the
 // type it points at, and that type's own type parameters are what decides it, so
