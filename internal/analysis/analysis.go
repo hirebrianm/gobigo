@@ -70,20 +70,18 @@
 // the rules place in no proved loop, not a declaration or a closure, and not a loop
 // the rules did not prove.
 //
-// A loop keeps its count even when its time cannot be proved, and a loop whose
-// time is proved keeps its count too. A loop that the rules proved linear lifts
-// its bound to the enclosing named declaration only under one narrow composition:
-// exactly one direct proven loop in the body, every other direct statement a
-// straight-line fixed-width scalar operation with an established unconditional
-// Θ(1) bound and real evidence, at most one ordinary return and only as the
-// body's last statement, and no statement outside the loop reading or writing
-// the slice the loop ranges over — so nothing can skip the loop, end the
-// invocation early, or change the length it counted. A second loop, an opaque
-// call, a conditional, an index, a division, a variable shift, a mixed or
-// unknown shape, or a declaration the checker reported a problem in all keep the
-// declaration unknown even where the loop itself has a per-entry result. No rule
-// anywhere sums a growing bound into a constant: a supported child that grows
-// makes its parent unknown rather than Θ(1), in every context.
+// A slice traversal keeps its own count and per-entry cost even if the
+// declaration stays unknown. The single-loop rule requires all surrounding
+// work to have established constant cost and leave the input length alone.
+// An optional final scalar return must also meet those requirements.
+//
+// # Sequential slice ranges
+//
+// Two ordinary full ranges over different slice parameters contribute
+// Θ(1 + n + m) per invocation. Both loops must complete, and the same
+// straight-line checks apply before, between and after them. A change
+// to either slice descriptor invalidates the proof. Each loop keeps its
+// own local size and body count. The declaration adds no iteration count.
 //
 // # Exact counts of a halving loop
 //
@@ -573,7 +571,8 @@ type Bound struct {
 	// bound asserting a growing class without one carries no fact, because a size
 	// named nowhere is a size no reader can find.
 	Dimension Dimension
-	// InnerDimension describes the inner slice for GrowthNestedRanges.
+	// InnerDimension describes the second slice for GrowthNestedRanges and
+	// GrowthSequentialRanges, both in the order their constructs run.
 	// It is zero for every other growth class.
 	InnerDimension Dimension
 	// Certainty is how much evidence supports the bound.

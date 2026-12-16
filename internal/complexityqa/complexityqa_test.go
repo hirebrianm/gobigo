@@ -81,6 +81,26 @@ func nested() analysis.Bound {
 	}
 }
 
+// sequential is the bound the analyzer reports for a declaration whose two proved
+// slice traversals run one after the other: a tight bound over the sum of the two
+// lengths, each carried on its own field in the order the loops run, established,
+// with the rules that produced it named.
+func sequential() analysis.Bound {
+	return analysis.Bound{
+		Kind:       analysis.Theta,
+		Expression: "1 + n + m",
+		Growth:     analysis.GrowthSequentialRanges,
+		Dimension: analysis.Dimension{
+			Name: "xs", Symbol: "n", Definition: "n = len(xs)",
+		},
+		InnerDimension: analysis.Dimension{
+			Name: "ys", Symbol: "m", Definition: "m = len(ys)",
+		},
+		Certainty: analysis.CertaintyEstablished,
+		Evidence:  []string{"the body holds exactly two complete range traversals and the rules summed them"},
+	}
+}
+
 // triangularPrecondition is the one assumption the pair's counts and its cost share,
 // restated here rather than shared with the analysis, so a change to its wording fails a
 // test.
@@ -688,6 +708,115 @@ var (
 func withName(bound analysis.Bound, name, symbol, definition string) analysis.Bound {
 	bound.InnerDimension = analysis.Dimension{Name: name, Symbol: symbol, Definition: definition}
 	return bound
+}
+
+// TestSequentialRangesAreComparedAsLinear covers the additive two-size class beside
+// the nested product.
+//
+// Reasoning: the sum of two complete traversals grows in the two lengths added, which
+// is the class this comparator's order puts a bound of that shape in, Linear, so that
+// is what the fact carries and what decides the verdict. Both sizes still travel on
+// the fact unchanged, so a report renders the two lengths the bound states rather
+// than one of them, and the sum is not read as the product of the same two sizes.
+// The refusals are the ones that would make the claim something other than what was
+// proved: a product or a single size stated over the same pair, the halves in the
+// other order, one parameter under two labels, a symbol the shared selection does not
+// pick, a definition of another parameter, a name that is not an identifier, a missing
+// size, a conditional bound, an established bound still resting on an assumption, and
+// no evidence at all.
+func TestSequentialRangesAreComparedAsLinear(t *testing.T) {
+	// The same two parameters, stated in the symbols the shared selection picks for
+	// a pair whose names already own n and m.
+	statedElsewhere := sequential()
+	statedElsewhere.Expression = "1 + p + q"
+	statedElsewhere.Dimension = analysis.Dimension{Name: "n", Symbol: "p", Definition: "p = len(n)"}
+	statedElsewhere.InnerDimension = analysis.Dimension{Name: "m", Symbol: "q", Definition: "q = len(m)"}
+
+	for name, bound := range map[string]analysis.Bound{
+		"the canonical pair of traversals": sequential(),
+		"a pair stated in p and q":         statedElsewhere,
+	} {
+		fact := complexityqa.FactOf(complexityqa.Declaration{Name: "Sums", Bound: bound})
+		if !fact.Supported() || fact.Growth != complexityqa.GrowthLinear {
+			t.Errorf("%s: bound %+v yielded %+v, want the linear class", name, bound, fact)
+		}
+		if !fact.Established {
+			t.Errorf("%s: the fact is not established: %+v", name, fact)
+		}
+		if fact.Dimension != bound.Dimension || fact.InnerDimension != bound.InnerDimension {
+			t.Errorf("%s: the fact carried %q and %q, want %q and %q", name,
+				fact.Dimension, fact.InnerDimension, bound.Dimension, bound.InnerDimension)
+		}
+		if verdict := complexityqa.Compare(selected(), fact); verdict != complexityqa.VerdictOver {
+			t.Errorf("%s: verdict = %v, want %v", name, verdict, complexityqa.VerdictOver)
+		}
+	}
+
+	// The product of the very same two sizes: a different claim, and the class the
+	// nested class is compared in, not this one's.
+	product := sequential()
+	product.Expression = "1 + n·(m + 1)"
+
+	bodyCount := sequential()
+	bodyCount.Expression = "1 + n·m"
+
+	singleSize := sequential()
+	singleSize.Expression = "1 + n"
+
+	swapped := sequential()
+	swapped.Expression = "1 + m + n"
+	swapped.Dimension = analysis.Dimension{Name: "ys", Symbol: "m", Definition: "m = len(ys)"}
+	swapped.InnerDimension = analysis.Dimension{Name: "xs", Symbol: "n", Definition: "n = len(xs)"}
+
+	sameParameter := sequential()
+	sameParameter.InnerDimension = analysis.Dimension{Name: "xs", Symbol: "m", Definition: "m = len(xs)"}
+
+	wrongSymbol := sequential()
+	wrongSymbol.Expression = "1 + n + p"
+	wrongSymbol.InnerDimension = analysis.Dimension{Name: "ys", Symbol: "p", Definition: "p = len(ys)"}
+
+	definitionElsewhere := sequential()
+	definitionElsewhere.InnerDimension.Definition = "m = len(xs)"
+
+	blankName := sequential()
+	blankName.InnerDimension.Name = "_"
+
+	noInner := sequential()
+	noInner.InnerDimension = analysis.Dimension{}
+
+	conditional := sequential()
+	conditional.Certainty = analysis.CertaintyConditional
+	conditional.Assumptions = []string{"the predeclared name is not shadowed"}
+
+	pendingAssumption := sequential()
+	pendingAssumption.Assumptions = []string{"the predeclared name is not shadowed"}
+
+	unevidenced := sequential()
+	unevidenced.Evidence = nil
+
+	refused := map[string]analysis.Bound{
+		"the nested product over the same sizes":         product,
+		"the body count instead of the bound":            bodyCount,
+		"one size of the sum stated alone":               singleSize,
+		"the two lengths in the other order":             swapped,
+		"both lengths over one parameter":                sameParameter,
+		"a symbol the shared selection rejects":          wrongSymbol,
+		"a definition of another parameter":              definitionElsewhere,
+		"a name that is the blank identifier":            blankName,
+		"a missing second size":                          noInner,
+		"a conditional sequential bound":                 conditional,
+		"an established bound with a pending assumption": pendingAssumption,
+		"a sequential bound with no evidence":            unevidenced,
+	}
+	for name, bound := range refused {
+		fact := complexityqa.FactOf(complexityqa.Declaration{Name: "Sums", Bound: bound})
+		if fact.Supported() {
+			t.Errorf("%s: bound %+v yielded a supported fact %+v", name, bound, fact)
+		}
+		if verdict := complexityqa.Compare(selected(), fact); verdict != complexityqa.VerdictInconclusive {
+			t.Errorf("%s: verdict = %v, want %v", name, verdict, complexityqa.VerdictInconclusive)
+		}
+	}
 }
 
 // TestTriangularFactIsProjectedNotProven covers the one triangular bound the analyzer

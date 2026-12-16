@@ -256,7 +256,7 @@ dependencies remain outside this mode.
 | Milestone | Focus |
 | --- | --- |
 | M6.6 | Common Go patterns, including [rune counts](analysis.md#counting-runes-in-a-string). |
-| M6.7 | Compare more involved algorithms and examples from other analyzers. Keep rules with clear evidence and useful scope. |
+| M6.7 | Algorithm coverage, starting with [sequential traversals](analysis.md#two-sequential-traversals). |
 | M7 | Structured reports, integration and regression checks across revisions. |
 | M8 | Performance, hardening and broader validation against real projects and difficult inputs. |
 | M9 | Simplify the code and guides, verify the quickstart and review release readiness. |

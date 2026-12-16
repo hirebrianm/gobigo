@@ -28,9 +28,9 @@
 //
 // # The supported verdict
 //
-// A proved linear, logarithmic or nested range bound exceeds a constant budget.
-// FactOf checks the typed growth class, expression and dimensions, and reads the
-// dependent triangular bound only through the one shape the analysis proves for it,
+// A proved linear, logarithmic, nested or sequential range bound exceeds a constant
+// budget. FactOf checks the typed growth class, expression and dimensions, and reads
+// the dependent triangular bound only through the one shape the analysis proves for it,
 // which is always conditional. Compare requires unconditional evidence, so a bound
 // that is only conditional stays inconclusive whatever class it states, and a
 // triangular bound is never a proven exceedance. Inconsistent facts and unsupported
@@ -179,7 +179,9 @@ type Fact struct {
 	// that grows with no input size, and a supported growing fact always carries
 	// one: a fact without a size it grows in is not a fact.
 	Dimension analysis.Dimension
-	// InnerDimension carries the second size for nested ranges only.
+	// InnerDimension carries the second size for the two classes that state a pair
+	// of independent lengths — nested ranges and sequential ranges — in the order
+	// the bound states them, and is zero for every other class.
 	InnerDimension analysis.Dimension
 }
 
@@ -553,10 +555,12 @@ func factOf(bound analysis.Bound) Fact {
 	if !bound.Supported() || bound.Kind != analysis.Theta {
 		return Fact{}
 	}
-	// Only the nested class states two independent sizes. An inner size beside any
-	// other class is a field that class has no meaning for, and it is refused rather
-	// than carried, because a report would render a size the bound does not grow in.
-	if bound.Growth != analysis.GrowthNestedRanges && bound.InnerDimension != (analysis.Dimension{}) {
+	// Only the two two-size classes state a second independent size: the nested pair
+	// and the sequential sum. An inner size beside any other class is a field that
+	// class has no meaning for, and it is refused rather than carried, because a
+	// report would render a size the bound does not grow in.
+	if bound.Growth != analysis.GrowthNestedRanges && bound.Growth != analysis.GrowthSequentialRanges &&
+		bound.InnerDimension != (analysis.Dimension{}) {
 		return Fact{}
 	}
 	// The evidence is what supports the bound, and it has to be real: a bound
@@ -628,13 +632,34 @@ func factOf(bound analysis.Bound) Fact {
 			Dimension:      bound.Dimension,
 			InnerDimension: bound.InnerDimension,
 		}
+	case analysis.GrowthSequentialRanges:
+		// The sum of two complete traversals is compared as the class this
+		// comparator's order puts a bound that grows in the sum of two lengths in:
+		// Linear. Both sizes still travel on the fact unchanged, so a report renders
+		// the two lengths the bound states and not one of them, and nothing here
+		// reads the class back out of the expression.
+		if !sequentialDimensionConsistent(bound) {
+			return Fact{}
+		}
+		return Fact{
+			Growth:         GrowthLinear,
+			Established:    established,
+			Evidence:       bound.Evidence,
+			Dimension:      bound.Dimension,
+			InnerDimension: bound.InnerDimension,
+		}
 	default:
 		return Fact{}
 	}
 }
 
-// nestedDimensionConsistent checks both lengths, their order and the full formula.
-func nestedDimensionConsistent(bound analysis.Bound) bool {
+// twoLengthsConsistent checks the two sizes both two-size classes state, and never
+// the formula: two different parameter identifiers, the two symbols the shared
+// selection picks for that pair of names in the order the bound states them, and a
+// length definition for each built from its own parameter and symbol alone. The
+// caller checks the expression, because a product and a sum of the same two sizes
+// are different claims.
+func twoLengthsConsistent(bound analysis.Bound) bool {
 	outer, inner := bound.Dimension, bound.InnerDimension
 	if outer.Name == inner.Name {
 		return false
@@ -643,10 +668,29 @@ func nestedDimensionConsistent(bound analysis.Bound) bool {
 	if outer.Symbol != chosen[0] || inner.Symbol != chosen[1] {
 		return false
 	}
-	if !lengthDimensionConsistent(outer) || !lengthDimensionConsistent(inner) {
+	return lengthDimensionConsistent(outer) && lengthDimensionConsistent(inner)
+}
+
+// nestedDimensionConsistent checks both lengths, their order and the full product
+// formula. The formula is the nested one exactly, so a sum stated over the same two
+// sizes is refused here rather than read as a pair.
+func nestedDimensionConsistent(bound analysis.Bound) bool {
+	outer, inner := bound.Dimension, bound.InnerDimension
+	if !twoLengthsConsistent(bound) {
 		return false
 	}
 	return bound.Expression == analysis.NestedExpression(outer.Symbol, inner.Symbol)
+}
+
+// sequentialDimensionConsistent checks both lengths, their order — the order the
+// two traversals run in — and the full sum formula, which is the sequential one
+// exactly, so a product or a single size stated over the same two parameters is
+// refused here.
+func sequentialDimensionConsistent(bound analysis.Bound) bool {
+	if !twoLengthsConsistent(bound) {
+		return false
+	}
+	return bound.Expression == analysis.SequentialExpression(bound.Dimension.Symbol, bound.InnerDimension.Symbol)
 }
 
 // lengthDimensionConsistent checks the name and definition. The caller

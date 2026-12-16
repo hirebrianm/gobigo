@@ -60,6 +60,9 @@ const (
 	// GrowthTriangular describes a dependent traversal over a single
 	// input of length n, including setup even when there are no pairs.
 	GrowthTriangular
+	// GrowthSequentialRanges sums the sizes of two full traversals
+	// in execution order, plus their fixed setup.
+	GrowthSequentialRanges
 )
 
 // logarithmicExpression renders the bounded function of a bound that grows with the
@@ -89,4 +92,10 @@ func ProductAllocationExpression(outerSymbol, innerSymbol string) string {
 // TriangularExpression includes the initial guard when the slice is empty.
 func TriangularExpression(symbol string) string {
 	return "1 + " + symbol + "²"
+}
+
+// SequentialExpression gives the inclusive time of two complete sequential
+// traversals: the setup, then each traversal's size in the order the loops run.
+func SequentialExpression(left, right string) string {
+	return "1 + " + left + " + " + right
 }

@@ -206,11 +206,12 @@ func annotationFor(result analysis.Result, kind target, counts *triangularCounts
 	conditional := bound.Certainty == analysis.CertaintyConditional
 	// growing reports that the bound carries a typed input size the annotation must
 	// name. It is read from the bound's own fields and never from its expression, so
-	// a bound that merely renders like a growing one gains no size field. Four growth
-	// classes carry one, and the nested one carries two.
+	// a bound that merely renders like a growing one gains no size field. Five growth
+	// classes carry one, and the nested and sequential ones carry two.
 	growing := bound.Dimension.Symbol != "" && bound.Dimension.Definition != "" &&
 		(bound.Growth == analysis.GrowthLinear || bound.Growth == analysis.GrowthLogarithmic ||
-			bound.Growth == analysis.GrowthNestedRanges || bound.Growth == analysis.GrowthTriangular)
+			bound.Growth == analysis.GrowthNestedRanges || bound.Growth == analysis.GrowthTriangular ||
+			bound.Growth == analysis.GrowthSequentialRanges)
 	// halving is the pair of exact counts of the recognized loop this result reports,
 	// which is present only on that loop's own statement.
 	halving := result.Halving
@@ -421,24 +422,37 @@ func cumulativeWork(result analysis.Result) *analysis.Cumulative {
 	return nil
 }
 
-// growingSize dates both nested lengths at outer entry. The declaration
-// uses invocation inputs, and the inner loop needs only the second size.
+// growingSize dates the two lengths of a two-size bound at the scope that applies to
+// that target. A nested pair is read at outer range entry, because that is the point
+// where both of its lengths hold, and its inner loop needs only the second size. A
+// sequential declaration sums two traversals over two parameters, so both lengths are
+// invocation inputs of the declaration itself and carry no entry qualifier at all.
 func growingSize(result analysis.Result, kind target) string {
 	bound := result.Time
-	if bound.Growth != analysis.GrowthNestedRanges || bound.InnerDimension.Definition == "" {
+	if !pairSize(bound) {
 		if innerScoped(result) {
 			return bound.Dimension.Definition + " at outer range entry"
 		}
 		return bound.Dimension.Definition
 	}
 	sizes := bound.Dimension.Definition + " and " + bound.InnerDimension.Definition
-	if kind == targetDecl {
+	if kind == targetDecl || bound.Growth == analysis.GrowthSequentialRanges {
 		return sizes
 	}
 	if result.Indexed != nil {
 		return sizes + " at outer loop entry"
 	}
 	return sizes + " at outer range entry"
+}
+
+// pairSize reports whether one bound states two independent lengths, which only the
+// nested product and the sequential sum do. It is read from the typed growth class
+// and the two definitions, never from the expression.
+func pairSize(bound analysis.Bound) bool {
+	if bound.InnerDimension.Definition == "" {
+		return false
+	}
+	return bound.Growth == analysis.GrowthNestedRanges || bound.Growth == analysis.GrowthSequentialRanges
 }
 
 // cumulativeSize records when the enclosing loop measured its input. A nested pair's

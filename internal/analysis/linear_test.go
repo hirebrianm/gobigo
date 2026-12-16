@@ -129,23 +129,9 @@ func Touch(values []int) {
 	}
 }
 
-// TestLinearDeclarationRefusals covers everything that keeps a declaration unknown
-// even where the loop itself has a proved per-entry result.
-//
-// Reasoning: the lift is sound only when the body cannot do anything the loop's bound
-// does not already cover, so each fixture adds exactly one thing that breaks that and
-// nothing else. Two loops are a sum this composition does not perform; a call, a
-// branch, a return, an index, a division, a variable shift, a control transfer, and a
-// store into the ranged slice each either end the invocation early, add work the loop
-// does not cover, or change the length it counted; a second independent loop is a sum
-// this composition does not perform; a generic declaration depends on type arguments this analysis does
-// not see; and a declaration the checker reported a problem in has evidence that is
-// partly missing. The last five are the closing return's own operands, which the same
-// allowlist governs: an index and a read of the ranged slice contradict the fact that
-// nothing outside the loop touches it, and a division, a remainder, and a variable
-// shift are classified constant per execution while still being able to panic. Every
-// one of them stays unknown, and the reason says which part could not be accounted for
-// rather than reporting a bound.
+// A proved loop alone cannot establish the declaration's cost. Refuse
+// incomplete traversals, potentially panicking work and unsupported
+// combinations. The separate sequential rule covers two distinct inputs.
 func TestLinearDeclarationRefusals(t *testing.T) {
 	cases := map[string]string{
 		"two sibling loops": `package demo
@@ -309,19 +295,6 @@ func Doubled(values []int) int {
 	}
 	if total < 0 {
 		return -total
-	}
-	return total
-}
-`,
-		"a second independent loop in the body": `package demo
-
-func Summed(values []int, others []int) int {
-	total := 0
-	for _, v := range values {
-		total += v
-	}
-	for _, w := range others {
-		total += w
 	}
 	return total
 }

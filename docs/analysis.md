@@ -505,6 +505,36 @@ named `int` result. The range must use the original `string` parameter directly,
 without iteration variables. The only work in the loop is the counter increment.
 A [constant-time budget](check.md) flags this declaration and exits 2.
 
+### Two sequential traversals
+
+Save this example as `totals.go` and run `gobigo explain totals.go`.
+
+```go
+package demo
+
+func Total(left, right []int) int {
+    sum := 0
+    for _, x := range left {
+        sum += x
+    }
+    for _, y := range right {
+        sum += y
+    }
+    return sum
+}
+```
+
+With `n = len(left)` and `m = len(right)`, the time per call is **Θ(1 + n + m)**.
+For lengths 3 and 5, the two loops perform eight additions. Nesting the second
+loop inside the first would instead perform fifteen. The leading 1 covers fixed
+work even when both slices are empty.
+
+Each loop needs its own proof of a complete traversal with constant work per element.
+The statement results keep their own size definitions, so read the symbol in the
+scope where it appears. Sharing a backing array does not change how many elements
+each loop visits. An early exit, a change to either slice length or an unknown call
+prevents this proof. The rule covers two distinct parameters.
+
 ### Indexed slice sums
 
 This sum reads each element of `xs` once. Save the example as `sum.go`.

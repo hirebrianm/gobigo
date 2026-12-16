@@ -376,6 +376,23 @@ func nestedRanges(evidence []string, outer, inner Dimension, reason string) clas
 	}
 }
 
+// sequentialRanges preserves both proved traversals' dimensions on one additive
+// bound, the first size on Dimension and the second on InnerDimension, in loop order.
+func sequentialRanges(evidence []string, first, second Dimension, reason string) classification {
+	return classification{
+		bound: Bound{
+			Kind:           Theta,
+			Expression:     SequentialExpression(first.Symbol, second.Symbol),
+			Growth:         GrowthSequentialRanges,
+			Dimension:      first,
+			InnerDimension: second,
+			Certainty:      CertaintyEstablished,
+			Evidence:       evidence,
+		},
+		reason: reason,
+	}
+}
+
 // nestedCause is the root cause an enclosing operation reports in place of a nested
 // pair's whole reason, once its inclusive cost is proved.
 const nestedCause = "the inclusive cost of a pair of nested slice ranges grows in both lengths"

@@ -419,9 +419,10 @@ func timeSize(res analysis.Result) string {
 // scope without a definition says what is counted but not in whose length.
 //
 // A bound over two independent lengths states both of its sizes, because a letter
-// on its own names neither of them. That is the pair of nested slice ranges and the
-// pair of the allocation lifetime proof alike. They are stated in the one field
-// rather than two, so a bound of either shape occupies the same place in the report.
+// on its own names neither of them. That is the pair of nested slice ranges, the sum
+// of two sequential traversals, and the pair of the allocation lifetime proof alike.
+// They are stated in the one field rather than two, so a bound of any of those shapes
+// occupies the same place in the report.
 func sizeOf(bound analysis.Bound, scope string) string {
 	dimension := bound.Dimension
 	if dimension.Symbol == "" || dimension.Definition == "" {
@@ -434,10 +435,10 @@ func sizeOf(bound analysis.Bound, scope string) string {
 	return definition + ", measured over " + scope
 }
 
-// hasSecondSize reports whether a growth class is one whose bound is written over
-// two independent lengths, and so carries a second size beside its first.
+// Keep both size definitions together whenever a bound depends on two inputs.
 func hasSecondSize(growth analysis.Growth) bool {
 	return growth == analysis.GrowthNestedRanges ||
+		growth == analysis.GrowthSequentialRanges ||
 		growth == analysis.GrowthConditionalBuffer ||
 		growth == analysis.GrowthProductAllocation
 }
