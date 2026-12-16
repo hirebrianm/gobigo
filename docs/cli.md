@@ -37,10 +37,8 @@ gobigo strip ./...
 For what `check` evaluates and what each of its outcomes means, see
 [Complexity budget checks](check.md).
 
-All source-oriented commands accept individual Go files, multiple explicit Go files, package directories, and
-recursive package patterns. Standalone Go files work without a module or Git repository. `annotate` and `strip` modify
-only selected files, never related source. If full type information cannot be resolved, the analyzer reports supported
-results and explicit uncertainty.
+`annotate` and `strip` modify only the selected files, never related source. When full type information cannot be
+resolved, the analyzer reports supported results and explicit uncertainty rather than guessing.
 
 Annotation detail levels:
 
@@ -77,69 +75,61 @@ Implemented commands:
 | `gobigo --version`, `gobigo -v`, `gobigo version` | Print the version to standard output; exit status 0. |
 | `gobigo analyze TARGET...` | Report the time complexity of the named functions and methods; read-only; exit status 0, or 1 on an invalid invocation or target, a load, parse, or analysis failure, or an output write failure. |
 | `gobigo explain TARGET...` | Show the evidence for each result, exact loop counts, and cumulative work for supported operations. Read-only, with the same exit statuses as `analyze`. |
-| `gobigo check [--max-time=constant] TARGET...` | Report the named declarations and evaluate them against an explicitly selected budget; read-only; exit 0 on a pass, 2 on a proven budget violation, 3 when inconclusive, or 1 on an invalid invocation or target, an attempted exclusion that is not a valid directive, a load, parse, analysis, or output failure. |
+| `gobigo check [--max-time=constant] TARGET...` | Report the named declarations and evaluate them against an explicitly selected budget; read-only. See [Budget checks](check.md) for the outcomes and their exit statuses. |
 | `gobigo annotate [--dry-run] [--detail=LEVEL] TARGET...` | Insert or refresh supported GoBigO annotations at `summary`, `blocks`, `statements` (default), `expressions`, or `educational` detail; dry-run diffs go to stdout and all status, including the model note, to stderr. |
 | `gobigo strip [--dry-run] TARGET...` | Remove validated GoBigO-owned annotation units without analyzing; dry-run diffs go to stdout and all status to stderr. |
 | `gobigo analyze -h`, `gobigo explain --help`, `gobigo check --help`, `gobigo annotate -h`, `gobigo strip --help` | Print that command's help to standard output; exit status 0. |
 
-All five source commands accept Go files, directories, recursive patterns such as `./...`, and any overlapping mix of
-them, resolved against the current directory; a standalone file needs no module or Git repository. `--` separates the
-flags from the targets, so a file whose name begins with `-` can be named and the targets named before it are kept,
-and an unknown flag is an error rather than a target. `annotate` and `strip` accept `--dry-run`, only `annotate`
-accepts `--detail=LEVEL` or `--detail LEVEL`, and only `check` accepts `--max-time=constant`, whose value is that ASCII
-token and not a mathematical expression. A missing target is a usage error, never an implicit current directory.
-A symbolic link is never followed: naming one is a notice rather than a failure. A run whose only target was such a
-link exits 0 with the notice and no report, except `check`, which evaluates nothing and reports inconclusive.
-Read-only reports go to standard output; `annotate` and `strip` send
-dry-run diffs to standard output and every summary, notice, diagnostic, warning, and skip to stderr. In a real write
-run, stdout is unused.
+All five source commands accept Go files, directories, and recursive patterns such as `./...`, in any mix, resolved
+against the current directory. A standalone file needs no module or Git repository, a missing target is a usage error
+rather than an implicit current directory, and a symbolic link is never followed: naming one is a notice, not a
+failure. A run whose only target was such a link exits 0 with the notice and no report, except `check`, which
+evaluates nothing and reports inconclusive.
 
-Unknown commands, unknown flags, and extra arguments to `help` or `version` exit with status 1 and print an
-actionable error to standard error. A failure writing help, version, a report, or a diagnostic also exits with
-status 1. An analysis with limited evidence, an unchanged file, and an explained policy skip are successful outcomes.
-`check` reports its own outcomes: 0 on a pass, 2 on a proven budget violation, and 3 when inconclusive. A failure —
-an invalid invocation or target, an unreadable file, incomplete syntax, an attempted exclusion that is not a valid
-directive, an analysis failure, or an output write failure — exits 1 and outranks every check outcome.
+`--` separates flags from targets, so a file whose name begins with `-` can be named and the targets before it are
+kept; an unknown flag is an error, never a target. `annotate` and `strip` accept `--dry-run`, only `annotate` accepts
+`--detail=LEVEL` or `--detail LEVEL`, and only `check` accepts `--max-time=constant`.
 
-`check` is independent of the required QA workflow: `make qa` does not run it, and no pipeline gate depends on it.
-The [advisory self-check trial](development.md#the-advisory-self-check-trial) is likewise opt-in and
-non-blocking.
+Read-only reports go to standard output. `annotate` and `strip` send dry-run diffs to standard output and every
+summary, notice, diagnostic, warning, and skip to stderr; in a real write run, stdout is unused.
+
+Exit status 0 covers success, including an analysis with limited evidence, an unchanged file, and an explained policy
+skip. Exit status 1 covers unknown commands, unknown flags, extra arguments to `help` or `version`, an invalid
+invocation or target, an attempted exclusion that is not a valid directive, and a load, parse, analysis, or output
+write failure — including a failure writing help, version, a report, or a diagnostic. It outranks every `check`
+outcome; `check` also reports 2 and 3, described in [Budget checks](check.md).
 
 ## Annotate and strip commands
 
-Milestone M1.5 part 2 adds `gobigo annotate TARGET...` and `gobigo strip TARGET...`. They use the same target
-selection, source loading, ownership rules, placement planner, preview renderer, and atomic writeback as the internal
-workflow. `annotate` calls `annotationplan.Plan` on each clean snapshot and passes the resulting requests to
-`workflow.Annotate`; `strip` calls `workflow.Strip` and performs no analysis.
+`gobigo annotate TARGET...` inserts or refreshes GoBigO annotations at the selected detail level. `gobigo strip
+TARGET...` removes validated GoBigO-owned annotation units and performs no analysis. Both use the target selection
+above and the same ownership rules and placement planner.
 
-Preview first. `--dry-run` prints only the concatenated unified diffs produced by `internal/preview` to standard
-output, in the same deterministic order used for per-file status on standard error. A dry run calls no writeback,
-creates no file, and prints nothing for an unchanged file. Without `--dry-run`, standard output is unused and the
-human-readable report remains on standard error. Both modes report the same status; only the wording of the outcome
-differs.
+Preview first. `--dry-run` prints only the concatenated unified diffs to standard output, in the same deterministic
+order used for per-file status on standard error. It calls no writeback, creates no file, and prints nothing for an
+unchanged file. Without `--dry-run`, stdout is unused and the human-readable report stays on stderr. Both modes report
+the same per-file status; only the wording differs.
 
 Each file gets one outcome: `would change` or `changed`, `unchanged`, `skipped`, `conflict`, or `failed`. The report
-includes ownership classes and positions, physical parse errors, placement skips, expression omissions, and the
-analysis summary: the exact per-certainty counts, up to two distinct unknown reasons as examples with their lines and
-the count of the rest with a pointer to `gobigo explain`, every distinct conditional assumption, the import
-limitation, and the checker's type-error count with its first diagnostic. The single-file model note is stated once
-per invocation rather than per file, and the generic analyzer limitation text is not repeated for every file. Unknown
-results are rendered as unknown, never as a bound. Intentional policy skips and limited analysis are successful
-outcomes; load, parse, plan, provider, publication, conflict, and output write failures are not. A failed file does
-not roll back files published earlier in the same invocation.
+carries ownership classes and positions, physical parse errors, placement skips, expression omissions, and the
+analysis summary: exact per-certainty counts, up to two distinct unknown reasons as examples with their lines and the
+count of the rest with a pointer to `gobigo explain`, every distinct conditional assumption, the import limitation,
+and the checker's type-error count with its first diagnostic. The single-file model note is stated once per invocation
+rather than per file, and the generic analyzer limitation text is not repeated for every file. Unknown results are
+rendered as unknown, never as a bound.
 
-Only the unknown reasons are bounded. Nothing else is capped or hidden: placement skips, malformed and near-miss
-findings, expression omissions, file failures, conflicts, and the hard-link and position warnings are each reported
-with their positions, including a position warning for a net-zero line-count change, and messages that repeat are
-grouped into one entry carrying every line it applies to.
+Nothing is capped or hidden except the number of unknown reasons: placement skips, malformed and near-miss findings,
+expression omissions, file failures, conflicts, and the hard-link and position warnings are each reported with their
+positions, and repeated messages are grouped into one entry carrying every line they apply to. Intentional policy
+skips and limited analysis are successful outcomes; load, parse, plan, provider, publication, conflict, and output
+write failures are not. A failed file does not roll back files published earlier in the same invocation.
 
-The write safety model is unchanged: only selected, eligible, non-symlink regular files are written; malformed or
-protected regions are preserved; unchanged files keep their identity and modification time; and publication uses one
-atomic rename with conflict detection. There is still no cross-process lock, so the conflict check narrows but does
-not close the replacement window. Annotation changes can shift source positions even when the net line-count change is
-zero, so the command warns on every `annotate` change. A file published over a hard-linked target also receives a
-warning, because the rename replaces only the named directory entry and the target's other names still hold the
-previous contents.
+Only selected, eligible, non-symlink regular files are written; malformed or protected regions are preserved;
+unchanged files keep their identity and modification time; and publication is one atomic rename with conflict
+detection. There is no cross-process lock, so the conflict check narrows but does not close the replacement window.
+`annotate` warns on every change that it can shift source positions even when the net line-count change is zero, and
+warns when a file is published over a hard-linked target, because the rename replaces only the named directory entry
+and the target's other names still hold the previous contents.
 
 ### An actual annotation report
 
@@ -179,15 +169,9 @@ demo.go: would change
   change: +16 lines)
 ```
 
-`annotate` marks unsupported time bounds as unknown. Scalar function summaries include additional
-and output space. The slice sum also includes total space. The slice clone's summary includes the input
-size and both assumptions alongside its three conditional measures.
-Only the educational level adds frequency-map advice to the recognized
-[equal-pair scan](analysis.md#equal-pair-scan). Other functions receive no such suggestion.
-A proved linear range states its
-`Iterations`, a recognized halving loop states its `Iterations` and `Evaluations`, and a direct statement of a
-proved body states the `Executions` and `Cumulative time` of that one entry. A halving loop's comparison keeps its own
-cumulative record for `explain` and never becomes a field. Use `gobigo explain` when the full statement and expression
-evidence matters.
+`annotate` marks an unsupported time bound as unknown and states the reason. Which fields appear at which detail
+level, and what each one means, is defined in the [annotation specification](annotations.md). The frequency-map advice
+appears only at the `educational` level, and only for the recognized [equal-pair scan](analysis.md#equal-pair-scan).
+Use `gobigo explain` when the full statement and expression evidence matters.
 
 [Documentation index](README.md)

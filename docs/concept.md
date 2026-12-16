@@ -1,11 +1,8 @@
 # GoBigO: Initial Project Concept
 
-**Status:** Design document for the project's direction. The annotation format and lifecycle it points to are
-specified in [annotations.md](annotations.md) and are implemented in the internal packages, together with the first
-conservative constant-time analysis engine in `internal/analysis` and the mapping of its results onto annotation
-requests in `internal/annotationplan`, and the read-only budget evaluation in `internal/complexityqa`. The public
-`analyze`, `explain`, `check`, `annotate`, and `strip` commands are implemented. [README](../README.md) is the current
-status reference.
+This document explains the design and roadmap. See the [quickstart](../README.md),
+[implemented rules](analysis.md) and [architecture](architecture.md) for the current tool.
+The [annotation specification](annotations.md) defines the source editing contract.
 
 ## 1. Mission
 
@@ -40,16 +37,11 @@ should use package and type information when available and fall back to supporte
 not. Missing type information or unresolved calls must be reported as limitations, never assumed constant-time.
 Malformed source must not be rewritten by annotation operations.
 
-Separate the analysis context from the selected output and edit targets. Package siblings and dependencies may be
-inspected to resolve calls and types, but reports and generated source edits must be scoped to the requested files
-or packages. Explicitly selecting one file must not modify its siblings, dependencies, module files, or other source.
+Selection limits edits. The current analyzer checks each file independently. Future
+package-aware analysis may read sibling files and dependencies, but it must leave
+unselected source and module files untouched.
 The strip command must not require successful type checking or dependency resolution to remove valid tool-owned
 annotations safely.
-
-The selected file set therefore bounds **modification**, not analysis. It is the maximum set of files a command may
-write, and nothing more: loading related source to resolve types and calls is read-only and never extends it. Any
-later scope limit on what may be *read* would be a separate decision, and must not be inferred from the modification
-scope.
 
 Target selection resolves every path to a physical path before using it, and reports rather than follows any symbolic
 link at or below the resolution base. Conventional operating-system path aliases above the base — macOS `/var` and
@@ -61,72 +53,27 @@ substitution but does not close it.
 
 ## 2.1 Complexity QA
 
-`check` evaluates complexity read-only and reports a result suitable for continuous integration, for a single file, a
-package, or a whole project recursively. It reads each selected file once, analyzes it in isolation, and evaluates the
-named declarations against a budget the caller selected explicitly on the command line; there is no project-level
-policy file and no source-level budget directive. A developer may exclude expensive but necessary work from a check
-with the `//gobigo:skip-check <reason>` directive, which removes a unit from evaluation at the granularity of one
-declaration or one direct statement. A declaration is excluded one way or the other, so a doc-group directive and a
-statement directive of the same declaration overlap and fail the run. An exclusion is not a bound: it changes nothing
-the analysis reports about a unit's cost, and it never grants coverage the analysis did not establish.
+[`check`](check.md) compares established costs against an explicit policy. A budget
+violation identifies work worth reviewing. It cannot establish that a different
+algorithm would be correct or faster. Reports identify the declaration and physical
+position, give the evidence or explain uncertainty, and remain deterministic for
+identical inputs.
 
-Each evaluation reaches one of three outcomes: **pass**, when a budget was selected and every evaluated named
-declaration is within it; **needs improvement**, when at least one is proven to exceed its budget; and
-**inconclusive**, when nothing was evaluated, a bound could not be compared with the budget, or a file could not be
-evaluated. A pass over a partially checked declaration — one a directive narrowed to its remaining direct statements —
-is reported as partial coverage: it certifies the statements that were assessed and not the declaration they sit in.
-A selection every part of which is excluded by directive has nothing to evaluate and is inconclusive. Findings name the
-declaration, its physical position, the bound the analysis established, and the reason a
-bound is unknown or conditional, so a report is actionable. Results are deterministic for identical source and
-configuration, and exit statuses distinguish the outcomes so the command is usable from the Makefile and from CI. A
-usage, target, load, parse, analysis, or output failure — including an attempted exclusion that is not a valid
-directive — is a fourth result that outranks the three.
+The current budget is `--max-time=constant`, an `O(1)` limit per invocation.
+A pass requires a supported, unconditional constant bound for each assessed unit.
+A proven violation outranks inconclusive findings. Operational failures take
+precedence over both. Without a selected budget the command reports an inventory.
 
-A pass requires evidence, not the absence of a complaint. A declaration is within budget only when its bound is an
-established inclusive constant with real evidence and no assumption; a missing, unknown, conditional, inconsistent, or
-incomparable bound is inconclusive, and a file that could not be evaluated keeps the run inconclusive without erasing
-the findings the files that did load produced.
+A developer can document necessary work with `//gobigo:skip-check <reason>` on
+a declaration or a direct statement. The exemption changes the coverage of the
+check and leaves the analysis intact. Partial coverage certifies only the
+remaining statements. Excluding everything leaves no basis for a pass.
 
-Two limits are deliberate. A high complexity class is not by itself poor code — an algorithm may be genuinely
-necessary — so `check` reports a budget violation, never a quality judgement. And an unknown bound is never a pass:
-inconclusive is its own outcome, because treating "could not determine" as success would let the check certify
-nothing. GoBigO must not claim algorithmic optimality without evidence.
-
-Status: `check` is implemented with the constant time budget of `O(1)` per invocation, selected with
-`--max-time=constant`, which is the only budget this release supports. The flag's value is that ASCII token and never a
-mathematical expression: `Θ(1)` is the measured tight bound the analysis reports and `O(1)` is the upper limit it is
-compared against. Without the option no policy is selected, nothing is evaluated against one, and the run is
-inconclusive. A file the type checker reported a problem in is not fully evaluated, so it keeps the run inconclusive
-rather than failing it. A proved linear slice traversal, logarithmic integer-halving loop or nested slice
-traversal exceeds the constant budget only when its bound covers the entire declaration. The comparator groups
-nested ranges with polynomial growth and retains both input sizes in reports.
-
-Explicit budgets beyond the constant one, policy configuration, and complexity regression detection across revisions
-follow incrementally. `check` is independent of the required QA workflow: no build gate depends on it.
-
-`make complexity-check` is the M1.6 advisory self-check trial, and it is deliberately narrow. It builds the current
-revision's CLI into a fresh private temporary directory, runs `gobigo check ./...` over GoBigO's own source with no
-budget selected, and removes that directory on every exit path. It selects no policy and certifies nothing: with no
-budget the run is a bare inventory of the declarations and the bounds the analysis established for them, and the
-report states that plainly. It writes nothing to the repository, uses neither `./bin` nor an installed `gobigo`,
-needs no QA tool, and reaches no network. Its build is isolated from the surrounding environment: the toolchain is
-pinned to the installed Go, no `go.work` may join the build, and the module store is read-only and offline.
-
-The target distinguishes the outcomes the command defines. Statuses 0, 2, and 3 — pass, proven violation, and
-inconclusive — are the advisory results of the trial, so the target prints the numeric status and its meaning and
-succeeds; status 3 says plainly that no budget was applied, so every inventoried declaration is inconclusive. Status
-1, and every other unexpected status, means the trial itself broke and the target fails. Both commands capture their
-status with an explicit conditional rather than a bare assignment after the command, so the target behaves the same
-whatever the recipe shell's errexit setting is, and make reports its own status for a failing recipe line rather than
-the command's, so callers read the labeled status line rather than make's exit status.
-
-Both CI pipelines run the trial in a separate job after QA passes. A QA failure skips the trial and build.
-The build waits for the trial to finish and can proceed if the trial fails. Failures retain their exit status
-and diagnostics. The job filters report output and prefixes failure lines to keep them separate from CI commands.
-
-The trial inventories declarations without selecting a budget. Single-file analysis leaves most bounds unknown.
-Before enforcing a budget, measure how many bounds the analyzer establishes and how often results remain
-inconclusive across repeated runs. Enforcement needs enough coverage to make a passing result meaningful.
+The [advisory self-check](development.md#the-advisory-self-check-trial) runs this
+inventory on GoBigO itself. Both CI pipelines run it after QA and before the build.
+It stays advisory while single-file analysis leaves most declaration costs unknown.
+Before enforcing a budget, measure proof coverage and stability over repeated runs.
+Other budgets, project-level policy and comparisons across revisions remain future work.
 
 ## 3. Complexity model
 
@@ -280,6 +227,10 @@ place a comment. The tool should explicitly report any source region it skips.
 
 ## 5. Proposed architecture
 
+The diagram shows a possible package-aware design. Today's analyzer uses
+`go/parser`, `go/ast`, `go/token` and `go/types` on one file at a time.
+See [the implementation guide](architecture.md) for the current package boundaries.
+
 ```mermaid
 flowchart TD
     A[CLI and configuration] --> B[Package loading and type information]
@@ -343,10 +294,9 @@ Suggestions are advisory. GoBigO will not rewrite executable code as part of the
 
 ## 7. Milestones
 
-Status: milestone M1.6 is delivered in two parts — `gobigo analyze`, `gobigo explain`, `gobigo check`, `gobigo annotate`,
-and `gobigo strip` are implemented, along with `help` and `version`. `check` evaluates the constant time budget only.
-Part 2 adds the `//gobigo:skip-check <reason>` exemption directive. The milestone also ships the advisory self-check
-trial, `make complexity-check`, described under section 2.1.
+The CLI supports analysis, explanation, checks, annotation and stripping.
+M1.6 added the constant-time budget, exemptions and advisory trial described in
+[section 2.1](#21-complexity-qa).
 
 M2 covers the reference loops below. For each supported shape the analyzer distinguishes how often
 an operation runs, what it costs each time and how much work accumulates. A declaration inherits a

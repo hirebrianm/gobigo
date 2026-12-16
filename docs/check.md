@@ -1,102 +1,56 @@
 # Complexity budget checks
 
-Milestone M1.6 part 1 adds `gobigo check [--max-time=constant] TARGET...`. It reuses the read-only commands' target
-selection, source loading, syntax discovery, and single-file analysis, and evaluates the named declarations against one
-explicitly selected budget. The comparison lives in `internal/complexityqa`, which classifies nothing and reads nothing:
-it is a pure function of the budget and the declarations it is given, so the decision is separate from the rendering
-around it. `check` writes nothing, builds nothing, executes nothing, resolves no dependency, and reads no file outside
-the selected set.
+Use `gobigo check --max-time=constant TARGET...` to check whether work stays within
+a constant-time budget. Start with `gobigo check examples/scalar.go --max-time=constant`
+from a checkout. Omit the flag for a read-only inventory.
 
 ## Budgets and outcomes
 
-`gobigo check` evaluates complexity read-only, for a single file, a package, or a whole project recursively,
-and reports a deterministic result suitable for CI:
+Read the first row that applies. The order matters when different files yield different results.
 
-| Outcome | Exit status | Meaning |
+| Exit | Result | What happened |
 | --- | --- | --- |
-| Pass | 0 | A budget was selected, and every evaluated named declaration is within it. A pass over a partially checked declaration is reported as `pass (partial coverage)`. |
-| Needs improvement | 2 | At least one declaration is proven to exceed the budget. |
-| Inconclusive | 3 | Nothing was evaluated — including a selection every part of which is excluded by directive — some bound could not be compared with the budget, or some file could not be fully evaluated. |
+| 1 | Failure | Invalid arguments, a malformed exemption, a target, load, parse or analysis failure, or an output error prevented a successful run. |
+| 2 | Needs improvement | At least one assessed unit provably exceeds the selected budget. Other findings may be inconclusive. |
+| 3 | Inconclusive | No budget was selected, nothing was assessed, a type-checking gap remains or some work has no comparable bound. |
+| 0 | Pass | All assessed work is within the selected budget. A partial pass covers only the statements assessed. |
 
-Invalid invocations, invalid targets, an attempted exclusion that is not a valid directive, unreadable files,
-incomplete syntax, analysis failures, and output write failures exit 1 and outrank every outcome. A run with an
-operational failure states no outcome at all, so nothing contradicts the failure, and the findings the files that did
-load produced are still reported.
-
-A declaration is judged on the bound for the whole declaration. A proved linear or nested slice traversal, a
-logarithmic halving loop, or a direct halving recursion exceeds the constant budget; a loop alone, an opaque call, or
-missing evidence cannot establish a violation.
-
-Two limits are deliberate. A high complexity class is not by itself poor code: an algorithm may be genuinely
-necessary, and `check` reports a budget violation, not a quality judgement. And an unknown bound is never a pass —
-inconclusive is its own outcome, because treating "could not determine" as success would let the check certify
-nothing. GoBigO will not claim algorithmic optimality without evidence.
-
-Complexity budgets other than the constant time budget, per-project policy configuration, complexity regression
-detection across revisions, and enforcement of GoBigO's own source against a selected budget are not implemented.
-
-Expensive but necessary work can be excluded from a check with the `//gobigo:skip-check <reason>` directive,
-which a developer writes in the source at the granularity of one declaration or one direct statement. An exclusion is
-not a budget: it removes the unit from evaluation, changes nothing the analysis reports about its cost, and never
-infers a bound from the exclusion. See
-[Excluding expensive but necessary work](#excluding-expensive-but-necessary-work).
+An operational failure takes precedence over every budget verdict. A file failure leaves findings
+from other files visible, but the report states no overall outcome. Unknown or conditional work
+alone cannot pass a check or establish a violation.
 
 ## How the check decides
 
-**A budget must be selected, and its value is a token.** `--max-time=constant` is the only accepted value in this
-release, and the flag is accepted before or after the targets. The value is the ASCII token `constant`, never a
-mathematical expression: `Θ(1)` is the measured tight bound the analysis reports for a constant-time declaration and
-`O(1)` is the upper limit that bound is compared against, so neither expression is ever a flag value and passing one
-is refused before any work. Without the option, no policy was chosen, so the command states `no budget selected`, names
-the option that enables one, evaluates nothing against a policy, and returns inconclusive. A declaration is never
-certified without a selected budget. There is no project-level policy file, no source-level budget directive, and no
-baseline: the budget is named on the command line and nowhere else.
+The only supported budget is `--max-time=constant`. It can appear before or after the targets.
+Use the literal flag value `constant`. The mathematical upper limit is `O(1)` and the analyzer
+reports the tight bound `Θ(1)` for known constant work. The command has no implicit budget,
+project policy file or saved baseline.
 
-**Every finding names its declaration.** Each evaluated declaration is reported with its display path, its physical
-line, its name with its receiver type where it has one — so two methods that share a name are told apart — and the
-bound the analysis established. A declaration within the budget carries no reason, because its bound already says what
-happened; one that is not a fit carries the analysis's own specific cause, so `len(s)` names the shadowing assumption
-its bound rests on and an unsupported construct names itself. A bound that grows states the size it grows in and the
-scope it is measured over beneath it, with no budget selected as well as with one. The run then states the budget it
-applied, the per-verdict counts with the split of the inconclusive declarations into established, conditional, and
-unknown, how many files could not be evaluated, the tally of the individually assessed statements when a declaration was
-partially checked, and its outcome. Unknown and no-budget-selected are different statements, and both are reported on a
-bare check. Findings go to standard output and diagnostics to standard error; the single-file model is
-stated once per invocation rather than per declaration, and a file's evidence gap is stated once at that file.
+By default the unit is one invocation of a named function or method. A
+[statement exemption](#excluding-expensive-but-necessary-work) changes the units assessed.
+A loop's local cost alone cannot establish the cost of the enclosing declaration.
 
-**Fail closed, and never read text as a decision.** A declaration passes only when its bound is exactly the closed
-typed constant case: the tight relation `Θ`, the expression exactly `"1"`, a certainty that is established, real
-evidence, and no assumption. A missing, unknown, conditional, inconsistent, or incomparable bound is inconclusive; a
-conditional or unknown bound is never counted as a pass, and a bound that claims to be established while still
-carrying the assumption its certainty would have rested on is inconsistent and yields no fact either. A growing bound
-passes the same test on its own fields: its dimension must name a real parameter, carry the one approved symbol for
-that name, and define that size the way its growth class states it — the length that parameter held for a linear bound,
-the value it held clamped from below at one for a logarithmic one — and its expression must state that same symbol, so
-a contradictory dimension, a size defined by something other than the parameter it names, or a dimension beside a
-constant bound yields no fact. A bound over a pair of nested slice ranges is held to the same test over both of its
-sizes, which have to be two different parameters, and a stray inner dimension on any other growth class yields no
-fact either. An expression is never parsed for
-an input-size symbol, and no reason or diagnostic prose is consulted for a decision.
+- **Within budget.** The bound must be an established `Θ(1)` with evidence and no assumptions.
+- **Over budget.** Examples include a full traversal taking `Θ(1 + n)`, a halving loop or direct
+  halving recursion taking `Θ(1 + log₂ N)`, and nested ranges taking `Θ(1 + n·(m + 1))`.
+  Both size variables matter even if one slice is empty.
+- **Inconclusive.** An opaque call, an unproved cost, a conditional indexed traversal or
+  incomplete evidence leaves the unit unclassified against the budget. An exclusion can
+  document why expensive work is necessary. It supplies no evidence of a cheaper cost.
 
-**A gap is not a pass, and never erases a finding.** A file that cannot be loaded, does not parse completely, or
-cannot be analyzed is reported on standard error, fails the run, and keeps the findings the files that did load
-produced. A file whose own code the type checker reported a problem in is a gap of a different kind: it was read,
-parsed, and analyzed, its independent declarations keep their findings, but no declaration in it is certified and the
-run cannot pass over it. That is reported at the file it concerns and keeps the run inconclusive rather than failing
-it, because operational failures are the load, parse, analyze, target, and stream errors and those alone exit 1. An
-empty selection and a file with no named declarations evaluate nothing and are inconclusive, because a run that
-evaluated nothing has certified nothing. Every limitation a file carries is stated in a block that names that file, so
-a run over several files never leaves a block without an owner. Unresolved imports stay a stated single-file
-limitation, and the type checker establishes types in isolation — with no importer and no sibling declaration of the
-file's package loaded — so a problem it reports is a limit of that evidence. Single-file checking alone cannot
-determine whether a package is valid: the file may be genuinely invalid, or the problem may be one this isolated
-evidence cannot resolve, and the report claims neither. A proven violation outranks a knowledge gap, and a runtime,
-usage, or stream failure outranks all outcomes.
+The evaluator uses typed growth, certainty, evidence and size fields. Symbols and expressions
+must agree with the declared dimensions. An inconsistent record cannot justify a verdict.
+The comparison never depends on the wording of a reason.
 
-A proved `Θ(1 + n)`, `Θ(1 + log₂ N)` or `Θ(1 + n·(m + 1))` declaration exceeds the constant budget.
-The comparator groups nested ranges with polynomial growth. The report preserves both lengths and the
-full expression. Inconsistent sizes, missing evidence and conditional bounds such as the indexed
-product leave the check inconclusive. A run that excludes every declaration is also inconclusive.
+**Reading a report.** Each finding names its file, physical line, declaration and receiver
+when applicable. Growing bounds show input sizes and scope. Conditional and unknown results
+identify the assumptions or missing evidence. The summary separates budget verdicts,
+evidence counts, gaps and any statement-level results. Reports go to stdout and diagnostics
+to stderr. The single-file model note appears once per invocation.
+
+Files are checked independently. An unresolved import or a missing sibling declaration may
+limit the evidence even for a package that builds. A type-checking gap prevents a pass
+while preserving independent findings. See [the analysis guide](analysis.md) for details.
 
 ## An actual budget report
 
@@ -132,10 +86,7 @@ evaluated 1 declaration: 0 within, 1 over, 0 inconclusive (1 established, 0 cond
 outcome: needs improvement
 ```
 
-The proved logarithmic bound reaches the same verdict in the same way: over the halving
-declaration the [analysis report](analysis-report.md) shows `explain` reporting on, the
-finding names the declaration, the bound `Θ(1 + log₂ N)`, the size N and the definition
-that states it, and the run exits 2:
+The [halving example](analysis-report.md#halving-an-integer) also exceeds the budget and exits with `2`.
 
 ```text
   halve.go: func Halve, line 4: Θ(1 + log₂ N)
@@ -196,18 +147,14 @@ and what the gap costs the run:
 gobigo: check: illtyped.go: 1 type error in this file's own code, so no declaration in it is certified and the run cannot pass
 ```
 
-Standard output carries the file's limitations block, the diagnostic itself once with the position the checker
-reported, and the statement that the checker established types in isolation — it loaded no importer and no sibling
-declaration of the package, so it lacks the context to establish every type in one file. What it reports is a limit of
-that evidence, and single-file checking alone cannot determine whether the package is valid either way: the file may be
-genuinely invalid, or the problem may be one this isolated evidence cannot resolve. Neither is claimed, so nothing in
-the report reads the file as ill typed.
+Standard output carries the file's limitations block, the diagnostic once with the position the checker reported, and
+the statement that the checker established types in isolation. What it reports is a limit of that evidence, so nothing
+in the report reads the file as ill typed.
 
 ## Excluding expensive but necessary work
 
-A high cost is not always a defect. Some work is necessary because an external contract, a stable ordering, or a
-callee outside the repository requires it, and a developer who knows that can label it and exclude it from the budget
-check. One directive does that, at two granularities, and each declaration carries one directive of its own:
+Use a directive to document an expensive operation that must stay. Choose the narrowest
+scope that covers the necessary work. These examples show the two supported placements.
 
 ```go
 // Audit writes the export file.
@@ -225,20 +172,18 @@ func Save(rows []Row) int {
 }
 ```
 
-The token is exact and case-sensitive, begins immediately after `//` with no space, and is followed by a space and a
-nonblank reason. A reason is required because an exclusion with no stated reason cannot be reviewed, and it is the
-developer's own text: it is carried into the report and never consulted for a decision.
+Write `//gobigo:skip-check` exactly as shown, followed by a space and a nonblank reason.
+The report includes the reason so a reviewer can assess it.
 
-In the doc group of a function or method the directive excludes the whole declaration. On a line of its own immediately
-above one direct statement of a function or method body it excludes that one statement — a marked loop is one statement,
-including its body, whatever its header holds. Those are the only two recognized placements. A directive above a nested
-statement, inside a closure body, above a bare block, or against a file, a range, or any other target excludes nothing,
-and nothing is inherited from an enclosing scope.
+- In a function or method's doc comment, the directive excludes that declaration.
+- On its own line immediately above a direct statement in the function or method body,
+  it excludes just that statement. Marking a loop excludes its body too.
 
-**A declaration is excluded one way or the other.** A doc-group directive and a statement directive of the same
-declaration state two different exclusions of one declaration, so the pair is an overlap: it fails the run with the
-physical path and line of the statement directive, and the file is left unevaluated. The two declarations above are
-therefore separate, each with the one directive that applies to it.
+A directive cannot exclude a file, an arbitrary span of lines, a nested statement,
+a closure body or a bare block. You also cannot combine a declaration exemption and
+a statement exemption in the same declaration. Invalid or overlapping directives
+fail the run and leave the affected file unevaluated. The diagnostic gives the path
+and physical line.
 
 **An exclusion is not a bound.** It removes the unit from budget evaluation and changes nothing the analysis reports
 about its cost. A wholly excluded declaration is listed with its verified identity, its location, and the reason, and
@@ -315,11 +260,9 @@ so a lookalike inside a string, a raw string, a rune literal, ordinary prose, or
 produces no diagnostic. Generated annotation text is never read as an instruction: none of the six version-1
 annotation forms states this token.
 
-The snapshot's bytes are also the authority on how a directive is spelled. `go/parser` does not retain every byte it
-read — it drops the carriage return of a CRLF-terminated line comment, and any other carriage return a comment holds —
-so the parser's text alone would read a token split by a carriage return as valid and grant an exclusion no developer
-spelled. Only a carriage return that terminates the line is a terminator; one inside the token makes the comment an
-ordinary comment, and no exemption is synthesized by parser normalization.
+The snapshot's bytes are also the authority on how a directive is spelled. Only a carriage return that terminates the
+line is a terminator; one inside the token makes the comment an ordinary comment, so no exemption is synthesized by
+parser normalization.
 
 The directive survives the annotation lifecycle. Ownership never classifies it, so `strip` never removes it, and the
 placement planner refuses to insert a generated line between a directive and the statement it excludes, reporting the
@@ -328,13 +271,9 @@ the two apart, so the association survives formatting as well.
 
 ## Advisory scope
 
-A bare `check` selects no budget, so it evaluates nothing and certifies no declaration: it is an inventory,
-and its inconclusive result states that no policy was chosen rather than reporting a violation. `check` is also
-independent of the required QA workflow — `make qa` does not run it, and no pipeline gate depends on it.
-
-`make complexity-check` is the opt-in advisory trial that runs a bare inventory over GoBigO's own source; see
-[The advisory self-check trial](development.md#the-advisory-self-check-trial). It selects no budget either, so
-it cannot report a policy breach whatever the bound.
+Without a budget, `check` lists declarations and evidence. It cannot certify compliance.
+GoBigO uses this mode for its [advisory self-check](development.md#the-advisory-self-check-trial).
+Neither `make qa` nor the CI build requires a passing budget verdict.
 
 ## Developer workflow
 
@@ -344,9 +283,8 @@ Evaluate your own source against the budget:
 gobigo check --max-time=constant ./...
 ```
 
-Where the work is expensive but necessary, mark it where it sits with `//gobigo:skip-check <reason>` — in the
-doc group of a declaration to exclude the declaration, or on its own line above one direct statement to exclude that
-statement. The reason is required and is the developer's own text: it is carried into the report and never consulted
-for a decision.
+Where the work is expensive but necessary, mark it where it sits with `//gobigo:skip-check <reason>`; see
+[Excluding expensive but necessary work](#excluding-expensive-but-necessary-work) for the two placements and what each
+excludes.
 
 [Documentation index](README.md)

@@ -9,24 +9,20 @@ Use `gobigo analyze FILE` for a summary and `gobigo explain FILE` to see the evi
 for each statement. Start with [worked reports](analysis-report.md) or jump to
 [time and storage rules](#the-supported-rules).
 
-**Selection is shared with the writing commands, and used once.** A single `targets.Select` call resolves every
-target form — explicit `.go` files, directories, recursive patterns, and any overlapping mix — against the physical
-current directory, and
-each selected file is then loaded, discovered, and analyzed independently. A file that cannot be loaded, does not
-parse completely, or cannot be analyzed is reported and the remaining files are still processed; a partial parse
-never presents a confident result, because the parser's recovered tree is not proof of anything. Reports go to
-standard output and every diagnostic to standard error, including the informational notices selection produces, so
-nothing is swallowed.
+Both commands accept files, directories and recursive patterns. A standalone file works
+without a module. The CLI reports diagnostics on stderr and continues with other files
+when one file fails. See [target selection](architecture.md#source-selection-and-loading).
 
-**Analyze summarizes, explain explains.** `analyze` reports the named functions and methods in discovery order, each
-with its physical source position, its inclusive time per invocation, and — for a result the rules do not support —
-the specific reason, or for a supported bound, the condition it rests on. A supported tight bound is rendered `Θ(1)`,
-and the proved growing bounds are rendered `Θ(1 + n)`, `Θ(1 + log₂ N)` and `Θ(1 + n·(m + 1))`, each with the size it
-grows in and the scope it is measured over. Nothing else is rendered as a bound, and no probabilistic or case
-claim is invented.
-`explain` adds the per-execution result of every statement and expression, reports known children inside constructs
-the rules do not support, gives each function literal its own scope rather than folding it into the enclosing
-declaration, and shows the evidence and assumptions behind each result.
+- `analyze` reports named functions and methods in source order, including physical
+  locations, time per invocation and any supported storage measures.
+- `explain` adds costs per execution, assumptions and supporting evidence. A known operation
+  can still have a bound when its containing statement is unknown. A function literal has
+  its own invocation scope.
+
+Read the input sizes next to the bound. For example, `Θ(1 + n)` describes a single
+traversal, while the [equal-pair scan](#equal-pair-scan) below has a conditional
+`Θ(1 + n²)` bound. Some searches have separate best and worst cases. An unknown
+result means GoBigO could not establish the cost with the available evidence.
 
 ## Equal-pair scan
 
