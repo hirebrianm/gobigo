@@ -314,7 +314,7 @@ func (a *analyzer) triangularHeader(loop *ast.ForStmt, size *types.Var) (*types.
 	if !ok {
 		return nil, false
 	}
-	index, ok := a.triangularIndex(init)
+	index, ok := a.declaredInteger(init)
 	if !ok || !zeroLiteral(init.Rhs[0]) || a.objectOf(condition.X) != index || a.objectOf(condition.Y) != size {
 		return nil, false
 	}
@@ -342,7 +342,7 @@ func (a *analyzer) triangularInnerHeader(loop *ast.ForStmt, outerIndex, size *ty
 	if a.objectOf(start.X) != outerIndex || !isIntegerLiteral(start.Y, "1") {
 		return nil, false
 	}
-	index, ok := a.triangularIndex(init)
+	index, ok := a.declaredInteger(init)
 	if !ok || a.objectOf(condition.X) != index || a.objectOf(condition.Y) != size {
 		return nil, false
 	}
@@ -371,17 +371,6 @@ func triangularParts(loop *ast.ForStmt) (*ast.AssignStmt, *ast.BinaryExpr, *ast.
 		return nil, nil, nil, false
 	}
 	return init, condition, post, true
-}
-
-// triangularIndex checks that an initialiser declares one fresh integer index and
-// returns its object. What the index starts at is matched by each caller, since the two
-// headers start at different things.
-func (a *analyzer) triangularIndex(init *ast.AssignStmt) (*types.Var, bool) {
-	index := a.objectOf(init.Lhs[0])
-	if index == nil || !isInteger(index.Type()) {
-		return nil, false
-	}
-	return index, true
 }
 
 // triangularGuard checks the inner loop's one body statement, which has to be a single

@@ -134,6 +134,16 @@ func (a *analyzer) declaredScalar(name *ast.Ident) bool {
 	return ok && isFixedWidthScalar(variable.Type())
 }
 
+// declaredInteger resolves the index variable by object identity. Callers
+// check for a single-name short declaration and validate the initializer.
+func (a *analyzer) declaredInteger(init *ast.AssignStmt) (*types.Var, bool) {
+	index := a.objectOf(init.Lhs[0])
+	if index == nil || !isInteger(index.Type()) {
+		return nil, false
+	}
+	return index, true
+}
+
 // isValueReference reports whether an expression is a plain reference to a value
 // rather than an operation that performs work.
 //

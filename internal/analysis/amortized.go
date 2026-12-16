@@ -237,7 +237,7 @@ func (a *analyzer) carriesOuterHeader(loop *ast.ForStmt, parameter *types.Var) (
 	if !ok {
 		return nil, false
 	}
-	index, ok := a.carriesIndex(init)
+	index, ok := a.declaredInteger(init)
 	if !ok || !zeroLiteral(init.Rhs[0]) {
 		return nil, false
 	}
@@ -268,7 +268,7 @@ func (a *analyzer) carriesInnerHeader(loop *ast.ForStmt, index *types.Var) bool 
 	if a.objectOf(init.Rhs[0]) != index {
 		return false
 	}
-	fresh, ok := a.carriesIndex(init)
+	fresh, ok := a.declaredInteger(init)
 	if !ok || fresh == index {
 		return false
 	}
@@ -316,16 +316,6 @@ func carriesParts(loop *ast.ForStmt) (*ast.AssignStmt, *ast.BinaryExpr, ast.Stmt
 		return nil, nil, nil, false
 	}
 	return init, condition, loop.Post, true
-}
-
-// carriesIndex checks that an initialiser declares one fresh integer index and returns
-// its object.
-func (a *analyzer) carriesIndex(init *ast.AssignStmt) (*types.Var, bool) {
-	index := a.objectOf(init.Lhs[0])
-	if index == nil || !isInteger(index.Type()) {
-		return nil, false
-	}
-	return index, true
 }
 
 // amortizedCost requires unconditional constant work for each primitive.

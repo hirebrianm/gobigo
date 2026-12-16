@@ -178,23 +178,24 @@ func isSignedInteger(typ types.Type) bool {
 	return ok && info&types.IsInteger != 0 && info&types.IsUnsigned == 0
 }
 
-// isInteger reports whether a type is any integer of the fixed-width scalar class the
-// rules cover.
+// isInteger accepts signed and unsigned integers, including untyped
+// integer and rune constants. A type parameter does not resolve to a basic type.
 func isInteger(typ types.Type) bool {
 	info, ok := integerInfo(typ)
 	return ok && info&types.IsInteger != 0
 }
 
-// integerInfo returns type flags for a supported fixed-width scalar.
+// integerInfo resolves aliases and named types once for both integer predicates.
 func integerInfo(typ types.Type) (types.BasicInfo, bool) {
-	if !isFixedWidthScalar(typ) {
-		return 0, false
-	}
 	basic, ok := underlyingOf(typ).(*types.Basic)
 	if !ok {
 		return 0, false
 	}
-	return basic.Info(), true
+	info := basic.Info()
+	if info&(types.IsNumeric|types.IsBoolean) == 0 {
+		return 0, false
+	}
+	return info, true
 }
 
 // conditionalTimeReason accounts for a fixed setup and constant work per element.

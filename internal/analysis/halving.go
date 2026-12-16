@@ -462,24 +462,10 @@ func (a *analyzer) halvingVariable(expr ast.Expr, declaration *ast.FuncDecl) (*t
 		return nil, false
 	}
 	parameter := a.declaredParameter(declaration, variable)
-	if parameter == nil || !isIntegerType(parameter.Type()) {
+	if parameter == nil || !isInteger(parameter.Type()) {
 		return nil, false
 	}
 	return parameter, true
-}
-
-// isIntegerType reports whether a checked type is an integer of a fixed width.
-//
-// The assertion is on the type the runtime actually stores, so a named integer type
-// is admitted exactly as its base type is, and every signed and unsigned width is
-// admitted alike. A float, a complex, a boolean, a string, a pointer, a container,
-// a type parameter, and anything the checker typed nothing for are refused.
-func isIntegerType(typ types.Type) bool {
-	basic, ok := underlyingOf(typ).(*types.Basic)
-	if !ok {
-		return false
-	}
-	return basic.Info()&types.IsInteger != 0
 }
 
 // isIntegerLiteral reports whether an expression is the integer literal the shape is
