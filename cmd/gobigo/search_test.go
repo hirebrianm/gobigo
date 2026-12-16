@@ -41,8 +41,7 @@ const (
 
 	// scanLoopReason is the reason the loop keeps, because the scan's cases belong to the
 	// declaration and not to any statement inside it.
-	scanLoopReason = "loops are not supported; the number of iterations depends on a bound this analysis " +
-		"does not evaluate"
+	scanLoopReason = "the analysis could not prove this loop's total cost from its control flow and body"
 )
 
 // scanFields are the fields the declaration's block carries, in the order they sit in.

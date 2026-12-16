@@ -592,8 +592,8 @@ pairs.go
   func CountEqualPairs, line 4: unknown
     CountEqualPairs is not a supported constant-time function: seen holds storage that
     is not fixed-width; call to make is not a supported operation; the cost of a call
-    belongs to its callee, which this analysis does not read; the inclusive cost of a
-    range loop is not composed
+    belongs to its callee, which this analysis does not read; the total cost of this
+    range loop is not established
     size: d = number of distinct values in values, 0 <= d <= len(values), measured over
           one invocation of the declaration
     additional space: Θ(1 + d) (conditional) per invocation
@@ -637,8 +637,8 @@ the allocation succeeds. Time and total space remain unknown. The following exce
 ```text
 lifetime.go
   func Copied, line 4: unknown
-    Copied is not a supported constant-time function: the inclusive cost of a range loop
-    is not composed
+    Copied is not a supported constant-time function: the total cost of this range loop
+    is not established
     size: n = len(rounds) and m = len(values), measured over one invocation of the
           declaration
     additional space: Θ(1 + min(1, n)·m) (conditional) per invocation

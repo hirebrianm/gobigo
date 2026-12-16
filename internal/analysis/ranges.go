@@ -6,18 +6,11 @@ import (
 	"go/types"
 )
 
-// rangeLoopReason is the reason a range loop reports about its own cost.
-//
-// It names the loop construct only. A trip count, where one is established, is
-// reported separately on the result, so this sentence never speaks for it: how many
-// times a body executes and what the loop costs are different facts, and only the
-// latter is a bound.
-const rangeLoopReason = "the inclusive cost of a range loop is not established; composing the loop's trip " +
-	"count with the cost of its body is not performed here"
+// An exact trip count can coexist with an unknown cost per pass.
+const rangeLoopReason = "the total cost of this range loop is not established"
 
-// rangeLoopCause is the root cause an enclosing operation reports in place of the
-// loop's whole reason.
-const rangeLoopCause = "the inclusive cost of a range loop is not composed"
+// Preserve the same reason when reporting the enclosing cost.
+const rangeLoopCause = rangeLoopReason
 
 // linearLoopCause is the root cause an enclosing operation reports in place of a
 // range loop whose inclusive cost the rules proved linear.

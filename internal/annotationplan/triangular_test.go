@@ -229,7 +229,7 @@ func TestDependentPairCountsLandOnTheirOwnFourTargets(t *testing.T) {
 		if hasLabel(request.Annotation.Fields, "Cumulative time") {
 			t.Errorf("line %d states a cumulative figure from a count: %s", request.Target.Range.Start.Line, text)
 		}
-		if strings.Contains(text, "loops are not supported") ||
+		if strings.Contains(text, "could not prove this loop's total cost") ||
 			strings.Contains(text, "conditional execution is not supported") {
 			t.Errorf("line %d keeps a diagnostic its own counts contradict: %s",
 				request.Target.Range.Start.Line, text)

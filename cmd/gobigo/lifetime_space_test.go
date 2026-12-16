@@ -171,7 +171,8 @@ func TestAnnotateCarriesLifetimeStorageAtEveryDetail(t *testing.T) {
 				}
 			}
 			flat := strings.Join(strings.Fields(strings.ReplaceAll(block, "// gobigo+", "")), " ")
-			if !strings.Contains(flat, "Time: unknown (Copied is not a supported constant-time function: the inclusive cost of a range loop is not composed)") {
+			if !strings.Contains(flat, "Time: unknown (Copied is not a supported constant-time function: "+
+				"the total cost of this range loop is not established)") {
 				t.Errorf("Copied's summary does not preserve its unknown-time reason:\n%s", block)
 			}
 			if strings.Contains(block, "Total space:") {

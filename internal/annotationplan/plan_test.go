@@ -26,11 +26,9 @@ const (
 	reasonTypeDecl = "a package-level type declaration introduces a type; no run-time execution is reported for it"
 	reasonVarDecl  = "a package-level var declaration is evaluated during initialization, outside the " +
 		"per-invocation and per-execution scopes this package reports"
-	reasonFor = "loops are not supported; the number of iterations depends on a bound this analysis " +
-		"does not evaluate"
-	reasonRange = "the inclusive cost of a range loop is not established; composing the loop's trip count " +
-		"with the cost of its body is not performed here"
-	causeRange   = "the inclusive cost of a range loop is not composed"
+	reasonFor    = "the analysis could not prove this loop's total cost from its control flow and body"
+	reasonRange  = "the total cost of this range loop is not established"
+	causeRange   = reasonRange
 	reasonBranch = "conditional execution is not supported; how many times a branch runs depends on the " +
 		"condition's value, which this analysis does not evaluate"
 	reasonWalk       = "Walk is not a supported constant-time function: " + reasonFor + "; " + reasonBranch
@@ -509,7 +507,8 @@ func TestUnknownControlFlowKeepsKnownBodyWork(t *testing.T) {
 			{"Time", "unknown (Sum is not a supported constant-time function: " + causeRange + ")"},
 		}},
 		{line: 4, fields: [][2]string{{"Time", "Θ(1)"}}},
-		{line: 5, block: true, fields: [][2]string{{"Time", "unknown (" + reasonRange + ")"}}},
+		// The shorter reason now fits a compact annotation.
+		{line: 5, fields: [][2]string{{"Time", "unknown (" + reasonRange + ")"}}},
 		{line: 6, fields: [][2]string{{"Time", "Θ(1)"}}},
 		{line: 8, fields: [][2]string{{"Time", "Θ(1)"}}},
 	})
@@ -847,8 +846,8 @@ func TestSerializationUsesTheOwnedGrammar(t *testing.T) {
 			name: "an explanation too long for one line is wrapped, not truncated",
 			line: 24,
 			want: "// gobigo:begin\n" +
-				"// gobigo| Time: unknown (loops are not supported; the number of iterations depends on a bound this\n" +
-				"// gobigo+ analysis does not evaluate)\n" +
+				"// gobigo| Time: unknown (the analysis could not prove this loop's total cost from its control flow\n" +
+				"// gobigo+ and body)\n" +
 				"// gobigo:end\n",
 		},
 		{

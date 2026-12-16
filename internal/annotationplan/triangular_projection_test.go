@@ -41,7 +41,7 @@ func TestTriangularProjectionNeedsNoBound(t *testing.T) {
 	proved := annotationFor(outer, targetStmt, triangularIndex(report)[outer.Target.Node])
 	counted := outer
 	counted.Time = analysis.Bound{}
-	counted.Reason = "loops are not supported"
+	counted.Reason = "the analysis could not prove this loop's total cost from its control flow and body"
 	unknown := annotationFor(counted, targetStmt, triangularIndex(stripBound(report))[outer.Target.Node])
 
 	// Only the bound's rendering differs, and the fields stand in the same order, because

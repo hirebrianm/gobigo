@@ -182,10 +182,10 @@ func TestIntegerTraversalRefusalsStayUnknown(t *testing.T) {
 		}
 	}
 	for _, expectation := range []struct{ anchor, reason string }{
-		{"for i := 1; i < n; i++ { c++ }", "loops are not supported"},
-		{"for ; c < n; c++ { c++ }", "loops are not supported"},
-		{"for c < n { c += 1 }", "loops are not supported"},
-		{"for i := range n { i++; c++ }", "range loop is not established"},
+		{"for i := 1; i < n; i++ { c++ }", "could not prove this loop's total cost"},
+		{"for ; c < n; c++ { c++ }", "could not prove this loop's total cost"},
+		{"for c < n { c += 1 }", "could not prove this loop's total cost"},
+		{"for i := range n { i++; c++ }", "the total cost of this range loop is not established"},
 	} {
 		loop := findResult(t, report, integerTraversalFile, analysis.TargetStatement, expectation.anchor)
 		if loop == nil {

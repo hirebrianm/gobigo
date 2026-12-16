@@ -463,7 +463,7 @@ func Walk(n int) int {
 	if loop == nil {
 		t.Fatal("no statement result begins with the loop")
 	}
-	if !strings.Contains(loop.Reason, "loops are not supported") {
+	if !strings.Contains(loop.Reason, "could not prove this loop's total cost") {
 		t.Errorf("reason %q does not name the ordinary unknown for a loop", loop.Reason)
 	}
 	if loop.Halving != nil {
@@ -1498,7 +1498,7 @@ func Depth(n int) int {
 	if sibling == nil {
 		t.Fatal("no statement result begins with the sibling loop")
 	}
-	if !strings.Contains(sibling.Reason, "loops are not supported") {
+	if !strings.Contains(sibling.Reason, "could not prove this loop's total cost") {
 		t.Errorf("reason %q does not name the ordinary unknown for a loop", sibling.Reason)
 	}
 }

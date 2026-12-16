@@ -47,9 +47,9 @@ const (
 	triangularOuter = "for i := 0; i < n; i++ {"
 	triangularInner = "for j := i + 1; j < n; j++ {"
 
-	// genericLoopReason is the reason every unsupported loop carries in every command.
-	genericLoopReason = "loops are not supported; the number of iterations depends on a bound this analysis does " +
-		"not evaluate"
+	// genericLoopReason is the reason a for loop the rules do not recognize carries in
+	// every command.
+	genericLoopReason = "the analysis could not prove this loop's total cost from its control flow and body"
 
 	// lenPrecondition is the one assumption the pair's counts and its cost share.
 	lenPrecondition = "the predeclared len is not shadowed by a declaration in another file of the same package, " +

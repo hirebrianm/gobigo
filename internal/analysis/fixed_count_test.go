@@ -190,7 +190,7 @@ func TestFixedCountLoopRefusalsKeepTheOrdinaryReason(t *testing.T) {
 		if describeBound(*loop) != boundUnknown {
 			t.Errorf("%s: loop reports %s, want it to stay unknown", anchor, describeBound(*loop))
 		}
-		if !strings.Contains(loop.Reason, "loops are not supported") {
+		if !strings.Contains(loop.Reason, "could not prove this loop's total cost") {
 			t.Errorf("%s: reason %q does not name the ordinary unknown for a loop", anchor, loop.Reason)
 		}
 	}
@@ -242,7 +242,8 @@ func Probe(n int) int {
 				t.Errorf("%s has unexpected assumptions or additional facts", tc.code)
 			}
 		}
-		if tc.want == boundUnknown && !strings.Contains(loop.Reason, "range loop is not established") {
+		if tc.want == boundUnknown &&
+			!strings.Contains(loop.Reason, "the total cost of this range loop is not established") {
 			t.Errorf("%s unexpected refusal reason %q", tc.code, loop.Reason)
 		}
 	}

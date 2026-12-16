@@ -6,10 +6,8 @@ import (
 	"go/types"
 )
 
-// forLoopReason is the reason a loop the rules do not recognize reports about its
-// own cost.
-const forLoopReason = "loops are not supported; the number of iterations depends on a bound this analysis " +
-	"does not evaluate"
+// A failed proof applies to this loop, even if other loops in the same file qualify.
+const forLoopReason = "the analysis could not prove this loop's total cost from its control flow and body"
 
 // halvingLoopReason is the reason a halving loop reports about its own cost when the
 // rules established its counts but not their composition into a cost.

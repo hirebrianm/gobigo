@@ -86,7 +86,7 @@ func TestTriangularDerivationRefusesWhatItCannotState(t *testing.T) {
 	}{
 		{"the time was never proved", func(result *analysis.Result) {
 			result.Time = analysis.Bound{}
-			result.Reason = "loops are not supported"
+			result.Reason = "the analysis could not prove this loop's total cost from its control flow and body"
 		}},
 		{"the fact states another size", func(result *analysis.Result) {
 			fact := *result.Triangular

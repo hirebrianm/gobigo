@@ -359,8 +359,8 @@ func TestRefreshReplacesAStaleAnnotation(t *testing.T) {
 		"\n" +
 		"// gobigo:begin\n" +
 		"// gobigo| Function: Add\n" +
-		"// gobigo| Time: unknown (Add is not a supported constant-time function: loops are not supported;\n" +
-		"// gobigo+ the number of iterations depends on a bound this analysis does not evaluate)\n" +
+		"// gobigo| Time: unknown (Add is not a supported constant-time function: the analysis could not\n" +
+		"// gobigo+ prove this loop's total cost from its control flow and body)\n" +
 		"// gobigo:end:sep\n" +
 		"\n" +
 		"// Add sums two counts.\n" +

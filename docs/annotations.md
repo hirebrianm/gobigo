@@ -1647,8 +1647,8 @@ physical memory or garbage-collection prediction.
 // gobigo:begin
 // gobigo| Function: Copied
 // gobigo| Input size: n = len(rounds) and m = len(values)
-// gobigo| Time: unknown (Copied is not a supported constant-time function: the inclusive cost of a
-// gobigo+ range loop is not composed)
+// gobigo| Time: unknown (Copied is not a supported constant-time function: the total cost of this
+// gobigo+ range loop is not established)
 // gobigo| Additional space: Θ(1 + min(1, n)·m) (conditional)
 // gobigo| Output space: Θ(1) (conditional)
 // gobigo| Cumulative allocation: Θ(n·m) (conditional)
@@ -1690,8 +1690,8 @@ two measures with the size and the shared condition stated once.
 // gobigo| Input size: d = number of distinct values in values, 0 <= d <= len(values)
 // gobigo| Time: unknown (CountEqualPairs is not a supported constant-time function: seen holds
 // gobigo+ storage that is not fixed-width; call to make is not a supported operation; the cost of a
-// gobigo+ call belongs to its callee, which this analysis does not read; the inclusive cost of a
-// gobigo+ range loop is not composed)
+// gobigo+ call belongs to its callee, which this analysis does not read; the total cost of this
+// gobigo+ range loop is not established)
 // gobigo| Additional space: Θ(1 + d) (conditional)
 // gobigo| Output space: Θ(1) (conditional)
 // gobigo| Assumptions: make resolves to the built-in; allocation succeeds
