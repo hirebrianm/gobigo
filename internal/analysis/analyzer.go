@@ -55,6 +55,11 @@ type analyzer struct {
 // never executes analyzed code, never mutates the file it was given, and retains
 // no state between calls. It is safe to call concurrently on distinct files.
 func Analyze(file syntax.File) (Report, error) {
+	return analyze(file, nil)
+}
+
+// Collect type dependencies only for callers that request them.
+func analyze(file syntax.File, usage *FileUsage) (Report, error) {
 	parsed, err := fileTree(file)
 	if err != nil {
 		return Report{}, err
@@ -81,7 +86,9 @@ func Analyze(file syntax.File) (Report, error) {
 	a.modelsMathBits = modelsMathBitsImport(parsed)
 	a.indexScalarLeaves(parsed)
 	a.classify(parsed)
-
+	if usage != nil {
+		collectUsage(a, parsed, usage)
+	}
 	return a.report(file), nil
 }
 

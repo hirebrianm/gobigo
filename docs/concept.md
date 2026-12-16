@@ -246,6 +246,20 @@ Additional implemented rules extend those reference cases.
 - [Flat integer switches](analysis.md#one-flat-integer-switch) and
   [fixed-count loops](analysis.md#fixed-count-loops)
 
+### Planned milestone for package-aware analysis
+
+The [budget check](check.md#when-selected-files-disagree-about-a-type) can withhold
+a verdict when selected files disagree about a type. Resolving the actual operation
+requires package context. The next analysis milestone will address that distinction.
+
+- Define which files belong to a build, including build constraints, test packages
+  and generated files. Keep explicit standalone files usable without a module.
+- Resolve types across files and report gaps when the package context is incomplete.
+  Keep dependency loading predictable and state which files the analyzer inspected.
+- Keep the edit boundary at the selected files, even when a proof needs other sources.
+- Test split and combined versions of the same package. Verify that file order,
+  overlapping selections and unrelated packages cannot change a proven result.
+
 ### M7 options
 
 Possible integrations include structured reports, regression checks between revisions,

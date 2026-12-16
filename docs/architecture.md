@@ -92,6 +92,14 @@ path. Ownership, refresh, and writeback all rely on this.
 reaches a built-in is a semantic question, and names such as `len` and `append` may be shadowed. Nothing here
 classifies runtime cost, resolves types, or analyzes control or data flow.
 
+### Selected files and type names
+
+The [budget check](check.md#when-selected-files-disagree-about-a-type) compares type
+names across selected files after single-file analysis. A package-level declaration
+in one file can hide a predeclared type such as `int` in another. The check withholds
+affected bounds before comparing them with the budget. It never loads extra files
+or changes the underlying analysis reports.
+
 ## Conservative constant-time analysis
 
 **`analysis.Analyze`** ([analyzer.go](../internal/analysis/analyzer.go)) classifies the time and logical space of

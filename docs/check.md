@@ -54,6 +54,46 @@ Files are checked independently. An unresolved import or a missing sibling decla
 limit the evidence even for a package that builds. A type-checking gap prevents a pass
 while preserving independent findings. See [the analysis guide](analysis.md) for details.
 
+### When selected files disagree about a type
+
+Suppose `names.go` contains a package-level type alias.
+
+```go
+package demo
+
+type int = string
+```
+
+A second file, `ops.go`, uses that name.
+
+```go
+package demo
+
+func Join(a, b int) int { return a + b }
+```
+
+In this package, `+` concatenates strings. Reading `ops.go` alone makes the same
+expression look like fixed-width addition. Run the check with both files selected.
+
+```bash
+gobigo check --max-time=constant names.go ops.go
+```
+
+The budget check reports `Join` as unknown and exits 3. It names the conflicting type
+and the file that declares it. The check compares selected files in the same directory
+with the same package name. It follows uses through local aliases, package variables,
+constants and functions declared in the same file. It leaves unrelated declarations
+eligible for evaluation. A conflict can also invalidate a bound that would otherwise
+exceed the budget. Independent proven violations still take precedence.
+A statement exemption keeps the remaining statements in an affected function
+inconclusive. Whole-declaration exemptions still apply.
+
+**Selection matters.** Selecting only `ops.go` can still give a constant-time pass.
+The check never looks for unselected siblings. The inventory without a budget,
+`analyze`, `explain` and generated annotations still use each file's own evidence.
+[Package-aware analysis](concept.md#planned-milestone-for-package-aware-analysis)
+is planned.
+
 ## An actual budget report
 
 This is the real output of `gobigo check --max-time=constant` over the same file the

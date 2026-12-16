@@ -23,6 +23,7 @@ Start with the [quickstart](../README.md#quickstart) or [run the examples](../ex
 ## Known limits
 
 Analysis uses one file at a time. Unresolved calls, dynamic dispatch, concurrency and
-data-dependent work can leave costs unknown. Some results depend on assumptions such as
+data-dependent work can leave costs unknown. A [budget check](check.md#when-selected-files-disagree-about-a-type)
+can detect a conflicting type name only when both files are selected. Some results depend on assumptions such as
 a built-in name being unshadowed elsewhere in the package. A complexity bound describes
 how work grows with input size. Use measurements for elapsed time on a particular system.

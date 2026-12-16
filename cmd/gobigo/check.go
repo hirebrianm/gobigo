@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/ast"
 	"io"
+	"path/filepath"
 	"strings"
 
 	"github.com/hirebrianm/gobigo/internal/analysis"
@@ -206,13 +207,12 @@ type checked struct {
 	typeGaps int
 }
 
-// evaluate loads, discovers, analyzes, and evaluates every selected file, and
-// returns what they produced. Every file is processed: a file that cannot be
-// loaded, does not parse completely, cannot be analyzed, or carries an attempted
-// exclusion that is not a valid directive is reported, and the remaining files are
-// still evaluated, so one bad file never hides the findings of a good one.
+// Analyze all selected files before comparing any bounds. A later file
+// can shadow a type used by an earlier one. Independent findings survive
+// load errors, malformed directives and conflicts elsewhere.
 func (r *runner) evaluate(budget complexityqa.Budget, files []string) checked {
 	var result checked
+	var collected []fileEvidence
 	for _, path := range files {
 		found, err := r.declarations(path)
 		if err != nil {
@@ -229,14 +229,118 @@ func (r *runner) evaluate(budget complexityqa.Budget, files []string) checked {
 			result.gaps++
 			continue
 		}
-		result.run = merge(result.run, complexityqa.Budgeted(budget, found.declarations))
 		if typeGap(found.report) {
 			result.typeGaps++
 			r.fileTypeGap(display, found.report)
 		}
 		r.fileLimitations(display, found.file, found.report)
+		collected = append(collected, fileEvidence{
+			display:      display,
+			dir:          filepath.Dir(found.file.Path),
+			pkg:          found.usage.Package,
+			shadows:      found.usage.Shadows,
+			declarations: found.declarations,
+			universe:     found.universe,
+		})
+	}
+	// Bare inventories preserve the single-file analysis results.
+	if budget.Selected() {
+		withholdShadowedBounds(collected)
+	}
+	for _, evidence := range collected {
+		result.run = merge(result.run, complexityqa.Budgeted(budget, evidence.declarations))
 	}
 	return result
+}
+
+// Keep only the evidence needed after visiting a file. The two slices
+// declarations and universe have matching indices.
+type fileEvidence struct {
+	display      string
+	dir          string
+	pkg          string
+	shadows      []analysis.ShadowedType
+	declarations []complexityqa.Declaration
+	universe     []analysis.DeclarationUsage
+}
+
+type shadowConflict struct {
+	// Type is the predeclared type that is shadowed.
+	Type string
+	// File is the display path of the shadowing file.
+	File string
+	// Line is the physical line the shadowing declaration begins on.
+	Line int
+}
+
+// Only files in the same directory and package can share a shadow.
+type shadowGroup struct {
+	dir string
+	pkg string
+}
+
+// Only files that passed discovery, analysis and directive checks participate.
+// The type checker already resolves shadows within the declaring file.
+func withholdShadowedBounds(collected []fileEvidence) {
+	shadows := map[shadowGroup]map[string][]shadowConflict{}
+	for _, evidence := range collected {
+		for _, shadow := range evidence.shadows {
+			group := shadowGroup{dir: evidence.dir, pkg: evidence.pkg}
+			if shadows[group] == nil {
+				shadows[group] = map[string][]shadowConflict{}
+			}
+			shadows[group][shadow.Name] = append(shadows[group][shadow.Name], shadowConflict{
+				Type: shadow.Name,
+				File: evidence.display,
+				Line: shadow.Line,
+			})
+		}
+	}
+	for i := range collected {
+		evidence := &collected[i]
+		group := shadowGroup{dir: evidence.dir, pkg: evidence.pkg}
+		for j := range evidence.declarations {
+			declaration := &evidence.declarations[j]
+			if declaration.Skip.Whole {
+				continue
+			}
+			var conflicts []shadowConflict
+			for _, name := range evidence.universe[j].Universe {
+				conflicts = append(conflicts, shadows[group][name]...)
+			}
+			if len(conflicts) == 0 {
+				continue
+			}
+			// Type names and paths are sorted. Specs follow source order.
+			withholdBound(declaration, shadowReason(conflicts))
+		}
+	}
+}
+
+// Clear the declaration and any remaining direct statements. A partial
+// exemption cannot make a disputed type safe to use as evidence.
+func withholdBound(declaration *complexityqa.Declaration, reason string) {
+	declaration.Bound = analysis.Bound{}
+	declaration.Reason = reason
+	for k := range declaration.Statements {
+		statement := &declaration.Statements[k]
+		if statement.Excluded {
+			continue
+		}
+		statement.Bound = analysis.Bound{}
+		statement.Reason = reason
+	}
+}
+
+func shadowReason(conflicts []shadowConflict) string {
+	clauses := make([]string, 0, len(conflicts))
+	for _, conflict := range conflicts {
+		clauses = append(clauses, fmt.Sprintf(
+			"predeclared type %s is shadowed by %s line %d",
+			conflict.Type, conflict.File, conflict.Line))
+	}
+	return strings.Join(clauses, ". ") +
+		". Single-file analysis cannot verify this bound"
 }
 
 // directives reports every attempted exclusion that is not a valid directive, each
@@ -351,21 +455,17 @@ func (r *runner) fileLimitations(display string, file syntax.File, result analys
 	}
 }
 
-// evaluated is one selected file's analysis: the syntax it was discovered from,
-// the named declarations the check evaluates, the exclusions the file's directives
-// state, and the report those declarations came from, which is what the file's
-// limitations are stated from.
+// A single file still has its syntax tree while diagnostics and exclusions are resolved.
 type evaluated struct {
 	file         syntax.File
 	declarations []complexityqa.Declaration
+	universe     []analysis.DeclarationUsage
+	usage        analysis.FileUsage
 	exemptions   exemption.Result
 	report       analysis.Report
 }
 
-// declarations loads one selected file and returns the named declarations the
-// analysis bounded for it, with the exclusions its directives state attached. The
-// file is read once, through the same read-only loading, discovery, and analysis
-// the read-only commands use.
+// Load and check the selected file once.
 func (r *runner) declarations(path string) (evaluated, error) {
 	snapshots, err := source.Load([]string{path})
 	if err != nil {
@@ -384,34 +484,30 @@ func (r *runner) declarations(path string) (evaluated, error) {
 			report.Escape(parseDetail(file.Diagnostics)))
 	}
 
-	result, err := analysis.Analyze(file)
+	result, usage, err := analysis.AnalyzeWithUsage(file)
 	if err != nil {
 		return evaluated{}, fmt.Errorf("could not be analyzed: %s", report.Escape(err.Error()))
 	}
 	exemptions := exemption.Recognize(snapshots[0], file)
+	declarations, universe := named(result, usage.Declarations, exemptions, file, r.display(path))
 	return evaluated{
 		file:         file,
-		declarations: named(result, exemptions, file, r.display(path)),
+		declarations: declarations,
+		universe:     universe,
+		usage:        usage,
 		exemptions:   exemptions,
 		report:       result,
 	}, nil
 }
 
-// named reduces one file's analysis report to the named declarations a check
-// evaluates: the functions and methods, each with its own physical position, the
-// bound the analysis reported for it, and the exclusions the file's directives
-// state for it. Statements, expressions, and function literals are not named
-// declarations and are not evaluated whole; they are what explain reports, and a
-// statement enters a declaration's evaluation only through a directive that names
-// it.
-//
-// The declaration and its statements are matched to the analysis by syntax node
-// identity, never by position or name, so two methods that share a name and a
-// declaration that appears twice are told apart.
-func named(result analysis.Report, exemptions exemption.Result, file syntax.File, display string) []complexityqa.Declaration {
+// Pair statements and directives by node identity. Filter the parallel
+// usage records in the same pass so declarations on one line remain distinct.
+func named(result analysis.Report, usages []analysis.DeclarationUsage, exemptions exemption.Result,
+	file syntax.File, display string) ([]complexityqa.Declaration, []analysis.DeclarationUsage) {
 	assessed := statementsOf(result)
 	var declarations []complexityqa.Declaration
-	for _, res := range result.Results {
+	var universe []analysis.DeclarationUsage
+	for i, res := range result.Results {
 		if res.Kind != analysis.TargetFunction {
 			continue
 		}
@@ -429,8 +525,9 @@ func named(result analysis.Report, exemptions exemption.Result, file syntax.File
 		// A declaration target this renderer does not know carries no exclusion,
 		// because a directive cannot bind to it, and is evaluated whole.
 		declarations = append(declarations, declaration)
+		universe = append(universe, usages[i])
 	}
-	return declarations
+	return declarations, universe
 }
 
 // skipOf states the exclusions the file's directives place on one declaration: a
