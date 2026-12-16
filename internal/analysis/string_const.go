@@ -7,6 +7,7 @@ import (
 )
 
 // composeStringConst proves Θ(1) for a declaration whose whole body is one return of a compile-time string.
+// A method qualifies when its single receiver passes at fixed cost.
 func (a *analyzer) composeStringConst(declaration *ast.FuncDecl) (classification, bool) {
 	if declaration.Body == nil || len(declaration.Body.List) != 1 {
 		return classification{}, false
@@ -20,8 +21,12 @@ func (a *analyzer) composeStringConst(declaration *ast.FuncDecl) (classification
 		return classification{}, false
 	}
 	signature := function.Signature()
-	if signature.Recv() != nil || signature.Variadic() || signature.TypeParams().Len() != 0 ||
+	if signature.Variadic() || signature.TypeParams().Len() != 0 ||
 		signature.Params().Len() != 0 || signature.Results().Len() != 1 {
+		return classification{}, false
+	}
+	method := signature.Recv() != nil
+	if method && !a.fixedCostReceiver(declaration, function) {
 		return classification{}, false
 	}
 	results := declaration.Type.Results
@@ -48,8 +53,62 @@ func (a *analyzer) composeStringConst(declaration *ast.FuncDecl) (classification
 	if isStringLiteralReturn(closing) {
 		outcome = "one string literal"
 	}
-	return constant([]string{
+	subject := "function"
+	evidence := []string{
 		"the only statement returns a string with a compile-time value",
 		"the expression contains no calls or conversions",
-	}, "the function returns "+outcome+" with no other work, so each invocation takes Θ(1)"), true
+	}
+	if method {
+		subject = "method"
+		evidence = append(evidence, "passing a pointer, a scalar or an empty struct takes constant time for this receiver")
+	}
+	return constant(evidence, "the "+subject+" returns "+outcome+" with no other work, so each invocation takes Θ(1)"), true
+}
+
+// Check the receiver against both the declared type and the method signature.
+func (a *analyzer) fixedCostReceiver(declaration *ast.FuncDecl, function *types.Func) bool {
+	if declaration.Recv == nil || len(declaration.Recv.List) != 1 {
+		return false
+	}
+	field := declaration.Recv.List[0]
+	resolved := types.Unalias(a.evidence.typeOf(field.Type))
+	if resolved == nil || !types.Identical(resolved, function.Signature().Recv().Type()) {
+		return false
+	}
+	if named := receiverNamedType(resolved); named == nil || named.Obj().Pkg() != function.Pkg() {
+		return false
+	}
+	if _, ok := resolved.(*types.Pointer); ok {
+		return true
+	}
+	return isFixedWidthScalar(resolved) || isEmptyStruct(resolved)
+}
+
+// A failed type declaration can leave a name with an invalid underlying
+// type, even when the method signature reports a pointer to that name.
+func receiverNamedType(receiver types.Type) *types.Named {
+	named, ok := types.Unalias(receiver).(*types.Named)
+	if !ok {
+		if pointer, isPointer := receiver.(*types.Pointer); isPointer {
+			named, ok = types.Unalias(pointer.Elem()).(*types.Named)
+		}
+	}
+	if !ok {
+		return nil
+	}
+	if named.Obj() == nil || named.Obj().Pkg() == nil ||
+		named.TypeParams().Len() != 0 || named.TypeArgs().Len() != 0 {
+		return nil
+	}
+	underlying := named.Underlying()
+	if underlying == nil || underlying == types.Typ[types.Invalid] {
+		return nil
+	}
+	return named
+}
+
+// The value receiver rule covers only structs with no fields.
+func isEmptyStruct(typ types.Type) bool {
+	structure, ok := underlyingOf(typ).(*types.Struct)
+	return ok && structure.NumFields() == 0
 }

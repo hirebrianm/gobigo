@@ -296,11 +296,14 @@
 //
 // # Loops over an integer parameter
 //
-// A zeroed accumulator, one loop and a direct return of the accumulator
-// take Θ(1 + N) for N = max(0, n) when the loop counts or sums
-// the indices below n. A range, a counted loop or a condition-only
-// loop such as for i < n { i++ } can qualify. The function must take one plain int and return one
-// unnamed int. This rule supplies time only, with no separate count.
+// A single loop can take Θ(1 + N) time for N = max(0, n) when
+// the function takes one plain int and returns one unnamed int.
+// A zeroed accumulator can count passes or sum the indices below n.
+// A counter can also control its own loop, as in for i < n { i++ }.
+// Alternatively, a range or counted loop can update two fresh integers
+// in one simultaneous assignment and return either one after the loop.
+// Each update reads only those locals and cannot change the limit.
+// This rule supplies time only, with no separate count.
 //
 // # Fixed-count loops
 //
@@ -330,11 +333,12 @@
 //
 // # Constant string returns
 //
-// A non-generic function with no parameters or receiver can return
-// a compile-time string in Θ(1) time. It must contain only the return
-// and have one unnamed string result. The expression must contain no
-// calls or conversions, including apparent built-ins that a sibling
-// file could shadow. This proof applies only to the declaration.
+// A non-generic function or method with no parameters can return
+// a compile-time string in Θ(1) time. A method must receive a pointer,
+// a fixed-width scalar or a struct with no fields. The body consists
+// of one return and the result is an unnamed string. The expression
+// must contain no calls or conversions, including apparent built-ins
+// that a sibling file could shadow. Only the declaration gets this bound.
 //
 // # Logical storage
 //

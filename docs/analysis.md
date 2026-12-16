@@ -295,11 +295,20 @@ fixed-width scalar result. The bound applies to the function. The standalone `if
 const product = "GoBigO"
 
 func Banner() string { return product + " help" }
+
+type Timeout struct{}
+
+func (Timeout) Error() string { return "request timed out" }
 ```
 
-The compiler can determine the entire message before the program runs. GoBigO reports `Θ(1)` per
-invocation of `Banner`. A quoted or raw literal also qualifies. The rule requires a non-generic function
-with no parameters or receiver, a single unnamed `string` result and just one return statement.
+The compiler can determine both messages before the program runs. GoBigO reports `Θ(1)` per
+invocation for both declarations. Both declarations are non-generic and take no parameters.
+Each has one unnamed `string` result and a single return statement. A quoted or raw literal also qualifies.
+
+For methods, GoBigO also checks the cost of passing the receiver. It accepts a pointer to
+an ordinary non-generic named type, or a value whose underlying type is a fixed-width
+number, a boolean or a struct with no fields. For example, `Timeout` has no fields to copy.
+A value receiver with a slice field falls outside this rule even if the method ignores it.
 
 Reading a variable or concatenating text at runtime falls outside this rule. It also excludes calls
 and conversions, even when the checker can fold them in isolation. For example, `min("a", "b")`

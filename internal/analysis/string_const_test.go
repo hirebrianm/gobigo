@@ -137,3 +137,67 @@ func TestStringConstRefusesIllTypedReturn(t *testing.T) {
 		t.Errorf("bound = %s, want %s\n  reason: %s", got, boundUnknown, result.Reason)
 	}
 }
+
+// Each fixture isolates the receiver and method from errors in other cases.
+func TestStringConstMethodReceivers(t *testing.T) {
+	const header = `package demo
+
+type Box struct{}
+type Count int
+type Name string
+type Pair struct{ A, B int }
+type List []int
+type Grid [2]int
+type Slot[T any] struct{}
+type error struct{}
+const fixed = "alpha"
+`
+	const literal = `Label() string { return "alpha" }`
+	for _, tt := range []struct {
+		name, extra, receiver, method, want string
+	}{
+		{"Pointer", "", "b *Box", literal, establishedBound},
+		{"Empty", "", "b Box", literal, establishedBound},
+		{"Blank", "", "_ *Box", literal, establishedBound},
+		{"Unnamed", "", "Count", literal, establishedBound},
+		{"Scalar", "", "c Count", literal, establishedBound},
+		{"PointerToString", "", "b *Name", literal, establishedBound},
+		{"BuiltinName", "", "len *Box", literal, establishedBound},
+		{"LocalType", "", "e error", literal, establishedBound},
+		{"Folded", "", "*Pair", `Label() string { return fixed + "!" }`, establishedBound},
+		{"Nonempty", "", "p Pair", literal, boundUnknown},
+		{"Slice", "", "l List", literal, boundUnknown},
+		{"Array", "", "g Grid", literal, boundUnknown},
+		{"String", "", "Name", literal, boundUnknown},
+		{"GenericPointer", "", "b *Slot[T]", literal, boundUnknown},
+		{"GenericValue", "", "b Slot[T]", literal, boundUnknown},
+		{"Instantiated", "type Item = Slot[int]", "b Item", literal, boundUnknown},
+		{"Missing", "", "b *Missing", literal, boundUnknown},
+		{"UnresolvedBase", "type Broken Missing", "b *Broken", literal, boundUnknown},
+		{"Parameter", "", "b *Box", `Label(s string) string { return "alpha" }`, boundUnknown},
+		{"ShadowedResult", "type string interface{}", "Box", literal, boundUnknown},
+		{"Call", "", "*Pair", `Label() string { return min("alpha", "beta") }`, boundUnknown},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			src := header + tt.extra + "\nfunc (" + tt.receiver + ") " + tt.method + "\n"
+			report, _ := analyzeSource(t, src)
+			result := findResult(t, report, src, analysis.TargetFunction, "func (")
+			if result == nil {
+				t.Fatal("missing method")
+			}
+			if got := describeBound(*result); got != tt.want {
+				t.Fatalf("got %s, want %s (%s)", got, tt.want, result.Reason)
+			}
+			if tt.want == boundUnknown {
+				return
+			}
+			evidence := strings.Join(result.Time.Evidence, " ")
+			if !strings.Contains(evidence, "receiver") || len(result.Time.Assumptions) != 0 || result.Space != nil {
+				t.Errorf("unexpected method evidence: %+v", result)
+			}
+			if !strings.Contains(result.Reason, "the method returns") || strings.Contains(evidence+result.Reason, "alpha") {
+				t.Errorf("unexpected explanation: %s %s", result.Reason, evidence)
+			}
+		})
+	}
+}
