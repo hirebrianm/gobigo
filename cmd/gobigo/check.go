@@ -855,17 +855,12 @@ evidence and not a claim about the file, and a valid file is never read as ill
 typed for a sibling it did not load. Unresolved imports stay a stated
 single-file limitation for the same reason.
 
-This release supports a constant time budget only. A declaration whose bound is
-proved to grow with an input size — today Θ(1 + n), where n is the length of the
-slice a range loop traverses, and Θ(1 + log₂ N), where N is the integer parameter of
-a proved halving declaration or recursion, held at loop entry or at invocation
-respectively and clamped from below at one — is a proven exceedance of it, and the
-finding names the declaration, its bound, the size it grows in, and the budget. Every
-other shape stays inconclusive rather than becoming a violation: a declaration
-whose bound is unknown, conditional, or not established, a loop the rules could
-not cost, an opaque call, or missing evidence. An exceedance is read from the
-bound's own typed growth class and dimension and never from its rendered text, so
-a bound that merely looks like a growing one is not a violation.
+Only the constant time budget is supported. An established bound that grows
+with an input size exceeds this budget. Examples include a full slice traversal,
+a loop over an integer parameter with N = max(0, n), and a halving loop or
+recursion with N = max(1, n). The finding names the declaration, the bound,
+its input size and the selected budget. A conditional bound, an unknown cost
+or missing evidence leaves the finding inconclusive.
 
 Targets: Go files, directories, and recursive patterns such as ./..., in any mix
 and with overlapping targets, resolved against the current directory. Standalone

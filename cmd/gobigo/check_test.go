@@ -1061,3 +1061,31 @@ func TestCheckRendersHostileNamesEscaped(t *testing.T) {
 		t.Errorf("stdout does not spell the control character out: %q", stdout)
 	}
 }
+
+func TestIntegerLoopBudgetAndAnnotations(t *testing.T) {
+	const src = `package demo
+
+func Count(n int) int {
+	c := 0
+	for range n {
+		c++
+	}
+	return c
+}
+`
+	root := workspace(t, map[string]string{"count.go": src})
+	before := snapshotTree(t, root)
+	out, errText, code := execute(t, "check", "--max-time=constant", "count.go")
+	if code != checkNeedsImprovement || !strings.Contains(out, "Θ(1 + N)") ||
+		!strings.Contains(out, "N = max(0, n)") || !strings.Contains(out, "1 over") {
+		t.Errorf("integer budget exit %d\n%s%s", code, out, errText)
+	}
+	if _, errText, code = execute(t, "check", "count.go"); code != checkInconclusive {
+		t.Errorf("bare check exit %d (%s)", code, errText)
+	}
+	out, errText, code = execute(t, "annotate", "--dry-run", "--detail=statements", "count.go")
+	if code != 0 || strings.Count(out, "Time: Θ(1 + N)") != 2 || strings.Contains(out, "Iterations:") {
+		t.Errorf("integer preview exit %d\n%s%s", code, out, errText)
+	}
+	requireTreeUnchanged(t, root, before)
+}

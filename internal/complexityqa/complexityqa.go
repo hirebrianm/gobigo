@@ -658,12 +658,26 @@ func lengthDimensionConsistent(dimension analysis.Dimension) bool {
 	return dimension.Definition == dimension.Symbol+" = len("+dimension.Name+")"
 }
 
-// growingDimensionConsistent checks the length for a single linear range.
+// Single linear bounds use a slice length or a nonnegative integer size.
 func growingDimensionConsistent(dimension analysis.Dimension) bool {
-	if dimension.Symbol != approvedSymbol(dimension.Name) {
+	if dimension.Symbol == approvedSymbol(dimension.Name) {
+		return lengthDimensionConsistent(dimension)
+	}
+	if dimension.Symbol != integerSymbol(dimension.Name) {
 		return false
 	}
-	return lengthDimensionConsistent(dimension)
+	if dimension.Name == "" || dimension.Name == "_" || !token.IsIdentifier(dimension.Name) {
+		return false
+	}
+	return dimension.Definition == dimension.Symbol+" = max(0, "+dimension.Name+")"
+}
+
+// Linear and logarithmic integer sizes use N unless the parameter owns it.
+func integerSymbol(parameterName string) string {
+	if parameterName == "N" {
+		return "M"
+	}
+	return "N"
 }
 
 // approvedSymbol returns the one size symbol a length over a parameter of the given
@@ -680,36 +694,15 @@ func approvedSymbol(parameterName string) string {
 	return "n"
 }
 
-// logarithmicDimensionConsistent reports whether one bound's dimension states a size
-// a reader can resolve for a bound that grows with its logarithm.
-//
-// The consistency is the same three-field agreement growingDimensionConsistent asks of
-// a length, with the one difference that the size here is a value and not a
-// length: the definition must be exactly the clamped entry value of the parameter the
-// dimension names, so a logarithmic bound can never state a size defined by something
-// other than that parameter. Nothing here is read out of prose.
+// Halving uses a lower limit of one because the logarithm needs a positive size.
 func logarithmicDimensionConsistent(dimension analysis.Dimension) bool {
 	if dimension.Name == "" || dimension.Name == "_" || !token.IsIdentifier(dimension.Name) {
 		return false
 	}
-	if dimension.Symbol != logarithmicSymbol(dimension.Name) {
+	if dimension.Symbol != integerSymbol(dimension.Name) {
 		return false
 	}
 	return dimension.Definition == dimension.Symbol+" = max(1, "+dimension.Name+")"
-}
-
-// logarithmicSymbol returns the one size symbol a logarithmic bound growing in a
-// parameter of the given name may carry.
-//
-// N is the symbol such a size is stated in, and it yields when the parameter owns that
-// name, so a parameter named N is stated in M. This is the same choice the analysis
-// makes for its own dimension, restated here as the closed set of symbols a consumer
-// accepts rather than as a rule read from the analysis's text.
-func logarithmicSymbol(parameterName string) string {
-	if parameterName == "N" {
-		return "M"
-	}
-	return "N"
 }
 
 // hasEvidence reports whether every entry of an evidence list names a rule: the

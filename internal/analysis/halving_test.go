@@ -454,7 +454,8 @@ func Walk(n int) int {
 	for i := 0; i < n; i++ {
 		total += i
 	}
-	return total
+	// Returning a different value keeps this outside the integer traversal rule.
+	return total + 1
 }
 `
 	report, _ := analyzeSource(t, src)

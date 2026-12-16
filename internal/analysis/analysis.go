@@ -313,6 +313,14 @@
 // argument evaluation has established constant cost. A wrapper can have
 // a constant body, but calls to the wrapper itself remain unknown.
 //
+// # Loops over an integer parameter
+//
+// A zeroed accumulator, one loop and a direct return of the accumulator
+// take Θ(1 + N) for N = max(0, n) when the loop counts or sums
+// the indices below n. Both integer range and strict counted
+// loops qualify. The function must take one plain int and return one
+// unnamed int. This rule supplies time only, with no separate count.
+//
 // # Fixed-count loops
 //
 // A direct loop such as for i := 0; i < 12; i++ { total += i } costs
@@ -1006,23 +1014,15 @@ type SearchCase struct {
 // so every place either is rendered names the same quantity. The zero Dimension
 // names no size, which is what a bound that grows with no input size carries.
 type Dimension struct {
-	// Name is the parameter name in the analyzed source the size is derived from,
-	// which is what lets a reader find the size in the code. For a range count it
-	// is the parameter whose length the size is; for a halving fact it is the
-	// integer parameter whose value at loop entry the size is defined over.
+	// Name is the parameter the input size is derived from.
 	Name string
-	// Symbol is the size symbol the count and the bound are stated in, which is
-	// carried rather than re-derived so that every place either is rendered refers
-	// to the same letter. Each rule picks it so that no letter names two
-	// quantities at once: the range rule uses "n" unless the parameter is itself
-	// named n, and the halving rule uses "N" unless the parameter is itself named
-	// N, each yielding to "m" and "M" respectively when it is.
+	// Symbol refers to this size in expressions. A single slice normally
+	// uses n and an integer uses N. A collision with the parameter name
+	// changes these to m and M respectively.
 	Symbol string
-	// Definition states the size in the specification's notation. Its left-hand
-	// side is Symbol. A range count writes it as "n = len(values)", where the
-	// length is the one the slice held when the loop was entered; a halving fact
-	// writes it over the parameter's own value rather than a length, clamped from
-	// below at one, as in "N = max(1, n)". Neither is a call the source makes.
+	// Definition ties Symbol to Name, for example "n = len(values)".
+	// Integer loops use "N = max(0, n)" and halving uses "N = max(1, n)".
+	// These definitions are mathematical notation.
 	Definition string
 }
 

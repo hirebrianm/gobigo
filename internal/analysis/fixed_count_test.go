@@ -35,7 +35,7 @@ func Padded(xs []int) int { total := len(xs); for i := 0; i < 4; i++ { total += 
 // Refused headers: a bound that is not the header's own literal, an index the header
 // does not declare fresh, a post statement over another counter, a bound written as a
 // float literal, and a guard of another shape.
-func Named(limit int) int { total := 0; for i := 0; i < limit; i++ { total += i }; return total }
+func Named(limit int) int { total := 0; for i := 0; i < limit+1; i++ { total += i }; return total }
 func AlienPost(step int) int { total := 0; for i := 0; i < 5; step++ { total += i }; return total }
 func Fraction() int { total := 0; for i := 0; i < 4.0; i++ { total += i }; return total }
 func Elsewhere() int { total := 0; for i := 0; i < Max; i++ { total += i }; return total }
@@ -160,7 +160,7 @@ func TestFixedCountLoopStatesOnlyItsOwnTime(t *testing.T) {
 func TestFixedCountLoopRefusalsKeepTheOrdinaryReason(t *testing.T) {
 	report, _ := analyzeSource(t, fixedCountFile)
 	for _, anchor := range []string{
-		"for i := 0; i < limit; i++ {",
+		"for i := 0; i < limit+1; i++ {",
 		"for i := 0; i < 5; step++ {",
 		"for i := 0; i < 4.0; i++ {",
 		"for i := 0; i < Max; i++ {",
@@ -212,7 +212,7 @@ func Probe(n int) int {
 		{"for i := range 0 { total += i }", establishedBound},
 		{"for i := range 9223372036854775807 { total += i }", establishedBound},
 		{"for range 9223372036854775808 { total++ }", boundUnknown},
-		{"for range n { total++ }", boundUnknown},
+		{"for range n+1 { total++ }", boundUnknown},
 		{"for range -5 { total++ }", boundUnknown},
 		{"for range 'x' { total++ }", boundUnknown},
 		{"for range int64(5) { total++ }", boundUnknown},

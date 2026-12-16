@@ -335,6 +335,36 @@ The shorter `for i := range 12 { total += i }` gives the same result. A loop tha
 such as `for range 5 { x += 2 }`, also qualifies. Both forms require an integer literal and the
 same restrictions on the body.
 
+### Loops over an integer parameter
+
+Save this example as `count.go` and run `gobigo explain count.go`.
+
+```go
+package demo
+
+func Count(n int) int {
+    c := 0
+    for range n {
+        c++
+    }
+    return c
+}
+```
+
+The loop and the function each take `Θ(1 + N)` in their own scope, where `N = max(0, n)`.
+For `Count(5)` the increment runs five times. For `Count(0)` and `Count(-5)` the body never runs,
+but the function still initializes and returns the counter. The size measures the value of the
+integer. A parameter named `N` uses `M` for its size. Here `max` is mathematical notation.
+
+The equivalent `for i := 0; i < n; i++ { c++ }` also qualifies. Either form can add the current
+index with `c += i` when the loop declares a fresh index. Only the accumulator may change in the
+body. If the sum overflows, it still takes the same number of steps.
+
+This rule requires a non-generic function with one `int` parameter and one unnamed `int` result.
+The accumulator starts at zero, the loop performs just the increment or addition, and the function
+returns that accumulator directly. GoBigO reports time without a separate iteration count or
+space estimate. `gobigo check --max-time=constant count.go` exits 2 because work grows with `N`.
+
 ### Indexed slice sums
 
 This sum reads each element of `xs` once. Save the example as `sum.go`.

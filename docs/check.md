@@ -33,7 +33,9 @@ A loop's local cost alone cannot establish the cost of the enclosing declaration
 - **Within budget.** The bound must be an established `Θ(1)` with evidence and no assumptions.
 - **Over budget.** Examples include a full traversal taking `Θ(1 + n)`, a halving loop or direct
   halving recursion taking `Θ(1 + log₂ N)`, and nested ranges taking `Θ(1 + n·(m + 1))`.
-  Both size variables matter even if one slice is empty.
+  Both size variables matter even if one slice is empty. A supported
+  [integer loop](analysis.md#loops-over-an-integer-parameter) takes `Θ(1 + N)` for `N = max(0, n)`.
+  It exceeds the constant budget even though the loop skips its body for nonpositive inputs.
 - **Inconclusive.** An opaque call, an unproved cost, a conditional indexed traversal or
   incomplete evidence leaves the unit unclassified against the budget. An exclusion can
   document why expensive work is necessary. It supplies no evidence of a cheaper cost.

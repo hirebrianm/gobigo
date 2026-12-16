@@ -396,6 +396,93 @@ func TestBothApprovedSymbolsAreAdmitted(t *testing.T) {
 	}
 }
 
+func integerValue() analysis.Bound {
+	bound := linear()
+	bound.Expression = "1 + N"
+	bound.Dimension = analysis.Dimension{
+		Name: "n", Symbol: "N", Definition: "N = max(0, n)",
+	}
+	return bound
+}
+
+// Linear time accepts exactly the nonnegative value bound or an existing
+// length dimension. The positive clamp belongs to logarithmic time.
+func TestIntegerValueSizesAreAdmitted(t *testing.T) {
+	ownNameIsSymbol := integerValue()
+	ownNameIsSymbol.Expression = "1 + M"
+	ownNameIsSymbol.Dimension = analysis.Dimension{
+		Name: "N", Symbol: "M", Definition: "M = max(0, N)",
+	}
+	renamed := integerValue()
+	renamed.Dimension = analysis.Dimension{
+		Name: "count", Symbol: "N", Definition: "N = max(0, count)",
+	}
+
+	for name, bound := range map[string]analysis.Bound{
+		"a size stated in N":                        integerValue(),
+		"a parameter that owns the symbol":          ownNameIsSymbol,
+		"a size stated in another parameter's name": renamed,
+	} {
+		fact := complexityqa.FactOf(complexityqa.Declaration{Name: "Count", Bound: bound})
+		if !fact.Supported() || fact.Growth != complexityqa.GrowthLinear {
+			t.Errorf("%s: bound %+v yielded %+v, want the linear class", name, bound, fact)
+		}
+		if fact.Dimension != bound.Dimension {
+			t.Errorf("%s: the fact carried %+v, want %+v", name, fact.Dimension, bound.Dimension)
+		}
+		if verdict := complexityqa.Compare(selected(), fact); verdict != complexityqa.VerdictOver {
+			t.Errorf("%s: verdict = %v, want %v", name, verdict, complexityqa.VerdictOver)
+		}
+	}
+
+	clampedAtOne := integerValue()
+	clampedAtOne.Dimension.Definition = "N = max(1, n)"
+	lengthDefinition := integerValue()
+	lengthDefinition.Dimension.Definition = "N = len(n)"
+	lengthSymbol := linear()
+	lengthSymbol.Dimension.Symbol = "N"
+	wrongSymbol := integerValue()
+	wrongSymbol.Expression = "1 + M"
+	wrongSymbol.Dimension.Symbol = "M"
+	wrongSymbol.Dimension.Definition = "M = max(0, n)"
+	blankName := integerValue()
+	blankName.Dimension.Name = "_"
+	blankName.Dimension.Definition = "N = max(0, _)"
+	badName := integerValue()
+	badName.Dimension.Name = "count-1"
+	badName.Dimension.Definition = "N = max(0, count-1)"
+	wrongExpression := integerValue()
+	wrongExpression.Expression = "1 + M"
+	shadow := integerValue()
+	shadow.Dimension.Name = "N"
+	shadow.Dimension.Definition = "N = max(0, N)"
+	definesANumber := integerValue()
+	definesANumber.Dimension.Definition = "0 = max(0, n)"
+	noDimension := integerValue()
+	noDimension.Dimension = analysis.Dimension{}
+
+	for name, bound := range map[string]analysis.Bound{
+		"invalid identifier":                 badName,
+		"wrong expression":                   wrongExpression,
+		"symbol hiding its parameter":        shadow,
+		"a value size clamped at one":        clampedAtOne,
+		"a value symbol defined by a length": lengthDefinition,
+		"a length symbol stated in N":        lengthSymbol,
+		"a symbol that is not the one taken": wrongSymbol,
+		"a parameter that is the blank":      blankName,
+		"a definition that defines a number": definesANumber,
+		"a value class with no dimension":    noDimension,
+	} {
+		fact := complexityqa.FactOf(complexityqa.Declaration{Name: "Count", Bound: bound})
+		if fact.Supported() {
+			t.Errorf("%s: bound %+v yielded a supported fact %+v", name, bound, fact)
+		}
+		if verdict := complexityqa.Compare(selected(), fact); verdict != complexityqa.VerdictInconclusive {
+			t.Errorf("%s: verdict = %v, want %v", name, verdict, complexityqa.VerdictInconclusive)
+		}
+	}
+}
+
 // TestNestedRangesAreComparedAsPolynomial covers the one growth class the analyzer
 // reaches with two input sizes.
 //

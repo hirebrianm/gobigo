@@ -17,15 +17,7 @@ func Sum(xs []int) int {
  for i := 0; i < len(xs); i++ { total += xs[i] }
  return total
 }`
-	file := syntax.Discover([]source.Snapshot{{Path: "/sum.go", Data: []byte(src)}})[0]
-	parsed, err := fileTree(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a := analyzer{nodes: map[ast.Node]*syntax.Node{}, statements: map[ast.Stmt]classification{},
-		expressions: map[ast.Expr]classification{}, evidence: collectEvidence(parsed, file.TokenFileSet())}
-	a.index(file.Nodes)
-	fn := parsed.Decls[0].(*ast.FuncDecl)
+	a, fn := costFixture(t, src)
 	loop := fn.Body.List[1].(*ast.ForStmt)
 	if _, ok := a.indexedSumFacts(fn); !ok {
 		t.Fatal("valid sum rejected")
@@ -34,4 +26,39 @@ func Sum(xs []int) int {
 	if _, ok := a.indexedSumFacts(fn); ok {
 		t.Fatal("accepted sum without an addition cost")
 	}
+}
+
+func TestIntegerTraversalRequiresEveryCost(t *testing.T) {
+	const src = `package p
+func Count(n int) int {
+ c := 0
+ for range n { c++ }
+ return c
+}`
+	a, fn := costFixture(t, src)
+	if _, _, ok := a.integerTraversalFacts(fn); !ok {
+		t.Fatal("valid traversal rejected")
+	}
+	body := fn.Body.List
+	for _, stmt := range []ast.Stmt{body[0], body[1].(*ast.RangeStmt).Body.List[0], body[2]} {
+		saved := a.statements[stmt]
+		a.statements[stmt] = unknown("missing statement cost")
+		if _, _, ok := a.integerTraversalFacts(fn); ok {
+			t.Errorf("accepted traversal without cost of %T", stmt)
+		}
+		a.statements[stmt] = saved
+	}
+}
+
+func costFixture(t *testing.T, src string) (*analyzer, *ast.FuncDecl) {
+	t.Helper()
+	file := syntax.Discover([]source.Snapshot{{Path: "/sum.go", Data: []byte(src)}})[0]
+	parsed, err := fileTree(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := analyzer{nodes: map[ast.Node]*syntax.Node{}, statements: map[ast.Stmt]classification{},
+		expressions: map[ast.Expr]classification{}, evidence: collectEvidence(parsed, file.TokenFileSet())}
+	a.index(file.Nodes)
+	return &a, parsed.Decls[0].(*ast.FuncDecl)
 }

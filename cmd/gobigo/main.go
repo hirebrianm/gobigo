@@ -87,10 +87,14 @@ nothing and reports inconclusive.
 
 What the analysis reports today:
   Time bounds cover constant-time operations, fixed-count loops, linear
-  slice traversals including indexed sums, logarithmic integer-halving
-  loops, one direct halving recursion, one flat integer switch, one
-  scalar guard return, one constant string return and selected pairs of
-  nested loops.
+  slice traversals including indexed sums, loops over an integer parameter,
+  logarithmic integer halving, one direct halving recursion, integer switches,
+  scalar guard returns, constant string returns and selected nested loops.
+
+  A loop that counts or sums the indices below n can take
+  Θ(1 + N) for N = max(0, n). The function must initialize its accumulator,
+  run the loop and return the accumulator without other work.
+
   Each growing bound names its inputs and scope. Unsupported work stays
   unknown with a reason. A slice's length and capacity are each one
   constant-time read of its descriptor, conditional on len and cap being

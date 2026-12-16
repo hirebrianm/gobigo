@@ -42,12 +42,17 @@ const (
 // literal can give a constant cost without a count. A slice traversal can
 // have an exact count even when its cost is unknown.
 func (a *analyzer) classifyRange(loop *ast.RangeStmt) classification {
-	// The remaining proofs all require a slice parameter.
+	// Integer literals have a fixed iteration count independent of all inputs.
 	if literal, ok := loop.X.(*ast.BasicLit); ok && literal.Kind == token.INT {
 		if class, ok := a.classifyIntRange(loop); ok {
 			return class
 		}
 		return classification{reason: rangeLoopReason, cause: rangeLoopCause}
+	}
+	// A range over an integer parameter is proved as the whole of its declaration, so
+	// the loop's own per-entry bound comes from that same proof.
+	if dimension, ok := a.integerLoopDimension(loop); ok {
+		return linear(integerLoopEvidence(dimension), dimension, integerLoopReason(dimension))
 	}
 	// Handle a supported conditional increment before the straight-line check.
 	if shape, ok := a.conditionalFacts(loop); ok {

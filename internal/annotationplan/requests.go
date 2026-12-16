@@ -316,9 +316,10 @@ func annotationFor(result analysis.Result, kind target, counts *triangularCounts
 		// loop, and a `per execution` figure covers one entry into it.
 		annotation.Fields = append(annotation.Fields, counts.fields...)
 	}
-	if growing && isRange(result.Target.Node) &&
+	if growing && isRange(result.Target.Node) && countedRange(result) &&
 		(bound.Growth == analysis.GrowthLinear || bound.Growth == analysis.GrowthNestedRanges) {
-		// Only the inner range counts iterations per outer iteration.
+		// Only a range the rules actually counted states a body count, and only the
+		// inner range counts iterations per outer iteration.
 		annotation.Fields = append(annotation.Fields,
 			annotate.Field{Label: "Iterations", Value: iterationCount(result)})
 	}
@@ -383,6 +384,12 @@ func caseValue(c analysis.SearchCase, cases *analysis.SearchCases) string {
 		return value + " (" + cases.Certainty.String() + ")"
 	}
 	return value
+}
+
+// A linear time bound alone supplies no iteration count. The outer
+// count of a nested pair lives on the pair rather than on Trips.
+func countedRange(result analysis.Result) bool {
+	return result.Trips != nil || result.NestedRanges != nil
 }
 
 // iterationCount preserves the scope of the range being annotated.

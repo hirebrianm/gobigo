@@ -28,7 +28,7 @@ const (
 	// GrowthLinear is a bound that grows with one input size: Θ(1 + symbol), where
 	// the symbol is the one the bound carries on its Dimension. The bound keeps the
 	// setup visible by adding it to the size instead of simplifying to Θ(symbol),
-	// so it is also a true statement about a zero-length input.
+	// which also covers an empty slice or a nonpositive integer limit.
 	GrowthLinear
 	// GrowthLogarithmic is a bound that grows with the logarithm of one input size:
 	// Θ(1 + log₂ symbol), where the symbol is the one the bound carries on its
