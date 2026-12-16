@@ -181,7 +181,7 @@ func (a *analyzer) classifyDeclaration(funcDecl *ast.FuncDecl) classification {
 	lifts := []func(*ast.FuncDecl) (classification, bool){a.composeLoop, a.composeHalving, a.composeCounterHalving,
 		a.composeRecursion, a.composeIndexed, a.composeIndexedSum, a.composeIntegerTraversal,
 		a.composeTriangular, a.composeSwitch, a.composeGuard,
-		a.composeStringConst, a.composeValueReturn}
+		a.composeStringConst, a.composeValueReturn, a.composeStringRange}
 	for _, lift := range lifts {
 		if lifted, ok := lift(funcDecl); ok {
 			return lifted

@@ -477,6 +477,34 @@ func Term(n int) int {
 }
 ```
 
+### Counting runes in a string
+
+The following loop counts runes. Its running time is linear in the number of **bytes**
+in `s`. Save it as `runes.go` and try `gobigo explain runes.go`.
+
+```go
+package demo
+
+func RuneCount(s string) int {
+    count := 0
+    for range s {
+        count++
+    }
+    return count
+}
+```
+
+For `"a界"`, the loop increments twice while `len(s)` is four. Each step consumes
+one to four bytes. An invalid UTF-8 encoding advances by one byte. For `n` bytes,
+the body runs at least `ceil(n / 4)` times and at most `n` times. The step cost
+is bounded and the setup still runs for an empty string. The loop and the function
+therefore take Θ(1 + n). The report leaves the exact count open.
+
+The counter may also be a zero-valued local declared with `var count int` or the
+named `int` result. The range must use the original `string` parameter directly,
+without iteration variables. The only work in the loop is the counter increment.
+A [constant-time budget](check.md) flags this declaration and exits 2.
+
 ### Indexed slice sums
 
 This sum reads each element of `xs` once. Save the example as `sum.go`.

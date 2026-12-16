@@ -658,18 +658,41 @@ func lengthDimensionConsistent(dimension analysis.Dimension) bool {
 	return dimension.Definition == dimension.Symbol+" = len("+dimension.Name+")"
 }
 
-// Single linear bounds use a slice length or a nonnegative integer size.
+// Single linear bounds use a slice length, a nonnegative integer size, or the one
+// byte-length form the string-range rule states.
 func growingDimensionConsistent(dimension analysis.Dimension) bool {
+	if byteLengthConsistent(dimension) {
+		return true
+	}
 	if dimension.Symbol == approvedSymbol(dimension.Name) {
 		return lengthDimensionConsistent(dimension)
 	}
 	if dimension.Symbol != integerSymbol(dimension.Name) {
 		return false
 	}
-	if dimension.Name == "" || dimension.Name == "_" || !token.IsIdentifier(dimension.Name) {
+	if !namedSize(dimension.Name) {
 		return false
 	}
 	return dimension.Definition == dimension.Symbol+" = max(0, "+dimension.Name+")"
+}
+
+// The string counter may occupy the first available symbol. Both
+// permitted symbols still require an explicit byte-length definition.
+func byteLengthConsistent(dimension analysis.Dimension) bool {
+	if !namedSize(dimension.Name) {
+		return false
+	}
+	if dimension.Definition != dimension.Symbol+" = len("+dimension.Name+") in bytes" {
+		return false
+	}
+	first, alternate := analysis.StringByteSymbols(dimension.Name)
+	return dimension.Symbol == first || dimension.Symbol == alternate
+}
+
+// namedSize reports whether a dimension name is a real, non-blank Go identifier
+// rather than the blank identifier or a malformed name.
+func namedSize(name string) bool {
+	return name != "" && name != "_" && token.IsIdentifier(name)
 }
 
 // Linear and logarithmic integer sizes use N unless the parameter owns it.

@@ -483,6 +483,80 @@ func TestIntegerValueSizesAreAdmitted(t *testing.T) {
 	}
 }
 
+// byteCount is the bound the analyzer reports for a plain rune count over one string
+// parameter: a linear bound whose size is the parameter's byte length, stated in the
+// one special form that rule produces, with the "in bytes" suffix that keeps the byte
+// length distinct from the rune count the loop performs.
+func byteCount(name, symbol string) analysis.Bound {
+	return analysis.Bound{
+		Kind:       analysis.Theta,
+		Expression: "1 + " + symbol,
+		Growth:     analysis.GrowthLinear,
+		Dimension: analysis.Dimension{
+			Name:       name,
+			Symbol:     symbol,
+			Definition: symbol + " = len(" + name + ") in bytes",
+		},
+		Certainty: analysis.CertaintyEstablished,
+		Evidence:  []string{"the body holds exactly one range loop over the string parameter"},
+	}
+}
+
+// A counter can occupy the first symbol. Only the byte form allows the second.
+func TestByteLengthSizesAreAdmitted(t *testing.T) {
+	for _, pair := range [][2]string{
+		{"s", "n"}, {"s", "m"},
+		{"n", "m"}, {"n", "k"},
+		{"m", "n"}, {"m", "k"},
+	} {
+		bound := byteCount(pair[0], pair[1])
+		fact := complexityqa.FactOf(complexityqa.Declaration{Name: "Count", Bound: bound})
+		if !fact.Supported() || fact.Growth != complexityqa.GrowthLinear {
+			t.Errorf("%s over %s: bound %+v yielded %+v, want the linear class",
+				pair[1], pair[0], bound, fact)
+		}
+		if fact.Dimension != bound.Dimension {
+			t.Errorf("%s over %s: the fact carried %+v, want %+v",
+				pair[1], pair[0], fact.Dimension, bound.Dimension)
+		}
+		if verdict := complexityqa.Compare(selected(), fact); verdict != complexityqa.VerdictOver {
+			t.Errorf("%s over %s: verdict = %v, want %v", pair[1], pair[0], verdict, complexityqa.VerdictOver)
+		}
+	}
+
+	missingSuffix := byteCount("s", "m")
+	missingSuffix.Dimension.Definition = "m = len(s)"
+	thirdSymbol := byteCount("s", "k")
+	parameterOwnsSymbol := byteCount("n", "n")
+	symbolIsParameter := byteCount("s", "s")
+	blankName := byteCount("s", "m")
+	blankName.Dimension.Name = "_"
+	blankName.Dimension.Definition = "m = len(_) in bytes"
+	badName := byteCount("s", "m")
+	badName.Dimension.Name = "count-1"
+	badName.Dimension.Definition = "m = len(count-1) in bytes"
+	wrongExpression := byteCount("s", "m")
+	wrongExpression.Expression = "1 + n"
+
+	for name, bound := range map[string]analysis.Bound{
+		"a missing in bytes suffix":              missingSuffix,
+		"the third symbol":                       thirdSymbol,
+		"a symbol the parameter owns":            parameterOwnsSymbol,
+		"a symbol that is the parameter":         symbolIsParameter,
+		"a parameter that is the blank":          blankName,
+		"a parameter that is not an identifier":  badName,
+		"an expression that states another size": wrongExpression,
+	} {
+		fact := complexityqa.FactOf(complexityqa.Declaration{Name: "Count", Bound: bound})
+		if fact.Supported() {
+			t.Errorf("%s: bound %+v yielded a supported fact %+v", name, bound, fact)
+		}
+		if verdict := complexityqa.Compare(selected(), fact); verdict != complexityqa.VerdictInconclusive {
+			t.Errorf("%s: verdict = %v, want %v", name, verdict, complexityqa.VerdictInconclusive)
+		}
+	}
+}
+
 // TestNestedRangesAreComparedAsPolynomial covers the one growth class the analyzer
 // reaches with two input sizes.
 //

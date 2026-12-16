@@ -348,6 +348,12 @@
 // must contain no calls or conversions, including apparent built-ins
 // that a sibling file could shadow. Only the declaration gets this bound.
 //
+// # Rune counts
+//
+// Counting runes with a plain string range takes linear time in the byte
+// length. A range step consumes between one and four bytes, including one
+// for invalid UTF-8. No exact iteration count follows from byte length.
+//
 // # Direct returns
 //
 // Returning an existing string, slice, map, channel, pointer or interface
@@ -1003,10 +1009,12 @@ type Dimension struct {
 	Name string
 	// Symbol refers to this size in expressions. A single slice normally
 	// uses n and an integer uses N. A collision with the parameter name
-	// changes these to m and M respectively.
+	// changes these to m and M respectively. For rune counts the symbol
+	// also avoids the counter name, using the first free one of n, m and k.
 	Symbol string
 	// Definition ties Symbol to Name, for example "n = len(values)".
-	// Integer loops use "N = max(0, n)" and halving uses "N = max(1, n)".
+	// String range counters use "n = len(s) in bytes". Integer loops use
+	// "N = max(0, n)" and halving uses "N = max(1, n)".
 	// These definitions are mathematical notation.
 	Definition string
 }
