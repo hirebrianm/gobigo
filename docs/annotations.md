@@ -1950,9 +1950,9 @@ broader analyzer pipeline, which is out of scope here.
 
 ## 9. Acceptance test matrix
 
-The following tests specify the acceptance criteria for future implementation milestones. Each row states a
-concrete expected outcome. Fixtures are small Go files paired with independently reasoned expectations, per
-the concept document's correctness strategy.
+These scenarios define the annotation contract. Use small Go fixtures with independently
+reasoned expectations, as described in the [correctness strategy](concept.md#8-initial-correctness-strategy).
+The matrix records required outcomes. See the [worked examples](annotation-examples.md) for current output.
 
 | ID | Area | Scenario | Expected outcome |
 | --- | --- | --- | --- |
