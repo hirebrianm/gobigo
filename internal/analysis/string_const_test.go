@@ -9,6 +9,10 @@ import (
 
 // Keep literal text separate from call syntax. The built-ins below
 // could resolve to ordinary functions in a sibling file.
+//
+// A plain return of a package-level variable is proved by the fixed-size value
+// rule instead, so the near miss this group keeps is a variable inside an
+// expression, which no rule folds.
 const stringConstFile = `package demo
 
 const kept = "alpha"
@@ -30,7 +34,7 @@ func Nested() string { return "x" + max("a", "b") }
 func Letter() string { return string(rune(len("A"))) }
 func (r Name) Method() string { return "alpha" }
 
-func Variable() string { return held }
+func NotFolded() string { return held + "!" }
 func Wrapper() string  { return Quoted() }
 func Named() (out string) { return "alpha" }
 func Defined() Name { return "alpha" }
@@ -63,7 +67,7 @@ func TestStringConstConstantTime(t *testing.T) {
 		{"func Nested", boundUnknown, false},
 		{"func Letter", boundUnknown, false},
 		{"func (r Name) Method", boundUnknown, false},
-		{"func Variable", boundUnknown, false},
+		{"func NotFolded", boundUnknown, false},
 		{"func Wrapper", boundUnknown, false},
 		{"func Named", boundUnknown, false},
 		{"func Defined", boundUnknown, false},

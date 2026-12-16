@@ -1,0 +1,233 @@
+package analysis_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/hirebrianm/gobigo/internal/analysis"
+	"github.com/hirebrianm/gobigo/internal/source"
+	"github.com/hirebrianm/gobigo/internal/syntax"
+)
+
+// Every declaration below is one return of a value that already exists, in each of
+// the types the rule covers, reached by identifier, by field or by field chain.
+const valueReturnFile = `package demo
+
+type Box struct {
+	Name string
+	Tags []string
+}
+type Wrap struct{ Box }
+type Names []string
+type Alias = map[string]int
+type Reader interface{ Read() }
+
+var tags = []string{}
+
+func Plain(v string) string                  { return v }
+func Slotted(v []int) []int                  { return v }
+func Named(v Names) Names                    { return v }
+func Mapped(v map[string]int) map[string]int { return v }
+func Aliased(v Alias) Alias                  { return v }
+func Streamed(v chan int) chan int           { return v }
+func Pointed(v *Box) *Box                    { return v }
+func Interfaced(v Reader) Reader             { return v }
+func Held() []string                         { return tags }
+func Field(v *Box) string                    { return v.Name }
+func Chain(v *Box) []string                  { return v.Tags }
+func Wrapped(w *Wrap) []string               { return w.Box.Tags }
+func Parened(v *Box) string                  { return (v.Name) }
+`
+
+// TestValueReturnEstablished pins the supported shapes and what their proof claims.
+func TestValueReturnEstablished(t *testing.T) {
+	report, _ := analyzeSource(t, valueReturnFile)
+	for _, anchor := range []string{"func Plain", "func Slotted", "func Named", "func Mapped", "func Aliased",
+		"func Streamed", "func Pointed", "func Interfaced", "func Held", "func Field", "func Chain",
+		"func Wrapped", "func Parened"} {
+		result := findResult(t, report, valueReturnFile, analysis.TargetFunction, anchor)
+		if result == nil {
+			t.Fatalf("no function result for %q", anchor)
+		}
+		if got := describeBound(*result); got != establishedBound {
+			t.Errorf("%s: bound = %s, want %s\n  reason: %s", anchor, got, establishedBound, result.Reason)
+			continue
+		}
+		// The claim is about traversal only: no storage measure, no assumption, and
+		// no word about allocation or about what a caller does with the result.
+		if result.Space != nil || len(result.Time.Assumptions) != 0 {
+			t.Errorf("%s: carried storage or assumptions: %+v", anchor, result)
+		}
+		joined := strings.Join(result.Time.Evidence, " ")
+		if !strings.Contains(joined, "fixed-size reference or descriptor") || !strings.Contains(joined, "does not traverse") {
+			t.Errorf("%s: evidence does not explain the fixed-size copy: %s", anchor, joined)
+		}
+		if !strings.Contains(result.Reason, "existing reference or descriptor") {
+			t.Errorf("%s: reason %q does not state that nothing is traversed", anchor, result.Reason)
+		}
+		if strings.Contains(joined+result.Reason, "allocat") {
+			t.Errorf("%s: claims something about allocation", anchor)
+		}
+	}
+	// The verified proof is recorded for the one return it was proved on, so the
+	// statement's own result agrees with the declaration's.
+	statement := findResult(t, report, valueReturnFile, analysis.TargetStatement, "return v.Tags")
+	if statement == nil {
+		t.Fatal("no statement result for the proved return")
+	}
+	if got := describeBound(*statement); got != establishedBound {
+		t.Errorf("statement bound = %s, want %s\n  reason: %s", got, establishedBound, statement.Reason)
+	}
+	if len(statement.Time.Evidence) == 0 || carriesAForeignFact(*statement) {
+		t.Errorf("statement carried unexpected facts: %+v", statement)
+	}
+}
+
+// Each fixture below is a near miss the rule must leave unknown. The one supported
+// declaration in the file is the sibling that shows the refusals are specific.
+const valueReturnRefusals = `package demo
+
+type Box struct{ Name string }
+type Pair struct{ Name string }
+type Handle struct{ Name string }
+type Names []string
+
+var plain = "alpha"
+
+func (h *Handle) Title() string   { return h.Name }
+func Deref(v **Box) *Box          { return *v }
+func Subscript(v []string) string { return v[0] }
+func Sliced(v []string) []string  { return v[0:1] }
+func Built() []int                { return make([]int, 0) }
+func Nothing() []int              { return nil }
+func Addressed(v *Box) *Box       { return &Box{} }
+func MethodValue(h *Handle) func() string { return h.Title }
+func Boxing(v string) interface{} { return v }
+func Unboxing(v interface{}) string { return v }
+func Mismatch(v []int) Names      { return v }
+func Aggregate(b Pair) string     { return b.Name }
+func Variadic(v ...string) []string { return v }
+func TwoResults(v string) (string, string) { return v, v }
+func NamedResult(v string) (out string)    { return out }
+func Second(v string) string      { plain = v; return v }
+func Extra(v string) string       { return v; return v }
+`
+
+// TestValueReturnRefusals pins that nothing but a plain existing value is proved.
+func TestValueReturnRefusals(t *testing.T) {
+	report, _ := analyzeSource(t, valueReturnRefusals)
+	if result := findResult(t, report, valueReturnRefusals, analysis.TargetFunction, "func (h *Handle)"); result == nil ||
+		describeBound(*result) != establishedBound {
+		t.Errorf("the well-typed sibling was not proved: %+v", result)
+	}
+	for _, anchor := range []string{"func Deref", "func Subscript", "func Sliced", "func Built", "func Nothing",
+		"func Addressed", "func MethodValue", "func Boxing", "func Unboxing", "func Mismatch", "func Aggregate",
+		"func Variadic", "func TwoResults", "func NamedResult", "func Second", "func Extra"} {
+		result := findResult(t, report, valueReturnRefusals, analysis.TargetFunction, anchor)
+		if result == nil {
+			t.Fatalf("no function result for %q", anchor)
+		}
+		if got := describeBound(*result); got != boundUnknown {
+			t.Errorf("%s: bound = %s, want %s\n  reason: %s", anchor, got, boundUnknown, result.Reason)
+		}
+	}
+}
+
+// A generic result type, a missing variable, an ill-typed expression and a package
+// selector are each refused on their own, so both halves of the type evidence and
+// the field-only rule are pinned beside cases the file proves.
+func TestValueReturnUnresolved(t *testing.T) {
+	for _, src := range []string{
+		"package demo\n\nfunc Generic[T any](v T) T { return v }\n",
+		"package demo\n\nfunc Held(v []int) []int { return absent }\n",
+		"package demo\n\nimport \"os\"\n\nfunc FromPackage() string { return os.DevNull }\n",
+		"package demo\n\ntype Box struct{ Name string }\n\nfunc BadField(v string) string { return v.Name }\n",
+	} {
+		report, _ := analyzeSource(t, src)
+		result := findResult(t, report, src, analysis.TargetFunction, "func ")
+		if result == nil {
+			t.Fatal("no function result")
+		}
+		if got := describeBound(*result); got != boundUnknown {
+			t.Errorf("%s: bound = %s, want %s\n  reason: %s", src, got, boundUnknown, result.Reason)
+		}
+	}
+}
+
+// The receiver is part of the invocation, so it is held to the same restriction the
+// constant-string proof uses, while a pointer to a struct passes.
+func TestValueReturnReceivers(t *testing.T) {
+	const header = `package demo
+
+type Box struct{ Name string }
+type Pair struct{ A, B int }
+type Count int
+type Empty struct{}
+type Slot[T any] struct{}
+
+var plain = "alpha"
+var tags = []string{}
+`
+	for _, tt := range []struct{ name, receiver, method, want string }{
+		{"PointerField", "b *Box", `Title() string { return b.Name }`, establishedBound},
+		{"PointerSelf", "b *Pair", `Self() *Pair { return b }`, establishedBound},
+		{"Scalar", "c Count", `Title() string { return plain }`, establishedBound},
+		{"Empty", "e Empty", `Tags() []string { return tags }`, establishedBound},
+		{"Parameter", "b *Box", `Title(v string) string { return v }`, establishedBound},
+		{"Nonempty", "p Pair", `Title() string { return plain }`, boundUnknown},
+		{"Value", "b Box", `Title() string { return b.Name }`, boundUnknown},
+		{"GenericPointer", "b *Slot[T]", `Title() string { return plain }`, boundUnknown},
+		{"AggregateParam", "b *Box", `Title(p Pair) string { return plain }`, boundUnknown},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			src := header + "\nfunc (" + tt.receiver + ") " + tt.method + "\n"
+			report, _ := analyzeSource(t, src)
+			result := findResult(t, report, src, analysis.TargetFunction, "func (")
+			if result == nil {
+				t.Fatal("missing method")
+			}
+			if got := describeBound(*result); got != tt.want {
+				t.Fatalf("got %s, want %s (%s)", got, tt.want, result.Reason)
+			}
+			if tt.want == boundUnknown {
+				return
+			}
+			joined := strings.Join(result.Time.Evidence, " ")
+			if !strings.Contains(joined, "receiver") || len(result.Time.Assumptions) != 0 || result.Space != nil {
+				t.Errorf("unexpected method evidence: %+v", result)
+			}
+		})
+	}
+}
+
+// A Go type can retain its outer shape when a referenced type is missing.
+func TestValueReturnInvalidComponents(t *testing.T) {
+	for _, definition := range []string{
+		"type MissingType Absent; type Q *MissingType",
+		"type Q []Absent",
+		"type Q = chan Missing",
+		"type Q interface{Missing}",
+		"type Q map[[]int]int",
+		"type Q map[Missing]int",
+		"type Q map[int]Missing",
+	} {
+		src := decl(definition, "func F(x Q)Q{return x}", "func Good(x string)string{return x}")
+		r, _ := analyzeSource(t, src)
+		if !r.IllTyped || declarationOf(t, r, "F").Time.Supported() || !declarationOf(t, r, "Good").Time.Supported() {
+			t.Errorf("%s: invalid or unrelated type handled incorrectly", definition)
+		}
+	}
+}
+
+func TestValueReturnInPackage(t *testing.T) {
+	for _, typ := range []string{"struct{child *Node}", "struct{child *Node; unused int}"} {
+		files, set := syntax.DiscoverTogether([]source.Snapshot{
+			packageInput("tree.go", "type Node "+typ),
+			packageInput("read.go", "func Child(n *Node)*Node{return n.child}"),
+		})
+		r := packageReports(t, files, set)[1]
+		if r.IllTyped || describeBound(declarationOf(t, r, "Child")) != establishedBound {
+			t.Error("unproved recursive type", r.TypeErrors)
+		}
+	}
+}

@@ -144,6 +144,7 @@ one discovered file. The model, rules and evidence are documented in the package
 
 Constant-time operations include fixed-width scalar arithmetic and comparison, slice length and capacity reads,
 supported scalar indexing, [fixed-width conversions](analysis.md#fixed-width-scalar-conversions),
+[direct returns of existing values](analysis.md#direct-returns-of-existing-values),
 a direct call to a scalar leaf in the checked sources, a short-circuit `&&` or `||` over two
 independently proved constant boolean operands, and the two modeled `math/bits` wrappers. Opaque calls, other
 imported operations, unsupported conversions and ill-typed subtrees remain unknown. The engine checks both sides of

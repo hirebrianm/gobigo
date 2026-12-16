@@ -340,6 +340,14 @@
 // must contain no calls or conversions, including apparent built-ins
 // that a sibling file could shadow. Only the declaration gets this bound.
 //
+// # Direct returns
+//
+// Returning an existing string, slice, map, channel, pointer or interface
+// value copies a fixed-size reference or descriptor. This proof covers
+// the sole return statement and its enclosing declaration. It requires
+// identical types, a variable or resolved field path, fixed-cost inputs
+// and one unnamed result. It does not establish a storage bound.
+//
 // # Logical storage
 //
 // Result.Space distinguishes working storage from output per invocation.

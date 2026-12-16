@@ -548,14 +548,10 @@ func (a *analyzer) classifyIncDec(incdec *ast.IncDecStmt) classification {
 
 // classifyReturn classifies a return statement.
 //
-// A return evaluates its result expressions and hands them to the caller, so each
-// result must be a supported scalar operation and every declared result of the
-// enclosing function must itself be a fixed-width scalar. Returning an aggregate,
-// a pointer, an interface value, or a value through a generic parameter is
-// reported unknown, and so is a bare return from a function whose named results
-// are aggregates: the rules justify no bound for the copy the return performs,
-// which is not a claim that the copy is non-constant. An implicit conversion is
-// never trusted to make an unsupported result supported.
+// The general return rule requires fixed-width scalar expressions and
+// result types. A verified direct return of a reference or descriptor
+// already has a statement result from composeValueReturn. No other
+// return inherits that proof.
 func (a *analyzer) classifyReturn(returnStmt *ast.ReturnStmt) classification {
 	haveResults := len(returnStmt.Results) > 0
 	var failed causeSet

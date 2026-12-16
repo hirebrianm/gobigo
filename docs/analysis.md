@@ -337,9 +337,35 @@ an ordinary non-generic named type, or a value whose underlying type is a fixed-
 number, a boolean or a struct with no fields. For example, `Timeout` has no fields to copy.
 A value receiver with a slice field falls outside this rule even if the method ignores it.
 
-Reading a variable or concatenating text at runtime falls outside this rule. It also excludes calls
-and conversions, even when the checker can fold them in isolation. For example, `min("a", "b")`
-could call a function named `min` in another file. The proof applies to the declaration alone.
+Concatenating text at runtime falls outside the constant-string rule. It also excludes
+calls and conversions, even when the checker can fold them in isolation. For example,
+`min("a", "b")` could call a function named `min` in another file. The proof applies
+to the declaration alone.
+
+### Direct returns of existing values
+
+Returning a slice passes its descriptor. The number of elements makes no difference to
+the time for this return. Save the following as `record.go` and run `gobigo explain record.go`.
+
+```go
+package demo
+
+type Record struct{ data []byte }
+
+func (r *Record) Data() []byte { return r.data }
+```
+
+Both `Data` and its return statement take Θ(1). The caller receives a slice sharing
+the original backing array. Copying elements or processing the result is separate work.
+
+The same reasoning applies to an existing string, map, channel, pointer or interface
+value. The only statement must return a variable or a resolved field path. Its type
+must match the single unnamed result exactly. The function must be non-generic and
+non-variadic. Each parameter must have fixed scalar or descriptor cost. Methods follow
+the [same receiver restrictions](#constant-string-returns) as constant-string returns.
+
+This rule excludes calls, indexing, slice expressions and conversions to an interface.
+It establishes no storage bound and makes no allocation guarantee.
 
 ### Fixed-count loops
 
