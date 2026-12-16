@@ -338,6 +338,14 @@
 // have constant cost. The second return may follow the if or appear in
 // an else block. The declaration retains all three sets of assumptions.
 //
+// # Constant string returns
+//
+// A non-generic function with no parameters or receiver can return
+// a compile-time string in Θ(1) time. It must contain only the return
+// and have one unnamed string result. The expression must contain no
+// calls or conversions, including apparent built-ins that a sibling
+// file could shadow. This proof applies only to the declaration.
+//
 // # Logical storage
 //
 // Result.Space distinguishes working storage from output per invocation.

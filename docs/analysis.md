@@ -289,6 +289,22 @@ This rule covers a single `if` without an initializer and one return per path. I
 a non-generic, non-variadic function with named scalar or slice parameters and one unnamed
 fixed-width scalar result. The bound applies to the function. The standalone `if` stays unknown.
 
+### Constant string returns
+
+```go
+const product = "GoBigO"
+
+func Banner() string { return product + " help" }
+```
+
+The compiler can determine the entire message before the program runs. GoBigO reports `Θ(1)` per
+invocation of `Banner`. A quoted or raw literal also qualifies. The rule requires a non-generic function
+with no parameters or receiver, a single unnamed `string` result and just one return statement.
+
+Reading a variable or concatenating text at runtime falls outside this rule. It also excludes calls
+and conversions, even when the checker can fold them in isolation. For example, `min("a", "b")`
+could call a function named `min` in another file. The proof applies to the declaration alone.
+
 ### Fixed-count loops
 
 The loop below runs 12 times for every call. Save the example as `fixed.go`.
