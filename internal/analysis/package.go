@@ -38,9 +38,19 @@ func AnalyzePackage(files []syntax.File, fset *token.FileSet) ([]Report, error) 
 	typeCheck(fset, &shared, selected[order[0]].parsed.Name.Name, trees, func(err error) {
 		attribute(owners, fset, selected, err)
 	})
+	// Build one leaf index before classifying any callers. Each analyzer
+	// checks its own declarations with its own syntax and diagnostics.
+	prepared := make([]*analyzer, len(selected))
+	leaves := map[*types.Func]bool{}
+	for _, index := range order {
+		a := preparePackageFile(&selected[index], shared, leaves)
+		a.indexScalarLeaves(selected[index].parsed)
+		prepared[index] = a
+	}
 	reports := make([]Report, len(files))
 	for index := range selected {
-		reports[index] = classifyFile(&selected[index], shared)
+		prepared[index].classify(selected[index].parsed)
+		reports[index] = prepared[index].report(selected[index].file)
 	}
 	return reports, nil
 }
@@ -159,17 +169,17 @@ func mark(evidence *evidence, position syntax.Position) {
 	evidence.problems = append(evidence.problems, newProblem(position))
 }
 
-// Each file has its own classification state backed by shared checker maps.
-func classifyFile(selected *packageFile, shared evidence) Report {
+// Each file has its own classification state, discovery nodes and import
+// modeling, backed by the shared checker maps and the one leaf index of the
+// selection.
+func preparePackageFile(selected *packageFile, shared evidence, scalarLeaves map[*types.Func]bool) *analyzer {
 	selected.evidence.types = shared.types
 	selected.evidence.defs = shared.defs
 	selected.evidence.uses = shared.uses
 	selected.evidence.selections = shared.selections
 	selected.evidence.collectImports(selected.parsed)
-	a := newAnalyzer(selected.file, selected.evidence)
+	a := newAnalyzer(selected.file, selected.evidence, scalarLeaves)
 	a.packageMode = true
 	a.modelsMathBits = modelsMathBitsImport(selected.parsed)
-	a.indexScalarLeaves(selected.parsed)
-	a.classify(selected.parsed)
-	return a.report(selected.file)
+	return a
 }

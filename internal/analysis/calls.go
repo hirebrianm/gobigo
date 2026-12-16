@@ -79,9 +79,10 @@ func scalarResult(function *types.Func) bool {
 	return result.Name() == "" && isFixedWidthScalar(result.Type())
 }
 
-// classifyLeafCall handles calls to functions declared with a body in
-// this file. Only a leaf with an independently proved constant argument
-// earns a bound. Other callees in the index get an explicit reason.
+// classifyLeafCall handles calls to functions declared with a body in the
+// analyzed scope: this file for Analyze, the selection for AnalyzePackage.
+// Only a leaf with an independently proved constant argument earns a bound.
+// Other callees in the index get an explicit reason.
 func (a *analyzer) classifyLeafCall(ident *ast.Ident, call *ast.CallExpr) (classification, bool) {
 	callee, _ := a.evidence.object(ident).(*types.Func)
 	leaf, declared := a.scalarLeaves[callee]
@@ -90,8 +91,9 @@ func (a *analyzer) classifyLeafCall(ident *ast.Ident, call *ast.CallExpr) (class
 	}
 	name := callee.Name()
 	if !leaf {
-		return unknown(fmt.Sprintf("the call to %s is not a supported operation; this file declares it, but "+
-			"its declaration is not a scalar leaf, so no constant cost is established for it", name)), true
+		return unknown(fmt.Sprintf("the call to %s is not a supported operation; %s declares it, but "+
+			"its declaration is not a scalar leaf, so no constant cost is established for it", name,
+			a.calleeScope())), true
 	}
 	if call.Ellipsis.IsValid() {
 		return unknown(fmt.Sprintf("%s is called with an ellipsis, so the invocation is not the supported "+
@@ -115,7 +117,17 @@ func (a *analyzer) classifyLeafCall(ident *ast.Ident, call *ast.CallExpr) (class
 		return unsupported(fmt.Sprintf("the call to %s cannot be classified because its argument must have "+
 			"established constant time", name), leafArgumentCause(child)), true
 	}
-	return promote(leafCallEvidence(name, argument), leafCallReason(name), child), true
+	return promote(a.leafCallEvidence(name, argument), leafCallReason(name), child), true
+}
+
+// calleeScope words a statement about where a callee's declaration is. An
+// isolated analysis has only the file it was given, and a selection says
+// neither "this file" nor a path for a sibling.
+func (a *analyzer) calleeScope() string {
+	if a.packageMode {
+		return "the package"
+	}
+	return "this file"
 }
 
 // leafArgumentCause names why one argument cannot carry the call. An argument the
@@ -131,12 +143,14 @@ func leafArgumentCause(child classification) string {
 	return "the argument is not an established unconditional constant-time operation"
 }
 
-// leafCallEvidence names the facts one supported scalar-leaf call rests on, one
-// clause per fact, and names the callee the checker resolved rather than the text
-// the source spelled.
-func leafCallEvidence(name string, argument ast.Expr) []string {
+// Identify the resolved callee and the scope used to check its definition.
+func (a *analyzer) leafCallEvidence(name string, argument ast.Expr) []string {
+	resolved := "a function object the package declares as "
+	if !a.packageMode {
+		resolved = "the function object this file declares as "
+	}
 	return []string{
-		"the checker resolved the callee to the function object this file declares as " + name,
+		"the checker resolved the callee to " + resolved + name,
 		"that declaration is a scalar leaf, one named scalar parameter, one unnamed scalar result, and a body " +
 			"of one return with no call, index, dereference, division, shift or external read",
 		"the argument " + describe(argument) + " is an established unconditional Θ(1) operation with real " +

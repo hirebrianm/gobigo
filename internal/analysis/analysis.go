@@ -1004,11 +1004,8 @@ type Report struct {
 	Path string
 	// Results holds one entry per classified target, in discovery order.
 	Results []Result
-	// Limitations states what this analysis could not establish about the file
-	// as a whole: the single-file evidence assumption that bounds every result,
-	// every import this analysis did not load, and whether the checker reported
-	// problems in the file's own code. It is never empty, because the single-file
-	// assumption always applies.
+	// Limitations lists the scope of the type evidence, unloaded imports
+	// and any gaps the checker reported in this file.
 	Limitations []string
 	// IllTyped reports that the type checker found a problem in the file's own
 	// code. A file whose only problem is an import this analysis does not load is

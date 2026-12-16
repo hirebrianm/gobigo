@@ -108,6 +108,11 @@ It checks a single package in path order and returns reports in the caller's ord
 Each file owns its diagnostics. This matters when two files have a declaration at
 the same byte offset or a line directive assigns a different filename.
 
+Before classifying callers, each file contributes its [scalar leaves](analysis.md#one-call-one-leaf)
+to a shared index. The key is the function object resolved by the checker. This lets a
+caller use a sibling definition without confusing it with a local variable of the same name.
+A leaf cannot call another function, so indexing never follows a call chain.
+
 Imports remain unloaded. The caller chooses which snapshots belong together.
 Single-file analysis and annotation continue to use the original file alone.
 

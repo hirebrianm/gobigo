@@ -1,13 +1,14 @@
 package analysis_test
 
 import (
-	"github.com/hirebrianm/gobigo/internal/analysis"
-	"github.com/hirebrianm/gobigo/internal/source"
-	"github.com/hirebrianm/gobigo/internal/syntax"
 	"go/token"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/hirebrianm/gobigo/internal/analysis"
+	"github.com/hirebrianm/gobigo/internal/source"
+	"github.com/hirebrianm/gobigo/internal/syntax"
 )
 
 func packageInput(path, code string) source.Snapshot {
@@ -115,6 +116,119 @@ func TestPackageCycleFailsClosed(t *testing.T) {
 		if v.Kind == analysis.TargetFunction && v.Supported() {
 			t.Error("cyclic type earned a bound")
 		}
+	}
+}
+
+// Change one requirement at a time and check which file owns any type error.
+func TestPackageScalarLeafCallAcrossFiles(t *testing.T) {
+	const leaf = "func Twice(x int) int { return x + x }"
+	for _, tc := range []struct {
+		name, callee, call, reason string
+		supported                  bool
+		leafBroken, callerBroken   bool
+	}{
+		{name: "a sibling leaf", callee: leaf, call: "Twice(x)", reason: "call of the scalar leaf Twice",
+			supported: true},
+		{name: "the callee takes two parameters", callee: "func Twice(x, y int) int { return x + y }",
+			call: "Twice(x)", reason: "the package declares it", callerBroken: true},
+		{name: "the callee's body calls itself", callee: "func Twice(x int) int { return Twice(x) }",
+			call: "Twice(x)", reason: "the package declares it"},
+		{name: "the callee's body holds a problem", callee: "func Twice(x int) int { return x + wrong }",
+			call: "Twice(x)", reason: "the package declares it", leafBroken: true},
+		{name: "the callee is declared nowhere", call: "Twice(x)", callerBroken: true,
+			reason: "call to Twice is not a supported operation"},
+		{name: "an argument of a type the parameter does not take", callee: leaf, call: `Twice("doubled")`,
+			reason: "not a resolved fixed-width scalar", callerBroken: true},
+		{name: "an argument with the wrong arity", callee: leaf, call: "Twice(x, x)",
+			reason: "wrong number of arguments", callerBroken: true},
+		{name: "an argument the rules cannot bound", callee: leaf, call: "Twice(len(xs))",
+			reason: "not an established unconditional constant-time operation"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			use := "func Use(x int, xs []int) int { return " + tc.call + " }"
+			selection := []source.Snapshot{packageInput("caller.go", use)}
+			if tc.callee != "" {
+				selection = append([]source.Snapshot{packageInput("leaf.go", tc.callee)}, selection...)
+			}
+			files, set := syntax.DiscoverTogether(selection)
+			reports := packageReports(t, files, set)
+			caller := reports[len(files)-1]
+			result := onlyResultAt(t, caller, "package p\n"+use+"\n", tc.call, analysis.TargetExpression, "")
+			if result.Time.Supported() != tc.supported {
+				t.Errorf("the call is %s, want supported = %v\n  reason: %s",
+					describeBound(result), tc.supported, result.Reason)
+			}
+			if !strings.Contains(result.Reason, tc.reason) {
+				t.Errorf("reason %q does not contain %q", result.Reason, tc.reason)
+			}
+			// Each file carries its own diagnostics, so a problem in one never marks
+			// the other's declarations, and an uncheckable callee is never a leaf.
+			if got := caller.IllTyped; got != tc.callerBroken {
+				t.Errorf("the caller file is ill typed = %v, want %v: %v", got, tc.callerBroken, caller.TypeErrors)
+			}
+			if tc.callee != "" {
+				if got := reports[0].IllTyped; got != tc.leafBroken {
+					t.Errorf("the sibling file is ill typed = %v, want %v: %v", got, tc.leafBroken,
+						reports[0].TypeErrors)
+				}
+			}
+		})
+	}
+}
+
+// Splitting or reordering declarations must preserve the call bound.
+func TestPackageScalarLeafCallOrder(t *testing.T) {
+	const leaf = "func Twice(x int) int { return x + x }"
+	const use = "func Use(x int) int { return Twice(x) }"
+	combined := syntax.Discover([]source.Snapshot{packageInput("combined.go", leaf+"\n"+use)})
+	alone, err := analysis.Analyze(combined[0])
+	if err != nil || alone.IllTyped {
+		t.Fatalf("invalid combined fixture: %v", err)
+	}
+	want := describeBound(leafCallResult(t, alone))
+	for _, layout := range []struct {
+		name      string
+		selection []source.Snapshot
+	}{
+		{"one file, leaf first", []source.Snapshot{packageInput("only.go", leaf+"\n"+use)}},
+		{"one file, caller first", []source.Snapshot{packageInput("only.go", use+"\n"+leaf)}},
+		{"two files, leaf first", []source.Snapshot{
+			packageInput("leaf.go", leaf), packageInput("caller.go", use)}},
+		{"two files, caller first", []source.Snapshot{
+			packageInput("caller.go", use), packageInput("leaf.go", leaf)}},
+	} {
+		t.Run(layout.name, func(t *testing.T) {
+			files, set := syntax.DiscoverTogether(layout.selection)
+			var call analysis.Result
+			for _, report := range packageReports(t, files, set) {
+				for _, result := range report.Results {
+					if strings.Contains(result.Reason, "call of the scalar leaf") {
+						call = result
+					}
+				}
+			}
+			if got := describeBound(call); got != want {
+				t.Errorf("the call is %s, want %s\n  reason: %s", got, want, call.Reason)
+			}
+			declared := "a function object the package declares as Twice"
+			if !containsEvidence(call.Time.Evidence, declared) {
+				t.Errorf("the call evidence lacks %q: %v", declared, call.Time.Evidence)
+			}
+		})
+	}
+}
+
+// A local variable can hide a leaf with the same name.
+func TestPackageScalarLeafCallMatchesObjectIdentity(t *testing.T) {
+	const use = "func Use(x int) int { Twice := func(y int) int { return y }; return Twice(x) }"
+	files, set := syntax.DiscoverTogether([]source.Snapshot{
+		packageInput("leaf.go", "func Twice(x int) int { return x + x }"), packageInput("caller.go", use),
+	})
+	report := packageReports(t, files, set)[1]
+	call := onlyResultAt(t, report, "package p\n"+use+"\n", "Twice(x)", analysis.TargetExpression, "")
+	if call.Time.Supported() || !strings.Contains(call.Reason, "the cost of a call belongs to its callee") {
+		t.Errorf("the call is %s, want the unknown of an unresolved callee\n  reason: %s",
+			describeBound(call), call.Reason)
 	}
 }
 

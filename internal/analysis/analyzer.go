@@ -25,8 +25,10 @@ type analyzer struct {
 	// expressions memoizes the classification of each expression, for the same
 	// reason.
 	expressions map[ast.Expr]classification
-	// scalarLeaves maps each function declared with a body in this file to
-	// its eligibility for direct calls. Missing keys have no known body.
+	// scalarLeaves maps each function declared with a body to its eligibility for
+	// direct calls. Missing keys have no known body. Analyze holds one index of the
+	// file it was given; AnalyzePackage shares one index of the whole selection,
+	// filled before any traversal begins.
 	scalarLeaves map[*types.Func]bool
 	// modelsMathBits indicates an eligible import binding.
 	modelsMathBits bool
@@ -74,7 +76,7 @@ func analyze(file syntax.File, usage *FileUsage) (Report, error) {
 			"cannot be gathered", file.Path)
 	}
 
-	a := newAnalyzer(file, collectEvidence(parsed, fset))
+	a := newAnalyzer(file, collectEvidence(parsed, fset), map[*types.Func]bool{})
 	a.modelsMathBits = modelsMathBitsImport(parsed)
 	a.indexScalarLeaves(parsed)
 	a.classify(parsed)
@@ -101,16 +103,16 @@ func validatedTree(file syntax.File) (*ast.File, error) {
 // newAnalyzer prepares the state one file's analysis needs around its evidence.
 //
 // Every map it creates belongs to that file alone, so a file never reads another
-// file's nodes, classifications or caches. The evidence it holds may be shared
-// with a sibling, because it is keyed by the syntax nodes of one tree, which are
-// distinct per file.
-func newAnalyzer(file syntax.File, ev evidence) *analyzer {
+// file's nodes, classifications or caches. The evidence it holds and the leaf
+// index it is given may be shared with a sibling, because both are keyed by
+// objects that are distinct per declaration.
+func newAnalyzer(file syntax.File, ev evidence, scalarLeaves map[*types.Func]bool) *analyzer {
 	a := &analyzer{
 		evidence:     ev,
 		nodes:        map[ast.Node]*syntax.Node{},
 		statements:   map[ast.Stmt]classification{},
 		expressions:  map[ast.Expr]classification{},
-		scalarLeaves: map[*types.Func]bool{},
+		scalarLeaves: scalarLeaves,
 		cumulative:   map[ast.Node]*Cumulative{},
 	}
 	a.index(file.Nodes)
