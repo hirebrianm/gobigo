@@ -37,6 +37,9 @@
 // source with it. File nodes in particular do not span the snapshot: trailing
 // comments and newlines lie beyond the last declaration.
 //
+// DiscoverTogether gives a caller the shared file set for checking a
+// batch of syntax trees together. Offsets and line numbers stay file-local.
+//
 // # Excerpts
 //
 // File.Excerpt returns the snapshot's own bytes for one discovered node's physical
@@ -222,12 +225,8 @@ func (f File) MatchesSnapshot(snapshot source.Snapshot) bool {
 // token.File, so a consumer can run a checker over this result's syntax tree
 // and resolve the positions that tree already carries.
 //
-// A checker resolves a position against the file set that produced it, and
-// discovery does not export its own file set. AddExistingFiles registers this
-// result's token.File in a new set unchanged, so the positions the syntax
-// tree holds — and therefore the ranges Node.Range reports — resolve
-// identically. Nothing is reparsed and no position is synthesized, so a
-// consumer cannot drift away from the nodes discovery reported.
+// AddExistingFiles preserves the original token positions. A single-file
+// checker can use this set even when the file came from a larger batch.
 //
 // The returned set belongs to the caller and is never retained by this
 // package. A File this package did not discover has no token file and yields
@@ -322,29 +321,37 @@ func (f File) Excerpt(node *Node) (string, bool) {
 // rather than failing the discovery of the others. Discover never reads from
 // the file system, never modifies a snapshot, and never executes analyzed
 // code.
+//
+// Each result carries its own token file, so a consumer that needs the whole
+// batch in one position space uses DiscoverTogether instead.
 func Discover(snapshots []source.Snapshot) []File {
-	files := make([]File, 0, len(snapshots))
-	for _, snapshot := range snapshots {
-		files = append(files, discover(snapshot))
-	}
+	files, _ := DiscoverTogether(snapshots)
 	return files
 }
 
-// discover parses one snapshot and records its syntax.
-func discover(snapshot source.Snapshot) File {
-	// Each snapshot owns its file set. go/token resolves a position against
-	// whichever file set created it and reports nonsense rather than an error
-	// when given one from another set, so positions are never shared.
-	//
-	// The snapshot bytes are passed as src, which go/parser takes directly:
-	// it reopens a file only when src is absent, and a []byte is never absent.
-	// Parsing therefore never touches the file system, and a nil snapshot is
-	// parsed as empty source rather than read back from disk.
+// DiscoverTogether returns the same files as Discover and the file set
+// used to parse them. Each snapshot occupies a distinct range of token
+// positions, even when parsing fails. The caller owns the returned set.
+// An empty batch returns a usable empty set.
+func DiscoverTogether(snapshots []source.Snapshot) ([]File, *token.FileSet) {
 	fset := token.NewFileSet()
+	files := make([]File, 0, len(snapshots))
+	for _, snapshot := range snapshots {
+		files = append(files, discover(fset, snapshot))
+	}
+	return files, fset
+}
+
+// discover parses one snapshot into the batch's file set and records its
+// syntax.
+func discover(fset *token.FileSet, snapshot source.Snapshot) File {
+	// ParseFile registers its file at the next free base. Save it before
+	// parsing so even empty or malformed snapshots have the right token file.
+	base := fset.Base()
 	parsed, err := parser.ParseFile(fset, snapshot.Path, snapshot.Data, parser.ParseComments|parser.SkipObjectResolution)
 
 	file := File{Path: snapshot.Path, Complete: err == nil}
-	tf := registeredFile(fset)
+	tf := fset.File(token.Pos(base))
 	file.tf = tf
 	file.Diagnostics = diagnostics(tf, snapshot.Path, err)
 	file.Comments = parsed.Comments
@@ -360,20 +367,6 @@ func discover(snapshot source.Snapshot) File {
 	// content. The digest covers the snapshot as given, BOM included.
 	file.digest = sha256.Sum256(snapshot.Data)
 	return file
-}
-
-// registeredFile returns the token file go/parser registered for the snapshot.
-// ParseFile adds exactly one file per call — even when the source is empty or
-// malformed — so the first registered file is the snapshot's. token.FileSet's
-// own File lookup is not usable here: it resolves only positions the caller
-// already holds, and the file's base position is not one of them.
-func registeredFile(fset *token.FileSet) *token.File {
-	var found *token.File
-	fset.Iterate(func(f *token.File) bool {
-		found = f
-		return false
-	})
-	return found
 }
 
 // diagnostics converts a parse error into per-problem diagnostics.
