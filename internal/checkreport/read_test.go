@@ -2,6 +2,7 @@ package checkreport_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -15,27 +16,31 @@ import (
 // report below is built through complexityqa's aggregation and checkreport.New,
 // then marshaled with the same encoder the CLI uses.
 
+const separatorText = "a < b & c > d mid\u2028 line \u2029 break"
+
 // richReport builds one report carrying every entry shape: established, over,
 // conditional, unknown and missing findings, a wholly skipped declaration, a
 // partially checked one with a missing statement, a type-gap context file, and
 // two declarations that repeat one name on one line.
 func richReport(t *testing.T) checkreport.Report {
+	established := constantBound()
+	established.Evidence = []string{established.Evidence[0] + " " + separatorText}
 	skipped := complexityqa.Declaration{
 		File: "a.go", Line: 10, Name: "(T).Dump", Bound: linearBound(),
-		Skip: complexityqa.Skip{Whole: true, Line: 7, Reason: "debug aid"},
+		Skip: complexityqa.Skip{Whole: true, Line: 7, Reason: "a debug aid " + separatorText},
 	}
 	partial := complexityqa.Declaration{
 		File: "a.go", Line: 14, Name: "Sum", Bound: linearBound(),
-		Skip: complexityqa.Skip{Excluded: []complexityqa.Excluded{{Line: 20, Reason: "intentional"}}},
+		Skip: complexityqa.Skip{Excluded: []complexityqa.Excluded{{Line: 20, Reason: "intentional " + separatorText}}},
 		Statements: []complexityqa.Statement{
 			{Line: 20, Bound: linearBound(), Reason: "excluded", Excluded: true},
 			{Line: 21, Bound: constantBound(), Reason: "constant work"},
 			{Line: 22, Bound: linearBound(), Reason: "a range loop"},
-			{Line: 23, Missing: true, Reason: "no rule applies"},
+			{Line: 23, Missing: true, Reason: "no rule applies " + separatorText},
 		},
 	}
 	declarations := []complexityqa.Declaration{
-		{File: "a.go", Line: 3, Name: "Answer", Bound: constantBound(), Reason: "a reason"},
+		{File: "a.go", Line: 3, Name: "Answer", Bound: established, Reason: "a reason"},
 		{File: "a.go", Line: 5, Name: "init", Bound: nestedBound(), Reason: "nested ranges"},
 		{File: "a.go", Line: 5, Name: "init", Bound: analysis.Bound{}, Reason: "unsupported construct"},
 		{File: "b.go", Line: 8, Name: "Pairs", Bound: triangularBound(), Reason: "dependent pair"},
@@ -52,21 +57,27 @@ func richReport(t *testing.T) checkreport.Report {
 
 func roundTrip(t *testing.T, data string, want checkreport.Report) {
 	t.Helper()
-	got, err := checkreport.Decode([]byte(data))
+	input := []byte(data)
+	got, err := checkreport.Decode(input)
 	if err != nil {
 		t.Fatalf("Decode: %v", err)
+	}
+	if string(input) != data {
+		t.Error("Decode modified its input")
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("decoded report differs from the one encoded:\ngot  %+v\nwant %+v", got, want)
 	}
 }
 
-// TestDecodeRoundTrip proves the unmodified output of the encoder decodes to
-// the report it was built from, in every formatting the task allows: exact
-// bytes, the CLI's trailing newline, indentation, and re-escaping.
 func TestDecodeRoundTrip(t *testing.T) {
 	report := richReport(t)
 	data := marshal(t, report)
+	for _, escape := range []string{`\u0026`, `\u003c`, `\u003e`, `\u2028`, `\u2029`} {
+		if !strings.Contains(data, escape) {
+			t.Fatalf("the CLI encoder left %s unescaped in %s", escape, data)
+		}
+	}
 	indented, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
 		t.Fatalf("indent: %v", err)
@@ -81,6 +92,9 @@ func TestDecodeRoundTrip(t *testing.T) {
 		// "o" occurs only inside JSON strings here, never in a literal or a
 		// structural byte, so escaping it exercises re-escaping safely.
 		{"re-escaped", strings.ReplaceAll(data, "o", `\u006f`)},
+		{"raw separators", strings.NewReplacer(
+			`\u0026`, "&", `\u003c`, "<", `\u003e`, ">", `\u2028`, "\u2028", `\u2029`, "\u2029",
+		).Replace(data)},
 	}
 	for _, variant := range variants {
 		t.Run(variant.name, func(t *testing.T) {
@@ -333,22 +347,72 @@ func TestDecodeRejectsBlankAssumptionInConditional(t *testing.T) {
 	}
 }
 
-// TestDecodeDoesNotMutateInput proves the decoder leaves its input untouched
-// and returns the zero Report on every refusal.
-func TestDecodeDoesNotMutateInput(t *testing.T) {
-	data := []byte(marshal(t, richReport(t)))
-	original := append([]byte(nil), data...)
-	if _, err := checkreport.Decode(data); err != nil {
-		t.Fatalf("Decode: %v", err)
-	}
-	if string(data) != string(original) {
-		t.Error("Decode modified its input")
-	}
+func TestDecodeFailureReturnsZeroReport(t *testing.T) {
 	for _, bad := range []string{"", "null", "[]", `{"schema":`, marshal(t, checkreport.Report{Schema: "x"})} {
-		if got, err := checkreport.Decode([]byte(bad)); err == nil || !reflect.DeepEqual(got, checkreport.Report{}) {
+		input := []byte(bad)
+		if got, err := checkreport.Decode(input); err == nil || !reflect.DeepEqual(got, checkreport.Report{}) {
 			t.Errorf("Decode(%q) = %+v, %v; want the zero Report and an error", bad, got, err)
 		}
+		if string(input) != bad {
+			t.Error("Decode modified invalid input")
+		}
 	}
+}
+
+func BenchmarkDecodeReport(b *testing.B) {
+	input, err := largeReport()
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		report, err := checkreport.Decode(input)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if len(report.Findings) != 10000 {
+			b.Fatalf("decoded %d findings, want 10000", len(report.Findings))
+		}
+	}
+}
+
+// Include escaped evidence and both forms of exemption in a CLI-sized report.
+func largeReport() ([]byte, error) {
+	bounds := []analysis.Bound{constantBound(), linearBound(), nestedBound(), triangularBound()}
+	for i := range bounds {
+		bounds[i].Evidence = []string{bounds[i].Evidence[0] + " while a < b & b > 0"}
+	}
+	files := make([]checkreport.File, 0, 40)
+	for i := range 40 {
+		files = append(files, checkreport.File{Path: fmt.Sprintf("pkg/file%02d.go", i), Selected: true})
+	}
+	declarations := make([]complexityqa.Declaration, 0, 10002)
+	for i := range 10000 {
+		declarations = append(declarations, complexityqa.Declaration{
+			File: files[i%len(files)].Path, Line: 3 + i, Name: fmt.Sprintf("Work%d", i),
+			Bound:  bounds[i%len(bounds)],
+			Reason: "the body holds a supported loop",
+		})
+	}
+	declarations = append(declarations,
+		complexityqa.Declaration{
+			File: "pkg/file00.go", Line: 20003, Name: "Dump", Bound: linearBound(),
+			Skip: complexityqa.Skip{Whole: true, Line: 20002, Reason: "a debug aid"},
+		},
+		complexityqa.Declaration{
+			File: "pkg/file01.go", Line: 20007, Name: "Sum", Bound: linearBound(),
+			Skip: complexityqa.Skip{Excluded: []complexityqa.Excluded{{Line: 20008, Reason: "intentional"}}},
+			Statements: []complexityqa.Statement{
+				{Line: 20008, Reason: "excluded", Excluded: true},
+				{Line: 20009, Bound: constantBound(), Reason: "constant work"},
+				{Line: 20010, Bound: linearBound(), Reason: "a range loop"},
+				{Line: 20011, Missing: true, Reason: "no rule applies"},
+			},
+		},
+	)
+	budget := selectedBudget()
+	summary := complexityqa.Aggregate(budget, complexityqa.Budgeted(budget, declarations), 0, 0)
+	return json.Marshal(checkreport.New(summary, true, files))
 }
 
 // The document-editing helpers below address one member of a marshaled report

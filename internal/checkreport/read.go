@@ -21,7 +21,10 @@ func Decode(data []byte) (Report, error) {
 	if err := json.Unmarshal(data, &report, json.RejectUnknownMembers(true)); err != nil {
 		return Report{}, fmt.Errorf("checkreport: %w", err)
 	}
-	encoded, err := json.Marshal(report)
+	// encoding/json escapes < > & U+2028 and U+2029 everywhere, so a raw one
+	// rules out its output. The scan only picks the escaping to compare against.
+	escaped := !bytes.ContainsAny(data, "<>&") && !bytes.Contains(data, []byte("\u2028")) && !bytes.Contains(data, []byte("\u2029"))
+	encoded, err := json.Marshal(report, jsontext.EscapeForHTML(escaped), jsontext.EscapeForJS(escaped))
 	if err != nil {
 		return Report{}, fmt.Errorf("checkreport: cannot re-encode the decoded report: %w", err)
 	}
@@ -115,7 +118,13 @@ func filesOf(report Report) (map[string]bool, error) {
 
 // declarationsOf rebuilds the run for the budget evaluator to verify.
 func declarationsOf(report Report, selected map[string]bool, budget complexityqa.Budget) (complexityqa.Run, error) {
-	var run complexityqa.Run
+	// Each capacity is the length of the decoded list it fills, never a counter
+	// in the document, which stays untrusted until agrees checks it.
+	run := complexityqa.Run{
+		Findings: make([]complexityqa.Finding, 0, len(report.Findings)),
+		Skipped:  make([]complexityqa.Skipped, 0, len(report.Skipped)),
+		Partial:  make([]complexityqa.Partial, 0, len(report.Partial)),
+	}
 	for i, finding := range report.Findings {
 		at := fmt.Sprintf("findings[%d]", i)
 		if err := identity(at, finding.File, finding.Name, finding.Line, selected); err != nil {
@@ -177,6 +186,8 @@ func declarationsOf(report Report, selected map[string]bool, budget complexityqa
 		}
 		partial := complexityqa.Partial{
 			Declaration: complexityqa.Declaration{File: entry.File, Name: entry.Name, Line: entry.Line},
+			Excluded:    make([]complexityqa.Excluded, 0, len(entry.Excluded)),
+			Assessed:    make([]complexityqa.Assessed, 0, len(entry.Assessed)),
 		}
 		for j, excluded := range entry.Excluded {
 			eat := fmt.Sprintf("%s.excluded[%d]", at, j)
