@@ -8,25 +8,12 @@ import (
 	"github.com/hirebrianm/gobigo/internal/syntax"
 )
 
-// classify walks the file once and records a result for every target.
+// classify reports targets in the same depth-first order as discovery.
+// Whole-body rules can inspect a subtree before the walk reaches it.
+// The analyzer caches statement and expression results for reuse.
 //
-// One traversal visits every node exactly once, so no subtree is rescanned and no
-// node produces two results. The rules are pure functions of the syntax tree and
-// the evidence, and their outcomes are memoized per node, so a statement that is
-// also composed into its enclosing declaration's bound is evaluated once and not
-// twice.
-//
-// The traversal descends on its own: a control structure's unknown result and the
-// results of the statements inside it are produced by the same pass, because
-// "what does this statement cost per execution" is a separate question from "how
-// many times does the enclosing construct execute it".
-//
-// Results come out in discovery order because this walk and the discovery walk
-// visit the same tree in the same depth-first pre-order, so no reordering is
-// needed. Type expressions are not descended into: a union in a constraint is a
-// binary expression and a generic instantiation is a call in the tree, but nothing
-// evaluates type syntax, so recording one would report work the program never
-// performs.
+// Keep reporting children when a parent is unknown. Skip type syntax
+// so a constraint union cannot count as a runtime binary operation.
 func (a *analyzer) classify(parsed *ast.File) {
 	ast.Inspect(parsed, func(n ast.Node) bool {
 		switch node := n.(type) {
@@ -48,8 +35,7 @@ func (a *analyzer) classify(parsed *ast.File) {
 	})
 }
 
-// recordFunction records the result of one function declaration or function
-// literal, per invocation of it.
+// Functions and closures have a cost per invocation.
 func (a *analyzer) recordFunction(decl ast.Node) {
 	discovered := a.nodes[decl]
 	if discovered == nil {
@@ -66,13 +52,9 @@ func (a *analyzer) recordFunction(decl ast.Node) {
 	}
 }
 
-// recordExpression records the expression-level result of one call or binary
-// operation, through the same memo the statement enclosing it composes, so the
-// expression is evaluated once and reported once.
-//
-// A proved halving loop records cumulative work on the guard expression
-// and its direct body statements. Only the matched guard carries this
-// record. Its subexpressions retain their own per-evaluation costs.
+// Report calls and binary expressions at their cost per evaluation.
+// A matched halving guard can also carry cumulative work. Its operands
+// retain their own costs.
 func (a *analyzer) recordExpression(expr ast.Expr) {
 	if discovered := a.nodes[expr]; discovered != nil {
 		classified := a.classifyExpr(expr)
@@ -81,27 +63,20 @@ func (a *analyzer) recordExpression(expr ast.Expr) {
 	}
 }
 
-// recordStatement records the result of one executable statement.
-//
-// A bare block and an empty statement are structural: they perform nothing of
-// their own, so they get no record, and the statements they hold are recorded on
-// their own.
+// Skip structural nodes while continuing into their children.
 func (a *analyzer) recordStatement(stmt ast.Stmt) {
 	if isStructural(stmt) {
 		return
 	}
 	if discovered := a.nodes[stmt]; discovered != nil {
 		classified := a.classifyStatement(stmt)
-		// The enclosing loop is visited before this statement, so a record for a
-		// direct statement of a proved body is already here. It rides along beside
-		// the classification and changes none of it.
+		// An enclosing loop can supply a separate cumulative cost
+		// before the walk reaches this statement.
 		classified.cumulative = a.cumulative[stmt]
 		a.add(discovered, TargetStatement, "", classified)
 	}
 }
 
-// isStructural reports whether a statement is a container rather than an
-// operation a function performs.
 func isStructural(stmt ast.Stmt) bool {
 	switch stmt.(type) {
 	case *ast.BlockStmt, *ast.EmptyStmt:
@@ -111,15 +86,8 @@ func isStructural(stmt ast.Stmt) bool {
 	}
 }
 
-// recordPackageDeclaration records a package-level declaration.
-//
-// Initialization is neither a function invocation nor a statement execution, so a
-// package-level declaration is reported as outside the scopes this package
-// classifies rather than given a bound. The reason differs per keyword, because
-// they do not run the same way: a var declaration is evaluated during
-// initialization, while a const or type declaration performs no run-time work at
-// all. The expressions a var declaration holds still get their own records, so no
-// work disappears.
+// Package initialization falls outside the per-invocation model.
+// Explain each declaration by keyword and still visit its initializers.
 func (a *analyzer) recordPackageDeclaration(decl *ast.GenDecl) {
 	if parent := a.parentOf(decl); parent != nil {
 		// Inside a function body this is a DeclStmt, which has its own record.
@@ -162,13 +130,9 @@ func (a *analyzer) parentOf(n ast.Node) *syntax.Node {
 	return discovered.Parent
 }
 
-// classifyDeclaration classifies one function or method declaration per
-// invocation.
-//
-// Try whole-body proofs before ordinary statement composition. A loop
-// can contribute growing work, and a switch, a guard return or a
-// recursive call can be unknown in isolation even when the full body
-// has a proven cost.
+// Try whole-body proofs first. A loop can contribute growing work,
+// and a recursive call may have a known cost only in its enclosing
+// declaration.
 func (a *analyzer) classifyDeclaration(funcDecl *ast.FuncDecl) classification {
 	if funcDecl.Body == nil {
 		return unknown(fmt.Sprintf("%s is declared without a body; its cost is not established by this file",
@@ -200,11 +164,8 @@ func (a *analyzer) classifyDeclaration(funcDecl *ast.FuncDecl) classification {
 	return unsupported(funcDecl.Name.Name+" is not a supported constant-time function", composed.cause)
 }
 
-// classifyClosure classifies one function literal per invocation of the literal.
-//
-// The literal's own classification composes its body exactly as for a
-// declaration. Whether and when it is invoked is a question for the enclosing
-// code, and this result says nothing about it.
+// A closure uses constant-time composition per invocation. Whole-body
+// rules for named declarations do not apply here.
 func (a *analyzer) classifyClosure(literal *ast.FuncLit) classification {
 	if literal.Body == nil {
 		return unknown("the function literal has no body; its cost is not established")
@@ -220,22 +181,9 @@ func (a *analyzer) classifyClosure(literal *ast.FuncLit) classification {
 	return unsupported("the function literal is not a supported constant-time closure", composed.cause)
 }
 
-// composeBody composes the inclusive classification of a body's statements
-// executed once.
-//
-// A body is constant only when every statement in it is constant: the cost of a
-// body is the sum of the costs of what it performs, so one unsupported statement
-// makes the whole unknown rather than being skipped. The unsupported statements
-// are named by their root causes, so the reason points at them without repeating
-// every explanation below them. The assumptions of the supported statements are
-// carried up, so a body whose only weakness is an assumption stays conditional
-// rather than collapsing to unknown.
-//
-// A statement whose bound grows with an input size is not a constant, so it is
-// never summed into one here. This is the composition a function literal and every
-// declaration that is not lifted use, and it is the reason a supported linear child
-// cannot be collapsed into a Θ(1) in any context: the sum is over per-execution
-// bounds and a growing bound is not one of them.
+// composeBody requires constant work for every statement. Unsupported
+// or growing children supply root causes for an unknown result.
+// Otherwise the body inherits the assumptions of its statements.
 func (a *analyzer) composeBody(statements []ast.Stmt) classification {
 	var failed causeSet
 	var assumptions []string
@@ -243,9 +191,7 @@ func (a *analyzer) composeBody(statements []ast.Stmt) classification {
 		child := a.classifyStatement(stmt)
 		failed.add(child)
 		if child.growing() {
-			// The statement's assumptions are not carried up with it: the body
-			// asserts nothing at all, so there is no bound for an assumption to
-			// qualify.
+			// An unknown body has no bound for these assumptions to qualify.
 			continue
 		}
 		assumptions = appendAssumptions(assumptions, child.assumptions...)

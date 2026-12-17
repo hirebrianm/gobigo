@@ -53,9 +53,14 @@ no record. Check `partial` before treating a pass as whole-declaration coverage 
 The `time` object describes one invocation or statement execution and carries `kind` (`theta` or `unknown` for check
 results), `expression`, `certainty`, `growth`, `dimensions`, `assumptions` and `evidence`. Growth is `constant`,
 `logarithmic`, `linear`, `sequential`, `nested`, `triangular` or `unknown`. Each dimension lists its `name`, `symbol`
-and `definition` in expression order. Read `verdict` directly. A measured bound alone cannot tell you whether the
-user selected a budget. A [half-open search](analysis.md#half-open-binary-search)
-has logarithmic growth, but the budget stays inconclusive because the bound assumes the built-in `len`.
+and `definition` in expression order.
+
+Read `verdict` directly. For example, both searches below are inconclusive under a constant budget.
+
+- [Half-open binary search](analysis.md#half-open-binary-search) has a logarithmic bound
+  conditional on the built-in `len`.
+- [Range membership](analysis.md#testing-membership) has established best and worst cases.
+  JSON reports `unknown` for the single time bound. Use `explain` to see both cases.
 
 Paths under the working directory are relative and others are absolute. JSON preserves filename characters, including
 newlines, and paths must be valid UTF-8. Treat filenames and reasons as data and escape them before terminal display.

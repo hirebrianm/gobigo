@@ -7,13 +7,15 @@ Start with [worked reports](analysis-report.md) or find the relevant rule.
 
 | Topic | Patterns |
 | --- | --- |
-| Scalars | [Conversions](#fixed-width-scalar-conversions), [nil](#comparisons-with-nil), [switches](#one-flat-integer-switch), [guards](#one-scalar-guard-return), [strings](#constant-string-returns) |
-| Slices | [Capacity](#slice-capacity), [range](#slice-traversal-counts), [fixed work per element](#fixed-work-per-slice-element), [indexed sums](#indexed-slice-sums), [first match](#first-match-with-range), [membership](#testing-membership), [two traversals](#two-sequential-traversals) |
-| Counts | [Fixed loops](#fixed-count-loops), [integer loops](#loops-over-an-integer-parameter), [digits](#fixed-base-digit-loops), [bytes](#reading-a-string-length), [runes](#counting-runes-in-a-string), [rune search](#finding-a-rune), [cumulative work](#cumulative-work-per-body-statement) |
+| Scalars | [Conversions](#fixed-width-scalar-conversions), [nil](#comparisons-with-nil), [switches](#one-flat-integer-switch), [guards](#one-scalar-guard-return) |
+| Slices | [Capacity](#slice-capacity), [range](#slice-traversal-counts), [per-element work](#fixed-work-per-slice-element), [indexed sums](#indexed-slice-sums), [two traversals](#two-sequential-traversals) |
+| Strings | [Byte length](#reading-a-string-length), [rune count](#counting-runes-in-a-string), [conversions](#converting-a-string-backed-value) |
+| Search | [First match](#first-match-with-range), [rune position](#finding-a-rune), [membership](#testing-membership), [binary search](#iterative-binary-search), [half-open search](#half-open-binary-search) |
+| Loops | [Fixed counts](#fixed-count-loops), [integer ranges](#loops-over-an-integer-parameter), [halving](#halving-an-integer), [digits](#fixed-base-digit-loops), [powers](#exponentiation-by-squaring), [cumulative work](#cumulative-work-per-body-statement) |
 | Pairs | [Equal pairs](#equal-pair-scan), [nested ranges](#nested-slice-ranges) |
-| Halving | [Loops](#halving-an-integer), [powers](#exponentiation-by-squaring), [binary search](#iterative-binary-search), [half-open search](#half-open-binary-search) |
 | Recursion | [Halving](#one-halving-recursion), [decreasing by one](#decreasing-by-one) |
-| Calls and returns | [Direct returns](#direct-returns-of-existing-values), [addresses](#returning-an-address), [string conversions](#converting-a-string-backed-value), [leaf calls](#one-call-one-leaf), [slice scans](#returning-the-result-of-a-slice-scan), [standard operations](#two-modeled-standard-operations) |
+| Returns | [Existing values](#direct-returns-of-existing-values), [addresses](#returning-an-address), [constant strings](#constant-string-returns) |
+| Calls | [Leaf calls](#one-call-one-leaf), [slice scans](#returning-the-result-of-a-slice-scan), [standard operations](#two-modeled-standard-operations) |
 | Other measures | [Amortized cost](#amortized-time-for-binary-carries), [logical storage](#logical-storage) |
 
 ## How analyze and explain report
@@ -509,7 +511,7 @@ For a valid receiver, `DataPtr` returns one pointer in **Θ(1)** time and meets
 the budget. The array stays in place. Increasing its length leaves the cost
 of taking its address unchanged.
 
-The [direct return restrictions](#direct-returns-of-existing-values) apply.
+The [same signature restrictions](#direct-returns-of-existing-values) apply.
 GoBigO accepts a field path through a pointer receiver or pointer parameter,
 and the address of a package variable or one of its fields. A composite
 literal such as `&Block{}` constructs a new value and needs a separate proof.

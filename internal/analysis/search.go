@@ -8,39 +8,29 @@ import (
 	"strings"
 )
 
-// The names the two cases are carried by, and the scope both bounds are measured
-// over. They are the analysis's own vocabulary, not text a consumer reads back.
+// Internal labels for the two cases of a search.
 const (
 	searchBest  = "best"
 	searchWorst = "worst"
 )
 
-// searchScope is what both cases are measured against.
 const searchScope = "per invocation of this declaration"
 
-// searchAssumption is the one precondition both cases share. The size is a read of
-// the predeclared len, so a sibling file that shadows the name would settle a
-// different quantity than the guard reads.
+// Indexed scans and binary searches call len, which another file can
+// shadow. A range scan reads the descriptor directly.
 const searchAssumption = lenNamedShadowAssumption
 
-// The literals the canonical scan is written with, matched as the source's own
-// integer literal tokens and never as a name or as text inside a string.
+// Match these exact integer literals in the syntax tree.
 const (
 	searchStart = "0"
 	searchUnit  = "1"
 )
 
-// searchCause is the root cause an enclosing operation reports in place of such a
-// declaration's whole reason.
+// An enclosing operation reports the root cause of the indexed scan.
 const searchCause = "the inclusive time of a first-match scan has two separate conditional cases and no " +
 	"single tight bound"
 
-// searchReason states why the declaration reports no single time and points at the two
-// cases the same result carries.
-//
-// It names no figure. A consumer reports it beside a bound it renders as unknown, and a
-// number there would read as a bound of the declaration when each of the two belongs to
-// one case of it and neither to the declaration.
+// Only the individual cases carry bounds for this scan.
 const searchReason = "the scan stops at the first match, so its inclusive time depends on where the target " +
 	"is and is stated as two separate conditional cases rather than as one tight bound"
 
@@ -107,8 +97,7 @@ func (s SearchStrategy) readsDescriptorDirectly() bool {
 	return s == SearchRange || s == SearchRuneRange
 }
 
-// valid reports whether one case states the bound it is expected to state, with real
-// evidence and a real explanation.
+// Check the expected bound and require evidence and a reason.
 func (c SearchCase) valid(caseName string, growth Growth, expression string) bool {
 	if c.Case != caseName || c.Kind != Theta || c.Growth != growth || c.Expression != expression {
 		return false
@@ -130,8 +119,7 @@ func (a *analyzer) searchCase(declaration *ast.FuncDecl) (classification, bool) 
 	return classification{}, false
 }
 
-// searchFacts verifies the canonical scan declaration and returns the two cases it
-// states.
+// searchFacts matches this indexed scan by object identity.
 //
 //	func FirstIndex(values []int, target int) int {
 //	    for i := 0; i < len(values); i++ {
@@ -140,13 +128,8 @@ func (a *analyzer) searchCase(declaration *ast.FuncDecl) (classification, bool) 
 //	    return -1
 //	}
 //
-// The declaration is a free non-generic function with two named parameters written
-// in separate fields, one `[]int` and one plain `int`, and one plain unnamed `int`
-// result. The body holds the scan and nothing else, so no statement can change an
-// input, end the invocation early, or read the slice by another route. Every
-// reference is matched by the checker's own object identity, so the slice, the
-// target, the index and the result cannot be confused with one another however the
-// source names them.
+// The two-statement body excludes extra work and changes to the inputs.
+// Only a non-generic free function with one unnamed int result qualifies.
 func (a *analyzer) searchFacts(declaration *ast.FuncDecl) (SearchCases, bool) {
 	if declaration == nil || declaration.Recv != nil || declaration.Body == nil ||
 		declaration.Type.TypeParams != nil || a.declarationHasProblems(declaration) {
@@ -164,10 +147,8 @@ func (a *analyzer) searchFacts(declaration *ast.FuncDecl) (SearchCases, bool) {
 	if !ok || !searchReturnsMissing(body[1]) {
 		return SearchCases{}, false
 	}
-	// indexedHeader is the whole scan header: one fresh integer index from the
-	// literal zero, the less-than guard against the predeclared len of exactly this
-	// slice parameter, a guard that costs a constant, and a post that increments
-	// that same index by one.
+	// Check the fresh zero-based index, unit increment and constant-cost
+	// guard against the built-in len of this slice.
 	index, ok := a.indexedHeader(loop, values)
 	if !ok || !a.searchGuard(loop.Body, values, target, index) {
 		return SearchCases{}, false
@@ -175,14 +156,8 @@ func (a *analyzer) searchFacts(declaration *ast.FuncDecl) (SearchCases, bool) {
 	return searchCases(values, searchSymbolFor(values.Name(), target.Name(), index.Name())), true
 }
 
-// searchParameters returns the checker's own objects for the scan's two parameters.
-//
-// The parameter list has to hold exactly two fields with exactly one name each, the
-// first written `[]int` and the second plain `int`, both in the source and as the
-// checker resolved it. A named slice type, an alias of one, an array, a named
-// integer type, a second name in either field, one name listed twice, and a
-// parameter that denotes the same object twice are each refused, because a case is a
-// claim about which quantity the guard counts and which value it compares against.
+// Require distinct parameters with the expected spelling and resolved
+// types. Each use must refer to the corresponding parameter object.
 func (a *analyzer) searchParameters(declaration *ast.FuncDecl) (*types.Var, *types.Var, bool) {
 	fields := declaration.Type.Params.List
 	if len(fields) != 2 || !a.plainIntSlice(fields[0].Type) || !a.isPlainInt(fields[1].Type) {
@@ -223,8 +198,7 @@ func (a *analyzer) searchParameter(field *ast.Field) (*types.Var, bool) {
 	return variable, ok && variable != nil
 }
 
-// searchReturnsMissing reports whether one statement is the closing return of the
-// scan, which hands back the literal minus one and nothing else.
+// The index form returns exactly -1 on a miss.
 func searchReturnsMissing(statement ast.Stmt) bool {
 	returnStatement, ok := statement.(*ast.ReturnStmt)
 	if !ok || len(returnStatement.Results) != 1 {
@@ -233,13 +207,8 @@ func searchReturnsMissing(statement ast.Stmt) bool {
 	return isMinusOne(returnStatement.Results[0])
 }
 
-// isMinusOne reports whether one operand is the value the closing return is written
-// with, which Go parses as the unary minus applied to the literal one rather than as a
-// single token.
-//
-// A name that denotes the same value, a constant declared elsewhere, a negated variable,
-// and a subtraction are all something else, and the literal is matched on its own kind
-// and text so no other spelling passes for it.
+// Go parses -1 as unary minus applied to the integer literal 1.
+// Check both tokens to exclude other expressions with the same value.
 func isMinusOne(expr ast.Expr) bool {
 	unary, ok := expr.(*ast.UnaryExpr)
 	return ok && unary.Op == token.SUB && isIntegerLiteral(unary.X, searchUnit)
@@ -273,8 +242,7 @@ func (a *analyzer) objectIs(expr ast.Expr, want types.Object) bool {
 	return ok && a.evidence.object(ident) == want
 }
 
-// searchGuard checks that the loop compares the element at the scan's own index against
-// the declaration's own target and returns that index.
+// The indexed scan must read and return the same index.
 func (a *analyzer) searchGuard(body *ast.BlockStmt, values, target, index *types.Var) bool {
 	condition, ok := a.firstMatchGuard(body, index)
 	if !ok {
@@ -283,7 +251,6 @@ func (a *analyzer) searchGuard(body *ast.BlockStmt, values, target, index *types
 	return a.indexedTerm(condition.X, values, index) && a.objectOf(condition.Y) == target
 }
 
-// searchCases writes the two cases of one proved scan in the source's own names.
 func searchCases(values *types.Var, symbol string) SearchCases {
 	return searchCasesPair(SearchScan, searchDimension(values, symbol),
 		SearchCase{Evidence: searchBestEvidence(), Reason: searchBestReason()},
@@ -304,15 +271,12 @@ func searchCasesPair(strategy SearchStrategy, size Dimension, best, worst Search
 	return pair
 }
 
-// searchDimension states the one input size both cases are stated in, which is the
-// length the slice parameter held at entry, in the symbol chosen for this declaration.
+// Measure the slice length at entry using the chosen symbol.
 func searchDimension(values *types.Var, symbol string) Dimension {
 	name := values.Name()
 	return Dimension{Name: name, Symbol: symbol, Definition: symbol + " = len(" + name + ")"}
 }
 
-// searchBestEvidence names the facts that make one comparison the whole cost when the
-// first element matches, and the fact that makes one a floor and not merely a ceiling.
 func searchBestEvidence() []string {
 	return []string{
 		"every call evaluates the initial loop guard, even for an empty slice",
@@ -331,14 +295,12 @@ func searchWorstEvidence(symbol string) []string {
 	}
 }
 
-// searchBestReason states what the best case covers. It does not restate the bound, which
-// is rendered beside it, so the figure appears once.
+// The renderer supplies the bound beside the reason.
 func searchBestReason() string {
 	return "a match at the front ends the scan after one comparison, and an empty slice performs no " +
 		"comparison at all"
 }
 
-// searchWorstReason states what the worst case covers, for the same reason.
 func searchWorstReason() string {
 	return "a last-position match or a miss requires a full scan"
 }

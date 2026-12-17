@@ -269,8 +269,10 @@ These milestones are implemented.
 
 Since M9, GoBigO also recognizes [half-open binary search](analysis.md#half-open-binary-search),
 [exponentiation by squaring](analysis.md#exponentiation-by-squaring),
-[string byte length](analysis.md#reading-a-string-length) and
-[direct string conversions](analysis.md#converting-a-string-backed-value).
+[string byte length](analysis.md#reading-a-string-length),
+[string conversions](analysis.md#converting-a-string-backed-value),
+[range searches](analysis.md#first-match-with-range) and
+[returning an address](analysis.md#returning-an-address).
 
 The [self-check](development.md#the-advisory-self-check-trial) stays advisory while we
 measure proof coverage and stability.
@@ -294,7 +296,8 @@ rule. A test expectation for a proposed rule does not imply that the analyzer pr
 | Slice length and indexing | Constant local cost for ordinary supported operations. |
 | Linear traversal | `Θ(1 + n)` including setup for a constant-cost body. |
 | Independent nested traversals | `Θ(1 + n·(m + 1))` with setup and a constant-cost inner body. |
-| First-match scan | Best Θ(1), worst Θ(1 + n), conditional on built-in len. |
+| Indexed first match | Best Θ(1), worst Θ(1 + n), conditional on built-in len. |
+| [Range membership](analysis.md#testing-membership) | Both cases established. Best Θ(1), worst Θ(1 + n) in elements or string bytes. |
 | [Iterative binary search](analysis.md#iterative-binary-search) | Best Θ(1), worst Θ(1 + log₂(1 + n)), conditional on built-in len. |
 | Binary carries | For n > 0, fewer than n successful inner iterations across n operations. Θ(1) amortized per operation. |
 | Triangular traversal | Θ(1 + n²) assuming built-in len. Exactly n(n-1)/2 comparisons and at most as many increments. |

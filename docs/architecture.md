@@ -7,7 +7,7 @@ the [annotation specification](annotations.md) and [development notes](developme
 | Follow a decision | Relevant stages |
 | --- | --- |
 | Which files supply evidence? | [Selection](#source-selection-and-loading), [syntax](#syntax-discovery-and-source-positions), [package context](#package-type-evidence) |
-| What can be proved? | [Analysis](#conservative-constant-time-analysis), [budget evaluation](#budget-checks-and-exemptions) |
+| What can be proved? | [Analysis](#how-analysis-builds-a-report), [budget evaluation](#budget-checks-and-exemptions) |
 | How do comments change? | [Ownership](#annotation-ownership-and-in-memory-stripping), [planning](#mapping-time-results-to-annotation-requests), [insertion](#annotation-serialization-and-in-memory-insertion), [refresh](#in-memory-annotation-refresh) |
 | What reaches disk? | [Workflow](#annotation-and-strip-orchestration), [previews](#unified-previews), [writeback](#atomic-writeback-and-conflict-detection) |
 
@@ -134,43 +134,36 @@ name cannot inherit its proof. Neither index follows a chain of calls.
 Imports remain unloaded. The caller chooses which snapshots belong together.
 Single-file analysis and annotation continue to use the original file alone.
 
-## Conservative constant-time analysis
+## How analysis builds a report
 
-**`analysis.Analyze`** ([analyzer.go](../internal/analysis/analyzer.go)) classifies the time
-and logical space of one discovered file. The package doc and the
-[analysis guide](analysis.md) document the model, rules and evidence. What follows are the
-architectural constraints.
+[`analysis.Analyze`](../internal/analysis/analyzer.go) requires a complete parse,
+a file root and token positions. It collects type evidence, indexes eligible helpers
+and [walks the tree](../internal/analysis/decls.go) in discovery order. Each result
+identifies the original syntax node. Rules may inspect a subtree before the walk
+reaches it, so the analyzer caches statement and expression results.
 
-- **Exact nodes.** `Report.Results` is deterministic in discovery order. Each `Result.Target`
-  is the exact `*syntax.Node` discovery reported, so a caller can map every result back to
-  its source location. An incomplete parse or a missing file root fails with an error and
-  produces no results.
-- **Bounds carry their evidence.** Each `Result.Time` includes a kind, a growth class, a
-  symbolic expression and the dimensions it depends on. A supported bound records its
-  certainty, evidence and assumptions. An unfilled bound defaults to `Unknown` and
-  `GrowthNone`, and an unknown result gives no evidence that a cost grows.
-- **Built-ins.** The checker resolves `len` and `cap` against the files it receives.
-  Bounds that depend on these names remain conditional on no other source shadowing them.
-  Every unloaded import is recorded as a limitation.
-- **Composition requires proof.** Constant-time composition rejects a child whose cost grows
-  with input size. Whole-body rules can establish other bounds for specific loops, recursion,
-  integer switches and guard returns. The engine checks both sides of an assignment and
-  the declared types of returned values. Each closure has its own scope.
-- **Budget decisions.** A search that returns on a match can have separate best and worst
-  cases. The [half-open search](analysis.md#half-open-binary-search) instead narrows the
-  interval until it is empty. It has one logarithmic bound, conditional on `len`.
-  Neither separate cases nor a conditional bound can decide a [budget](check.md).
-  The same limit applies to an amortized cost across a sequence of operations.
+Whole-body rules can establish bounds for loops, recursion and other
+[recognized patterns](analysis.md#the-supported-rules). The analyzer checks
+logical storage separately. A closure has its own invocation scope.
 
-Fixed-width scalar operations, supported indexing and [scalar conversions](analysis.md#fixed-width-scalar-conversions)
-take constant time once their operands are available. The same holds for reading slice length
-or capacity, reading [string byte length](analysis.md#reading-a-string-length), and
-[converting a string-backed value](analysis.md#converting-a-string-backed-value).
-[Direct returns](analysis.md#direct-returns-of-existing-values), scalar leaf calls and two
-`math/bits` wrappers have separate rules. Opaque calls and unsupported conversions stay unknown.
+A supported bound records its growth, expression, dimensions, certainty,
+evidence and assumptions. Missing evidence leaves the bound unknown. A
+[range search](analysis.md#first-match-with-range) can have two established
+cases even when its single invocation bound is unknown. The
+[budget policy](check.md) requires one established time bound for the
+work it assesses.
 
-For `&&` and `||`, GoBigO checks both operands even if execution can stop after the first.
-Both comparisons below cost constant time. Go skips the second when `x < lo`.
+### Conservative constant-time analysis
+
+The fallback can establish constant time only when every statement has
+constant cost. It combines assumptions, checks both sides of assignments
+and verifies result types. A growing or unsupported child prevents a
+constant-time conclusion for the whole body. Individual statements keep
+their own costs.
+
+For example, Go skips the second comparison below when `x < lo`. GoBigO
+checks both operands of `&&` and `||`. Both comparisons here take constant
+time, while `true || slow()` stays unknown if the cost of `slow` is unknown.
 
 ```go
 // InRange reports whether x lies in [lo, hi).
@@ -179,8 +172,9 @@ func InRange(x, lo, hi int) bool {
 }
 ```
 
-GoBigO checks both operands even when one looks decisive. `true || slow()` stays unknown
-while `slow()` is unknown.
+The checker resolves `len` and `cap` in the files it receives. Bounds that
+depend on those built-ins remain conditional because unchecked files could
+shadow them. Each unloaded import is recorded as a limitation.
 
 ## Mapping time results to annotation requests
 
