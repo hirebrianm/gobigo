@@ -912,10 +912,9 @@ func isScalarUnary(op token.Token) bool {
 	}
 }
 
-// classifyCall recognizes slice length and capacity, modeled imports, explicit
-// conversions between fixed-width scalars and direct calls to scalar leaves in
-// the checked files. A type name denotes a conversion, even when it shadows a
-// built-in.
+// Resolve len and cap by object identity. A type named len or cap
+// denotes a conversion. Calls outside the modeled operations and
+// recognized scalar leaves keep an unknown cost.
 func (a *analyzer) classifyCall(call *ast.CallExpr) classification {
 	if class, ok := a.classifyModeledCall(call); ok {
 		return class
@@ -975,6 +974,20 @@ func (a *analyzer) classifyDescriptorRead(name string, call *ast.CallExpr) class
 		), []string{lenNamedShadowAssumption},
 			"len reads the byte length of an existing string")
 	}
+	if _, ok := kind.(*types.Map); ok && name == "len" {
+		if !validDescriptorType(kind) {
+			return unknown("the map length rule needs a valid key type and value type")
+		}
+		if a.rootedVariable(argument) == nil {
+			return unknown("the map length rule requires a variable or field so the cost of obtaining the map is known")
+		}
+		return conditionalConstant(append(evidence,
+			"the checker resolved the map variable or field",
+			"len returns zero for a nil map and reads the stored entry count otherwise",
+			"the count needs no key hashing or traversal of entries",
+		), []string{lenNamedShadowAssumption, mapEntryCountAssumption},
+			"len reads the entry count of an existing map")
+	}
 	if _, ok := kind.(*types.Slice); !ok {
 		return unknown(fmt.Sprintf("%s is applied to %s, which is not a slice; its %s is not a descriptor load",
 			name, describe(argument), field))
@@ -1001,6 +1014,9 @@ const lenNamedShadowAssumption = "the predeclared len is not shadowed by a decla
 // capShadowAssumption qualifies a capacity read.
 const capShadowAssumption = "the predeclared cap is not shadowed by a declaration in another file of the " +
 	"same package, which this analysis cannot read"
+
+// Reading a stored count has a different cost model from a key lookup.
+const mapEntryCountAssumption = "the map implementation maintains an entry count readable in constant time"
 
 // classifyIdent classifies a variable reference.
 //

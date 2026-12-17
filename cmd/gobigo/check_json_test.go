@@ -521,3 +521,17 @@ func TestAddressReturnGuide(t *testing.T) {
 		t.Errorf("unexpected method: %+v", f)
 	}
 }
+
+func TestMapLengthGuide(t *testing.T) {
+	src := analysisGuideBlock(t, "### Counting map entries", "go")
+	doc := checkedBudgetJSON(t, src, checkInconclusive)
+	if doc.Counts != (checkreport.Counts{Evaluated: 1, Conditional: 1, Inconclusive: 1}) || len(doc.Findings) != 1 {
+		t.Fatalf("unexpected map count report: %+v", doc)
+	}
+	f := doc.Findings[0]
+	if f.Time.Growth != "constant" || f.Verdict != "inconclusive" || len(f.Time.Assumptions) != 2 ||
+		!strings.Contains(f.Time.Assumptions[0], "predeclared len") ||
+		!strings.Contains(f.Time.Assumptions[1], "entry count") {
+		t.Errorf("unexpected map count finding: %+v", f)
+	}
+}

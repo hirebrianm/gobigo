@@ -12,6 +12,7 @@ Start with [worked reports](analysis-report.md) or find the relevant rule.
 | Strings | [Byte length](#reading-a-string-length), [rune count](#counting-runes-in-a-string), [conversions](#converting-a-string-backed-value) |
 | Search | [First match](#first-match-with-range), [rune position](#finding-a-rune), [membership](#testing-membership), [binary search](#iterative-binary-search), [half-open search](#half-open-binary-search) |
 | Loops | [Fixed counts](#fixed-count-loops), [integer ranges](#loops-over-an-integer-parameter), [halving](#halving-an-integer), [digits](#fixed-base-digit-loops), [powers](#exponentiation-by-squaring), [cumulative work](#cumulative-work-per-body-statement) |
+| Maps | [Entry count](#counting-map-entries) |
 | Pairs | [Equal pairs](#equal-pair-scan), [nested ranges](#nested-slice-ranges) |
 | Recursion | [Halving](#one-halving-recursion), [decreasing by one](#decreasing-by-one) |
 | Returns | [Existing values](#direct-returns-of-existing-values), [addresses](#returning-an-address), [constant strings](#constant-string-returns) |
@@ -194,6 +195,27 @@ capacity.go
     conditional on: the predeclared cap is not shadowed by a declaration in another file
                     of the same package, which this analysis cannot read
 ```
+
+### Counting map entries
+
+`len` counts keys. Updating an existing key leaves the count unchanged,
+and a nil map has length zero.
+
+```go
+package demo
+
+func Entries(counts map[string]int) int {
+    return len(counts)
+}
+```
+
+Save this as `entries.go` and run `gobigo explain entries.go`. The **Θ(1)** bound
+assumes the built-in `len` and a map implementation that keeps an entry count
+readable in constant time. A constant budget stays inconclusive.
+
+Reading a stored count requires no hashing. The rule covers a map variable
+or field and leaves lookups, calls such as `len(load())` and map construction
+to separate analysis.
 
 ### One call, one leaf
 

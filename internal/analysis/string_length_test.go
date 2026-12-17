@@ -30,10 +30,10 @@ func TestStringLengthRead(t *testing.T) {
 
 func TestStringLengthRefusals(t *testing.T) {
 	const setup = "const word = \"hi\"\ntype Word string\nfunc get() string\nfunc load() struct{ Text string }"
-	for _, operand := range []string{`"alpha"`, "word", "s+s", "s[:]", "string(r)", "Word(s)", "load().Text", "xs[0]", "*p", "get()", "m", "v"} {
+	for _, operand := range []string{`"alpha"`, "word", "s+s", "s[:]", "string(r)", "Word(s)", "load().Text", "xs[0]", "*p", "get()", "v"} {
 		t.Run(operand, func(t *testing.T) {
 			expr := "len(" + operand + ")"
-			src := decl(setup, "func Size[T ~string](s string,r rune,xs []string,p *string,m map[string]int,v T) int { return "+expr+" }")
+			src := decl(setup, "func Size[T ~string](s string,r rune,xs []string,p *string,v T) int { return "+expr+" }")
 			report, _ := analyzeSource(t, src)
 			if report.IllTyped {
 				t.Fatalf("invalid fixture: %v", report.TypeErrors)
@@ -43,7 +43,7 @@ func TestStringLengthRefusals(t *testing.T) {
 				t.Error(dumpResults(report))
 			}
 			want := "the string length rule requires a variable or field"
-			if operand == "m" || operand == "v" {
+			if operand == "v" {
 				want = "is not a slice"
 			}
 			wantUnknown(t, read, want)

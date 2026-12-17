@@ -49,10 +49,11 @@
 // Once the operands are available, slice length and capacity reads,
 // supported indexing and scalar conversions each take constant time.
 // Reading a string's byte length and converting an existing string
-// also take constant time under the descriptor model. Aggregate copies
-// need separate evidence. Short-circuit operations require bounds for both
-// operands and retain both sets of assumptions even when the first decides
-// the result.
+// also take constant time under the descriptor model. A map length read
+// assumes that the implementation maintains a count accessible in constant
+// time. Aggregate copies need separate evidence. Short-circuit operations
+// require bounds for both operands and retain both sets of assumptions
+// even when the first decides the result.
 //
 // # Evidence and limits
 //
