@@ -1018,17 +1018,9 @@ func (a *analyzer) classifyIdent(ident *ast.Ident) classification {
 	)
 }
 
-// classifyLiteral classifies a literal.
-//
-// A numeric or rune literal is a fixed-width value. A string literal is not
-// classified here on its own: the package classifies no string operation yet, so
-// a bare string literal is reported as unsupported rather than constant. Go has
-// no boolean literal token — true and false are identifiers — so they are
-// covered by the identifier rule.
-//
-// The reason names the literal's kind, which is the evidence the rule used, and
-// never quotes it: a value can be arbitrarily long, so echoing one would grow
-// every enclosing target's reason with it.
+// classifyLiteral handles fixed-width numeric and rune literals. String
+// constants have separate whole-return rules. Go treats true and false as
+// identifiers. Keep literal values out of reasons to bound report size.
 func (a *analyzer) classifyLiteral(literal *ast.BasicLit) classification {
 	switch literal.Kind {
 	case token.INT, token.FLOAT, token.IMAG, token.CHAR:

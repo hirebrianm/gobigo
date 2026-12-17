@@ -670,9 +670,7 @@ func (a *analyzer) operandIsScalar(expr ast.Expr, state *traversal) bool {
 	}
 }
 
-// isNumericLiteral reports whether a literal is a fixed-width numeric or rune constant.
-// A string literal is not one: it is not numeric, and the rules classify no string
-// operation.
+// isNumericLiteral accepts numeric and rune constants for scalar range bodies.
 func isNumericLiteral(literal *ast.BasicLit) bool {
 	switch literal.Kind {
 	case token.INT, token.FLOAT, token.IMAG, token.CHAR:

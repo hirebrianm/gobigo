@@ -189,9 +189,7 @@ func (a *analyzer) classifyDeclaration(funcDecl *ast.FuncDecl) classification {
 			return lifted
 		}
 	}
-	// A recognized scan is not lifted. Its two cases are two conditional bounds of
-	// two different inputs, and neither is the cost of the declaration, so the
-	// declaration keeps an unknown single time and the cases ride beside it.
+	// Separate best and worst cases leave the overall invocation time unknown.
 	if cases, ok := a.searchCase(funcDecl); ok {
 		return cases
 	}

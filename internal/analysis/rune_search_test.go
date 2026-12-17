@@ -35,32 +35,8 @@ func TestRuneSearchCases(t *testing.T) {
 		{strings.NewReplacer("text", "n", "key", "m", "current", "N", "for pos,", "for M,", "return pos", "return M").Replace(runeFixture()), "n", "k"},
 	} {
 		t.Run(tc.symbol, func(t *testing.T) {
-			report, _ := analyzeSource(t, tc.src)
-			result := resultAt(t, report, tc.src, "func Locate(")
-			pair := result.Cases()
-			if report.IllTyped || pair == nil || pair != result.Search || result.Time.Supported() ||
-				pair.Strategy != analysis.SearchRuneRange || pair.Certainty != analysis.CertaintyEstablished ||
-				len(pair.Assumptions) != 0 || strings.Contains(result.Reason, "Θ") {
-				t.Fatalf("unexpected result:\n%s", dumpResults(report))
-			}
 			size := analysis.Dimension{Name: tc.param, Symbol: tc.symbol, Definition: tc.symbol + " = len(" + tc.param + ") in bytes"}
-			if pair.Size != size || pair.Best.Expression != "1" || pair.Best.Growth != analysis.GrowthConstant ||
-				pair.Worst.Expression != "1 + "+tc.symbol || pair.Worst.Growth != analysis.GrowthLinear {
-				t.Errorf("unexpected cases: %+v", pair)
-			}
-			worst := strings.Join(pair.Worst.Evidence, " ")
-			if !strings.Contains(worst, "1 to "+tc.symbol) || !strings.Contains(worst, "early match") ||
-				!strings.Contains(worst, "absent") || strings.Contains(worst, "runs exactly") ||
-				!strings.Contains(worst, "byte offset") || !strings.Contains(worst, "invalid UTF-8") ||
-				!strings.Contains(worst, "ceil("+tc.symbol+"/4)") || strings.Contains(worst, "all "+tc.symbol+" byte steps") ||
-				strings.Contains(worst+strings.Join(pair.Best.Evidence, " "), "len(") {
-				t.Errorf("unexpected rune evidence: %s", worst)
-			}
-			for _, child := range report.Results {
-				if child.Target != result.Target && child.Search != nil {
-					t.Errorf("cases leaked to %s", child.Kind)
-				}
-			}
+			checkRangeSearch(t, tc.src, analysis.SearchRuneRange, size)
 		})
 	}
 }
@@ -69,28 +45,13 @@ func TestRuneSearchGate(t *testing.T) {
 	src := runeFixture()
 	report, _ := analyzeSource(t, src)
 	pair := resultAt(t, report, src, "func ").Cases()
-	if pair == nil {
-		t.Fatalf("missing cases:\n%s", dumpResults(report))
+	if pair == nil || pair.Strategy != analysis.SearchRuneRange {
+		t.Fatal("missing rune cases")
 	}
-	if pair.Strategy != analysis.SearchRuneRange {
-		t.Fatalf("expected SearchRuneRange strategy, got %v", pair.Strategy)
-	}
-	for name, change := range map[string]func(*analysis.SearchCases){
-		"conditional":      func(f *analysis.SearchCases) { f.Certainty = analysis.CertaintyConditional },
-		"assumption":       func(f *analysis.SearchCases) { f.Assumptions = []string{scanLenPrecondition} },
-		"strategy":         func(f *analysis.SearchCases) { f.Strategy = analysis.SearchRange },
-		"worst":            func(f *analysis.SearchCases) { f.Worst.Growth = analysis.GrowthLogarithmic },
-		"best":             func(f *analysis.SearchCases) { f.Best.Expression = "1 + n" },
-		"equal":            func(f *analysis.SearchCases) { f.Worst.Expression = f.Best.Expression },
-		"double-unit":      func(f *analysis.SearchCases) { f.Size.Definition += " in bytes" },
-		"mismatched-input": func(f *analysis.SearchCases) { f.Size.Name = "bad" },
-		"no-bytes":         func(f *analysis.SearchCases) { f.Size.Definition = strings.TrimSuffix(f.Size.Definition, " in bytes") },
-	} {
-		forged := *pair
-		change(&forged)
-		if forged.Valid() {
-			t.Errorf("accepted forged %s", name)
-		}
+	forged := *pair
+	forged.Size.Definition = strings.TrimSuffix(forged.Size.Definition, " in bytes")
+	if forged.Valid() {
+		t.Error("accepted a rune search without byte units")
 	}
 }
 

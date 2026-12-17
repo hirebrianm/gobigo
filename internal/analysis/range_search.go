@@ -57,37 +57,24 @@ func (a *analyzer) rangeSearchVariables(loop *ast.RangeStmt, strategy SearchStra
 	if loop.Key == nil || loop.Value == nil {
 		return nil, nil, false
 	}
-	index, ok := a.binarySearchLocal(loop.Key)
-	if !ok {
-		return nil, nil, false
-	}
-	var element *types.Var
+	var elementKind types.BasicKind
 	switch strategy {
 	case SearchRange:
-		element, ok = a.binarySearchLocal(loop.Value)
+		elementKind = types.Int
 	case SearchRuneRange:
-		element, ok = a.runeSearchElement(loop.Value)
+		elementKind = types.Int32
 	default:
 		return nil, nil, false
 	}
+	index, ok := a.freshIntegerLocal(loop.Key, types.Int)
+	if !ok {
+		return nil, nil, false
+	}
+	element, ok := a.freshIntegerLocal(loop.Value, elementKind)
 	if !ok || index == element {
 		return nil, nil, false
 	}
 	return index, element, true
-}
-
-// String range binds the decoded value to a rune, an alias of int32.
-func (a *analyzer) runeSearchElement(expr ast.Expr) (*types.Var, bool) {
-	ident, ok := expr.(*ast.Ident)
-	if !ok {
-		return nil, false
-	}
-	variable, ok := a.evidence.defs[ident].(*types.Var)
-	if !ok || variable == nil {
-		return nil, false
-	}
-	basic, ok := types.Unalias(variable.Type()).(*types.Basic)
-	return variable, ok && basic.Kind() == types.Int32
 }
 
 // Keep the input names unambiguous in the explanation.

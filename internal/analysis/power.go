@@ -24,7 +24,7 @@ func (a *analyzer) composePower(declaration *ast.FuncDecl) (classification, bool
 		return classification{}, false
 	}
 	// The product must be a fresh int local.
-	product, ok2 := a.binarySearchLocal(setup.Lhs[0])
+	product, ok2 := a.freshIntegerLocal(setup.Lhs[0], types.Int)
 	if !ok2 || !isIntegerLiteral(setup.Rhs[0], "1") {
 		return classification{}, false
 	}

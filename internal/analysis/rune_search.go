@@ -69,11 +69,10 @@ func runeSearchWorstReason() string {
 // Validate the byte unit before applying the shared length checks.
 func validateRuneDimension(dimension Dimension) bool {
 	const suffix = " in bytes"
-	if !strings.HasSuffix(dimension.Definition, suffix) {
+	base, ok := strings.CutSuffix(dimension.Definition, suffix)
+	if !ok {
 		return false
 	}
-	// Remove the suffix and check the base dimension.
-	base := strings.TrimSuffix(dimension.Definition, suffix)
 	baseDim := Dimension{Name: dimension.Name, Symbol: dimension.Symbol, Definition: base}
 	return plausibleDimension(baseDim)
 }

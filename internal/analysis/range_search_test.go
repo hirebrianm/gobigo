@@ -27,50 +27,61 @@ func Lookup(values []int, key int) int {
 	return src
 }
 
+func checkRangeSearch(t *testing.T, src string, strategy analysis.SearchStrategy, size analysis.Dimension) {
+	t.Helper()
+	report, _ := analyzeSource(t, src)
+	result := resultAt(t, report, src, "func ")
+	pair := result.Cases()
+	if report.IllTyped || pair == nil || pair != result.Search || result.Time.Supported() ||
+		pair.Strategy != strategy || pair.Certainty != analysis.CertaintyEstablished ||
+		len(pair.Assumptions) != 0 || strings.Contains(result.Reason, "Θ") {
+		t.Fatalf("unexpected result:\n%s", dumpResults(report))
+	}
+
+	if pair.Size != size || pair.Best.Expression != "1" || pair.Best.Growth != analysis.GrowthConstant ||
+		pair.Worst.Expression != "1 + "+size.Symbol || pair.Worst.Growth != analysis.GrowthLinear {
+		t.Errorf("unexpected cases: %+v", pair)
+	}
+	worst := strings.Join(pair.Worst.Evidence, " ")
+	if !strings.Contains(worst, "1 to "+size.Symbol) || !strings.Contains(worst, "early match") ||
+		!strings.Contains(worst, "absent") || strings.Contains(worst, "runs exactly") ||
+		strings.Contains(worst+strings.Join(pair.Best.Evidence, " "), "len(") {
+		t.Errorf("unexpected range evidence: %s", worst)
+	}
+	if strategy == analysis.SearchRuneRange && (!strings.Contains(worst, "byte offset") ||
+		!strings.Contains(worst, "invalid UTF-8") || !strings.Contains(worst, "ceil("+size.Symbol+"/4)") ||
+		strings.Contains(worst, "all "+size.Symbol+" byte steps")) {
+		t.Errorf("unexpected rune evidence: %s", worst)
+	}
+	for _, child := range report.Results {
+		if child.Target != result.Target && child.Search != nil {
+			t.Errorf("cases leaked to %s", child.Kind)
+		}
+	}
+}
+
 func TestRangeSearchCases(t *testing.T) {
 	for _, tc := range []struct{ src, param, symbol string }{
 		{rangeFixture(), "values", "n"},
 		{strings.ReplaceAll(rangeFixture(), "values", "n"), "n", "m"},
-		{strings.ReplaceAll(rangeFixture(), "value", "n"), "ns", "m"},
+		{strings.NewReplacer("value :=", "n :=", "value ==", "n ==").Replace(rangeFixture()), "values", "m"},
 		{strings.NewReplacer("values", "n", "key", "m", "value", "N", "for i,", "for M,", "return i", "return M").Replace(rangeFixture()), "n", "k"},
 	} {
 		t.Run(tc.symbol, func(t *testing.T) {
-			report, _ := analyzeSource(t, tc.src)
-			result := resultAt(t, report, tc.src, "func Lookup(")
-			pair := result.Cases()
-			if report.IllTyped || pair == nil || pair != result.Search || result.Time.Supported() ||
-				pair.Strategy != analysis.SearchRange || pair.Certainty != analysis.CertaintyEstablished ||
-				len(pair.Assumptions) != 0 || strings.Contains(result.Reason, "Θ") {
-				t.Fatalf("unexpected result:\n%s", dumpResults(report))
-			}
 			size := analysis.Dimension{Name: tc.param, Symbol: tc.symbol, Definition: tc.symbol + " = len(" + tc.param + ")"}
-			if pair.Size != size || pair.Best.Expression != "1" || pair.Best.Growth != analysis.GrowthConstant ||
-				pair.Worst.Expression != "1 + "+tc.symbol || pair.Worst.Growth != analysis.GrowthLinear {
-				t.Errorf("unexpected cases: %+v", pair)
-			}
-			worst := strings.Join(pair.Worst.Evidence, " ")
-			if !strings.Contains(worst, "1 to "+tc.symbol) || !strings.Contains(worst, "early match") ||
-				!strings.Contains(worst, "absent") || strings.Contains(worst, "runs exactly") ||
-				strings.Contains(worst+strings.Join(pair.Best.Evidence, " "), "len(") {
-				t.Errorf("unexpected range evidence: %s", worst)
-			}
-			for _, child := range report.Results {
-				if child.Target != result.Target && child.Search != nil {
-					t.Errorf("cases leaked to %s", child.Kind)
-				}
-			}
+			checkRangeSearch(t, tc.src, analysis.SearchRange, size)
 		})
 	}
 }
 
 func TestRangeSearchGate(t *testing.T) {
-	for _, src := range []string{rangeFixture(), scanFixture(), binarySearchFixture()} {
+	for _, src := range []string{rangeFixture(), runeFixture(), scanFixture(), binarySearchFixture()} {
 		report, _ := analyzeSource(t, src)
 		pair := resultAt(t, report, src, "func ").Cases()
 		if pair == nil {
 			t.Fatalf("missing cases:\n%s", dumpResults(report))
 		}
-		if pair.Strategy != analysis.SearchRange {
+		if pair.Strategy != analysis.SearchRange && pair.Strategy != analysis.SearchRuneRange {
 			if pair.Certainty != analysis.CertaintyConditional || len(pair.Assumptions) != 1 ||
 				pair.Assumptions[0] != scanLenPrecondition {
 				t.Errorf("missing len assumption: %+v", pair)
@@ -82,13 +93,19 @@ func TestRangeSearchGate(t *testing.T) {
 			}
 			continue
 		}
+		other := analysis.SearchScan
+		if pair.Strategy == analysis.SearchRuneRange {
+			other = analysis.SearchRange
+		}
 		for name, change := range map[string]func(*analysis.SearchCases){
-			"conditional": func(f *analysis.SearchCases) { f.Certainty = analysis.CertaintyConditional },
-			"assumption":  func(f *analysis.SearchCases) { f.Assumptions = []string{scanLenPrecondition} },
-			"strategy":    func(f *analysis.SearchCases) { f.Strategy = analysis.SearchScan },
-			"worst":       func(f *analysis.SearchCases) { f.Worst.Growth = analysis.GrowthLogarithmic },
-			"best":        func(f *analysis.SearchCases) { f.Best.Expression = "1 + n" },
-			"equal":       func(f *analysis.SearchCases) { f.Worst.Expression = f.Best.Expression },
+			"conditional":      func(f *analysis.SearchCases) { f.Certainty = analysis.CertaintyConditional },
+			"assumption":       func(f *analysis.SearchCases) { f.Assumptions = []string{scanLenPrecondition} },
+			"strategy":         func(f *analysis.SearchCases) { f.Strategy = other },
+			"worst":            func(f *analysis.SearchCases) { f.Worst.Growth = analysis.GrowthLogarithmic },
+			"best":             func(f *analysis.SearchCases) { f.Best.Expression = "1 + n" },
+			"extra unit":       func(f *analysis.SearchCases) { f.Size.Definition += " in bytes" },
+			"mismatched input": func(f *analysis.SearchCases) { f.Size.Name = "bad" },
+			"equal":            func(f *analysis.SearchCases) { f.Worst.Expression = f.Best.Expression },
 		} {
 			forged := *pair
 			change(&forged)

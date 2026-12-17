@@ -58,14 +58,9 @@ func searchSymbolFor(taken ...string) string {
 	return searchSymbols[len(searchSymbols)-1]
 }
 
-// Cases selects the two conditional time cases of one recognized scan, and reports none
-// for every result that is not a named function declaration, carries no record, holds a
-// record the gate refuses, or also carries a supported single time.
-//
-// The last clause is what keeps the pair from overriding a bound. Two conditional cases
-// and one supported time are two answers to one question, so a result stating both
-// states neither and renders neither. Every consumer reads this one selection, so no
-// consumer can render a record another has refused.
+// Cases returns a validated pair only for a named declaration without
+// a single time bound. Range scans establish both cases. Indexed and
+// binary searches depend on the predeclared len.
 func (r Result) Cases() *SearchCases {
 	if r.Search == nil || r.Kind != TargetFunction || strings.TrimSpace(r.Name) == "" ||
 		r.Time.Supported() || !r.Search.Valid() {
@@ -100,12 +95,16 @@ func (f SearchCases) Valid() bool {
 	if !f.Worst.valid(searchWorst, growth, expression) || f.Best.Expression == f.Worst.Expression {
 		return false
 	}
-	// Only the range strategies read their input size without a call to len.
-	if f.Strategy == SearchRange || f.Strategy == SearchRuneRange {
+	if f.Strategy.readsDescriptorDirectly() {
 		return f.Certainty == CertaintyEstablished && len(f.Assumptions) == 0
 	}
 	return f.Certainty == CertaintyConditional && len(f.Assumptions) == 1 &&
 		isLenNamedShadowAssumption(f.Assumptions[0])
+}
+
+// A range reads the descriptor even if another file shadows len.
+func (s SearchStrategy) readsDescriptorDirectly() bool {
+	return s == SearchRange || s == SearchRuneRange
 }
 
 // valid reports whether one case states the bound it is expected to state, with real
@@ -200,6 +199,21 @@ func (a *analyzer) searchParameters(declaration *ast.FuncDecl) (*types.Var, *typ
 	return values, target, true
 }
 
+// Look up the definition, so assignments to existing storage cannot
+// pass as fresh locals. Unaliasing preserves distinct named types.
+func (a *analyzer) freshIntegerLocal(expr ast.Expr, kind types.BasicKind) (*types.Var, bool) {
+	ident, ok := expr.(*ast.Ident)
+	if !ok {
+		return nil, false
+	}
+	variable, ok := a.evidence.defs[ident].(*types.Var)
+	if !ok || variable == nil {
+		return nil, false
+	}
+	basic, ok := types.Unalias(variable.Type()).(*types.Basic)
+	return variable, ok && basic.Kind() == kind
+}
+
 // searchParameter returns the one parameter object a field declares.
 func (a *analyzer) searchParameter(field *ast.Field) (*types.Var, bool) {
 	if len(field.Names) != 1 {
@@ -270,22 +284,14 @@ func searchCases(values *types.Var, symbol string) SearchCases {
 			Evidence: searchWorstEvidence(symbol), Reason: searchWorstReason()})
 }
 
-// A scan over range gets the size directly. The other searches explicitly call len.
 func searchCasesPair(strategy SearchStrategy, size Dimension, best, worst SearchCase) SearchCases {
 	best.Case, best.Kind, best.Growth, best.Expression = searchBest, Theta, GrowthConstant, "1"
 	worst.Case, worst.Kind = searchWorst, Theta
-	pair := SearchCases{
-		Strategy:  strategy,
-		Scope:     searchScope,
-		Size:      size,
-		Best:      best,
-		Worst:     worst,
-		Certainty: CertaintyConditional,
-	}
-	switch strategy {
-	case SearchRange, SearchRuneRange:
+	pair := SearchCases{Strategy: strategy, Scope: searchScope, Size: size, Best: best, Worst: worst}
+	if strategy.readsDescriptorDirectly() {
 		pair.Certainty = CertaintyEstablished
-	default:
+	} else {
+		pair.Certainty = CertaintyConditional
 		pair.Assumptions = []string{searchAssumption}
 	}
 	return pair

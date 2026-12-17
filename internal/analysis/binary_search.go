@@ -69,31 +69,15 @@ func (a *analyzer) searchEndpointPair(statement ast.Stmt) (*ast.AssignStmt, *typ
 	if !ok || assign.Tok != token.DEFINE || len(assign.Lhs) != 2 || len(assign.Rhs) != 2 {
 		return nil, nil, nil, false
 	}
-	low, ok := a.binarySearchLocal(assign.Lhs[0])
+	low, ok := a.freshIntegerLocal(assign.Lhs[0], types.Int)
 	if !ok {
 		return nil, nil, nil, false
 	}
-	high, ok := a.binarySearchLocal(assign.Lhs[1])
+	high, ok := a.freshIntegerLocal(assign.Lhs[1], types.Int)
 	if !ok || low == high || !zeroLiteral(assign.Rhs[0]) {
 		return nil, nil, nil, false
 	}
 	return assign, low, high, true
-}
-
-// binarySearchLocal returns the fresh plain int object one short-declaration name
-// declares, or refuses the name. Only the definition the checker recorded for the
-// identifier itself is admitted, so selectors, indices, calls, and names denoting
-// storage declared elsewhere are refused.
-func (a *analyzer) binarySearchLocal(expr ast.Expr) (*types.Var, bool) {
-	ident, ok := expr.(*ast.Ident)
-	if !ok {
-		return nil, false
-	}
-	variable, ok := a.evidence.defs[ident].(*types.Var)
-	if !ok || variable == nil || !isInt(variable.Type()) {
-		return nil, false
-	}
-	return variable, true
 }
 
 // binarySearchInterval reports whether one loop guards exactly these two endpoint
@@ -116,7 +100,7 @@ func (a *analyzer) binarySearchCenter(body *ast.BlockStmt, low, high *types.Var)
 	if !ok || assign.Tok != token.DEFINE || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
 		return nil, false
 	}
-	center, ok := a.binarySearchLocal(assign.Lhs[0])
+	center, ok := a.freshIntegerLocal(assign.Lhs[0], types.Int)
 	if !ok || center == low || center == high {
 		return nil, false
 	}
