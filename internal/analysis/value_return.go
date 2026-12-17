@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"go/ast"
+	"go/token"
 	"go/types"
 )
 
@@ -19,12 +20,51 @@ func (a *analyzer) composeValueReturn(declaration *ast.FuncDecl) (classification
 	if !ok || !a.valueReturnInputs(declaration, function) || a.declarationHasProblems(declaration) {
 		return classification{}, false
 	}
+	if address, isAddress := closing.Results[0].(*ast.UnaryExpr); isAddress && address.Op == token.AND {
+		if !a.addressReturnProof(function.Signature().Results().At(0).Type(), address) {
+			return classification{}, false
+		}
+		a.statements[closing] = addressReturnCost("the return passes the address as one pointer")
+		return addressReturnCost("the only statement returns the address of existing storage"), true
+	}
 	proof, ok := a.valueReturnProof(function.Signature(), closing.Results[0])
 	if !ok {
 		return classification{}, false
 	}
 	a.statements[closing] = proof
 	return proof, true
+}
+
+// Taking an address requires existing storage. Reject the address of a
+// parameter itself, even when the parameter holds a pointer.
+func (a *analyzer) addressReturnProof(result types.Type, address *ast.UnaryExpr) bool {
+	declared := types.Unalias(result)
+	if _, isPointer := declared.(*types.Pointer); !isPointer {
+		return false
+	}
+	if !a.evidence.types[address.X].Addressable() ||
+		!types.Identical(types.Unalias(a.evidence.typeOf(address)), declared) {
+		return false
+	}
+	root := a.rootedVariable(address.X)
+	if root == nil {
+		return false
+	}
+	if root.Pkg() != nil && root.Parent() == root.Pkg().Scope() {
+		return true
+	}
+	_, isPointer := underlyingOf(root.Type()).(*types.Pointer)
+	_, isField := ast.Unparen(address.X).(*ast.SelectorExpr)
+	return isPointer && isField
+}
+
+// Give the declaration and its return independent evidence.
+func addressReturnCost(reason string) classification {
+	return constant([]string{
+		"the operand is a package variable or a resolved field path rooted in a package variable or pointer",
+		"locating the storage follows a fixed path on valid inputs",
+		"the result is one fixed-size pointer, so returning it does not copy the pointed-to value",
+	}, reason)
 }
 
 func (a *analyzer) valueReturnInputs(declaration *ast.FuncDecl, function *types.Func) bool {

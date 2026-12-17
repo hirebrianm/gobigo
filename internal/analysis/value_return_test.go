@@ -303,3 +303,71 @@ func TestValueReturnInPackage(t *testing.T) {
 		}
 	}
 }
+
+const addressTypes = `package demo
+
+type Block struct{ Data [4096]byte }
+type Box struct{ Inner Block }
+type Pointer *Block
+type Alias = *Block
+
+var global Box
+`
+
+func TestAddressReturnFamily(t *testing.T) {
+	for _, body := range []string{
+		"func Default() *Box {return &global}",
+		"func Field() Alias {return &global.Inner}",
+		"func (b *Block) DataPtr() *[4096]byte {return &b.Data}",
+		"func Value(w *Box) *[4096]byte {return &(w.Inner.Data)}",
+	} {
+		src := addressTypes + body
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped {
+			t.Fatalf("%s: %v", body, report.TypeErrors)
+		}
+		fn := resultAt(t, report, src, "func ")
+		ret := resultAt(t, report, src, "return &")
+		for _, result := range []analysis.Result{fn, ret} {
+			evidence := strings.Join(result.Time.Evidence, " ")
+			if describeBound(result) != establishedBound || len(result.Time.Assumptions) != 0 || result.Space != nil ||
+				carriesAForeignFact(result) || strings.Contains(evidence, "allocat") || !strings.Contains(result.Reason, "address") {
+				t.Fatalf("%s: unexpected address proof: %+v", body, result)
+			}
+			for _, part := range []string{"fixed-size pointer", "fixed path", "does not copy"} {
+				if !strings.Contains(evidence, part) {
+					t.Fatalf("%s: missing %q in %s", body, part, evidence)
+				}
+			}
+		}
+		if fn.Reason == ret.Reason || &fn.Time.Evidence[0] == &ret.Time.Evidence[0] {
+			t.Errorf("%s: declaration and return share a reason or evidence storage", body)
+		}
+	}
+}
+
+func TestAddressReturnRefusals(t *testing.T) {
+	for _, body := range []string{
+		"func F(global *Box) **Box {return &global}",
+		"func F(b Box) *Block {return &b.Inner}",
+		"func F() Pointer {return &global.Inner}",
+		"func F() any {return &global}",
+		"func F(v []Block) *Block {return &v[0]}",
+		"func F() *Box {return &Box{}}",
+		"func F(v **Box) **Box {return &(*v)}",
+		"func F() *Block {return &get().Inner}; func get() *Box",
+		"func F() (out *Box) {return &global}",
+		"func F() *Box {_ = global; return &global}",
+	} {
+		src := addressTypes + body
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped {
+			t.Fatalf("%s: %v", body, report.TypeErrors)
+		}
+		for _, anchor := range []string{"func F", "return &"} {
+			if result := resultAt(t, report, src, anchor); result.Time.Supported() {
+				t.Errorf("%s: unexpected proof at %s: %+v", body, anchor, result)
+			}
+		}
+	}
+}

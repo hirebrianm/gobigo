@@ -13,7 +13,7 @@ Start with [worked reports](analysis-report.md) or find the relevant rule.
 | Pairs | [Equal pairs](#equal-pair-scan), [nested ranges](#nested-slice-ranges) |
 | Halving | [Loops](#halving-an-integer), [powers](#exponentiation-by-squaring), [binary search](#iterative-binary-search), [half-open search](#half-open-binary-search) |
 | Recursion | [Halving](#one-halving-recursion), [decreasing by one](#decreasing-by-one) |
-| Calls and returns | [Direct returns](#direct-returns-of-existing-values), [string conversions](#converting-a-string-backed-value), [leaf calls](#one-call-one-leaf), [slice scans](#returning-the-result-of-a-slice-scan), [standard operations](#two-modeled-standard-operations) |
+| Calls and returns | [Direct returns](#direct-returns-of-existing-values), [addresses](#returning-an-address), [string conversions](#converting-a-string-backed-value), [leaf calls](#one-call-one-leaf), [slice scans](#returning-the-result-of-a-slice-scan), [standard operations](#two-modeled-standard-operations) |
 | Other measures | [Amortized cost](#amortized-time-for-binary-carries), [logical storage](#logical-storage) |
 
 ## How analyze and explain report
@@ -490,6 +490,29 @@ returns a fixed-size interface value. The same rule covers pointers, slices, map
 under the input and receiver restrictions above. Both the declaration and the return take
 **conditional Θ(1)** because an unchecked file could shadow [`nil`](#comparisons-with-nil).
 The constant-time budget stays inconclusive. A function calling `Close` needs its own proof.
+
+### Returning an address
+
+Save this as `block.go` and run `gobigo check --max-time=constant block.go`.
+
+```go
+package demo
+
+type Block struct{ Data [4096]byte }
+
+func (b *Block) DataPtr() *[4096]byte {
+    return &b.Data
+}
+```
+
+For a valid receiver, `DataPtr` returns one pointer in **Θ(1)** time and meets
+the budget. The array stays in place. Increasing its length leaves the cost
+of taking its address unchanged.
+
+The [direct return restrictions](#direct-returns-of-existing-values) apply.
+GoBigO accepts a field path through a pointer receiver or pointer parameter,
+and the address of a package variable or one of its fields. A composite
+literal such as `&Block{}` constructs a new value and needs a separate proof.
 
 ### Fixed-count loops
 

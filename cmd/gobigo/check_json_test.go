@@ -509,3 +509,15 @@ func TestStringConversionGuide(t *testing.T) {
 		t.Errorf("unexpected method: %+v", f)
 	}
 }
+
+func TestAddressReturnGuide(t *testing.T) {
+	src := analysisGuideBlock(t, "### Returning an address", "go")
+	doc := checkedBudgetJSON(t, src, exitSuccess)
+	if len(doc.Findings) != 1 || doc.Counts.Established != 1 || doc.Counts.Within != 1 {
+		t.Fatalf("unexpected address return result: %+v", doc)
+	}
+	f := doc.Findings[0]
+	if f.Name != "func (*Block) DataPtr" || f.Time.Growth != "constant" || f.Verdict != "within" || len(f.Time.Assumptions) != 0 {
+		t.Errorf("unexpected method: %+v", f)
+	}
+}
