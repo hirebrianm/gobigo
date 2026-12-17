@@ -47,6 +47,13 @@ func (a *analyzer) valueReturnInputs(declaration *ast.FuncDecl, function *types.
 }
 
 func (a *analyzer) valueReturnProof(signature *types.Signature, returned ast.Expr) (classification, bool) {
+	if a.isNilLiteral(returned) && nilComparable(signature.Results().At(0).Type()) {
+		return conditionalConstant([]string{
+			"the checker resolved the returned expression to the predeclared nil",
+			"the result is a fixed-size reference or descriptor, so the return copies it without traversing contents",
+		}, []string{nilShadowAssumption},
+			"return of the predeclared nil into a fixed-size reference or descriptor"), true
+	}
 	if !a.evidence.resolved(returned) || a.rootedVariable(returned) == nil {
 		return classification{}, false
 	}

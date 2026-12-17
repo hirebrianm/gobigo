@@ -99,13 +99,13 @@ func Deref(v **Box) *Box          { return *v }
 func Subscript(v []string) string { return v[0] }
 func Sliced(v []string) []string  { return v[0:1] }
 func Built() []int                { return make([]int, 0) }
-func Nothing() []int              { return nil }
 func Addressed(v *Box) *Box       { return &Box{} }
 func MethodValue(h *Handle) func() string { return h.Title }
 func Boxing(v string) interface{} { return v }
 func Unboxing(v interface{}) string { return v }
 func Mismatch(v []int) Names      { return v }
 func Aggregate(b Pair) string     { return b.Name }
+func CopyArray(b *struct{ Data [512]int }) [512]int { return b.Data }
 func Variadic(v ...string) []string { return v }
 func TwoResults(v string) (string, string) { return v, v }
 func NamedResult(v string) (out string)    { return out }
@@ -113,15 +113,15 @@ func Second(v string) string      { plain = v; return v }
 func Extra(v string) string       { return v; return v }
 `
 
-// TestValueReturnRefusals pins that nothing but a plain existing value is proved.
+// Expressions that construct or transform a value need separate proofs.
 func TestValueReturnRefusals(t *testing.T) {
 	report, _ := analyzeSource(t, valueReturnRefusals)
 	if result := findResult(t, report, valueReturnRefusals, analysis.TargetFunction, "func (h *Handle)"); result == nil ||
 		describeBound(*result) != establishedBound {
 		t.Errorf("the well-typed sibling was not proved: %+v", result)
 	}
-	for _, anchor := range []string{"func Deref", "func Subscript", "func Sliced", "func Built", "func Nothing",
-		"func Addressed", "func MethodValue", "func Boxing", "func Unboxing", "func Mismatch", "func Aggregate",
+	for _, anchor := range []string{"func Deref", "func Subscript", "func Sliced", "func Built",
+		"func Addressed", "func MethodValue", "func Boxing", "func Unboxing", "func Mismatch", "func Aggregate", "func CopyArray",
 		"func Variadic", "func TwoResults", "func NamedResult", "func Second", "func Extra"} {
 		result := findResult(t, report, valueReturnRefusals, analysis.TargetFunction, anchor)
 		if result == nil {
@@ -130,6 +130,78 @@ func TestValueReturnRefusals(t *testing.T) {
 		if got := describeBound(*result); got != boundUnknown {
 			t.Errorf("%s: bound = %s, want %s\n  reason: %s", anchor, got, boundUnknown, result.Reason)
 		}
+	}
+}
+
+func TestValueReturnNil(t *testing.T) {
+	const header = "type Box struct{ Name string }\ntype Reader interface{ Read() }"
+	for _, declaration := range []string{
+		"func Nil() *Box { return nil }",
+		"func Nothing() []int { return nil }",
+		"func Nil() map[string]int { return nil }",
+		"func Nil() chan int { return nil }",
+		"func Nil() Reader { return nil }",
+		"func Nil() error { return nil }",
+		"func Nil(code int) *Box { return nil }",
+		"func (b *Box) Nil() []string { return nil }",
+	} {
+		src := decl(header, declaration)
+		report, _ := analyzeSource(t, src)
+		result := wantResult(t, report, src, analysis.TargetFunction, "func ")
+		if describeBound(result) != conditionalBound || result.Time.Certainty != analysis.CertaintyConditional ||
+			len(result.Time.Assumptions) != 1 || !strings.Contains(result.Time.Assumptions[0], "predeclared nil") {
+			t.Errorf("%s: %s, %v", declaration, describeBound(result), result.Time)
+			continue
+		}
+		joined := strings.Join(result.Time.Evidence, " ")
+		if !strings.Contains(joined, "predeclared nil") || !strings.Contains(joined, "fixed-size reference or descriptor") {
+			t.Errorf("%s: evidence omits the nil or the fixed-size result: %s", declaration, joined)
+		}
+		if result.Space != nil || !strings.Contains(result.Reason, "predeclared nil") {
+			t.Errorf("%s: carried storage or an unrelated reason: %+v", declaration, result)
+		}
+		statement := wantResult(t, report, src, analysis.TargetStatement, "return nil")
+		if describeBound(statement) != conditionalBound || carriesAForeignFact(statement) {
+			t.Errorf("%s: the return carries %+v", declaration, statement)
+		}
+		supported := 0
+		for _, result := range report.Results {
+			if result.Supported() {
+				supported++
+			}
+		}
+		if supported != 2 {
+			t.Errorf("%s: %d supported results, want the declaration and its return:\n%s", declaration, supported,
+				dumpResults(report))
+		}
+	}
+	for _, declaration := range []string{
+		"func Nil() string { return nil }",
+		"func Nil() Pair { return nil }",
+		"func Nil(v Pair) error { return nil }",
+		"func Nil(v ...string) error { return nil }",
+		"func Nil[T any]() []T { return nil }",
+		"func Nil() any { return (*Box)(nil) }",
+		"func Nil() map[[]int]int { return nil }",
+		"func Handler() func() string { return nil }",
+		"func Generic[T any]() T { return nil }",
+		"func PairNil() ([]int, error) { return nil, nil }",
+		"func Named() (out []int) { return nil }",
+		"func Guarded(b *Box) []int { if b == nil { return nil }; return []int{} }",
+	} {
+		src := decl(header, "type Pair struct{ Name string }", declaration)
+		report, _ := analyzeSource(t, src)
+		if got := describeBound(wantResult(t, report, src, analysis.TargetFunction, "func ")); got != boundUnknown {
+			t.Errorf("%s: bound = %s, want %s", declaration, got, boundUnknown)
+		}
+	}
+	// A parameter named nil is a value the analysis can read, so it keeps the
+	// unconditional proof and carries no nil-shadowing assumption.
+	src := decl(header, "func Nil(nil []int) []int { return nil }")
+	report, _ := analyzeSource(t, src)
+	if result := wantResult(t, report, src, analysis.TargetFunction, "func "); describeBound(result) != establishedBound ||
+		len(result.Time.Assumptions) != 0 {
+		t.Errorf("a variable named nil was read as the predeclared nil: %s, %v", describeBound(result), result.Time)
 	}
 }
 

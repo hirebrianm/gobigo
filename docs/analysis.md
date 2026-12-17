@@ -443,6 +443,12 @@ the [same receiver restrictions](#constant-string-returns) as constant-string re
 This rule excludes calls, indexing, slice expressions and conversions to an interface.
 It establishes no storage bound and makes no allocation guarantee.
 
+A direct `return nil` is a separate case. For example, `func Close() error { return nil }`
+returns a fixed-size interface value. The same rule covers pointers, slices, maps and channels
+under the input and receiver restrictions above. Both the declaration and the return take
+**conditional Θ(1)** because an unchecked file could shadow [`nil`](#comparisons-with-nil).
+The constant-time budget stays inconclusive. A function calling `Close` needs its own proof.
+
 ### Fixed-count loops
 
 The loop below runs 12 times for every call. Save the example as `fixed.go`.

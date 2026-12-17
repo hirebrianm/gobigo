@@ -6,7 +6,8 @@ import (
 	"go/types"
 )
 
-// nilShadowAssumption qualifies a comparison against the predeclared nil.
+// nilShadowAssumption qualifies a use of the predeclared nil, in a comparison or
+// in a returned value.
 const nilShadowAssumption = "the predeclared nil is not shadowed by a declaration in another file of the " +
 	"same package, which this analysis cannot read"
 
