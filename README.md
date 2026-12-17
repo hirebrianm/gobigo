@@ -26,7 +26,8 @@ complexity comments alongside your code.
 
 ## Quickstart
 
-With Go 1.27 or newer, try a slice traversal. `go run` builds the CLI automatically.
+With Go 1.27 or newer, run your first analysis from a fresh checkout.
+`go run` builds the CLI automatically.
 
 ```bash
 git clone https://github.com/hirebrianm/gobigo.git
@@ -42,54 +43,49 @@ examples/traversal.go
     size: n = len(values), measured over one invocation of the declaration
 ```
 
-[CountPositive](examples/traversal.go) visits every element, even when none are positive.
-The work grows linearly with the slice length `n`. The `1` accounts for the fixed work
-that remains when the slice is empty.
+[CountPositive](examples/traversal.go) visits all `n` elements, even when none are positive.
+The `1` accounts for the fixed work when the slice is empty.
 
 ## Install
 
-To use GoBigO in other projects, install it from the cloned repository.
+From the checkout, install `gobigo` for use in any Go project.
 
 ```bash
 go install ./cmd/gobigo
 gobigo --help
 ```
 
-Add Go's binary directory to your `PATH` if your shell cannot find `gobigo`. Go uses
-`GOBIN` when set, otherwise the `bin` directory under the first `GOPATH` entry
-(usually `$HOME/go/bin`). For a local build, run `make build` and use `./bin/gobigo`.
+If your shell cannot find `gobigo`, add the directory from `go env GOBIN` to `PATH`. If empty,
+use the `bin` directory under the first `GOPATH` entry (usually `$HOME/go/bin`).
+For a local build, run `make build` and use `./bin/gobigo`.
 
-## Explore the commands
+## Try the commands
 
-Try these commands in the checkout. They leave your source files unchanged.
+These examples leave the source unchanged. Substitute your own files or directories.
 
 ```bash
-gobigo analyze examples/pairs.go
 gobigo explain examples/traversal.go
 gobigo check --max-time=constant examples/scalar.go
 gobigo annotate --dry-run examples/traversal.go
 gobigo strip --dry-run examples/traversal.go
 ```
 
-Use your own file or package path in place of `examples/traversal.go`. Review the diff before removing
-`--dry-run` to write changes. See [commands and flags](docs/cli.md).
+Review the diff before removing `--dry-run` to write changes.
+See [commands and flags](docs/cli.md) and [annotation safety](docs/cli.md#annotate-and-strip-commands).
 
-[Budget checks](docs/check.md) exit with `0` for a pass, `1` for an error, `2` for a
-proven violation and `3` for an inconclusive result. Running `gobigo check ./...` lists
-declarations without choosing a budget, so it exits with `3` on a successful inventory.
-
-## Status and documentation
+## Status and guides
 
 [Milestones through M8](docs/concept.md#package-analysis-and-next-milestones) are implemented.
-GoBigO checks each file independently by default. For types and simple calls defined in
-neighboring files, try
-[`gobigo analyze --package .`](docs/cli.md#package-analysis). Conditional bounds list their
-assumptions. Work without enough evidence stays unknown.
+GoBigO checks each file independently by default. Use
+[`--package`](docs/cli.md#package-analysis) to include neighboring definitions.
+Conditional bounds list their assumptions. Unproved costs stay unknown.
 
-- [Run seven examples](examples/README.md), including two ways to count equal pairs.
-- [Understand a result](docs/analysis.md) and see which Go patterns the analyzer recognizes.
-- [Compare two revisions](docs/check.md#compare-two-revisions) using saved budget reports.
-- [Browse the documentation](docs/README.md) for annotation safety, development, QA and the roadmap.
+- [Run seven examples](examples/README.md) and [understand the results](docs/analysis.md).
+- [Check a budget](docs/check.md) or [compare two revisions](docs/check.md#compare-two-revisions).
+  Exit codes are `0` for success, `1` for an error, `2` for a violation and `3` for
+  an inconclusive result. A bare `gobigo check ./...` inventories declarations and
+  exits `3` because no budget was selected.
+- [Browse all guides](docs/README.md), including development, QA and the roadmap.
 
 ## License
 
