@@ -47,34 +47,94 @@ func Position(n []int, m int) int {
 		{collision, "n", "L"},
 	} {
 		t.Run(tc.symbol, func(t *testing.T) {
-			report, _ := analyzeSource(t, tc.src)
-			decl := resultAt(t, report, tc.src, "func Position(")
-			loop := resultAt(t, report, tc.src, "for ")
-			want := analysis.Dimension{Name: tc.parameter, Symbol: tc.symbol,
-				Definition: tc.symbol + " = len(" + tc.parameter + ")"}
-			for _, r := range []analysis.Result{decl, loop} {
-				b := r.Time
-				if report.IllTyped || !b.ValidLowerBoundTime() || b.Dimension != want ||
-					b.Expression != "1 + log₂(1 + "+tc.symbol+")" || b.Assumptions[0] != scanLenPrecondition {
-					t.Fatalf("unexpected search bound:\n%s", dumpResults(report))
-				}
-				evidence := strings.Join(b.Evidence, " ")
-				for _, term := range []string{"empty slice", "floor(w/2)", "floor((w-1)/2)", "equal keys"} {
-					if !strings.Contains(evidence, term) {
-						t.Errorf("missing %q in %s", term, evidence)
-					}
-				}
-				if strings.Contains(evidence, "setup") != (r.Kind == analysis.TargetFunction) {
-					t.Errorf("wrong scope for %s: %s", r.Kind, evidence)
-				}
+			checkIntervalSearch(t, tc.src, tc.parameter, tc.symbol, "empty slice", "floor(w/2)", "floor((w-1)/2)", "equal keys")
+		})
+	}
+}
+
+func checkIntervalSearch(t *testing.T, src, parameter, symbol string, terms ...string) {
+	t.Helper()
+	report, _ := analyzeSource(t, src)
+	decl := resultAt(t, report, src, "func ")
+	loop := resultAt(t, report, src, "for ")
+	want := analysis.Dimension{Name: parameter, Symbol: symbol,
+		Definition: symbol + " = len(" + parameter + ")"}
+	for _, r := range []analysis.Result{decl, loop} {
+		b := r.Time
+		if report.IllTyped || !b.ValidIntervalSearchTime() || b.Dimension != want ||
+			b.Expression != "1 + log₂(1 + "+symbol+")" || b.Assumptions[0] != scanLenPrecondition {
+			t.Fatalf("unexpected search bound:\n%s", dumpResults(report))
+		}
+		evidence := strings.Join(b.Evidence, " ")
+		for _, term := range terms {
+			if !strings.Contains(evidence, term) {
+				t.Errorf("missing %q in %s", term, evidence)
 			}
-			if &decl.Time.Evidence[0] == &loop.Time.Evidence[0] || &decl.Time.Assumptions[0] == &loop.Time.Assumptions[0] {
-				t.Error("the loop and declaration share mutable proof data")
+		}
+		if strings.Contains(evidence, "setup") != (r.Kind == analysis.TargetFunction) || (r.Kind == analysis.TargetStatement && strings.Contains(evidence, "return")) {
+			t.Errorf("wrong scope for %s: %s", r.Kind, evidence)
+		}
+	}
+	if &decl.Time.Evidence[0] == &loop.Time.Evidence[0] || &decl.Time.Assumptions[0] == &loop.Time.Assumptions[0] {
+		t.Error("the loop and declaration share mutable proof data")
+	}
+	for _, r := range report.Results {
+		if carriesAForeignFact(r) || (r.Time.Growth == analysis.GrowthLogarithmic &&
+			r.Target != decl.Target && r.Target != loop.Target) {
+			t.Errorf("unexpected result:\n%s", dumpResults(report))
+		}
+	}
+}
+
+const peakSource = `package demo
+
+func Peak(samples []int) int {
+	left, right := 0, len(samples)-1
+	for left < right {
+		center := left + (right-left)/2
+		if samples[center] < samples[center+1] {
+			left = center + 1
+		} else {
+			right = center
+		}
+	}
+	return left
+}
+`
+
+func TestPeakTime(t *testing.T) {
+	for _, tc := range []struct{ src, param, symbol string }{
+		{peakSource, "samples", "n"},
+		{strings.NewReplacer("samples", "n", "left", "m", "right", "N", "center", "M").Replace(peakSource), "n", "k"},
+	} {
+		checkIntervalSearch(t, tc.src, tc.param, tc.symbol, "floor(w/2)", "ceil(w/2)", "constant work", "without indexing")
+	}
+}
+
+func TestPeakRefusesNeighbouringShapes(t *testing.T) {
+	for _, tc := range []struct{ name, old, new string }{
+		{"open endpoint", "len(samples)-1", "len(samples)"},
+		{"another slice", "samples[center+1]", "extra[center+1]"},
+		{"subtraction", "center+1", "center-1"},
+		{"other index", "center+1", "left+1"},
+		{"non-index", "samples[center+1]", "right"},
+		{"wrong comparison", "samples[center] <", "samples[center] <="},
+		{"two parameters", "samples []int", "samples []int, key int"},
+		{"alias", "samples []int", "samples Values"},
+		{"successor", "samples[center+1]", "samples[center+2]"},
+		{"guard", "for left < right", "for left <= right"},
+		{"shrink", "right = center", "right = center - 1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := strings.Replace(peakSource, tc.old, tc.new, 1)
+			src = strings.Replace(src, "package demo", "package demo\nvar extra []int\ntype Values = []int", 1)
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped {
+				t.Fatalf("fixture must stay well typed:\n%s", dumpResults(report))
 			}
 			for _, r := range report.Results {
-				if carriesAForeignFact(r) || (r.Time.Growth == analysis.GrowthLogarithmic &&
-					r.Target != decl.Target && r.Target != loop.Target) {
-					t.Errorf("unexpected result:\n%s", dumpResults(report))
+				if r.Time.Growth == analysis.GrowthLogarithmic {
+					t.Errorf("%s shape was classified:\n%s", tc.name, dumpResults(report))
 				}
 			}
 		})

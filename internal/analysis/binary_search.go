@@ -63,7 +63,7 @@ func (a *analyzer) binarySearchEndpoints(statement ast.Stmt, values *types.Var) 
 	return low, high, a.indexedLengthGuard(minus.X, values)
 }
 
-// Both search forms start with two fresh integer locals. The caller checks the upper endpoint.
+// The searches start with two fresh integer locals. The caller checks the upper endpoint.
 func (a *analyzer) searchEndpointPair(statement ast.Stmt) (*ast.AssignStmt, *types.Var, *types.Var, bool) {
 	assign, ok := statement.(*ast.AssignStmt)
 	if !ok || assign.Tok != token.DEFINE || len(assign.Lhs) != 2 || len(assign.Rhs) != 2 {
@@ -91,7 +91,7 @@ func (a *analyzer) binarySearchInterval(loop *ast.ForStmt, low, high *types.Var)
 	return a.objectOf(condition.X) == low && a.objectOf(condition.Y) == high
 }
 
-// Both searches use low + (high-low)/2 to keep the midpoint in range without adding the endpoints.
+// The searches use low + (high-low)/2 to keep the midpoint in range without adding the endpoints.
 func (a *analyzer) binarySearchCenter(body *ast.BlockStmt, low, high *types.Var) (*types.Var, bool) {
 	if body == nil || len(body.List) != 2 {
 		return nil, false

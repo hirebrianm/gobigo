@@ -116,7 +116,7 @@ func TestLowerBoundFactFailsClosed(t *testing.T) {
 			b := lowerBound()
 			change(&b)
 			fact := complexityqa.FactOf(complexityqa.Declaration{Bound: b})
-			if b.ValidLowerBoundTime() || fact.Growth != complexityqa.GrowthUnknown || fact.Established ||
+			if b.ValidIntervalSearchTime() || fact.Growth != complexityqa.GrowthUnknown || fact.Established ||
 				len(fact.Evidence) != 0 || fact.Dimension != (analysis.Dimension{}) ||
 				fact.InnerDimension != (analysis.Dimension{}) || complexityqa.Compare(selected(), fact) != complexityqa.VerdictInconclusive {
 				t.Errorf("invalid search accepted: %+v", fact)

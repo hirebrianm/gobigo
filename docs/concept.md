@@ -268,6 +268,7 @@ These milestones are implemented.
   [a fixed number of calls to a slice scan](analysis.md#a-fixed-number-of-scans).
 
 Since M9, GoBigO also recognizes [half-open binary search](analysis.md#half-open-binary-search),
+[peak search](analysis.md#finding-a-peak), [map entry counts](analysis.md#counting-map-entries),
 [exponentiation by squaring](analysis.md#exponentiation-by-squaring),
 [string byte length](analysis.md#reading-a-string-length),
 [string conversions](analysis.md#converting-a-string-backed-value),

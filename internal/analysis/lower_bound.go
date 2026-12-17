@@ -7,45 +7,75 @@ import (
 	"slices"
 )
 
-// All paths halve the half-open interval, even on equality. Only publish the
-// loop bound once all references and updates in the declaration match.
-func (a *analyzer) composeLowerBound(declaration *ast.FuncDecl) (classification, bool) {
+// Lower-bound search halves a half-open interval. Peak search halves
+// a closed one. Publish a loop result only after checking the entire body.
+func (a *analyzer) composeIntervalSearch(declaration *ast.FuncDecl) (classification, bool) {
 	if declaration == nil || declaration.Recv != nil || declaration.Body == nil ||
 		declaration.Type.TypeParams != nil || a.declarationHasProblems(declaration) {
 		return classification{}, false
 	}
-	values, target, ok := a.searchParameters(declaration)
+	values, target, ok := a.searchArguments(declaration)
 	if !ok || !a.resultIsPlainInt(declaration) {
 		return classification{}, false
 	}
+	peak := target == nil
 	body := declaration.Body.List
 	if len(body) != 3 {
 		return classification{}, false
 	}
-	low, high, ok := a.lowerBoundEndpoints(body[0], values)
+	low, high, ok := a.searchEndpoints(body[0], values, peak)
 	if !ok {
 		return classification{}, false
 	}
 	loop, ok := body[1].(*ast.ForStmt)
-	if !ok || loop.Init != nil || loop.Post != nil || !a.lowerBoundInterval(loop, low, high) {
+	if !ok || loop.Init != nil || loop.Post != nil || !a.intervalGuard(loop, low, high) {
 		return classification{}, false
 	}
 	center, ok := a.binarySearchCenter(loop.Body, low, high)
-	if !ok || !a.lowerBoundBranch(loop.Body.List[1], values, target, low, high, center) {
+	if !ok {
+		return classification{}, false
+	}
+	if !a.intervalBranch(loop.Body.List[1], values, target, low, high, center) {
 		return classification{}, false
 	}
 	returnStatement, ok := body[2].(*ast.ReturnStmt)
 	if !ok || len(returnStatement.Results) != 1 || a.objectOf(returnStatement.Results[0]) != low {
 		return classification{}, false
 	}
-	symbol := searchSymbolFor(values.Name(), target.Name(), low.Name(), high.Name(), center.Name())
+	names := []string{values.Name(), low.Name(), high.Name(), center.Name()}
+	if !peak {
+		names = append(names, target.Name())
+	}
+	symbol := searchSymbolFor(names...)
 	size := searchDimension(values, symbol)
-	a.statements[loop] = lowerBoundClass(size, true)
-	return lowerBoundClass(size, false), true
+	a.statements[loop] = intervalClass(size, true, peak)
+	return intervalClass(size, false, peak), true
 }
 
-// The half-open interval starts at [0, len(values)).
-func (a *analyzer) lowerBoundEndpoints(statement ast.Stmt, values *types.Var) (*types.Var, *types.Var, bool) {
+// searchArguments accepts the canonical two-parameter search or a single
+// named []int parameter for peak search, which yields a nil target.
+func (a *analyzer) searchArguments(declaration *ast.FuncDecl) (*types.Var, *types.Var, bool) {
+	if values, target, ok := a.searchParameters(declaration); ok {
+		return values, target, true
+	}
+	params := declaration.Type.Params
+	if params == nil || len(params.List) != 1 {
+		return nil, nil, false
+	}
+	field := params.List[0]
+	values, ok := a.searchParameter(field)
+	if !ok || values.Name() == "" || values.Name() == "_" || !a.plainIntSlice(field.Type) {
+		return nil, nil, false
+	}
+	return values, nil, true
+}
+
+// Peak search starts at [0, len(values)-1]. The lower-bound search
+// starts at [0, len(values)).
+func (a *analyzer) searchEndpoints(statement ast.Stmt, values *types.Var, peak bool) (*types.Var, *types.Var, bool) {
+	if peak {
+		return a.binarySearchEndpoints(statement, values)
+	}
 	assign, low, high, ok := a.searchEndpointPair(statement)
 	if !ok {
 		return nil, nil, false
@@ -54,7 +84,7 @@ func (a *analyzer) lowerBoundEndpoints(statement ast.Stmt, values *types.Var) (*
 }
 
 // The guard must compare the same two locals as the initializer.
-func (a *analyzer) lowerBoundInterval(loop *ast.ForStmt, low, high *types.Var) bool {
+func (a *analyzer) intervalGuard(loop *ast.ForStmt, low, high *types.Var) bool {
 	condition, ok := loop.Cond.(*ast.BinaryExpr)
 	if !ok || condition.Op != token.LSS {
 		return false
@@ -62,8 +92,9 @@ func (a *analyzer) lowerBoundInterval(loop *ast.ForStmt, low, high *types.Var) b
 	return a.objectOf(condition.X) == low && a.objectOf(condition.Y) == high
 }
 
-// Each branch must discard the midpoint and one side of the interval.
-func (a *analyzer) lowerBoundBranch(statement ast.Stmt, values, target, low, high,
+// The two searches use the same updates. Peak search keeps the midpoint
+// in the left half and compares it with the next element.
+func (a *analyzer) intervalBranch(statement ast.Stmt, values, target, low, high,
 	center *types.Var) bool {
 	choice, ok := statement.(*ast.IfStmt)
 	if !ok || choice.Init != nil || choice.Body == nil || choice.Else == nil {
@@ -74,16 +105,22 @@ func (a *analyzer) lowerBoundBranch(statement ast.Stmt, values, target, low, hig
 		return false
 	}
 	condition, ok := choice.Cond.(*ast.BinaryExpr)
-	if !ok || condition.Op != token.LSS || !a.indexedTerm(condition.X, values, center) ||
-		a.objectOf(condition.Y) != target {
+	if !ok || condition.Op != token.LSS || !a.indexedTerm(condition.X, values, center) {
+		return false
+	}
+	if target != nil {
+		if a.objectOf(condition.Y) != target {
+			return false
+		}
+	} else if !a.peakSuccessor(condition.Y, values, center) {
 		return false
 	}
 	return a.binarySearchUpdate(choice.Body.List[0], low, center, token.ADD) &&
-		a.lowerBoundShrink(elseBody.List[0], high, center)
+		a.setUpperToCenter(elseBody.List[0], high, center)
 }
 
-// Setting the exclusive upper endpoint to the midpoint keeps only the left half.
-func (a *analyzer) lowerBoundShrink(statement ast.Stmt, high, center *types.Var) bool {
+// Setting the upper endpoint to the midpoint keeps only the left half.
+func (a *analyzer) setUpperToCenter(statement ast.Stmt, high, center *types.Var) bool {
 	assign, ok := statement.(*ast.AssignStmt)
 	if !ok || assign.Tok != token.ASSIGN || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
 		return false
@@ -91,8 +128,21 @@ func (a *analyzer) lowerBoundShrink(statement ast.Stmt, high, center *types.Var)
 	return a.objectOf(assign.Lhs[0]) == high && a.objectOf(assign.Rhs[0]) == center
 }
 
+// The right side must index the same slice at center + 1, exactly.
+func (a *analyzer) peakSuccessor(right ast.Expr, values, center *types.Var) bool {
+	index, ok := right.(*ast.IndexExpr)
+	if !ok || a.objectOf(index.X) != values {
+		return false
+	}
+	term, ok := index.Index.(*ast.BinaryExpr)
+	if !ok || term.Op != token.ADD || a.objectOf(term.X) != center {
+		return false
+	}
+	return isIntegerLiteral(term.Y, searchUnit)
+}
+
 // Build separate evidence for the invocation and loop.
-func lowerBoundClass(size Dimension, loopEntry bool) classification {
+func intervalClass(size Dimension, loopEntry, peak bool) classification {
 	return classification{
 		bound: Bound{
 			Kind:        Theta,
@@ -100,16 +150,19 @@ func lowerBoundClass(size Dimension, loopEntry bool) classification {
 			Growth:      GrowthLogarithmic,
 			Dimension:   size,
 			Certainty:   CertaintyConditional,
-			Evidence:    lowerBoundEvidence(size.Symbol, loopEntry),
+			Evidence:    intervalEvidence(size.Symbol, loopEntry, peak),
 			Assumptions: []string{searchAssumption},
 		},
-		reason:      lowerBoundReason(size, loopEntry),
+		reason:      intervalReason(size, loopEntry),
 		assumptions: []string{searchAssumption},
 	}
 }
 
 // The smaller remaining width gives the lower bound on the number of steps.
-func lowerBoundEvidence(symbol string, loopEntry bool) []string {
+func intervalEvidence(symbol string, loopEntry, peak bool) []string {
+	if peak {
+		return peakEvidence(loopEntry)
+	}
 	first := "the loop tests the interval even for an empty slice"
 	if !loopEntry {
 		first = "endpoint setup and the final return take constant time, and the loop tests even an empty slice"
@@ -123,7 +176,22 @@ func lowerBoundEvidence(symbol string, loopEntry bool) []string {
 	}
 }
 
-func lowerBoundReason(size Dimension, loopEntry bool) string {
+// Both scopes include the first guard. Only the declaration includes
+// endpoint setup and the final return.
+func peakEvidence(loopEntry bool) []string {
+	first := "the guard tests the closed interval even for an empty slice or a singleton, without indexing either"
+	if !loopEntry {
+		first = "setup and return take constant work. Empty input returns 0 without indexing the slice"
+	}
+	return []string{
+		first,
+		"when the lower endpoint is less than the upper endpoint, the midpoint and its successor both lie in the closed interval",
+		"each comparison leaves floor(w/2) or ceil(w/2) of the w candidates",
+		"constant work per step gives logarithmic time regardless of input order",
+	}
+}
+
+func intervalReason(size Dimension, loopEntry bool) string {
 	form := "Θ(" + binarySearchWorstExpression(size.Symbol) + ") where " + size.Definition
 	if loopEntry {
 		return "per loop entry, including the first guard, " + form
@@ -131,9 +199,9 @@ func lowerBoundReason(size Dimension, loopEntry bool) string {
 	return "per search, including setup and return, " + form
 }
 
-// ValidLowerBoundTime checks the conditional form of a half-open search.
+// ValidIntervalSearchTime checks the conditional logarithmic bound for a slice search.
 // Integer halving uses a different size and can be unconditional.
-func (b Bound) ValidLowerBoundTime() bool {
+func (b Bound) ValidIntervalSearchTime() bool {
 	if b.Kind != Theta || b.Growth != GrowthLogarithmic || b.InnerDimension != (Dimension{}) {
 		return false
 	}

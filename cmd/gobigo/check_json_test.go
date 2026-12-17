@@ -535,3 +535,16 @@ func TestMapLengthGuide(t *testing.T) {
 		t.Errorf("unexpected map count finding: %+v", f)
 	}
 }
+
+func TestPeakSearchGuide(t *testing.T) {
+	src := analysisGuideBlock(t, "### Finding a peak", "go")
+	doc := checkedBudgetJSON(t, src, checkInconclusive)
+	if len(doc.Findings) != 1 || doc.Counts.Conditional != 1 || doc.Counts.Inconclusive != 1 {
+		t.Fatalf("unexpected peak search report: %+v", doc)
+	}
+	f := doc.Findings[0]
+	if f.Time.Growth != "logarithmic" || f.Time.Expression != "1 + log₂(1 + n)" || f.Verdict != "inconclusive" ||
+		len(f.Time.Assumptions) != 1 || !strings.Contains(f.Time.Assumptions[0], "predeclared len") {
+		t.Errorf("unexpected peak search: %+v", f)
+	}
+}

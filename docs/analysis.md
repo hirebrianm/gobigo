@@ -10,7 +10,7 @@ Start with [worked reports](analysis-report.md) or find the relevant rule.
 | Scalars | [Conversions](#fixed-width-scalar-conversions), [nil](#comparisons-with-nil), [switches](#one-flat-integer-switch), [guards](#one-scalar-guard-return) |
 | Slices | [Capacity](#slice-capacity), [range](#slice-traversal-counts), [per-element work](#fixed-work-per-slice-element), [indexed sums](#indexed-slice-sums), [two traversals](#two-sequential-traversals) |
 | Strings | [Byte length](#reading-a-string-length), [rune count](#counting-runes-in-a-string), [conversions](#converting-a-string-backed-value) |
-| Search | [First match](#first-match-with-range), [rune position](#finding-a-rune), [membership](#testing-membership), [binary search](#iterative-binary-search), [half-open search](#half-open-binary-search) |
+| Search | [First match](#first-match-with-range), [rune position](#finding-a-rune), [membership](#testing-membership), [binary search](#iterative-binary-search), [half-open search](#half-open-binary-search), [peak search](#finding-a-peak) |
 | Loops | [Fixed counts](#fixed-count-loops), [integer ranges](#loops-over-an-integer-parameter), [halving](#halving-an-integer), [digits](#fixed-base-digit-loops), [powers](#exponentiation-by-squaring), [cumulative work](#cumulative-work-per-body-statement) |
 | Maps | [Entry count](#counting-map-entries) |
 | Pairs | [Equal pairs](#equal-pair-scan), [nested ranges](#nested-slice-ranges) |
@@ -915,6 +915,40 @@ without adding the endpoints.
 
 Sorted input matters for the returned position. The cost bound holds regardless of order.
 The [constant-time check](check.md) stays inconclusive because of the `len` assumption.
+
+### Finding a peak
+
+A peak is at least as large as its neighbors. For a nonempty slice, compare
+the middle element with the one to its right to decide which half to keep.
+Save this as `peak.go` and run `gobigo explain peak.go`.
+
+```go
+package demo
+
+func Peak(samples []int) int {
+    left, right := 0, len(samples)-1
+    for left < right {
+        center := left + (right-left)/2
+        if samples[center] < samples[center+1] {
+            left = center + 1
+        } else {
+            right = center
+        }
+    }
+    return left
+}
+```
+
+For `[]int{2, 8, 5, 7, 1}` the candidate indices narrow from `[0, 4]` to
+`[3, 4]` to `[3, 3]`. The function returns index 3. A peak can be smaller
+than the maximum. Empty input returns 0 without reading the slice, so
+check the length before using the result as an index.
+
+Here both endpoints are candidates. Each comparison leaves `⌊w/2⌋` or
+`⌈w/2⌉` of the previous `w` candidates. The loop and the whole function
+take **Θ(1 + log₂(1 + n))** time for `n = len(samples)`, conditional on the
+built-in `len`. Input order can change the path. Every path has the same
+growth rate.
 
 ### One halving recursion
 

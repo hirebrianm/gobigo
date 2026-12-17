@@ -423,7 +423,7 @@ func factOf(bound analysis.Bound) Fact {
 		}
 	case analysis.GrowthLogarithmic:
 		// Preserve the slice search class for reporting. Its len assumption prevents a verdict.
-		if bound.ValidLowerBoundTime() {
+		if bound.ValidIntervalSearchTime() {
 			return Fact{
 				Growth:    GrowthLogarithmic,
 				Evidence:  bound.Evidence,

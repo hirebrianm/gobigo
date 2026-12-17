@@ -31,7 +31,7 @@ const (
 	// which also covers an empty slice or a nonpositive integer limit.
 	GrowthLinear
 	// GrowthLogarithmic grows with the logarithm of one input size.
-	// Integer rules use Θ(1 + log₂ N) with N clamped at one. A half-open
+	// Integer rules use Θ(1 + log₂ N) with N clamped at one. An interval
 	// search uses Θ(1 + log₂(1 + n)) so an empty slice has a defined cost.
 	GrowthLogarithmic
 	// GrowthNestedRanges describes two independent slice lengths. Each outer
