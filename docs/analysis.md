@@ -9,7 +9,7 @@ Start with [worked reports](analysis-report.md) or find the relevant rule.
 | --- | --- |
 | Scalars | [Conversions](#fixed-width-scalar-conversions), [nil](#comparisons-with-nil), [switches](#one-flat-integer-switch), [guards](#one-scalar-guard-return), [strings](#constant-string-returns) |
 | Slices | [Capacity](#slice-capacity), [range](#slice-traversal-counts), [fixed work per element](#fixed-work-per-slice-element), [indexed sums](#indexed-slice-sums), [two traversals](#two-sequential-traversals) |
-| Counts | [Fixed loops](#fixed-count-loops), [integer loops](#loops-over-an-integer-parameter), [runes](#counting-runes-in-a-string), [cumulative work](#cumulative-work-per-body-statement) |
+| Counts | [Fixed loops](#fixed-count-loops), [integer loops](#loops-over-an-integer-parameter), [digits](#fixed-base-digit-loops), [runes](#counting-runes-in-a-string), [cumulative work](#cumulative-work-per-body-statement) |
 | Pairs | [Equal pairs](#equal-pair-scan), [nested ranges](#nested-slice-ranges) |
 | Halving | [Loops](#halving-an-integer), [binary search](#iterative-binary-search) |
 | Recursion | [Halving](#one-halving-recursion), [decreasing by one](#decreasing-by-one) |
@@ -1075,6 +1075,40 @@ the fixed-width integer cost model.
 `Result.Cumulative` reports work over one loop entry, excluding setup. Statement annotations show
 `Cumulative time` and `Executions` for each body statement. The guard's cumulative time appears
 only in `explain`. These figures explain the loop's inclusive cost and are never added to it again.
+
+### Fixed-base digit loops
+
+A loop that divides a positive integer by a fixed base removes one digit per pass.
+For example, `105` becomes `10`, then `1`, then `0`. The loop below takes three passes and returns `6`.
+
+```go
+package demo
+
+func DigitTotal(value int) int {
+    total := 0
+    for value > 0 {
+        total += value % 10
+        value /= 10
+    }
+    return total
+}
+```
+
+Save the example as `digits.go` and run `gobigo analyze digits.go`.
+
+```text
+digits.go
+  func DigitTotal, line 3: Θ(1 + log₂ N)
+    size: N = max(1, value), measured over one invocation of the declaration
+```
+
+The same bound holds per loop entry. The base changes the logarithm by a constant factor.
+Zero and negative inputs still pay for one guard check.
+
+Replace the addition with `total++` to count passes. The divisor must be a decimal literal
+from 2 through 36 without separators or leading zeros. For a sum, the remainder must use
+that same base. The guard, both updates and the return must refer to the original parameter
+and local accumulator as shown. This rule makes no exact halving count or storage claim.
 
 ### Nested slice ranges
 

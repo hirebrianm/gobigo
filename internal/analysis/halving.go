@@ -71,6 +71,9 @@ func (a *analyzer) classifyFor(loop *ast.ForStmt) classification {
 	if class, ok := a.counterHalvingLoop(loop); ok {
 		return class
 	}
+	if class, ok := a.digitLoopBound(loop); ok {
+		return class
+	}
 	facts, ok := a.halvingFacts(loop)
 	if !ok {
 		return unknown(forLoopReason)
