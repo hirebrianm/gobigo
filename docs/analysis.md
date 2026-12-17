@@ -3,11 +3,22 @@
 `gobigo analyze` and `gobigo explain` report the time and logical storage cost of the named declarations in a
 file. They never change it, build it, resolve a dependency, or execute what they read.
 
+Start with [worked reports](analysis-report.md) or find the relevant rule.
+
+| Topic | Patterns |
+| --- | --- |
+| Scalars | [Conversions](#fixed-width-scalar-conversions), [nil](#comparisons-with-nil), [switches](#one-flat-integer-switch), [guards](#one-scalar-guard-return), [strings](#constant-string-returns) |
+| Slices | [Capacity](#slice-capacity), [range](#slice-traversal-counts), [fixed work per element](#fixed-work-per-slice-element), [indexed sums](#indexed-slice-sums), [two traversals](#two-sequential-traversals) |
+| Counts | [Fixed loops](#fixed-count-loops), [integer loops](#loops-over-an-integer-parameter), [runes](#counting-runes-in-a-string), [cumulative work](#cumulative-work-per-body-statement) |
+| Pairs | [Equal pairs](#equal-pair-scan), [nested ranges](#nested-slice-ranges) |
+| Halving | [Loops](#halving-an-integer), [binary search](#iterative-binary-search), [recursion](#one-halving-recursion) |
+| Calls and returns | [Direct returns](#direct-returns-of-existing-values), [leaf calls](#one-call-one-leaf), [slice scans](#returning-the-result-of-a-slice-scan), [standard operations](#two-modeled-standard-operations) |
+| Other measures | [Amortized cost](#amortized-time-for-binary-carries), [logical storage](#logical-storage) |
+
 ## How analyze and explain report
 
-Use `gobigo analyze FILE` for a summary and `gobigo explain FILE` to see the evidence
-for each statement. Start with [worked reports](analysis-report.md) or jump to
-[time and storage rules](#the-supported-rules).
+Use `gobigo analyze FILE` for a summary and `gobigo explain FILE` for evidence.
+See [the supported rules](#the-supported-rules) for the assumptions behind each result.
 
 Both commands accept files, directories and recursive patterns. A standalone file works
 without a module. The CLI reports diagnostics on stderr and continues with other files
@@ -21,8 +32,10 @@ when one file fails. See [target selection](architecture.md#source-selection-and
 
 Read the input sizes next to the bound. For example, `Θ(1 + n)` describes a single
 traversal, while the [equal-pair scan](#equal-pair-scan) below has a conditional
-`Θ(1 + n²)` bound. Some searches have separate best and worst cases. An unknown
-result means GoBigO could not establish the cost with the available evidence.
+`Θ(1 + n²)` bound. Some searches have separate best and worst cases. A conditional
+bound carries the assumptions it rests on. An unknown result means GoBigO could not
+establish the cost with the available evidence. See
+[evidence and uncertainty](concept.md#34-evidence-and-uncertainty) for the vocabulary.
 
 ## Equal-pair scan
 
@@ -920,17 +933,19 @@ of garbage collection. The [generated summary](annotations.md#76-slice-allocatio
 includes both size definitions, all three conditional measures and both assumptions. It leaves time unknown and
 omits total space.
 
-**A loop's body count is a frequency, not a bound.** The first increment of loop analysis counts exactly how many
-times the body of a bounded range loop is entered per entry into that loop, and `explain` states it under `body
-entries`. A range statement is reported as the statement it is; the count is an optional extra fact on that result,
-never a separate kind of target.
+### Slice traversal counts
 
-**A body statement's cumulative work is a separate optional fact too.** Where a loop's time is proved, each direct
-statement of its body carries `Result.Cumulative` — the loop's physical line, the kind of loop that holds it, the
-scope of one entry into it, the very dimension the loop's count and bound carry, the relation and growth it adds up
-to, the number of runs, and the evidence — which `explain` renders under `cumulative work`. The growth and the
-count are separate facts and a record carries both. It is not a `Bound`: it is a total over one entry and never an
-inclusive time, so it cannot be read as one or compared with a per-invocation budget.
+The `body entries` line in `explain` counts iterations per entry into the loop.
+This frequency can be known even when the total time is unknown.
+`Result.Trips` records the scope, dimension, certainty and evidence on the range
+statement. See [loop cost accounting](annotations.md#37-loop-cost-accounting).
+
+### Cumulative work per body statement
+
+For supported loops, `explain` shows `cumulative work` beside the cost of one
+execution. `Result.Cumulative` records the loop kind and physical line, scope,
+dimensions, execution count, growth, relation and evidence. Budget checks never
+compare this total against a per-invocation budget.
 
 For a guarded increment, the `if` records `n` evaluations and `Θ(n)` cumulative work. The increment
 records a count of `0 to n` and an upper bound of `O(n)`. The range body must be a single `if` without
@@ -938,33 +953,32 @@ an initializer or `else`. Compare the fresh signed integer range value with lite
 `==`, `!=`, `<`, `<=`, `>` or `>=`. The only guarded statement must increment a local integer
 counter declared before the loop.
 
-The straight-line range rule requires a direct statement in a non-generic
-function declaration or method, over that declaration's own slice parameter of fixed-width scalar elements, with a
-header that declares fresh iteration variables, and every statement of the body on an allowlist of straight-line
-fixed-width scalar operations that complete. That rule excludes a loop inside a function literal, a
-conditional, a nested block, or another loop; a generic function or a method with a generic receiver, the pointer form
-included — `func (b *Box[T])` is unwrapped to the type it points at and judged on that type's own type parameters, while
-`func (p *Plain)` is admitted; a header that
-assigns to existing storage; a body that could end early, block, panic, or divide — a `return`, `break`, `continue`,
-`goto`, a call, a `defer`, a `go`, an index, a dereference, division, a remainder, a shift; a store into the loop's own
-iteration variables or into storage the declaration does not own; a range over an array, a pointer, a map, a string,
-a channel, an integer, a function, or a type parameter; a slice whose elements are not fixed-width scalars, such as
-`[]string` or `[]any`; a ranged expression that is a local, a field, a package-level slice, a call result, or a
-shadowed name; and any declaration the checker reported a problem anywhere in, which is refused for that declaration
-alone while the file's other declarations are reasoned about on their own.
+### Straight-line range eligibility
 
-The size is the length the slice held at range entry, so a nil or empty slice gives zero, and it is the parameter's
-length rather than a `len` call in the source, a value at function entry, or a cumulative cost. It is stated in the
-symbol `n` unless the ranged parameter is itself named `n`, in which case it is stated in `m` and the definition is
-`m = len(n)` — one letter never names two quantities at once. The symbol is carried on the count as its own fact and
-is the same one the definition, the evidence, and the rendered sentence all use. Every match is made through
-`go/types` object and type identity, never by name or by position arithmetic on rendered source. The count never
-becomes a bound on its own: no bound is multiplied by it. Where the loop qualifies for the linear proof — exactly one
-direct, fully proved range whose body statements each carry an established, unconditional `Θ(1)` bound with real
-evidence — the loop's inclusive time is proved `Θ(1 + n)` per entry into it, and the enclosing declaration lifts that
-bound under a narrow composition; everywhere else the count stands alone, and the loop's time and the enclosing
-declaration's bound stay unknown. The analyzer's `Result.Trips` carries the count as a typed record — its scope, its
-input dimension, its certainty, and its evidence — so a consumer reads the fact without reparsing prose.
+This rule proves `Θ(1 + n)` per traversal when every direct statement in the
+body has an unconditional, evidenced `Θ(1)` bound. The enclosing function
+needs its own proof. Other rules cover [nested ranges](#nested-slice-ranges)
+and [two sequential traversals](#two-sequential-traversals).
+
+- **Location.** The loop must appear directly in a non-generic function or
+  method. A plain pointer receiver is allowed. A generic receiver such as
+  `*Box[T]`, a closure, a conditional or a nested block falls outside the rule.
+- **Input.** Range over the declaration's own slice parameter with fixed-width
+  scalar elements. GoBigO checks object and type identity with `go/types`.
+  A shadowed name, local, field, package variable or call result cannot stand
+  in for that parameter. Arrays, pointers, maps, strings, channels, integers,
+  functions, type parameters, `[]string` and `[]any` are outside this rule.
+- **Variables.** Omit iteration variables or declare fresh ones. The body
+  cannot assign to them or write to storage outside the declaration.
+- **Completion.** The body must finish with straight-line scalar operations.
+  This excludes early exits, branches, calls, blocking operations, `defer`,
+  `go`, indexing, dereferencing, division, remainder and shifts.
+- **Type evidence.** A type error anywhere in the declaration prevents this
+  proof. Independent declarations can still qualify.
+
+The size is the length at range entry, zero for nil or empty slices. This
+uses the range semantics even when the source contains no call to `len`.
+If the parameter is named `n`, the count and evidence use `m = len(n)`.
 
 ### Halving an integer
 
@@ -1019,20 +1033,21 @@ the fixed-width integer cost model.
 `Cumulative time` and `Executions` for each body statement. The guard's cumulative time appears
 only in `explain`. These figures explain the loop's inclusive cost and are never added to it again.
 
-**Nested slice ranges.** For an outer slice of length `n` and an inner slice of length `m`, the inner loop
-is entered `n` times. Its body runs `m` times per entry and `n·m` times in total. The outer statement carries
-`Result.NestedRanges` with both dimensions measured at outer entry. The first two symbols in `n, m, p, q`
-that differ from both parameter names identify these dimensions.
+### Nested slice ranges
+
+For an outer slice of length `n` and an inner slice of length `m`, the inner loop is entered `n` times. Its body
+runs `m` times per entry and `n·m` times in total. The outer statement carries `Result.NestedRanges` with both
+dimensions measured at outer entry. The first two symbols in `n, m, p, q` that differ from both parameter names
+identify these dimensions.
 
 When every direct statement of the inner body has an unconditional `Θ(1)` bound, each inner traversal
 costs `Θ(1 + m)`. Even an empty body still incurs range control for all `m` iterations. Including outer
 setup and the `n` traversals gives `Θ(1 + n·(m + 1))`. The two sizes may differ.
 
-That same proof reports the inner range's own time and count, in the pair's symbol rather than the one a
-single range picks. The inner statement carries `Θ(1 + m)` and `Iterations: m (per outer iteration)`, with
-its size measured at outer range entry. The same proof records each direct inner body statement's cumulative
-work, `Θ(n·m)` over one entry into the outer range, with the exact count `n·m`. A pair the proof refuses
-leaves the inner range unknown, and no cumulative record belongs to it.
+The inner range reports `Θ(1 + m)` and `Iterations: m (per outer iteration)`.
+Each direct statement in the inner body contributes `Θ(n·m)` over one outer
+traversal. If the pair fails this proof, the inner range stays unknown and
+those cumulative results are absent.
 
 The outer range must appear directly in a non-generic function or method. Its only body statement must be a
 range over a different slice parameter. Both slices must have fixed-width scalar elements. Iteration variables
@@ -1043,30 +1058,29 @@ that touch neither slice. Reassigning either slice before the loop prevents a fu
 The loop still has a local bound based on the lengths at outer entry.
 See [the annotation specification](annotations.md) for details.
 
-**Each report names its scope.** Bounds include nested work per invocation of a function or
-closure and per execution of a statement or expression. The default mode checks each file
-independently. [Package analysis](cli.md#package-analysis) checks active files together in
-each directory. Both modes identify unloaded imports and gaps in type information.
-Conditional results still depend on the assumptions they list.
+### Report scope and diagnostics
 
-**`analyze` summarizes checker diagnostics; `explain` lists them.** Checking a file in isolation makes the type
-checker report a diagnostic for operations whose cost depends on code it cannot read, so a large file — or a whole
-project — can carry thousands of them, and repeating each one buries the summaries that answer the question the
-command was asked. `analyze` therefore states how many the checker reported for the file, gives the first as an
-example with its physical position, and, when more remain, points at `gobigo explain` for the full list; the count
-comes from the checker's own report, not from parsing its prose, and a single diagnostic is reported on its own
-without the hint. `explain` keeps the complete list. Import limitations and per-result conditions are stated as
-before by both commands, and no diagnostic is dropped by either.
+Time includes nested work per invocation of a function or closure and per
+execution of a statement or expression. A conditional cost alone cannot
+settle a constant budget. See [certainty](annotations.md#35-certainty-established-conditional-estimated-unknown)
+for the distinctions.
 
-**Display is safe by construction.** Filenames, targets, import paths, and diagnostics can carry text the file system
-or the source supplied, so every control character — C0, DEL, and the C1 range — and every invalid UTF-8 byte is
-rendered visibly rather than passed through, escaped once on the way out, and a report is a deterministic function of
-its inputs: no time, environment, or random data appears in it.
+By default GoBigO checks each file independently.
+[Package analysis](cli.md#package-analysis) checks active files together in
+each directory. Both modes identify unloaded imports and gaps in type evidence.
+A file can have gaps even when its package builds.
+
+`analyze` shows the number of type errors and the first diagnostic with its
+physical position. When more remain, it points to `gobigo explain` for the
+complete list. Both commands state assumptions alongside individual results.
+
+Terminal reports escape control characters (C0, DEL and C1) and invalid UTF-8
+bytes in filenames, targets, import paths and diagnostics. For the same input
+and analysis context, results appear in a deterministic order.
 
 ## A full report
 
-[An actual report](analysis-report.md) is the real `analyze` and `explain` output for a declaration these rules
-leave unknown, the storage measures for a scalar function and the annotated summary they produce, the full
-`explain` report for the canonical slice sum, and how each command states the checker's diagnostics.
+[Read the worked report](analysis-report.md) to compare the summary and detailed
+evidence for a slice sum, a scalar function and a declaration with an unknown cost.
 
 [Documentation index](README.md)
