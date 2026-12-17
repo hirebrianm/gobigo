@@ -449,6 +449,12 @@ func TestLifetimeSupportedRefusesMalformed(t *testing.T) {
 		{"working established", func(s *analysis.Space) { s.Additional.Certainty = analysis.CertaintyEstablished }},
 		{"output established", func(s *analysis.Space) { s.Output.Certainty = analysis.CertaintyEstablished }},
 		{"output wrong growth", func(s *analysis.Space) { s.Output.Growth = analysis.GrowthLinear }},
+		{"different allocation count source", func(s *analysis.Space) {
+			s.CumulativeAllocation.Dimension = analysis.Dimension{Name: "other", Symbol: "n", Definition: "n = len(other)"}
+		}},
+		{"different allocation size source", func(s *analysis.Space) {
+			s.CumulativeAllocation.InnerDimension = analysis.Dimension{Name: "other", Symbol: "m", Definition: "m = len(other)"}
+		}},
 		{"mismatched dimensions", func(s *analysis.Space) {
 			s.Additional.InnerDimension = analysis.Dimension{Name: "other", Symbol: "k", Definition: "k = len(other)"}
 			s.Additional.Expression = "1 + min(1, n)·k"
@@ -558,7 +564,7 @@ func TestLifetimeSupportedRefusesForgedSizes(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			record := forgedLifetimeSpace(tc.outer, tc.inner)
+			record := lifetimeSpaceFor(tc.outer, tc.inner)
 			// The forged record is coherent in every way the record's own halves
 			// can be checked against each other, so the case below turns on the
 			// assignment alone.
@@ -579,9 +585,9 @@ func TestLifetimeSupportedRefusesForgedSizes(t *testing.T) {
 	}
 }
 
-// forgedLifetimeSpace builds a record over two dimensions whose definitions and
-// formulas are consistent with each other, for the forgery cases above.
-func forgedLifetimeSpace(outer, inner analysis.Dimension) analysis.Space {
+// lifetimeSpaceFor builds a record whose expressions use the supplied symbols.
+// Tests can vary one dimension without creating an unrelated formula mismatch.
+func lifetimeSpaceFor(outer, inner analysis.Dimension) analysis.Space {
 	working := analysis.Bound{
 		Kind:           analysis.Theta,
 		Expression:     analysis.ConditionalBufferExpression(outer.Symbol, inner.Symbol),
@@ -643,47 +649,7 @@ func lifetimeAssumptionList() []string {
 func lifetimeSpace() analysis.Space {
 	outer := analysis.Dimension{Name: "rounds", Symbol: "n", Definition: "n = len(rounds)"}
 	inner := analysis.Dimension{Name: "values", Symbol: "m", Definition: "m = len(values)"}
-	working := analysis.Bound{
-		Kind:           analysis.Theta,
-		Expression:     analysis.ConditionalBufferExpression("n", "m"),
-		Growth:         analysis.GrowthConditionalBuffer,
-		Dimension:      outer,
-		InnerDimension: inner,
-		Certainty:      analysis.CertaintyConditional,
-		Evidence: []string{
-			"one logical buffer of m elements is live at a time, allocated fresh each iteration",
-		},
-		Assumptions: lifetimeAssumptionList(),
-	}
-	output := analysis.Bound{
-		Kind:        analysis.Theta,
-		Expression:  "1",
-		Growth:      analysis.GrowthConstant,
-		Certainty:   analysis.CertaintyConditional,
-		Evidence:    []string{"one fixed-width scalar returned"},
-		Assumptions: lifetimeAssumptionList(),
-	}
-	allocation := analysis.Bound{
-		Kind:           analysis.Theta,
-		Expression:     analysis.ProductAllocationExpression("n", "m"),
-		Growth:         analysis.GrowthProductAllocation,
-		Dimension:      outer,
-		InnerDimension: inner,
-		Certainty:      analysis.CertaintyConditional,
-		Evidence: []string{
-			"each of the n iterations allocates one buffer of m elements",
-		},
-		Assumptions: lifetimeAssumptionList(),
-	}
-	return analysis.Space{
-		Additional:           working,
-		Output:               output,
-		CumulativeAllocation: &allocation,
-		Scope:                analysis.SpaceScope,
-		Evidence: []string{
-			"each iteration allocates one logical buffer of m elements and releases it before the next",
-		},
-	}
+	return lifetimeSpaceFor(outer, inner)
 }
 
 // wantLifetimeAssumptions asserts one lifetime measure lists exactly the two
@@ -691,7 +657,7 @@ func lifetimeSpace() analysis.Space {
 // order.
 func wantLifetimeAssumptions(t *testing.T, label string, assumptions []string) {
 	t.Helper()
-	want := []string{"make, len and copy resolve to the built-ins", "allocation succeeds"}
+	want := lifetimeAssumptionList()
 	if len(assumptions) != len(want) {
 		t.Errorf("%s has %d assumptions, want %d: %v", label, len(assumptions), len(want), assumptions)
 		return

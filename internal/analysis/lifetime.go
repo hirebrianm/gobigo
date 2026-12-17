@@ -199,28 +199,21 @@ func (s Space) lifetimeSupported() bool {
 // lifetimeWorking reports whether one measure is the lifetime proof's working
 // buffer bound over both sizes.
 func lifetimeWorking(measure Bound, outer, inner Dimension) bool {
-	if measure.Kind != Theta || measure.Growth != GrowthConditionalBuffer {
-		return false
-	}
-	if measure.Expression != ConditionalBufferExpression(outer.Symbol, inner.Symbol) {
-		return false
-	}
-	if measure.Dimension != outer || measure.InnerDimension != inner {
-		return false
-	}
-	if measure.Certainty != CertaintyConditional || !slices.Equal(measure.Assumptions, sliceAssumptions()) {
-		return false
-	}
-	return hasEvidence(measure.Evidence) && measure.Supported()
+	return lifetimeBound(measure, GrowthConditionalBuffer,
+		ConditionalBufferExpression(outer.Symbol, inner.Symbol), outer, inner)
 }
 
 // lifetimeAllocation reports whether one measure is the lifetime proof's
 // cumulative product allocation over both sizes.
 func lifetimeAllocation(measure Bound, outer, inner Dimension) bool {
-	if measure.Kind != Theta || measure.Growth != GrowthProductAllocation {
-		return false
-	}
-	if measure.Expression != ProductAllocationExpression(outer.Symbol, inner.Symbol) {
+	return lifetimeBound(measure, GrowthProductAllocation,
+		ProductAllocationExpression(outer.Symbol, inner.Symbol), outer, inner)
+}
+
+// Both measures must describe the same ordered pair of sizes and assumptions.
+// Growth and expression distinguish peak storage from cumulative allocation.
+func lifetimeBound(measure Bound, growth Growth, expression string, outer, inner Dimension) bool {
+	if measure.Kind != Theta || measure.Growth != growth || measure.Expression != expression {
 		return false
 	}
 	if measure.Dimension != outer || measure.InnerDimension != inner {

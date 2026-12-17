@@ -213,30 +213,10 @@ func (a *analyzer) binarySearchMove(clause *ast.CaseClause, endpoint, center *ty
 // binarySearchCases writes the two cases of one proved binary search in the source's
 // own names.
 func binarySearchCases(values *types.Var, symbol string) SearchCases {
-	size := searchDimension(values, symbol)
-	return SearchCases{
-		Strategy: SearchBisect,
-		Scope:    searchScope,
-		Size:     size,
-		Best: SearchCase{
-			Case:       searchBest,
-			Kind:       Theta,
-			Growth:     GrowthConstant,
-			Expression: "1",
-			Evidence:   binarySearchBestEvidence(),
-			Reason:     binarySearchBestReason(),
-		},
-		Worst: SearchCase{
-			Case:       searchWorst,
-			Kind:       Theta,
-			Growth:     GrowthLogarithmic,
-			Expression: binarySearchWorstExpression(symbol),
-			Evidence:   binarySearchWorstEvidence(symbol),
-			Reason:     binarySearchWorstReason(),
-		},
-		Certainty:   CertaintyConditional,
-		Assumptions: []string{searchAssumption},
-	}
+	return searchCasesPair(SearchBisect, searchDimension(values, symbol),
+		SearchCase{Evidence: binarySearchBestEvidence(), Reason: binarySearchBestReason()},
+		SearchCase{Growth: GrowthLogarithmic, Expression: binarySearchWorstExpression(symbol),
+			Evidence: binarySearchWorstEvidence(symbol), Reason: binarySearchWorstReason()})
 }
 
 // binarySearchWorstExpression writes the worst-case bound as the formula over the size

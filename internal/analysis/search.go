@@ -264,27 +264,23 @@ func (a *analyzer) searchGuard(body *ast.BlockStmt, values, target, index *types
 
 // searchCases writes the two cases of one proved scan in the source's own names.
 func searchCases(values *types.Var, symbol string) SearchCases {
-	size := searchDimension(values, symbol)
+	return searchCasesPair(SearchScan, searchDimension(values, symbol),
+		SearchCase{Evidence: searchBestEvidence(), Reason: searchBestReason()},
+		SearchCase{Growth: GrowthLinear, Expression: linearExpression(symbol),
+			Evidence: searchWorstEvidence(symbol), Reason: searchWorstReason()})
+}
+
+// Both searches have a constant best case. Each strategy supplies its worst
+// bound and the evidence and explanation for both cases.
+func searchCasesPair(strategy SearchStrategy, size Dimension, best, worst SearchCase) SearchCases {
+	best.Case, best.Kind, best.Growth, best.Expression = searchBest, Theta, GrowthConstant, "1"
+	worst.Case, worst.Kind = searchWorst, Theta
 	return SearchCases{
-		Strategy: SearchScan,
-		Scope:    searchScope,
-		Size:     size,
-		Best: SearchCase{
-			Case:       searchBest,
-			Kind:       Theta,
-			Growth:     GrowthConstant,
-			Expression: "1",
-			Evidence:   searchBestEvidence(),
-			Reason:     searchBestReason(),
-		},
-		Worst: SearchCase{
-			Case:       searchWorst,
-			Kind:       Theta,
-			Growth:     GrowthLinear,
-			Expression: linearExpression(symbol),
-			Evidence:   searchWorstEvidence(symbol),
-			Reason:     searchWorstReason(),
-		},
+		Strategy:    strategy,
+		Scope:       searchScope,
+		Size:        size,
+		Best:        best,
+		Worst:       worst,
 		Certainty:   CertaintyConditional,
 		Assumptions: []string{searchAssumption},
 	}
