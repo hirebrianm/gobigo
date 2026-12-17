@@ -442,3 +442,31 @@ func TestCheckJSONFilenames(t *testing.T) {
 		}
 	}
 }
+
+func TestHalfOpenGuide(t *testing.T) {
+	src := analysisGuideBlock(t, "### Half-open binary search", "go")
+	for _, mode := range []string{"file", "package"} {
+		t.Run(mode, func(t *testing.T) {
+			root := workspace(t, map[string]string{"demo.go": src})
+			before := snapshotTree(t, root)
+			args := []string{"check", "--json", "--max-time=" + budgetToken}
+			if mode == "package" {
+				args = append(args, "--package")
+			}
+			stdout, stderr, code := execute(t, append(args, "demo.go")...)
+			requireTreeUnchanged(t, root, before)
+			doc, err := checkreport.Decode([]byte(stdout))
+			want := checkreport.Counts{Evaluated: 1, Inconclusive: 1, Conditional: 1}
+			if err != nil || stderr != "" || code != checkInconclusive || doc.Mode != mode ||
+				doc.Counts != want || len(doc.Findings) != 1 {
+				t.Fatalf("check exit %d, stderr %q, decode error %v, report %s", code, stderr, err, stdout)
+			}
+			f := doc.Findings[0]
+			if f.Time.Growth != "logarithmic" || f.Time.Expression != "1 + log₂(1 + n)" ||
+				f.Verdict != "inconclusive" || len(f.Time.Assumptions) != 1 ||
+				strings.Contains(f.Time.Assumptions[0], "outside the checked set") != (mode == "package") {
+				t.Errorf("unexpected finding: %+v", f)
+			}
+		})
+	}
+}

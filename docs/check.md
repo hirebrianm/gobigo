@@ -54,7 +54,8 @@ The `time` object describes one invocation or statement execution and carries `k
 results), `expression`, `certainty`, `growth`, `dimensions`, `assumptions` and `evidence`. Growth is `constant`,
 `logarithmic`, `linear`, `sequential`, `nested`, `triangular` or `unknown`. Each dimension lists its `name`, `symbol`
 and `definition` in expression order. Read `verdict` directly. A measured bound alone cannot tell you whether the
-user selected a budget.
+user selected a budget. A [half-open search](analysis.md#half-open-binary-search)
+has logarithmic growth, but the budget stays inconclusive because the bound assumes the built-in `len`.
 
 Paths under the working directory are relative and others are absolute. JSON preserves filename characters, including
 newlines, and paths must be valid UTF-8. Treat filenames and reasons as data and escape them before terminal display.

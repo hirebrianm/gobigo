@@ -422,6 +422,14 @@ func factOf(bound analysis.Bound) Fact {
 			Dimension:   bound.Dimension,
 		}
 	case analysis.GrowthLogarithmic:
+		// Preserve the slice search class for reporting. Its len assumption prevents a verdict.
+		if bound.ValidLowerBoundTime() {
+			return Fact{
+				Growth:    GrowthLogarithmic,
+				Evidence:  bound.Evidence,
+				Dimension: bound.Dimension,
+			}
+		}
 		if !logarithmicDimensionConsistent(bound.Dimension) ||
 			bound.Expression != "1 + log₂ "+bound.Dimension.Symbol {
 			return Fact{}
@@ -572,7 +580,7 @@ func approvedSymbol(parameterName string) string {
 	return "n"
 }
 
-// Logarithmic bounds clamp the input at one because the logarithm needs a positive size.
+// Integer logarithmic bounds clamp the input at one because the logarithm needs a positive size.
 func logarithmicDimensionConsistent(dimension analysis.Dimension) bool {
 	if dimension.Name == "" || dimension.Name == "_" || !token.IsIdentifier(dimension.Name) {
 		return false

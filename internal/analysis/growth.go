@@ -30,12 +30,9 @@ const (
 	// setup visible by adding it to the size instead of simplifying to Θ(symbol),
 	// which also covers an empty slice or a nonpositive integer limit.
 	GrowthLinear
-	// GrowthLogarithmic is a bound that grows with the logarithm of one input size:
-	// Θ(1 + log₂ symbol), where the symbol is the one the bound carries on its
-	// Dimension. It is growth in the numeric value of that size under unit-cost
-	// integer operations and not in the length of any encoding of it, so it says
-	// nothing about an arbitrary-precision value, and the setup keeps the bound true
-	// at a size of one.
+	// GrowthLogarithmic grows with the logarithm of one input size.
+	// Integer rules use Θ(1 + log₂ N) with N clamped at one. A half-open
+	// search uses Θ(1 + log₂(1 + n)) so an empty slice has a defined cost.
 	GrowthLogarithmic
 	// GrowthNestedRanges describes two independent slice lengths. Each outer
 	// iteration incurs inner setup even when the inner slice is empty.

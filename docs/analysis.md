@@ -11,7 +11,7 @@ Start with [worked reports](analysis-report.md) or find the relevant rule.
 | Slices | [Capacity](#slice-capacity), [range](#slice-traversal-counts), [fixed work per element](#fixed-work-per-slice-element), [indexed sums](#indexed-slice-sums), [two traversals](#two-sequential-traversals) |
 | Counts | [Fixed loops](#fixed-count-loops), [integer loops](#loops-over-an-integer-parameter), [digits](#fixed-base-digit-loops), [runes](#counting-runes-in-a-string), [cumulative work](#cumulative-work-per-body-statement) |
 | Pairs | [Equal pairs](#equal-pair-scan), [nested ranges](#nested-slice-ranges) |
-| Halving | [Loops](#halving-an-integer), [binary search](#iterative-binary-search) |
+| Halving | [Loops](#halving-an-integer), [binary search](#iterative-binary-search), [half-open search](#half-open-binary-search) |
 | Recursion | [Halving](#one-halving-recursion), [decreasing by one](#decreasing-by-one) |
 | Calls and returns | [Direct returns](#direct-returns-of-existing-values), [leaf calls](#one-call-one-leaf), [slice scans](#returning-the-result-of-a-slice-scan), [standard operations](#two-modeled-standard-operations) |
 | Other measures | [Amortized cost](#amortized-time-for-binary-carries), [logical storage](#logical-storage) |
@@ -712,6 +712,40 @@ the endpoints, and either update discards at least half of the remaining
 candidates. GoBigO checks this specific loop and switch. It leaves the
 [constant budget](check.md) inconclusive. Sorted input matters for finding
 the key, but the interval shrinks even on unsorted input.
+
+### Half-open binary search
+
+A lower-bound search continues on equality. It narrows the half-open interval `[lo, hi)`
+until it is empty. Save this example as `lower.go` and run `gobigo explain lower.go`.
+
+```go
+package demo
+
+func LowerBound(values []int, key int) int {
+    lo, hi := 0, len(values)
+    for lo < hi {
+        mid := lo + (hi-lo)/2
+        if values[mid] < key {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    return lo
+}
+```
+
+For `[]int{1, 4, 4, 9}` and key `4`, the search visits indices 2, 1 and 0.
+It returns 1, the first position with a value at least 4.
+
+With `n = len(values)`, GoBigO reports **Θ(1 + log₂(1 + n))** for the declaration
+and the loop, conditional on the built-in `len`. A width `w > 0` leaves either
+`⌊w/2⌋` or `⌊(w−1)/2⌋` elements. Even the shorter path grows logarithmically.
+An empty input pays for the initial guard. The midpoint stays inside the slice
+without adding the endpoints.
+
+Sorted input matters for the returned position. The cost bound holds regardless of order.
+The [constant-time check](check.md) stays inconclusive because of the `len` assumption.
 
 ### One halving recursion
 

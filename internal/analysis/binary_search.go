@@ -50,27 +50,10 @@ func (a *analyzer) binarySearchFacts(declaration *ast.FuncDecl) (SearchCases, bo
 	return binarySearchCases(values, searchSymbolFor(taken...)), true
 }
 
-// binarySearchEndpoints checks the declaration's opening statement, which declares the
-// two endpoints, and returns the checker's own objects for them.
-//
-// Each endpoint is a fresh plain int local from the one short declaration, the two
-// objects are distinct, the first comes from the literal zero and the second from the
-// built-in len of exactly this slice parameter minus the literal one, so the initial
-// interval is the whole slice or nothing at all.
+// The inclusive search starts with the last valid index as its upper endpoint.
 func (a *analyzer) binarySearchEndpoints(statement ast.Stmt, values *types.Var) (*types.Var, *types.Var, bool) {
-	assign, ok := statement.(*ast.AssignStmt)
-	if !ok || assign.Tok != token.DEFINE || len(assign.Lhs) != 2 || len(assign.Rhs) != 2 {
-		return nil, nil, false
-	}
-	low, ok := a.binarySearchLocal(assign.Lhs[0])
+	assign, low, high, ok := a.searchEndpointPair(statement)
 	if !ok {
-		return nil, nil, false
-	}
-	high, ok := a.binarySearchLocal(assign.Lhs[1])
-	if !ok || low == high {
-		return nil, nil, false
-	}
-	if !zeroLiteral(assign.Rhs[0]) {
 		return nil, nil, false
 	}
 	minus, ok := assign.Rhs[1].(*ast.BinaryExpr)
@@ -78,6 +61,23 @@ func (a *analyzer) binarySearchEndpoints(statement ast.Stmt, values *types.Var) 
 		return nil, nil, false
 	}
 	return low, high, a.indexedLengthGuard(minus.X, values)
+}
+
+// Both search forms start with two fresh integer locals. The caller checks the upper endpoint.
+func (a *analyzer) searchEndpointPair(statement ast.Stmt) (*ast.AssignStmt, *types.Var, *types.Var, bool) {
+	assign, ok := statement.(*ast.AssignStmt)
+	if !ok || assign.Tok != token.DEFINE || len(assign.Lhs) != 2 || len(assign.Rhs) != 2 {
+		return nil, nil, nil, false
+	}
+	low, ok := a.binarySearchLocal(assign.Lhs[0])
+	if !ok {
+		return nil, nil, nil, false
+	}
+	high, ok := a.binarySearchLocal(assign.Lhs[1])
+	if !ok || low == high || !zeroLiteral(assign.Rhs[0]) {
+		return nil, nil, nil, false
+	}
+	return assign, low, high, true
 }
 
 // binarySearchLocal returns the fresh plain int object one short-declaration name
@@ -107,15 +107,7 @@ func (a *analyzer) binarySearchInterval(loop *ast.ForStmt, low, high *types.Var)
 	return a.objectOf(condition.X) == low && a.objectOf(condition.Y) == high
 }
 
-// binarySearchCenter checks the loop body's midpoint statement and returns the
-// checker's own object for the fresh local it declares.
-//
-// The body holds this one short declaration and the switch, and nothing else. The
-// midpoint is a fresh plain int local distinct from both endpoints, valued at the
-// exact arithmetic low + (high-low)/2, with parentheses around the difference and the
-// quotient unwrapped by ast.Unparen. A different dividend, divisor, operand order,
-// endpoint object, or an extra operation is refused, because the halving count is a
-// claim about this exact expression.
+// Both searches use low + (high-low)/2 to keep the midpoint in range without adding the endpoints.
 func (a *analyzer) binarySearchCenter(body *ast.BlockStmt, low, high *types.Var) (*types.Var, bool) {
 	if body == nil || len(body.List) != 2 {
 		return nil, false
@@ -201,7 +193,13 @@ func (a *analyzer) binarySearchMove(clause *ast.CaseClause, endpoint, center *ty
 	if len(clause.Body) != 1 {
 		return false
 	}
-	assign, ok := clause.Body[0].(*ast.AssignStmt)
+	return a.binarySearchUpdate(clause.Body[0], endpoint, center, op)
+}
+
+// binarySearchUpdate reports whether one statement is the assignment of one endpoint to
+// the midpoint plus or minus the literal one.
+func (a *analyzer) binarySearchUpdate(statement ast.Stmt, endpoint, center *types.Var, op token.Token) bool {
+	assign, ok := statement.(*ast.AssignStmt)
 	if !ok || assign.Tok != token.ASSIGN || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 ||
 		a.objectOf(assign.Lhs[0]) != endpoint {
 		return false
