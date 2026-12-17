@@ -46,10 +46,33 @@ Use `make help` to list all targets.
 | `make build` | Build the executable into `./bin`. |
 | `make clean` | Remove generated build artifacts. |
 | `make complexity-check` | Inventory this revision's declarations in a separate advisory check. |
+| `make complexity-report` | Print a JSON budget report for non-test Go files to standard output. |
 
 `make whitespace-check` includes staged, unstaged and new nonignored files, including
 paths with spaces. It uses a temporary Git index and object store. You can check new files
 before staging without recording their contents in the repository's object database.
+
+## Save a complexity report
+
+For a snapshot of GoBigO itself, run this from the repository root.
+
+```bash
+make -s complexity-report > before.json
+```
+
+The target builds a temporary copy of the current revision and runs
+`gobigo check --package --json --max-time=constant ./...`. A successful Make run
+means the report is ready. Check its `outcome` for the budget result. Keep diagnostics
+on standard error and discard the output if Make fails.
+
+To try this in CI, save the file only after a successful run. Repeat on the second
+revision with `after.json` and run `gobigo compare before.json after.json` with a
+compatible binary. The target leaves artifact storage to the caller. Neither pipeline
+requires this step.
+
+Each revision builds its own analyzer, so a difference can reflect changes to the
+tool itself. To isolate changes in the code under review, use the
+[same binary for both checks](check.md#compare-two-revisions).
 
 ## Continuous integration
 

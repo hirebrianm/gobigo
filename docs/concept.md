@@ -54,8 +54,8 @@ pass.
 The [advisory self-check](development.md#the-advisory-self-check-trial) runs this inventory on
 GoBigO itself. Both CI pipelines run it after QA and before the build. It stays advisory while
 single-file analysis leaves most declaration costs unknown. Before enforcing a budget, measure proof
-coverage and stability over repeated runs. Other budgets, project-level policy and comparisons
-across revisions are possible extensions.
+coverage and stability over repeated runs. You can [compare two revisions](check.md#compare-two-revisions)
+under a constant-time budget. Other budgets and project-level policy are possible extensions.
 
 ## 3. Complexity model
 
@@ -262,13 +262,12 @@ The following milestones are implemented.
   [fixed work per element](analysis.md#fixed-work-per-slice-element),
   [iterative binary search](analysis.md#iterative-binary-search) and
   [a direct call to a slice scan](analysis.md#returning-the-result-of-a-slice-scan).
-
-- **M7.1 and M7.2** add [JSON budget reports](check.md#json-reports) and
-  [comparison across revisions](check.md#compare-two-revisions).
+- **M7** adds [JSON budget reports](check.md#json-reports),
+  [comparison across revisions](check.md#compare-two-revisions) and an optional
+  [Make target for local and CI reports](development.md#save-a-complexity-report).
 
 | Planned milestone | Focus |
 | --- | --- |
-| M7.3 | Use saved reports in local development and CI. |
 | M8 | Performance, hardening and broader validation against real projects and difficult inputs. |
 | M9 | Simplify the code and guides, verify the quickstart and review release readiness. |
 

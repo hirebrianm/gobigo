@@ -19,6 +19,9 @@ GOSEC_VERSION         := v2.30.0
 
 MD_LINT_CONFIG := .markdownlint-cli2.yml
 
+# Build both complexity targets with the installed toolchain and no module downloads.
+OFFLINE_ENV := GOTOOLCHAIN=local GOWORK=off GOFLAGS=-mod=readonly GOPROXY=off
+
 # Each target that requires an external tool checks for its presence and
 # prints an actionable install message if the binary is not on PATH.
 # These checks do NOT auto-install.
@@ -31,7 +34,8 @@ define check_tool
 endef
 
 .PHONY: help install-tools qa lint lint-go docs-lint docs-fix-preview whitespace-check \
-	fmt fmt-check vet security test test-race test-cover build clean complexity-check
+	fmt fmt-check vet security test test-race test-cover build clean complexity-check \
+	complexity-report
 
 help: ## Show available targets
 	@awk 'BEGIN{FS="##"} /^[a-zA-Z0-9_-]+:.*## /{split($$1, target, ":"); printf "  \033[36m%-22s\033[0m %s\n", target[1], $$2}' $(MAKEFILE_LIST)
@@ -120,37 +124,9 @@ build: ## Build the gobigo executable into ./bin
 clean: ## Remove generated build artifacts
 	rm -rf $(BIN_DIR) coverage.out coverage.html
 
-# M1.6 advisory self-check trial: run this revision's `check` over GoBigO's own
-# source as a bare declaration inventory. Opt-in and read-only: `qa` does not
-# depend on it, nothing is written to the repository, and the executable is
-# built into a fresh private temporary directory that is removed on every exit
-# path, so ./bin and any installed gobigo are neither read nor replaced.
-#
-# No budget is selected, so this inventories the declarations and their bounds
-# and enforces no policy; the outcome is expected to be inconclusive. Exit
-# statuses 0, 2, and 3 are the advisory outcomes the check defines and this
-# target prints them with their meaning while still succeeding, because
-# observing them is the point of the trial. Status 1 — an invalid invocation,
-# an unreadable file, a parse or analysis failure, or a write failure — and
-# every other unexpected status are real failures of the trial itself and fail
-# the target.
-#
-# The build and the check are both run in their own environment: GOTOOLCHAIN=local
-# pins the toolchain to whatever Go is installed, GOWORK=off keeps a surrounding
-# go.work from joining the build, GOFLAGS=-mod=readonly and GOPROXY=off keep the
-# module store read-only and offline, and nothing here reads or replaces ./bin.
-#
-# Both commands capture their status with an explicit `if` rather than a bare
-# `cmd; status=$?`, so correctness never depends on the recipe shell's errexit
-# setting: with errexit on, a bare `$?` assignment is reached only after a
-# nonzero status has already aborted the shell. The `if` also keeps the build and
-# the check from short-circuiting the target.
-#
-# Note that make does not pass a failing recipe line's status through: it reports
-# its own status 2 and prints `make: *** [...] Error 1`. A caller that needs the
-# distinction must read the labeled line this target prints, not make's exit
-# status; both CI jobs capture make's status and print it, so a real failure
-# stays visible there.
+# Both targets build a private binary so an installed or stale copy cannot affect
+# the results. Capture nonzero check statuses inside "if" even under shell -e.
+# CI logs the labeled status below because make returns its own code on failure.
 complexity-check: ## Advisory: inventory this revision's own declarations with check
 	@work=$$(mktemp -d "$${TMPDIR:-/tmp}/gobigo-complexity-check.XXXXXX") || { \
 		echo "Error: could not create the private working directory for the self-check."; \
@@ -160,8 +136,7 @@ complexity-check: ## Advisory: inventory this revision's own declarations with c
 	echo "GoBigO advisory self-check: bare declaration inventory of ./..."; \
 	echo "Advisory trial, not a gate: no budget is selected, so no policy is evaluated."; \
 	echo "A bare check inventories declarations and certifies none of them; only a selected budget can."; \
-	if ! GOTOOLCHAIN=local GOWORK=off GOFLAGS=-mod=readonly GOPROXY=off \
-		go build -o "$$work/gobigo" ./cmd/gobigo; then \
+	if ! $(OFFLINE_ENV) go build -o "$$work/gobigo" ./cmd/gobigo; then \
 		echo "Error: the self-check build of ./cmd/gobigo failed; see its diagnostics above."; \
 		exit 1; \
 	fi; \
@@ -172,4 +147,23 @@ complexity-check: ## Advisory: inventory this revision's own declarations with c
 		3) echo "Advisory status 3: no budget was applied, so nothing was evaluated; every inventoried declaration is inconclusive." ;; \
 		1) echo "Error: check failed (status 1); see its diagnostics above."; exit 1 ;; \
 		*) echo "Error: check reported unexpected exit status $$status."; exit 1 ;; \
+	esac
+
+# Reserve stdout for one JSON document. Success means a report was produced.
+# Read its outcome or compare two reports to assess the constant-time budget.
+complexity-report: ## Opt-in: print a JSON complexity report for ./... on stdout
+	@work=$$(mktemp -d "$${TMPDIR:-/tmp}/gobigo-complexity-report.XXXXXX") || { \
+		echo "Error: could not create the private working directory for the complexity report." >&2; \
+		exit 1; \
+	}; \
+	trap 'rm -rf "$$work"' EXIT; \
+	if ! $(OFFLINE_ENV) go build -o "$$work/gobigo" ./cmd/gobigo; then \
+		echo "Error: the complexity-report build of ./cmd/gobigo failed; see its diagnostics above." >&2; \
+		exit 1; \
+	fi; \
+	if "$$work/gobigo" check --package --json --max-time=constant ./...; then status=0; else status=$$?; fi; \
+	case "$$status" in \
+		0|2|3) ;; \
+		1) echo "Error: check failed (status 1); see its diagnostics above." >&2; exit 1 ;; \
+		*) echo "Error: check reported unexpected exit status $$status." >&2; exit 1 ;; \
 	esac

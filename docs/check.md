@@ -86,6 +86,9 @@ For package analysis, add `--package` to **both** checks. The comparison reads
 only the two saved reports. It checks their structure, verdicts and counts.
 Use trusted reports because it cannot verify which code produced them.
 
+For GoBigO's own source, [`make complexity-report`](development.md#save-a-complexity-report)
+builds the current revision and produces a package-mode report.
+
 ### Read a comparison
 
 GoBigO matches declarations by the exact pair of file path and name, including
