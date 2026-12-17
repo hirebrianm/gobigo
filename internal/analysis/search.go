@@ -108,15 +108,20 @@ func (c SearchCase) valid(caseName string, growth Growth, expression string) boo
 // Only a matching declaration can carry cases. Its single time stays unknown.
 func (a *analyzer) searchCase(declaration *ast.FuncDecl) (classification, bool) {
 	if fact, ok := a.searchFacts(declaration); ok {
-		return classification{reason: searchReason, cause: searchCause, search: &fact}, true
+		return searchClassification(fact, searchReason, searchCause), true
 	}
 	if fact, ok := a.binarySearchFacts(declaration); ok {
-		return classification{reason: binarySearchReason, cause: binarySearchCause, search: &fact}, true
+		return searchClassification(fact, binarySearchReason, binarySearchCause), true
 	}
 	if fact, ok := a.rangeSearchFacts(declaration); ok {
-		return classification{reason: rangeSearchReason, cause: rangeSearchCause, search: &fact}, true
+		return searchClassification(fact, rangeSearchReason, rangeSearchCause), true
 	}
 	return classification{}, false
+}
+
+// Take the address of a successful match here so failed candidates can stay on the stack.
+func searchClassification(fact SearchCases, reason, cause string) classification {
+	return classification{reason: reason, cause: cause, search: &fact}
 }
 
 // searchFacts matches this indexed scan by object identity.

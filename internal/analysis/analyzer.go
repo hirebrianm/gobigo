@@ -116,7 +116,7 @@ func validatedTree(file syntax.File) (*ast.File, error) {
 func newAnalyzer(file syntax.File, ev evidence, scalarLeaves, scanHelpers map[*types.Func]bool) *analyzer {
 	a := &analyzer{
 		evidence:     ev,
-		nodes:        map[ast.Node]*syntax.Node{},
+		nodes:        make(map[ast.Node]*syntax.Node, len(file.Nodes)),
 		statements:   map[ast.Stmt]classification{},
 		expressions:  map[ast.Expr]classification{},
 		scalarLeaves: scalarLeaves,
@@ -124,7 +124,9 @@ func newAnalyzer(file syntax.File, ev evidence, scalarLeaves, scanHelpers map[*t
 		cumulative:   map[ast.Node]*Cumulative{},
 	}
 	a.problems = indexProblems(ev)
-	a.index(file.Nodes)
+	if candidates := a.index(file.Nodes); candidates > 0 {
+		a.results = make([]Result, 0, candidates)
+	}
 	return a
 }
 
@@ -144,19 +146,42 @@ func fileTree(file syntax.File) (*ast.File, error) {
 	return root, nil
 }
 
-// index records each discovered node by the syntax node it holds.
-//
-// The first node holding a given syntax node wins, which keeps the mapping stable
-// where discovery reports the same node more than once.
-func (a *analyzer) index(nodes []*syntax.Node) {
+// index keeps the first discovery record for each node. It also estimates
+// the number of results so classification can append in discovery order.
+// Only classification decides which results to emit.
+func (a *analyzer) index(nodes []*syntax.Node) int {
+	candidates := 0
+	skipUntil := 0
 	for _, node := range nodes {
 		if node == nil || node.Node == nil {
 			continue
 		}
-		if _, exists := a.nodes[node.Node]; !exists {
-			a.nodes[node.Node] = node
+		if _, exists := a.nodes[node.Node]; exists {
+			continue
+		}
+		a.nodes[node.Node] = node
+		// Type syntax can contain binary expressions. Index the entire
+		// subtree for lookup but reserve no result slots for its contents.
+		if node.Range.Start.Offset < skipUntil {
+			continue
+		}
+		switch kind := node.Node.(type) {
+		case *ast.GenDecl:
+			// A local declaration already has a DeclStmt.
+			if node.Func == nil {
+				candidates++
+			}
+		case *ast.FuncType, *ast.StructType, *ast.InterfaceType, *ast.ArrayType, *ast.MapType, *ast.ChanType:
+			skipUntil = node.Range.End.Offset
+		case *ast.FuncDecl, *ast.FuncLit, *ast.CallExpr, *ast.BinaryExpr:
+			candidates++
+		case ast.Stmt:
+			if !isStructural(kind) {
+				candidates++
+			}
 		}
 	}
+	return candidates
 }
 
 // add appends one result for a discovered node.
