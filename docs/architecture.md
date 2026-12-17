@@ -120,6 +120,11 @@ one package in path order and returns reports in the caller's order. Each file o
 diagnostics. That matters when two files hold a declaration at the same byte offset or a
 line directive assigns a different filename.
 
+Each affected file indexes a sorted copy of its diagnostic offsets. A binary search
+checks whether an error falls within a node's half-open byte range. Unrelated
+declarations keep their results, and diagnostics retain their original order.
+If the checker cannot locate an error, GoBigO withholds bounds across the checked set.
+
 Before classifying callers, each file contributes [scalar leaves](analysis.md#one-call-one-leaf)
 and [proven slice scans](analysis.md#returning-the-result-of-a-slice-scan) to separate
 indexes. Both use the function object the checker resolved, and each helper is checked in
@@ -149,20 +154,22 @@ architectural constraints.
   Every unloaded import is recorded as a limitation.
 - **Composition requires proof.** Constant-time composition rejects a child whose cost grows
   with input size. Whole-body rules can establish other bounds for specific loops, recursion,
-  integer switches and guard returns. A linear or binary search can have separate best and
-  worst cases, and the binary carry loop has an amortized measure. Neither supplies one
-  overall time to the [budget checker](check.md).
+  integer switches and guard returns. The engine checks both sides of an assignment and
+  the declared types of returned values. Each closure has its own scope.
+- **Budget decisions.** A search that returns on a match can have separate best and worst
+  cases. The [half-open search](analysis.md#half-open-binary-search) instead narrows the
+  interval until it is empty. It has one logarithmic bound, conditional on `len`.
+  Neither separate cases nor a conditional bound can decide a [budget](check.md).
+  The same limit applies to an amortized cost across a sequence of operations.
 
-Constant-time operations include fixed-width scalar arithmetic and comparison, slice length
-and capacity reads, supported scalar indexing, [fixed-width
-conversions](analysis.md#fixed-width-scalar-conversions), [direct returns of existing
-values](analysis.md#direct-returns-of-existing-values), a direct call to a scalar leaf in
-the checked sources, a short-circuit `&&` or `||` over two independently proved constant
-boolean operands and the two modeled `math/bits` wrappers. Opaque calls, other imported
-operations, unsupported conversions and ill-typed subtrees remain unknown. The engine checks
-both sides of an assignment and a return's result signature, and classifies a closure
-separately from its enclosing declaration.
+Fixed-width scalar operations, supported indexing and [scalar conversions](analysis.md#fixed-width-scalar-conversions)
+take constant time once their operands are available. The same holds for reading slice length
+or capacity, reading [string byte length](analysis.md#reading-a-string-length), and
+[converting a string-backed value](analysis.md#converting-a-string-backed-value).
+[Direct returns](analysis.md#direct-returns-of-existing-values), scalar leaf calls and two
+`math/bits` wrappers have separate rules. Opaque calls and unsupported conversions stay unknown.
 
+For `&&` and `||`, GoBigO checks both operands even if execution can stop after the first.
 Both comparisons below cost constant time. Go skips the second when `x < lo`.
 
 ```go

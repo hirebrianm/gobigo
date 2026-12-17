@@ -46,11 +46,13 @@
 //
 // Fixed-width scalar arithmetic, comparisons and assignments cost Θ(1).
 // The model excludes arbitrary-precision arithmetic and compiler optimizations.
-// Reading a slice length or capacity and indexing a slice or array each take
-// constant time after evaluating the operands. A supported scalar conversion
-// also adds constant work to its operand. Aggregate copies need separate
-// evidence. Short-circuit operations require bounds for both operands and
-// retain both sets of assumptions even when the first decides the result.
+// Once the operands are available, slice length and capacity reads,
+// supported indexing and scalar conversions each take constant time.
+// Reading a string's byte length and converting an existing string
+// also take constant time under the descriptor model. Aggregate copies
+// need separate evidence. Short-circuit operations require bounds for both
+// operands and retain both sets of assumptions even when the first decides
+// the result.
 //
 // # Evidence and limits
 //

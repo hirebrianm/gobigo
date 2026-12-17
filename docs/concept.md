@@ -236,16 +236,8 @@ The reference examples through M6 are implemented.
   [map-based trade-off](annotations.md#77-map-based-optimization-and-time-space-trade-off) and
   [section 6](#6-optimization-guidance).
 
-Additional implemented rules extend those reference cases.
-
-- [Indexed slice sums](analysis.md#indexed-slice-sums)
-- [Integer traversal with paired updates](analysis.md#loops-over-an-integer-parameter)
-- [Halving counters](analysis.md#halving-an-integer)
-- [Scalar guard returns](analysis.md#one-scalar-guard-return)
-- [Constant string returns](analysis.md#constant-string-returns), including methods with supported
-  receivers
-- [Flat integer switches](analysis.md#one-flat-integer-switch) and
-  [fixed-count loops](analysis.md#fixed-count-loops)
+The [analysis guide](analysis.md) groups supported patterns by topic and explains
+the assumptions and limits of each rule.
 
 ### Package analysis and next milestones
 
@@ -274,6 +266,11 @@ These milestones are implemented.
   [fixed-base digit loops](analysis.md#fixed-base-digit-loops),
   [direct `return nil`](analysis.md#direct-returns-of-existing-values) and
   [a fixed number of calls to a slice scan](analysis.md#a-fixed-number-of-scans).
+
+Since M9, GoBigO also recognizes [half-open binary search](analysis.md#half-open-binary-search),
+[exponentiation by squaring](analysis.md#exponentiation-by-squaring),
+[string byte length](analysis.md#reading-a-string-length) and
+[direct string conversions](analysis.md#converting-a-string-backed-value).
 
 The [self-check](development.md#the-advisory-self-check-trial) stays advisory while we
 measure proof coverage and stability.
