@@ -1425,6 +1425,10 @@ point, `1 + ⌊log₂ N⌋` logical frames are active, including the base case. 
 logical storage, so `Stack space` is `Θ(1 + log₂ N)`. The `Additional space` field already includes
 that storage. Only the returned integer contributes to `Output space`.
 
+For [recursion decreasing by one](analysis.md#decreasing-by-one), the same fields use
+`N = max(0, n)`. Time, additional space and stack space are each `Θ(1 + N)`.
+Output space remains `Θ(1)`.
+
 ### 7.5 Nested loops over independent input collections
 
 GoBigO recognizes the following indexed product inside the complete declaration shown below.

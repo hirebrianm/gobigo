@@ -21,7 +21,7 @@ const (
 // Space records logical storage over one invocation. Each proof separates
 // working storage from output. Only the slice sum includes total storage.
 // The slice clone and temporary buffer proofs count cumulative allocation.
-// Only the direct halving recursion states a stack measure.
+// Only a direct recursion states a stack measure.
 // Missing measures are unknown.
 type Space struct {
 	// Additional is the logical storage the invocation sets aside beyond its
@@ -67,7 +67,8 @@ func (s *Space) ConditionalMeasure() *Bound {
 
 // Supported checks all measures together so a partial or mixed record cannot render.
 //
-// Only the recursion proof can support logarithmic working space or a stack bound.
+// Only the recursion proofs can support a stack measure, and each states it in one
+// growth class over one size, so a record carrying one is validated as that pair.
 func (s Space) Supported() bool {
 	if s.Scope != SpaceScope || !hasEvidence(s.Evidence) {
 		return false
@@ -81,16 +82,15 @@ func (s Space) Supported() bool {
 	return s.scalarOrSumSupported() || s.mapSupported()
 }
 
-// recursionSupported requires both growing measures to use the same size.
+// recursionSupported requires the same growth class and size for both measures.
 func (s Space) recursionSupported() bool {
 	if s.Stack == nil || s.Total != nil || s.CumulativeAllocation != nil {
 		return false
 	}
 	dimension := s.Additional.Dimension
-	if !provedHalvingSize(dimension) {
-		return false
-	}
-	if !recursionMeasure(s.Additional, dimension) || !recursionMeasure(*s.Stack, dimension) {
+	growth := stackGrowthForSize(dimension)
+	if growth == GrowthNone || !recursionMeasure(s.Additional, dimension, growth) ||
+		!recursionMeasure(*s.Stack, dimension, growth) {
 		return false
 	}
 	// The output measure is checked as the whole clause the scalar proof uses, and
@@ -99,13 +99,24 @@ func (s Space) recursionSupported() bool {
 	return scalarStorage(s.Output) && hasEvidence(s.Output.Evidence)
 }
 
-// recursionMeasure checks the tight logarithmic bound shared by the
-// declaration's time, working space and stack space.
-func recursionMeasure(measure Bound, want Dimension) bool {
-	if measure.Kind != Theta || measure.Growth != GrowthLogarithmic {
+// stackGrowthForSize pairs each canonical size with its supported stack bound.
+func stackGrowthForSize(dimension Dimension) Growth {
+	switch {
+	case provedHalvingSize(dimension):
+		return GrowthLogarithmic
+	case provedIntegerSize(dimension):
+		return GrowthLinear
+	default:
+		return GrowthNone
+	}
+}
+
+// recursionMeasure validates the time, additional space or stack bound for this size.
+func recursionMeasure(measure Bound, want Dimension, growth Growth) bool {
+	if measure.Kind != Theta || measure.Growth != growth {
 		return false
 	}
-	if measure.Expression != logarithmicExpression(want.Symbol) || measure.Dimension != want {
+	if measure.Expression != recursionExpression(want.Symbol, growth) || measure.Dimension != want {
 		return false
 	}
 	if !noSize(measure.InnerDimension) {
@@ -117,10 +128,10 @@ func recursionMeasure(measure Bound, want Dimension) bool {
 	return hasEvidence(measure.Evidence) && measure.Supported()
 }
 
-// StackTimeMatches checks that the time field supplies the size used by
-// the independently validated stack proof.
+// StackTimeMatches checks the time bound against the size of a validated stack proof.
 func StackTimeMatches(bound Bound, want Dimension) bool {
-	return provedHalvingSize(want) && recursionMeasure(bound, want)
+	growth := stackGrowthForSize(want)
+	return growth != GrowthNone && recursionMeasure(bound, want, growth)
 }
 
 // cloneSupported checks the clone's constant working storage and matching
@@ -250,8 +261,6 @@ func provedSize(dimension Dimension) bool {
 }
 
 // spaceFacts checks each supported declaration shape independently of its time bound.
-// The recursion is asked first because it is the one shape that states a stack measure
-// beside a proved time bound.
 func (a *analyzer) spaceFacts(declaration *ast.FuncDecl) *Space {
 	if space, ok := a.recursionSpace(declaration); ok {
 		return space

@@ -11,7 +11,8 @@ Start with [worked reports](analysis-report.md) or find the relevant rule.
 | Slices | [Capacity](#slice-capacity), [range](#slice-traversal-counts), [fixed work per element](#fixed-work-per-slice-element), [indexed sums](#indexed-slice-sums), [two traversals](#two-sequential-traversals) |
 | Counts | [Fixed loops](#fixed-count-loops), [integer loops](#loops-over-an-integer-parameter), [runes](#counting-runes-in-a-string), [cumulative work](#cumulative-work-per-body-statement) |
 | Pairs | [Equal pairs](#equal-pair-scan), [nested ranges](#nested-slice-ranges) |
-| Halving | [Loops](#halving-an-integer), [binary search](#iterative-binary-search), [recursion](#one-halving-recursion) |
+| Halving | [Loops](#halving-an-integer), [binary search](#iterative-binary-search) |
+| Recursion | [Halving](#one-halving-recursion), [decreasing by one](#decreasing-by-one) |
 | Calls and returns | [Direct returns](#direct-returns-of-existing-values), [leaf calls](#one-call-one-leaf), [slice scans](#returning-the-result-of-a-slice-scan), [standard operations](#two-modeled-standard-operations) |
 | Other measures | [Amortized cost](#amortized-time-for-binary-carries), [logical storage](#logical-storage) |
 
@@ -725,6 +726,42 @@ recursion.go
     output space: Θ(1) per invocation
     stack space: Θ(1 + log₂ N) per invocation
 ```
+
+### Decreasing by one
+
+A single recursive call can still take linear time. Save this example as `sum.go`.
+
+```go
+package demo
+
+func SumTo(n int) int {
+    if n <= 1 {
+        return 1
+    }
+    return n + SumTo(n-1)
+}
+```
+
+`SumTo(4)` visits 4, 3, 2 and 1. Each call does constant work around one smaller call.
+With `N = max(0, n)` the peak is exactly `max(1, N)` active frames, including the base case.
+Even a negative input uses one frame. Overflow in the sum on the way back cannot change
+the number of calls.
+
+`gobigo analyze sum.go` reports the stack once as part of additional space.
+
+```text
+sum.go
+  func SumTo, line 3: Θ(1 + N)
+    size: N = max(0, n), measured over one invocation of the declaration
+    additional space: Θ(1 + N) per invocation
+    output space: Θ(1) per invocation
+    stack space: Θ(1 + N) per invocation
+```
+
+The same rule covers a base of `0` or `1` and a final step of `n + F(n-1)`, `1 + F(n-1)`
+or `n * F(n-1)`. The guard must be `n <= 1` and `F` must resolve to this function.
+As with halving, the bound applies to the declaration alone. Two recursive calls,
+mutual recursion and arbitrary helpers need separate proofs.
 
 ### Amortized time for binary carries
 

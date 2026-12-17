@@ -114,6 +114,8 @@ Analysis limits
   Integer counters use N = max(0, n). Fixed limits can give constant time
   only when the loop body also qualifies. The analyzer supports one direct
   halving recursion with Θ(1 + log₂ N) per invocation for N = max(1, n).
+  A single recursive step from n to n-1 with a base at n <= 1 can take
+  Θ(1 + N) per invocation for N = max(0, n).
 
 Reading the examples
   The first-match scan has two tight conditional cases for the size
@@ -141,7 +143,8 @@ Logical storage
   Θ(1). No other space measure is inferred for that shape. Other proofs can
   report total space or cumulative allocation. The halving recursion uses
   Θ(1) output space and Θ(1 + log₂ N) stack space per invocation. The stack
-  measure counts logical frames and no physical bytes.
+  measure counts logical frames and no physical bytes. Decreasing by one
+  uses Θ(1 + N) stack space and returns a single fixed-width integer.
 
 Not yet implemented
   Other budgets and project policy files.

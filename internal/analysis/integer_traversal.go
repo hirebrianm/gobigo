@@ -246,8 +246,10 @@ func loopBody(loop ast.Stmt) *ast.BlockStmt {
 	}
 }
 
-func integerDimension(parameter *types.Var) Dimension {
-	name := parameter.Name()
+// integerDimension clamps nonpositive inputs to zero for loops and recursion.
+func integerDimension(parameter *types.Var) Dimension { return integerDimensionFor(parameter.Name()) }
+
+func integerDimensionFor(name string) Dimension {
 	symbol := integerSymbol
 	if name == integerSymbol {
 		symbol = occupiedIntegerSymbol
@@ -257,6 +259,10 @@ func integerDimension(parameter *types.Var) Dimension {
 		Symbol:     symbol,
 		Definition: symbol + " = max(0, " + name + ")",
 	}
+}
+
+func provedIntegerSize(dimension Dimension) bool {
+	return isIdentifier(dimension.Name) && dimension == integerDimensionFor(dimension.Name)
 }
 
 func integerLoopReason(dimension Dimension) string {

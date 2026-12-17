@@ -209,42 +209,33 @@ func TestAnnotateCarriesTheRecursionSizeAndStripRemovesIt(t *testing.T) {
 	}
 }
 
-// TestGuideRecursionExampleIsTheRealOutput holds the analysis guide's recursion example to its
-// claim that the two blocks are the actual source and the actual report the command
-// produces over it.
-//
-// Reasoning: a documented example is the first thing a reader trusts and the last thing
-// anyone re-runs, so the source is taken from the document itself and run here. The one
-// difference the comparison allows is indentation, because Go source indents with tabs
-// and the document indents its blocks with spaces.
+// Keep the examples and their output in sync with the CLI.
 func TestGuideRecursionExampleIsTheRealOutput(t *testing.T) {
-	const heading = "**One direct halving recursion costs logarithmic time.**"
-	source := analysisGuideBlock(t, heading, "go")
-	report := analysisGuideBlock(t, heading, "text")
-
-	workspace(t, map[string]string{"recursion.go": strings.ReplaceAll(source, "    ", "\t")})
-	stdout, stderr, code := execute(t, "analyze", "recursion.go")
-	if code != exitSuccess {
-		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
-	}
-	start := strings.Index(stdout, "recursion.go")
-	if start < 0 {
-		t.Fatalf("missing recursion.go in analyze output: %q", stdout)
-	}
-	if got, want := stdout[start:], report; got != want {
-		t.Errorf("the analysis guide excerpt is not what analyze produces.\nproduced:\n%s\ndocumented:\n%s", got, want)
+	for name, heading := range map[string]string{
+		"recursion.go": "**One direct halving recursion costs logarithmic time.**",
+		"sum.go":       "### Decreasing by one",
+	} {
+		t.Run(name, func(t *testing.T) {
+			source := analysisGuideBlock(t, heading, "go")
+			report := analysisGuideBlock(t, heading, "text")
+			workspace(t, map[string]string{name: strings.ReplaceAll(source, "    ", "\t")})
+			stdout, stderr, code := execute(t, "analyze", name)
+			if code != exitSuccess {
+				t.Fatalf("analyze returned %d: %s", code, stderr)
+			}
+			start := strings.Index(stdout, name)
+			if start < 0 || stdout[start:] != report {
+				t.Errorf("analyze output:\n%s\ndocumented excerpt:\n%s", stdout, report)
+			}
+		})
 	}
 }
 
-// TestHelpDescribesTheHalvingRecursion covers what the help claims about recursion.
-//
-// Reasoning: the help is the first statement of what the analysis does, so it has to
-// name the one recursion the rule covers, say what the bound is and what it leaves
-// alone. A help text that claimed a general treatment of recursion would overstate the
-// rule.
-func TestHelpDescribesTheHalvingRecursion(t *testing.T) {
+func TestHelpDescribesDirectRecursion(t *testing.T) {
 	for _, want := range []string{
 		"one direct halving recursion",
+		"Θ(1 + N) per invocation for N = max(0, n)",
+		"Θ(1 + N) stack space",
 		"Θ(1 + log₂ N) per invocation",
 		"Θ(1) output space and Θ(1 + log₂ N) stack space per invocation",
 		"The stack measure counts logical frames and no physical bytes",

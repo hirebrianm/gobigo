@@ -127,6 +127,7 @@ There is no implicit budget, project policy file or saved baseline.
   A supported
   [integer loop](analysis.md#loops-over-an-integer-parameter) takes `Θ(1 + N)` for `N = max(0, n)`, which exceeds
   the constant budget even though the loop skips its body for nonpositive inputs.
+  [Recursion decreasing by one](analysis.md#decreasing-by-one) has the same linear bound.
 - **Inconclusive.** An opaque call, an unproved cost, a conditional indexed traversal or incomplete evidence leaves
   the unit unclassified against the budget. A
   [binary search](analysis.md#iterative-binary-search) with separate best and worst cases also lacks a single time
