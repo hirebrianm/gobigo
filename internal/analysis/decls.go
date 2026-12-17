@@ -182,8 +182,8 @@ func (a *analyzer) classifyDeclaration(funcDecl *ast.FuncDecl) classification {
 		a.composeHalving, a.composeCounterHalving, a.composeDigitLoop, a.composePower,
 		a.composeRecursion, a.composeIndexed, a.composeIndexedSum, a.composeIntegerTraversal,
 		a.composeTriangular, a.composeSwitch, a.composeGuard,
-		a.composeStringConst, a.composeValueReturn, a.composeForwardedScan, a.composeStringRange,
-		a.composeLowerBound}
+		a.composeStringConst, a.composeValueReturn, a.composeStringConversion, a.composeForwardedScan,
+		a.composeStringRange, a.composeLowerBound}
 	for _, lift := range lifts {
 		if lifted, ok := lift(funcDecl); ok {
 			return lifted

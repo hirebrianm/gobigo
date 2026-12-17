@@ -496,3 +496,16 @@ func TestStringLengthGuide(t *testing.T) {
 		t.Errorf("unexpected byte count finding: %+v", f)
 	}
 }
+
+func TestStringConversionGuide(t *testing.T) {
+	src := analysisGuideBlock(t, "### Converting a string-backed value", "go")
+	doc := checkedBudgetJSON(t, src, checkInconclusive)
+	if len(doc.Findings) != 1 || doc.Counts.Conditional != 1 || doc.Counts.Within != 0 {
+		t.Fatalf("unexpected result: %+v", doc)
+	}
+	f := doc.Findings[0]
+	if f.Name != "func (Message) Error" || f.Time.Growth != "constant" || f.Verdict != "inconclusive" ||
+		len(f.Time.Assumptions) != 1 || !strings.Contains(f.Time.Assumptions[0], "predeclared type string") {
+		t.Errorf("unexpected method: %+v", f)
+	}
+}

@@ -13,7 +13,7 @@ Start with [worked reports](analysis-report.md) or find the relevant rule.
 | Pairs | [Equal pairs](#equal-pair-scan), [nested ranges](#nested-slice-ranges) |
 | Halving | [Loops](#halving-an-integer), [powers](#exponentiation-by-squaring), [binary search](#iterative-binary-search), [half-open search](#half-open-binary-search) |
 | Recursion | [Halving](#one-halving-recursion), [decreasing by one](#decreasing-by-one) |
-| Calls and returns | [Direct returns](#direct-returns-of-existing-values), [leaf calls](#one-call-one-leaf), [slice scans](#returning-the-result-of-a-slice-scan), [standard operations](#two-modeled-standard-operations) |
+| Calls and returns | [Direct returns](#direct-returns-of-existing-values), [string conversions](#converting-a-string-backed-value), [leaf calls](#one-call-one-leaf), [slice scans](#returning-the-result-of-a-slice-scan), [standard operations](#two-modeled-standard-operations) |
 | Other measures | [Amortized cost](#amortized-time-for-binary-carries), [logical storage](#logical-storage) |
 
 ## How analyze and explain report
@@ -440,6 +440,25 @@ Concatenating text at runtime falls outside the constant-string rule. It also ex
 calls and conversions, even when the checker can fold them in isolation. For example,
 `min("a", "b")` could call a function named `min` in another file. The proof applies
 to the declaration alone.
+
+### Converting a string-backed value
+
+A Go error type can store its message directly as a string.
+
+```go
+package demo
+
+type Message string
+
+func (m Message) Error() string { return string(m) }
+```
+
+Save this as `message.go` and run `gobigo explain message.go`. The conversion
+passes a fixed-size string descriptor. The method, return and conversion each
+take **Θ(1)** time, conditional on `string` referring to the predeclared type.
+
+The same rule covers a function with one string parameter and the same direct
+return. Converting a byte slice or encoding a rune requires a different analysis.
 
 ### Direct returns of existing values
 
