@@ -9,7 +9,7 @@ Start with [worked reports](analysis-report.md) or find the relevant rule.
 | --- | --- |
 | Scalars | [Conversions](#fixed-width-scalar-conversions), [nil](#comparisons-with-nil), [switches](#one-flat-integer-switch), [guards](#one-scalar-guard-return), [strings](#constant-string-returns) |
 | Slices | [Capacity](#slice-capacity), [range](#slice-traversal-counts), [fixed work per element](#fixed-work-per-slice-element), [indexed sums](#indexed-slice-sums), [two traversals](#two-sequential-traversals) |
-| Counts | [Fixed loops](#fixed-count-loops), [integer loops](#loops-over-an-integer-parameter), [digits](#fixed-base-digit-loops), [runes](#counting-runes-in-a-string), [cumulative work](#cumulative-work-per-body-statement) |
+| Counts | [Fixed loops](#fixed-count-loops), [integer loops](#loops-over-an-integer-parameter), [digits](#fixed-base-digit-loops), [bytes](#reading-a-string-length), [runes](#counting-runes-in-a-string), [cumulative work](#cumulative-work-per-body-statement) |
 | Pairs | [Equal pairs](#equal-pair-scan), [nested ranges](#nested-slice-ranges) |
 | Halving | [Loops](#halving-an-integer), [powers](#exponentiation-by-squaring), [binary search](#iterative-binary-search), [half-open search](#half-open-binary-search) |
 | Recursion | [Halving](#one-halving-recursion), [decreasing by one](#decreasing-by-one) |
@@ -580,6 +580,26 @@ func Term(n int) int {
     return prev
 }
 ```
+
+### Reading a string length
+
+Go stores a string's length in bytes. Reading it takes **Θ(1)** time even when the
+string contains multibyte characters. For example, `ByteCount("a界")` returns 4.
+The [rune count](#counting-runes-in-a-string) for the same string is 2.
+
+```go
+package demo
+
+func ByteCount(s string) int {
+    return len(s)
+}
+```
+
+Save this as `bytes.go` and run `gobigo explain bytes.go`. GoBigO recognizes a string
+variable or a string field, including named string types and aliases. The bound
+assumes that no unchecked file shadows the built-in `len`, so a constant-time
+[budget](check.md) stays inconclusive. A call such as `len(a + b)` also has to
+evaluate its argument. The rule leaves that cost open.
 
 ### Counting runes in a string
 

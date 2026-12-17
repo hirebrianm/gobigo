@@ -483,3 +483,16 @@ func TestPowerGuide(t *testing.T) {
 		t.Errorf("unexpected finding: %+v", f)
 	}
 }
+
+func TestStringLengthGuide(t *testing.T) {
+	src := analysisGuideBlock(t, "### Reading a string length", "go")
+	doc := checkedBudgetJSON(t, src, checkInconclusive)
+	if doc.Counts != (checkreport.Counts{Evaluated: 1, Conditional: 1, Inconclusive: 1}) || len(doc.Findings) != 1 {
+		t.Fatalf("unexpected byte count report: %+v", doc)
+	}
+	f := doc.Findings[0]
+	if f.Time.Growth != "constant" || f.Verdict != "inconclusive" || len(f.Time.Assumptions) != 1 ||
+		!strings.Contains(f.Time.Assumptions[0], "predeclared len") {
+		t.Errorf("unexpected byte count finding: %+v", f)
+	}
+}

@@ -303,19 +303,19 @@ func conditionalConstant(evidence []string, assumptions []string, reason string)
 	}
 }
 
-// statedAssumptions names both built-ins in mixed reports while retaining
-// the original len-only wording. Composition keeps the original keys so
-// repeated reads still produce one assumption per built-in.
+// Keep the original slice-only wording. Mixed reads name each built-in
+// once, in first-use order, without changing the keys used for composition.
 func statedAssumptions(assumptions []string) []string {
-	if !slices.Contains(assumptions, capShadowAssumption) {
+	if !slices.Contains(assumptions, lenNamedShadowAssumption) &&
+		!slices.Contains(assumptions, capShadowAssumption) {
 		return assumptions
 	}
-	stated := make([]string, 0, len(assumptions))
+	stated := []string(nil)
 	for _, assumption := range assumptions {
 		if assumption == lenShadowAssumption {
 			assumption = lenNamedShadowAssumption
 		}
-		stated = append(stated, assumption)
+		stated = appendAssumptions(stated, assumption)
 	}
 	return stated
 }
@@ -928,7 +928,7 @@ func (a *analyzer) classifyCall(call *ast.CallExpr) classification {
 	if name := ident.Name; name == "len" || name == "cap" {
 		switch {
 		case a.evidence.isBuiltin(ident):
-			return a.classifySliceRead(name, call)
+			return a.classifyDescriptorRead(name, call)
 		case !a.evidence.isConversion(ident):
 			return unknown(fmt.Sprintf("%s is not the predeclared built-in at this position; the name is shadowed here",
 				name))
@@ -944,10 +944,9 @@ func (a *analyzer) classifyCall(call *ast.CallExpr) classification {
 		"its callee, which this analysis does not read", ident.Name))
 }
 
-// classifySliceRead includes the cost of evaluating the operand. The
-// checker has already resolved the built-in in this file. Its binding in
-// the rest of the package remains an explicit assumption.
-func (a *analyzer) classifySliceRead(name string, call *ast.CallExpr) classification {
+// The predeclared binding was checked in this file. An unchecked
+// sibling can still shadow the name.
+func (a *analyzer) classifyDescriptorRead(name string, call *ast.CallExpr) classification {
 	field, assumption := "length", lenShadowAssumption
 	evidence := []string{name + " resolved to the predeclared built-in by the checker"}
 	if name == "cap" {
@@ -963,6 +962,13 @@ func (a *analyzer) classifySliceRead(name string, call *ast.CallExpr) classifica
 			"supported one-argument form", name))
 	}
 	argument := call.Args[0]
+	if name == "len" && a.stringLengthRead(argument) {
+		return conditionalConstant(append(evidence,
+			"the checker resolved the string variable or field",
+			"the string descriptor stores the byte length, so len reads it without scanning or decoding the string",
+		), []string{lenNamedShadowAssumption},
+			"len reads the byte length of an existing string")
+	}
 	if !isSliceType(a.evidence.typeOf(argument)) {
 		return unknown(fmt.Sprintf("%s is applied to %s, which is not a slice; its %s is not a descriptor load",
 			name, describe(argument), field))
@@ -976,6 +982,13 @@ func (a *analyzer) classifySliceRead(name string, call *ast.CallExpr) classifica
 		appendAssumptions(operand.assumptions, assumption),
 		name+" of a slice, conditional on the predeclared built-in not being shadowed elsewhere in the package",
 	)
+}
+
+// Only variables and field chains have an existing string descriptor
+// here. Computing a new string would need a separate cost proof.
+func (a *analyzer) stringLengthRead(argument ast.Expr) bool {
+	return a.evidence.resolved(argument) && a.rootedVariable(argument) != nil &&
+		underlyingOf(a.evidence.typeOf(argument)) == types.Typ[types.String]
 }
 
 // lenShadowAssumption preserves the wording used for length alone.
