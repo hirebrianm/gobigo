@@ -234,8 +234,8 @@ type Result struct {
 	// Triangular holds conditional dependent counts on the outer loop of a pair
 	// whose inner length is what the outer index leaves of the same slice.
 	Triangular *Triangular
-	// Search holds the conditional best and worst times of a linear or binary search.
-	// It belongs to the declaration alone and Result.Time stays unknown beside it.
+	// Search holds the best and worst times of a recognized search. It belongs to the
+	// declaration alone and Result.Time stays unknown beside it.
 	// Result.Cases reads it and refuses a record that is absent, unsound, or contradicted
 	// by a supported bound.
 	Search *SearchCases
@@ -456,9 +456,7 @@ type Triangular struct {
 	Evidence []string
 }
 
-// SearchStrategy identifies which recognized search shape a SearchCases record was
-// proved for. The two shapes state different worst bounds over the same size, so a
-// record pairing one shape's strategy with the other's bound is refused.
+// SearchStrategy determines worst-case growth and the required assumptions.
 type SearchStrategy int
 
 const (
@@ -468,10 +466,11 @@ const (
 	// SearchBisect is the bounded iterative binary search, whose worst case is the
 	// longest halving path.
 	SearchBisect
+	// SearchRange compares each range value with the key until the first match.
+	SearchRange
 )
 
-// SearchCases gives tight best and worst times for one recognized search shape.
-// Both depend on the same input length and built-in len assumption.
+// SearchCases gives tight best and worst times for one input size.
 type SearchCases struct {
 	// Strategy identifies which recognized search shape the pair was proved for,
 	// and which growth class and expression the worst case must state.
@@ -485,10 +484,10 @@ type SearchCases struct {
 	// Best and Worst are the two cases, each a tight bound over the same size.
 	Best  SearchCase
 	Worst SearchCase
-	// Certainty is how much evidence supports the pair, and it is conditional because
-	// the size comes from a built-in this analysis cannot settle for the whole package.
+	// SearchRange has established cases. Indexed scans and binary searches depend on len.
 	Certainty Certainty
-	// Assumptions lists the one precondition both cases share.
+	// Assumptions lists the preconditions both cases share. It is empty exactly when
+	// Certainty is CertaintyEstablished.
 	Assumptions []string
 }
 

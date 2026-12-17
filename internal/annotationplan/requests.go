@@ -183,10 +183,8 @@ func foldsExpressions(level Detail) bool { return level.width() >= widthExpressi
 //   - The outer loop, inner loop, condition and guarded increment of a
 //     triangular traversal each get their own counts and a shared size
 //     definition and assumption. The counts leave each time bound intact.
-//   - A recognized linear or binary search. Its declaration states `Time (best)` and
-//     `Time (worst)` instead of `Time`, because the analysis proved two
-//     conditional bounds of the scan and no single one, and it names the one
-//     size both are stated in and the one precondition they share.
+//   - A recognized search reports best and worst times over one size. Only
+//     searches that read the built-in len need an Assumptions field.
 //   - One justified amortized average. The inner loop of the carry-counting shape
 //     states `Time (amortized)` beside the `Time` that stays unknown, and names in
 //     `Assumptions` the sequence that average is taken over, because an average over
@@ -218,7 +216,7 @@ func annotationFor(result analysis.Result, kind target, counts *triangularCounts
 	// pair is the exact counts of one proved pair of indexed loops, present only on the
 	// outer loop's own statement, and conditional like the bound beside them.
 	pair := result.Indexed
-	// cases is the pair of conditional time cases of one recognized scan, selected by the
+	// cases is the pair of time cases of one recognized scan, selected by the
 	// analysis's own gate, present only on that declaration's own result, and each case a
 	// bound of one case rather than the cost of the declaration.
 	cases := result.Cases()
@@ -350,9 +348,8 @@ func annotationFor(result analysis.Result, kind target, counts *triangularCounts
 		// conditional bound already carries the very same one.
 		annotation.Fields = append(annotation.Fields,
 			annotate.Field{Label: "Assumptions", Value: join(counts.assumptions)})
-	case cases != nil:
-		// The one precondition both cases share, named in full because neither case
-		// carries a bound of its own to state it on.
+	case cases != nil && len(cases.Assumptions) > 0:
+		// The cases share the same precondition when they depend on len.
 		annotation.Fields = append(annotation.Fields,
 			annotate.Field{Label: "Assumptions", Value: join(cases.Assumptions)})
 	case conditionalSpace != nil:
@@ -376,9 +373,7 @@ func annotationFor(result analysis.Result, kind target, counts *triangularCounts
 	return annotation
 }
 
-// caseValue renders one case as its notation and expression with the certainty tag the
-// pair carries. Both cases are conditional, because the size is a read of a built-in the
-// analyzed file cannot settle for the whole package.
+// Only conditional cases need a certainty qualifier.
 func caseValue(c analysis.SearchCase, cases *analysis.SearchCases) string {
 	value := c.Kind.String() + "(" + c.Expression + ")"
 	if cases.Certainty == analysis.CertaintyConditional {

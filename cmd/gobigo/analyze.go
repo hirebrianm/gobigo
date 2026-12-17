@@ -518,12 +518,14 @@ func noun(count int, one, many string) string {
 // case were proved.
 const searchHeading = "two conditional cases"
 
+const rangeSearchHeading = "two established cases"
+
 // entry renders one result as its label, its physical position, and its bound.
 // Every result the analysis reports carries the exact node it classifies, so the
 // position is always the construct's own. The label names declarations by the
 // names the source gave them, so it is escaped like the rest of the report.
 //
-// A result carrying two conditional cases names them in the bound's place, because a
+// A result carrying two cases names them in the bound's place, because a
 // case is not a bound of the declaration and the unknown this rendering would otherwise
 // print is stated in the block below instead.
 func entry(res analysis.Result, cases *analysis.SearchCases) string {
@@ -534,9 +536,17 @@ func entry(res analysis.Result, cases *analysis.SearchCases) string {
 	}
 	heading := report.Escape(label(res)) + position + ": "
 	if cases != nil {
-		return heading + searchHeading
+		return heading + searchHeadingFor(cases)
 	}
 	return heading + report.Bound(res.Time)
+}
+
+// Only the range strategy establishes both cases without a len assumption.
+func searchHeadingFor(cases *analysis.SearchCases) string {
+	if cases.Strategy == analysis.SearchRange {
+		return rangeSearchHeading
+	}
+	return searchHeading
 }
 
 // bodyEntries states one range statement's established body count.
@@ -676,12 +686,7 @@ func amortizedLines(measure *analysis.Amortized) []string {
 	return append(lines, measure.Evidence...)
 }
 
-// searchCaseLines states the two cases of one recognized search, each on its own line, with
-// the one size and the one precondition both share.
-//
-// Neither case is the cost of the declaration and neither covers the other, so they are
-// stated side by side and nothing here decides which case an input falls in. The size and
-// the assumption come from the record's own fields, so both are stated once.
+// State the shared size and any assumptions once for both cases.
 func searchCaseLines(cases *analysis.SearchCases) []string {
 	lines := []string{
 		caseLine(cases.Best, cases),

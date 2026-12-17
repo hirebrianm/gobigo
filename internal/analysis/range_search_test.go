@@ -1,0 +1,166 @@
+package analysis_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/hirebrianm/gobigo/internal/analysis"
+)
+
+// rangeFixture is the canonical first-match range scan, with each case's substitutions
+// applied in order.
+func rangeFixture(options ...nestedFixtureOption) string {
+	src := `package demo
+
+func Lookup(values []int, key int) int {
+	for i, value := range values {
+		if value == key {
+			return i
+		}
+	}
+	return -1
+}
+`
+	for _, option := range options {
+		src = option(src)
+	}
+	return src
+}
+
+func TestRangeSearchCases(t *testing.T) {
+	for _, tc := range []struct{ src, param, symbol string }{
+		{rangeFixture(), "values", "n"},
+		{strings.ReplaceAll(rangeFixture(), "values", "n"), "n", "m"},
+		{strings.ReplaceAll(rangeFixture(), "value", "n"), "ns", "m"},
+		{strings.NewReplacer("values", "n", "key", "m", "value", "N", "for i,", "for M,", "return i", "return M").Replace(rangeFixture()), "n", "k"},
+	} {
+		t.Run(tc.symbol, func(t *testing.T) {
+			report, _ := analyzeSource(t, tc.src)
+			result := resultAt(t, report, tc.src, "func Lookup(")
+			pair := result.Cases()
+			if report.IllTyped || pair == nil || pair != result.Search || result.Time.Supported() ||
+				pair.Strategy != analysis.SearchRange || pair.Certainty != analysis.CertaintyEstablished ||
+				len(pair.Assumptions) != 0 || strings.Contains(result.Reason, "Θ") {
+				t.Fatalf("unexpected result:\n%s", dumpResults(report))
+			}
+			size := analysis.Dimension{Name: tc.param, Symbol: tc.symbol, Definition: tc.symbol + " = len(" + tc.param + ")"}
+			if pair.Size != size || pair.Best.Expression != "1" || pair.Best.Growth != analysis.GrowthConstant ||
+				pair.Worst.Expression != "1 + "+tc.symbol || pair.Worst.Growth != analysis.GrowthLinear {
+				t.Errorf("unexpected cases: %+v", pair)
+			}
+			worst := strings.Join(pair.Worst.Evidence, " ")
+			if !strings.Contains(worst, "1 to "+tc.symbol) || !strings.Contains(worst, "early match") ||
+				!strings.Contains(worst, "absent") || strings.Contains(worst, "runs exactly") ||
+				strings.Contains(worst+strings.Join(pair.Best.Evidence, " "), "len(") {
+				t.Errorf("unexpected range evidence: %s", worst)
+			}
+			for _, child := range report.Results {
+				if child.Target != result.Target && child.Search != nil {
+					t.Errorf("cases leaked to %s", child.Kind)
+				}
+			}
+		})
+	}
+}
+
+func TestRangeSearchGate(t *testing.T) {
+	for _, src := range []string{rangeFixture(), scanFixture(), binarySearchFixture()} {
+		report, _ := analyzeSource(t, src)
+		pair := resultAt(t, report, src, "func ").Cases()
+		if pair == nil {
+			t.Fatalf("missing cases:\n%s", dumpResults(report))
+		}
+		if pair.Strategy != analysis.SearchRange {
+			if pair.Certainty != analysis.CertaintyConditional || len(pair.Assumptions) != 1 ||
+				pair.Assumptions[0] != scanLenPrecondition {
+				t.Errorf("missing len assumption: %+v", pair)
+			}
+			forged := *pair
+			forged.Strategy = analysis.SearchRange
+			if forged.Valid() {
+				t.Error("conditional cases accepted for range")
+			}
+			continue
+		}
+		for name, change := range map[string]func(*analysis.SearchCases){
+			"conditional": func(f *analysis.SearchCases) { f.Certainty = analysis.CertaintyConditional },
+			"assumption":  func(f *analysis.SearchCases) { f.Assumptions = []string{scanLenPrecondition} },
+			"strategy":    func(f *analysis.SearchCases) { f.Strategy = analysis.SearchScan },
+			"worst":       func(f *analysis.SearchCases) { f.Worst.Growth = analysis.GrowthLogarithmic },
+			"best":        func(f *analysis.SearchCases) { f.Best.Expression = "1 + n" },
+			"equal":       func(f *analysis.SearchCases) { f.Worst.Expression = f.Best.Expression },
+		} {
+			forged := *pair
+			change(&forged)
+			if forged.Valid() {
+				t.Errorf("accepted forged %s", name)
+			}
+		}
+	}
+}
+
+func TestRangeSearchRefusesNeighbouringShapes(t *testing.T) {
+	testCases := []struct {
+		name    string
+		options []nestedFixtureOption
+	}{
+		{"another slice", []nestedFixtureOption{replace("package demo", "package demo\nvar xs []int"), replace("range values", "range xs")}},
+		{"another key", []nestedFixtureOption{replace("value == key", "value == i")}},
+		{"another value", []nestedFixtureOption{replace("package demo", "package demo\nvar x int"), replace("i, value :=", "i, _ :="), replace("value == key", "x == key")}},
+		{"another sentinel", []nestedFixtureOption{replace("return -1", "return 0")}},
+		{"assignment", []nestedFixtureOption{replace("package demo", "package demo\nvar i,value int"), replace("i, value :=", "i, value =")}},
+		{"another operator", []nestedFixtureOption{replace("value == key", "value != key")}},
+		{"reversed comparison", []nestedFixtureOption{replace("value == key", "key == value")}},
+		{"an if initializer", []nestedFixtureOption{
+			replace("if value == key {", "if v := value; v == key {"),
+		}},
+		{"an else branch", []nestedFixtureOption{
+			replace("\t\t\treturn i\n\t\t}", "\t\t\treturn i\n\t\t} else {\n\t\t\t_ = key\n\t\t}"),
+		}},
+		{"a statement inside the loop", []nestedFixtureOption{
+			replace("\t\tif value == key {", "\t\t_ = key\n\t\tif value == key {"),
+		}},
+		{"an index-only range", []nestedFixtureOption{
+			replace("for i, value := range values {", "for i := range values {"),
+			replace("if value == key {", "if values[i] == key {"),
+		}},
+		{"an element shadowing a parameter", []nestedFixtureOption{
+			replace("for i, value := range values {", "for i, values := range values {"),
+			replace("if value == key {", "if values == key {"),
+		}},
+		{"a wrong returned index", []nestedFixtureOption{replace("return i", "return i + 1")}},
+		{"a named slice type", []nestedFixtureOption{
+			replace("package demo", "package demo\n\ntype ints []int\n"),
+			replace("values []int", "values ints"),
+		}},
+		{"an array parameter", []nestedFixtureOption{replace("values []int", "values [4]int")}},
+		{"a named element type", []nestedFixtureOption{
+			replace("package demo", "package demo\n\ntype count int\n"),
+			replace("values []int", "values []count"),
+			replace("key int) int", "key count) int"),
+		}},
+		{"a method", []nestedFixtureOption{
+			replace("package demo", "package demo\n\ntype demo struct{}\n"),
+			replace("func Lookup(", "func (box demo) Lookup("),
+		}},
+		{"a generic declaration", []nestedFixtureOption{replace("func Lookup(", "func Lookup[T any](")}},
+		{"a scan in a closure", []nestedFixtureOption{
+			replace("func Lookup(values []int, key int) int {", "var scan = func(values []int, key int) int {"),
+			replace("\treturn -1\n}", "\treturn -1\n}\n\nvar _ = scan\n"),
+		}},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			src := rangeFixture(testCase.options...)
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped {
+				t.Fatalf("the fixture does not type check:\n%v", report.TypeErrors)
+			}
+			for _, result := range report.Results {
+				if result.Search != nil {
+					t.Errorf("a %s carries the cases:\n%s", result.Kind, dumpResults(report))
+				}
+			}
+		})
+	}
+}

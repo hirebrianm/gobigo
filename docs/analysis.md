@@ -8,7 +8,7 @@ Start with [worked reports](analysis-report.md) or find the relevant rule.
 | Topic | Patterns |
 | --- | --- |
 | Scalars | [Conversions](#fixed-width-scalar-conversions), [nil](#comparisons-with-nil), [switches](#one-flat-integer-switch), [guards](#one-scalar-guard-return), [strings](#constant-string-returns) |
-| Slices | [Capacity](#slice-capacity), [range](#slice-traversal-counts), [fixed work per element](#fixed-work-per-slice-element), [indexed sums](#indexed-slice-sums), [two traversals](#two-sequential-traversals) |
+| Slices | [Capacity](#slice-capacity), [range](#slice-traversal-counts), [fixed work per element](#fixed-work-per-slice-element), [indexed sums](#indexed-slice-sums), [first match](#first-match-with-range), [two traversals](#two-sequential-traversals) |
 | Counts | [Fixed loops](#fixed-count-loops), [integer loops](#loops-over-an-integer-parameter), [digits](#fixed-base-digit-loops), [bytes](#reading-a-string-length), [runes](#counting-runes-in-a-string), [cumulative work](#cumulative-work-per-body-statement) |
 | Pairs | [Equal pairs](#equal-pair-scan), [nested ranges](#nested-slice-ranges) |
 | Halving | [Loops](#halving-an-integer), [powers](#exponentiation-by-squaring), [binary search](#iterative-binary-search), [half-open search](#half-open-binary-search) |
@@ -716,6 +716,37 @@ This rule requires a non-generic function with one `[]int` parameter and one unn
 The zeroed accumulator, loop and return must match the example apart from names. Changing the index,
 writing to the slice or adding work to the body leaves the sum unproved. The rule supplies no separate
 count or space estimate.
+
+### First match with range
+
+Save this as `find.go` and run `gobigo analyze find.go`.
+
+```go
+package demo
+
+func Find(values []int, target int) int {
+    for i, value := range values {
+        if value == target {
+            return i
+        }
+    }
+    return -1
+}
+```
+
+For `[]int{4, 7, 7}`, finding `4` takes one comparison, finding `7` takes two,
+and looking for `8` takes three. With `n` elements, GoBigO establishes two cases.
+
+- **Best Θ(1).** The first element matches or the slice is empty.
+- **Worst Θ(1 + n).** Only the last element matches or the target is absent.
+
+The size `n = len(values)` describes the number of elements at entry. Go's `range`
+reads the slice directly. A function named `len` cannot change this traversal.
+The [indexed equivalent](annotations.md#73-linear-traversal-with-early-return-and-input-dependent-paths)
+calls `len` explicitly, so its two bounds depend on that name.
+
+`gobigo check --max-time=constant find.go` exits 3. A budget requires one
+established bound for the whole declaration. Neither case alone covers every input.
 
 ### Iterative binary search
 

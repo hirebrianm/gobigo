@@ -426,3 +426,36 @@ func TestScanHelpDescribesTheTwoCases(t *testing.T) {
 		}
 	}
 }
+
+func TestRangeSearchGuide(t *testing.T) {
+	src := strings.ReplaceAll(analysisGuideBlock(t, "### First match with range", "go"), "    ", "\t")
+	t.Run("budget", func(t *testing.T) {
+		doc := checkedBudgetJSON(t, src, checkInconclusive)
+		if doc.Counts.Unknown != 1 || doc.Counts.Established != 0 || doc.Counts.Inconclusive != 1 {
+			t.Errorf("case bounds leaked into budget: %+v", doc.Counts)
+		}
+	})
+	root := workspace(t, map[string]string{"find.go": src, "shadow.go": "package demo\nfunc len([]int) int { return 0 }\n"})
+	for _, command := range []string{"analyze", "explain"} {
+		out, err, code := execute(t, command, "--package", "find.go")
+		if code != exitSuccess || err != "" || !strings.Contains(out, "two established cases") ||
+			!strings.Contains(out, "best: Θ(1)") || !strings.Contains(out, "worst: Θ(1 + n)") ||
+			strings.Contains(out, "assuming:") || strings.Contains(out, "(conditional)") {
+			t.Fatalf("%s returned %d, stderr %q\n%s", command, code, err, out)
+		}
+	}
+	path := filepath.Join(root, "find.go")
+	for _, detail := range detailLevels {
+		if _, err, code := execute(t, "annotate", "--detail="+detail, "find.go"); code != exitSuccess {
+			t.Fatalf("annotate %s returned %d: %s", detail, code, err)
+		}
+		block := summaryBlock(t, readFileString(t, path), "// gobigo| Function: Find\n")
+		if !strings.Contains(block, "Time (best): Θ(1)\n") || !strings.Contains(block, "Time (worst): Θ(1 + n)\n") ||
+			strings.Contains(block, "Assumptions:") || strings.Contains(block, "Time:") {
+			t.Errorf("unexpected %s summary:\n%s", detail, block)
+		}
+	}
+	if _, err, code := execute(t, "strip", "find.go"); code != exitSuccess || readFileString(t, path) != src {
+		t.Errorf("strip did not restore find.go, exit %d: %s", code, err)
+	}
+}

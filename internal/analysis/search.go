@@ -74,36 +74,34 @@ func (r Result) Cases() *SearchCases {
 	return r.Search
 }
 
-// Valid reports whether both cases and the pair around them state one coherent
-// answer, and is the gate Result.Cases reads before it hands a record to a consumer.
-//
-// Every half of the record is checked: the strategy, the one scope, the certainty, the
-// size and its canonical definition, the one shared precondition, and the kind, growth
-// class, expression, evidence and explanation of each case. The strategy fixes the
-// growth class and expression the worst case must state, so a record pairing one
-// shape's strategy with the other shape's bound is refused. A record that fails states
-// nothing, so an incomplete or contradictory pair is never rendered as a bound.
+// Valid checks the size, bounds and evidence together. Each strategy determines
+// the worst growth and whether the cases require the built-in len assumption.
 func (f SearchCases) Valid() bool {
-	if f.Scope != searchScope || f.Certainty != CertaintyConditional ||
-		!plausibleDimension(f.Size) || len(f.Assumptions) != 1 ||
-		!isLenNamedShadowAssumption(f.Assumptions[0]) ||
+	if f.Scope != searchScope || !plausibleDimension(f.Size) ||
 		!f.Best.valid(searchBest, GrowthConstant, "1") {
 		return false
 	}
 	var growth Growth
 	var expression string
 	switch f.Strategy {
-	case SearchScan:
+	case SearchScan, SearchRange:
 		growth, expression = GrowthLinear, linearExpression(f.Size.Symbol)
 	case SearchBisect:
 		growth, expression = GrowthLogarithmic, binarySearchWorstExpression(f.Size.Symbol)
 	default:
 		return false
 	}
-	if !f.Worst.valid(searchWorst, growth, expression) {
+	if !f.Worst.valid(searchWorst, growth, expression) || f.Best.Expression == f.Worst.Expression {
 		return false
 	}
-	return f.Best.Expression != f.Worst.Expression
+	// A range reads the length of the slice descriptor itself and calls no name, so
+	// nothing outside this declaration can settle a different size. The other two read
+	// the predeclared len, which a sibling file could shadow.
+	if f.Strategy == SearchRange {
+		return f.Certainty == CertaintyEstablished && len(f.Assumptions) == 0
+	}
+	return f.Certainty == CertaintyConditional && len(f.Assumptions) == 1 &&
+		isLenNamedShadowAssumption(f.Assumptions[0])
 }
 
 // valid reports whether one case states the bound it is expected to state, with real
@@ -115,19 +113,16 @@ func (c SearchCase) valid(caseName string, growth Growth, expression string) boo
 	return hasEvidence(c.Evidence) && strings.TrimSpace(c.Reason) != ""
 }
 
-// searchCase reports the two conditional time cases of one recognized search
-// declaration, with the declaration's own single time left unknown beside them.
-//
-// The linear scan is tried first and the bounded binary search beside it; the two
-// shapes are disjoint, so at most one of them can hold. The shape proof is the whole
-// declaration and runs once per declaration, so no target inside the body is asked
-// about this rule and no statement, expression or child carries the record.
+// Only a matching declaration can carry cases. Its single time stays unknown.
 func (a *analyzer) searchCase(declaration *ast.FuncDecl) (classification, bool) {
 	if fact, ok := a.searchFacts(declaration); ok {
 		return classification{reason: searchReason, cause: searchCause, search: &fact}, true
 	}
 	if fact, ok := a.binarySearchFacts(declaration); ok {
 		return classification{reason: binarySearchReason, cause: binarySearchCause, search: &fact}, true
+	}
+	if fact, ok := a.rangeSearchFacts(declaration); ok {
+		return classification{reason: rangeSearchReason, cause: rangeSearchCause, search: &fact}, true
 	}
 	return classification{}, false
 }
@@ -232,31 +227,32 @@ func isMinusOne(expr ast.Expr) bool {
 	return ok && unary.Op == token.SUB && isIntegerLiteral(unary.X, searchUnit)
 }
 
-// searchGuard checks the loop's one body statement, which has to be a single
-// comparison of the element at the scan's own index against the declaration's own
-// target, guarding a single return of that index.
-//
-// The if has no initialiser and no else, the comparison reads the element on the
-// left and the target on the right, and its one statement returns the very index the
-// header declares. A second statement, a branch, another operator, an element of
-// another slice, a comparison against something other than the target parameter and
-// a return of anything else are each refused, because the best case is a claim about
-// the first element that matches and nothing else decides which that is.
-func (a *analyzer) searchGuard(body *ast.BlockStmt, values, target, index *types.Var) bool {
+// Both scans return the current index on equality. Each caller checks its own operands.
+func (a *analyzer) firstMatchGuard(body *ast.BlockStmt, index *types.Var) (*ast.BinaryExpr, bool) {
 	if body == nil || len(body.List) != 1 {
-		return false
+		return nil, false
 	}
 	statement, ok := body.List[0].(*ast.IfStmt)
 	if !ok || statement.Init != nil || statement.Else != nil || statement.Body == nil ||
 		len(statement.Body.List) != 1 {
-		return false
+		return nil, false
 	}
 	returnStatement, ok := statement.Body.List[0].(*ast.ReturnStmt)
 	if !ok || len(returnStatement.Results) != 1 || a.objectOf(returnStatement.Results[0]) != index {
-		return false
+		return nil, false
 	}
 	condition, ok := statement.Cond.(*ast.BinaryExpr)
 	if !ok || condition.Op != token.EQL {
+		return nil, false
+	}
+	return condition, true
+}
+
+// searchGuard checks that the loop compares the element at the scan's own index against
+// the declaration's own target and returns that index.
+func (a *analyzer) searchGuard(body *ast.BlockStmt, values, target, index *types.Var) bool {
+	condition, ok := a.firstMatchGuard(body, index)
+	if !ok {
 		return false
 	}
 	return a.indexedTerm(condition.X, values, index) && a.objectOf(condition.Y) == target
@@ -270,20 +266,24 @@ func searchCases(values *types.Var, symbol string) SearchCases {
 			Evidence: searchWorstEvidence(symbol), Reason: searchWorstReason()})
 }
 
-// Both searches have a constant best case. Each strategy supplies its worst
-// bound and the evidence and explanation for both cases.
+// A scan over range gets the size directly. The other searches explicitly call len.
 func searchCasesPair(strategy SearchStrategy, size Dimension, best, worst SearchCase) SearchCases {
 	best.Case, best.Kind, best.Growth, best.Expression = searchBest, Theta, GrowthConstant, "1"
 	worst.Case, worst.Kind = searchWorst, Theta
-	return SearchCases{
-		Strategy:    strategy,
-		Scope:       searchScope,
-		Size:        size,
-		Best:        best,
-		Worst:       worst,
-		Certainty:   CertaintyConditional,
-		Assumptions: []string{searchAssumption},
+	pair := SearchCases{
+		Strategy:  strategy,
+		Scope:     searchScope,
+		Size:      size,
+		Best:      best,
+		Worst:     worst,
+		Certainty: CertaintyConditional,
 	}
+	if strategy != SearchRange {
+		pair.Assumptions = []string{searchAssumption}
+	} else {
+		pair.Certainty = CertaintyEstablished
+	}
+	return pair
 }
 
 // searchDimension states the one input size both cases are stated in, which is the

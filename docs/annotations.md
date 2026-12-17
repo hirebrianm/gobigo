@@ -1302,6 +1302,10 @@ for fixed work even on an empty slice.
 Neither case supplies a single established time for `check --max-time=constant`, so the verdict
 remains inconclusive.
 
+A [first-match scan with `range`](analysis.md#first-match-with-range) uses the same
+two time fields. Its loop never calls `len`, so the summary omits the conditional
+qualifiers and the `Assumptions` field. The budget still stays inconclusive.
+
 **Planned statement counts.** The loop and equality test would each report a total of zero
 for an empty slice and one to `n` for a nonempty slice. The return inside the loop would
 report zero or one execution in total. These counts are separate from the existing
