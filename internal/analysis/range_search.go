@@ -10,13 +10,14 @@ const rangeSearchCause = "a range scan has separate best and worst cases"
 
 const rangeSearchReason = "a first match can stop the scan early, so no single tight bound covers every input"
 
-// A range scan reads the slice directly, so a shadowed len cannot change the traversal.
+// Both range forms return the current index on a match and -1 on a miss.
+// Neither one calls len, so a sibling cannot shadow the length operation.
 func (a *analyzer) rangeSearchFacts(declaration *ast.FuncDecl) (SearchCases, bool) {
 	if declaration == nil || declaration.Recv != nil || declaration.Body == nil ||
 		declaration.Type.TypeParams != nil || a.declarationHasProblems(declaration) {
 		return SearchCases{}, false
 	}
-	values, key, ok := a.searchParameters(declaration)
+	values, key, strategy, ok := a.rangeSearchShape(declaration)
 	if !ok || !a.resultIsPlainInt(declaration) {
 		return SearchCases{}, false
 	}
@@ -28,17 +29,31 @@ func (a *analyzer) rangeSearchFacts(declaration *ast.FuncDecl) (SearchCases, boo
 	if !ok || loop.Tok != token.DEFINE || a.objectOf(loop.X) != values {
 		return SearchCases{}, false
 	}
-	index, element, ok := a.rangeSearchVariables(loop)
+	index, element, ok := a.rangeSearchVariables(loop, strategy)
 	if !ok || rangeSearchShadows(index, element, values, key) ||
 		!a.rangeSearchGuard(loop.Body, key, index, element) {
 		return SearchCases{}, false
 	}
-	return rangeSearchCases(values,
-		searchSymbolFor(values.Name(), key.Name(), index.Name(), element.Name())), true
+	symbol := searchSymbolFor(values.Name(), key.Name(), index.Name(), element.Name())
+	if strategy == SearchRuneRange {
+		return runeSearchCases(values, symbol), true
+	}
+	return rangeSearchCases(values, symbol), true
 }
 
-// Both range variables must be fresh integer locals.
-func (a *analyzer) rangeSearchVariables(loop *ast.RangeStmt) (*types.Var, *types.Var, bool) {
+// The parameter types determine the range strategy and its unit of size.
+func (a *analyzer) rangeSearchShape(declaration *ast.FuncDecl) (*types.Var, *types.Var, SearchStrategy, bool) {
+	if values, key, ok := a.searchParameters(declaration); ok {
+		return values, key, SearchRange, true
+	}
+	if text, key, ok := a.runeSearchParameters(declaration); ok {
+		return text, key, SearchRuneRange, true
+	}
+	return nil, nil, SearchScan, false
+}
+
+// Both variables must be fresh. The second is an int for slices and a rune for strings.
+func (a *analyzer) rangeSearchVariables(loop *ast.RangeStmt, strategy SearchStrategy) (*types.Var, *types.Var, bool) {
 	if loop.Key == nil || loop.Value == nil {
 		return nil, nil, false
 	}
@@ -46,11 +61,33 @@ func (a *analyzer) rangeSearchVariables(loop *ast.RangeStmt) (*types.Var, *types
 	if !ok {
 		return nil, nil, false
 	}
-	element, ok := a.binarySearchLocal(loop.Value)
+	var element *types.Var
+	switch strategy {
+	case SearchRange:
+		element, ok = a.binarySearchLocal(loop.Value)
+	case SearchRuneRange:
+		element, ok = a.runeSearchElement(loop.Value)
+	default:
+		return nil, nil, false
+	}
 	if !ok || index == element {
 		return nil, nil, false
 	}
 	return index, element, true
+}
+
+// String range binds the decoded value to a rune, an alias of int32.
+func (a *analyzer) runeSearchElement(expr ast.Expr) (*types.Var, bool) {
+	ident, ok := expr.(*ast.Ident)
+	if !ok {
+		return nil, false
+	}
+	variable, ok := a.evidence.defs[ident].(*types.Var)
+	if !ok || variable == nil {
+		return nil, false
+	}
+	basic, ok := types.Unalias(variable.Type()).(*types.Basic)
+	return variable, ok && basic.Kind() == types.Int32
 }
 
 // Keep the input names unambiguous in the explanation.

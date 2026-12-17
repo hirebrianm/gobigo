@@ -468,6 +468,9 @@ const (
 	SearchBisect
 	// SearchRange compares each range value with the key until the first match.
 	SearchRange
+	// SearchRuneRange compares each rune from a string range with the key until the
+	// first match. The index gives the byte offset of that rune.
+	SearchRuneRange
 )
 
 // SearchCases gives tight best and worst times for one input size.
@@ -478,13 +481,12 @@ type SearchCases struct {
 	// Scope states what both bounds are measured against, which is one invocation
 	// of the declaration they belong to.
 	Scope string
-	// Size is the one input size both cases are stated in, the length the slice
-	// parameter held when the declaration was entered.
+	// Size counts slice elements or string bytes at entry.
 	Size Dimension
 	// Best and Worst are the two cases, each a tight bound over the same size.
 	Best  SearchCase
 	Worst SearchCase
-	// SearchRange has established cases. Indexed scans and binary searches depend on len.
+	// Both range strategies have established cases. The others depend on len.
 	Certainty Certainty
 	// Assumptions lists the preconditions both cases share. It is empty exactly when
 	// Certainty is CertaintyEstablished.

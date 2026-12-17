@@ -541,9 +541,9 @@ func entry(res analysis.Result, cases *analysis.SearchCases) string {
 	return heading + report.Bound(res.Time)
 }
 
-// Only the range strategy establishes both cases without a len assumption.
+// Only the range strategies establish both cases without a len assumption.
 func searchHeadingFor(cases *analysis.SearchCases) string {
-	if cases.Strategy == analysis.SearchRange {
+	if cases.Certainty == analysis.CertaintyEstablished {
 		return rangeSearchHeading
 	}
 	return searchHeading

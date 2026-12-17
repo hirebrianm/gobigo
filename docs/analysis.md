@@ -9,7 +9,7 @@ Start with [worked reports](analysis-report.md) or find the relevant rule.
 | --- | --- |
 | Scalars | [Conversions](#fixed-width-scalar-conversions), [nil](#comparisons-with-nil), [switches](#one-flat-integer-switch), [guards](#one-scalar-guard-return), [strings](#constant-string-returns) |
 | Slices | [Capacity](#slice-capacity), [range](#slice-traversal-counts), [fixed work per element](#fixed-work-per-slice-element), [indexed sums](#indexed-slice-sums), [first match](#first-match-with-range), [two traversals](#two-sequential-traversals) |
-| Counts | [Fixed loops](#fixed-count-loops), [integer loops](#loops-over-an-integer-parameter), [digits](#fixed-base-digit-loops), [bytes](#reading-a-string-length), [runes](#counting-runes-in-a-string), [cumulative work](#cumulative-work-per-body-statement) |
+| Counts | [Fixed loops](#fixed-count-loops), [integer loops](#loops-over-an-integer-parameter), [digits](#fixed-base-digit-loops), [bytes](#reading-a-string-length), [runes](#counting-runes-in-a-string), [rune search](#finding-a-rune), [cumulative work](#cumulative-work-per-body-statement) |
 | Pairs | [Equal pairs](#equal-pair-scan), [nested ranges](#nested-slice-ranges) |
 | Halving | [Loops](#halving-an-integer), [powers](#exponentiation-by-squaring), [binary search](#iterative-binary-search), [half-open search](#half-open-binary-search) |
 | Recursion | [Halving](#one-halving-recursion), [decreasing by one](#decreasing-by-one) |
@@ -747,6 +747,34 @@ calls `len` explicitly, so its two bounds depend on that name.
 
 `gobigo check --max-time=constant find.go` exits 3. A budget requires one
 established bound for the whole declaration. Neither case alone covers every input.
+
+### Finding a rune
+
+A string range yields a byte offset and a decoded rune. Save this as
+`locate.go` and run `gobigo explain locate.go`.
+
+```go
+package demo
+
+func Locate(text string, key rune) int {
+    for pos, current := range text {
+        if current == key {
+            return pos
+        }
+    }
+    return -1
+}
+```
+
+`Locate("a界b", 'b')` returns **4**. The two preceding runes occupy four bytes.
+For `n` bytes, each step consumes one to four bytes. Invalid UTF-8 consumes one
+byte and yields the replacement rune.
+
+A first match at the start takes **Θ(1)** time. A miss or a first match at the
+last rune requires a full scan of between `ceil(n/4)` and `n` steps, taking
+**Θ(1 + n)** time. Empty input still pays the setup cost. As with the
+[slice search](#first-match-with-range), the constant-time budget stays
+inconclusive because the declaration has two cases.
 
 ### Iterative binary search
 

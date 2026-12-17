@@ -77,14 +77,20 @@ func (r Result) Cases() *SearchCases {
 // Valid checks the size, bounds and evidence together. Each strategy determines
 // the worst growth and whether the cases require the built-in len assumption.
 func (f SearchCases) Valid() bool {
-	if f.Scope != searchScope || !plausibleDimension(f.Size) ||
-		!f.Best.valid(searchBest, GrowthConstant, "1") {
+	if f.Scope != searchScope || !f.Best.valid(searchBest, GrowthConstant, "1") {
+		return false
+	}
+	if f.Strategy == SearchRuneRange {
+		if !validateRuneDimension(f.Size) {
+			return false
+		}
+	} else if !plausibleDimension(f.Size) {
 		return false
 	}
 	var growth Growth
 	var expression string
 	switch f.Strategy {
-	case SearchScan, SearchRange:
+	case SearchScan, SearchRange, SearchRuneRange:
 		growth, expression = GrowthLinear, linearExpression(f.Size.Symbol)
 	case SearchBisect:
 		growth, expression = GrowthLogarithmic, binarySearchWorstExpression(f.Size.Symbol)
@@ -94,10 +100,8 @@ func (f SearchCases) Valid() bool {
 	if !f.Worst.valid(searchWorst, growth, expression) || f.Best.Expression == f.Worst.Expression {
 		return false
 	}
-	// A range reads the length of the slice descriptor itself and calls no name, so
-	// nothing outside this declaration can settle a different size. The other two read
-	// the predeclared len, which a sibling file could shadow.
-	if f.Strategy == SearchRange {
+	// Only the range strategies read their input size without a call to len.
+	if f.Strategy == SearchRange || f.Strategy == SearchRuneRange {
 		return f.Certainty == CertaintyEstablished && len(f.Assumptions) == 0
 	}
 	return f.Certainty == CertaintyConditional && len(f.Assumptions) == 1 &&
@@ -278,10 +282,11 @@ func searchCasesPair(strategy SearchStrategy, size Dimension, best, worst Search
 		Worst:     worst,
 		Certainty: CertaintyConditional,
 	}
-	if strategy != SearchRange {
-		pair.Assumptions = []string{searchAssumption}
-	} else {
+	switch strategy {
+	case SearchRange, SearchRuneRange:
 		pair.Certainty = CertaintyEstablished
+	default:
+		pair.Assumptions = []string{searchAssumption}
 	}
 	return pair
 }

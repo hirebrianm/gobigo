@@ -459,3 +459,29 @@ func TestRangeSearchGuide(t *testing.T) {
 		t.Errorf("strip did not restore find.go, exit %d: %s", code, err)
 	}
 }
+
+func TestRuneSearchGuide(t *testing.T) {
+	src := strings.ReplaceAll(analysisGuideBlock(t, "### Finding a rune", "go"), "    ", "\t")
+	t.Run("budget", func(t *testing.T) {
+		d := checkedBudgetJSON(t, src, checkInconclusive)
+		if d.Counts.Unknown != 1 || d.Counts.Established != 0 || d.Counts.Inconclusive != 1 {
+			t.Errorf("case bounds leaked into budget: %+v", d.Counts)
+		}
+	})
+	root := workspace(t, map[string]string{"locate.go": src})
+	out, err, code := execute(t, "explain", "locate.go")
+	if code != exitSuccess || err != "" || !strings.Contains(out, "two established cases") ||
+		!strings.Contains(out, "n = len(text) in bytes") || !strings.Contains(out, "UTF-8") ||
+		strings.Contains(out, "assuming:") {
+		t.Fatalf("explain exit %d, stderr %q\n%s", code, err, out)
+	}
+	if _, err, code = execute(t, "annotate", "--detail=summary", "locate.go"); code != exitSuccess {
+		t.Fatalf("annotate exit %d: %s", code, err)
+	}
+	block := summaryBlock(t, readFileString(t, filepath.Join(root, "locate.go")), "// gobigo| Function: Locate\n")
+	for _, want := range []string{"Input size: n = len(text) in bytes", "Time (best): Θ(1)\n", "Time (worst): Θ(1 + n)\n"} {
+		if !strings.Contains(block, want) {
+			t.Errorf("missing %s in %s", want, block)
+		}
+	}
+}
