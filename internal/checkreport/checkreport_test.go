@@ -74,7 +74,7 @@ func selectedBudget() complexityqa.Budget {
 	return complexityqa.Budget{Kind: complexityqa.BudgetConstantTime}
 }
 
-func marshal(t *testing.T, value any) string {
+func marshal(t testing.TB, value any) string {
 	t.Helper()
 	data, err := json.Marshal(value)
 	if err != nil {
@@ -83,7 +83,7 @@ func marshal(t *testing.T, value any) string {
 	return string(data)
 }
 
-func run(t *testing.T, budget complexityqa.Budget, declarations []complexityqa.Declaration, gaps, typeGaps int) complexityqa.Summary {
+func run(t testing.TB, budget complexityqa.Budget, declarations []complexityqa.Declaration, gaps, typeGaps int) complexityqa.Summary {
 	t.Helper()
 	return complexityqa.Aggregate(budget, complexityqa.Budgeted(budget, declarations), gaps, typeGaps)
 }

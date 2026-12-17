@@ -52,6 +52,27 @@ Use `make help` to list all targets.
 paths with spaces. It uses a temporary Git index and object store. You can check new files
 before staging without recording their contents in the repository's object database.
 
+## Exercise difficult inputs
+
+The regular tests run the saved fuzz seeds. For a longer search, run one target at
+a time from the repository root.
+
+```bash
+go test -run '^$' -fuzz '^FuzzDecode$' -fuzztime 1m ./internal/checkreport
+go test -run '^$' -fuzz '^FuzzStrip$' -fuzztime 1m ./internal/annotate
+```
+
+`FuzzDecode` checks that a rejected report returns no partial result and that an
+accepted report survives a JSON round trip. `FuzzStrip` checks that stripping changes
+only the reported byte ranges. Both check that the input stays intact.
+
+To measure decoding time and allocations for a report with 10,000 findings, run
+the benchmark on both revisions with the same machine and Go version.
+
+```bash
+go test -run '^$' -bench '^BenchmarkDecodeReport$' -benchmem -count 5 ./internal/checkreport
+```
+
 ## Save a complexity report
 
 For a snapshot of GoBigO itself, run this from the repository root.

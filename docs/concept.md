@@ -265,10 +265,12 @@ The following milestones are implemented.
 - **M7** adds [JSON budget reports](check.md#json-reports),
   [comparison across revisions](check.md#compare-two-revisions) and an optional
   [Make target for local and CI reports](development.md#save-a-complexity-report).
+- **M8** reduces the cost of reading large reports and adds
+  [fuzz tests for JSON input and annotation removal](development.md#exercise-difficult-inputs).
+  Validation includes the Go standard library, command-line tools and third-party packages.
 
 | Planned milestone | Focus |
 | --- | --- |
-| M8 | Performance, hardening and broader validation against real projects and difficult inputs. |
 | M9 | Simplify the code and guides, verify the quickstart and review release readiness. |
 
 The [self-check](development.md#the-advisory-self-check-trial) stays advisory while we

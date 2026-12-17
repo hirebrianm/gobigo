@@ -22,7 +22,7 @@ const separatorText = "a < b & c > d mid\u2028 line \u2029 break"
 // conditional, unknown and missing findings, a wholly skipped declaration, a
 // partially checked one with a missing statement, a type-gap context file, and
 // two declarations that repeat one name on one line.
-func richReport(t *testing.T) checkreport.Report {
+func richReport(t testing.TB) checkreport.Report {
 	established := constantBound()
 	established.Evidence = []string{established.Evidence[0] + " " + separatorText}
 	skipped := complexityqa.Declaration{
@@ -70,6 +70,12 @@ func roundTrip(t *testing.T, data string, want checkreport.Report) {
 	}
 }
 
+func rawSeparators(data string) string {
+	return strings.NewReplacer(
+		`\u0026`, "&", `\u003c`, "<", `\u003e`, ">", `\u2028`, "\u2028", `\u2029`, "\u2029",
+	).Replace(data)
+}
+
 func TestDecodeRoundTrip(t *testing.T) {
 	report := richReport(t)
 	data := marshal(t, report)
@@ -92,9 +98,7 @@ func TestDecodeRoundTrip(t *testing.T) {
 		// "o" occurs only inside JSON strings here, never in a literal or a
 		// structural byte, so escaping it exercises re-escaping safely.
 		{"re-escaped", strings.ReplaceAll(data, "o", `\u006f`)},
-		{"raw separators", strings.NewReplacer(
-			`\u0026`, "&", `\u003c`, "<", `\u003e`, ">", `\u2028`, "\u2028", `\u2029`, "\u2029",
-		).Replace(data)},
+		{"raw separators", rawSeparators(data)},
 	}
 	for _, variant := range variants {
 		t.Run(variant.name, func(t *testing.T) {
@@ -419,7 +423,7 @@ func largeReport() ([]byte, error) {
 // by a path of object keys and array indexes, so a fixture stays a real
 // generated report apart from the one member under test.
 
-func withoutMember(t *testing.T, data string, path ...any) string {
+func withoutMember(t testing.TB, data string, path ...any) string {
 	t.Helper()
 	document := unmarshalFixture(t, data)
 	parent := descend(t, document, path)
@@ -449,7 +453,7 @@ func upperMember(t *testing.T, data string, path ...any) string {
 	return remarshalFixture(t, document)
 }
 
-func unmarshalFixture(t *testing.T, data string) any {
+func unmarshalFixture(t testing.TB, data string) any {
 	t.Helper()
 	var document any
 	if err := json.Unmarshal([]byte(data), &document); err != nil {
@@ -458,7 +462,7 @@ func unmarshalFixture(t *testing.T, data string) any {
 	return document
 }
 
-func descend(t *testing.T, document any, path []any) map[string]any {
+func descend(t testing.TB, document any, path []any) map[string]any {
 	t.Helper()
 	for _, step := range path[:len(path)-1] {
 		switch node := step.(type) {
@@ -485,7 +489,7 @@ func descend(t *testing.T, document any, path []any) map[string]any {
 	return parent
 }
 
-func remarshalFixture(t *testing.T, document any) string {
+func remarshalFixture(t testing.TB, document any) string {
 	t.Helper()
 	out, err := json.Marshal(document)
 	if err != nil {
