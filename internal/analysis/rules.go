@@ -962,14 +962,20 @@ func (a *analyzer) classifyDescriptorRead(name string, call *ast.CallExpr) class
 			"supported one-argument form", name))
 	}
 	argument := call.Args[0]
-	if name == "len" && a.stringLengthRead(argument) {
+	kind := underlyingOf(a.evidence.typeOf(argument))
+	if name == "len" && (kind == types.Typ[types.String] || kind == types.Typ[types.UntypedString]) {
+		// Reading a string length is constant work. Computing the string can cost more.
+		if kind == types.Typ[types.UntypedString] || a.rootedVariable(argument) == nil {
+			return unknown(fmt.Sprintf("the string length rule requires a variable or field. It cannot "+
+				"establish the cost of len on %s", describe(argument)))
+		}
 		return conditionalConstant(append(evidence,
 			"the checker resolved the string variable or field",
 			"the string descriptor stores the byte length, so len reads it without scanning or decoding the string",
 		), []string{lenNamedShadowAssumption},
 			"len reads the byte length of an existing string")
 	}
-	if !isSliceType(a.evidence.typeOf(argument)) {
+	if _, ok := kind.(*types.Slice); !ok {
 		return unknown(fmt.Sprintf("%s is applied to %s, which is not a slice; its %s is not a descriptor load",
 			name, describe(argument), field))
 	}
@@ -982,13 +988,6 @@ func (a *analyzer) classifyDescriptorRead(name string, call *ast.CallExpr) class
 		appendAssumptions(operand.assumptions, assumption),
 		name+" of a slice, conditional on the predeclared built-in not being shadowed elsewhere in the package",
 	)
-}
-
-// Only variables and field chains have an existing string descriptor
-// here. Computing a new string would need a separate cost proof.
-func (a *analyzer) stringLengthRead(argument ast.Expr) bool {
-	return a.evidence.resolved(argument) && a.rootedVariable(argument) != nil &&
-		underlyingOf(a.evidence.typeOf(argument)) == types.Typ[types.String]
 }
 
 // lenShadowAssumption preserves the wording used for length alone.
