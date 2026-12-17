@@ -257,13 +257,36 @@ show the same work at different levels. Adding those costs would count the
 scan twice.
 
 Each function must take one named `[]int` parameter and return one unnamed
-`int`. The caller must return the direct call with its own parameter unchanged.
+`int`. The direct return passes the caller’s slice parameter unchanged.
 GoBigO needs an established linear traversal in the helper. A subslice, a
 function variable or a second forwarding call falls outside this rule.
 
 Move `sum` to `sum.go` in the same package. Now use
 `gobigo explain --package total.go` to resolve the helper. The report still
 shows only the selected file. Without `--package`, the caller's cost is unknown.
+
+#### A fixed number of scans
+
+Eight passes over a slice still take linear time. Add this function beside `sum` above.
+
+```go
+func EightPasses(values []int) int {
+    total := 0
+    for i := 0; i < 8; i++ {
+        total += sum(values)
+    }
+    return total
+}
+```
+
+For `n = len(values)`, each call traverses `n` elements. The loop performs eight such
+traversals, so both the loop and the declaration take Θ(1 + n). The constant-time
+budget reports a violation. The addition includes the cost of one call.
+
+This proof requires a fresh counter starting at zero, a positive integer literal
+as the exclusive limit, a unit increment and a single addition to the accumulator.
+The helper must be a proven scan of the same slice. An unknown callback still has
+unknown cost, even when the loop count is fixed.
 
 ### Two modeled standard operations
 
