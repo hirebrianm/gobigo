@@ -50,7 +50,7 @@ also be `missing` if analysis produced no record. Check `partial` before treatin
 a pass as whole-declaration coverage. Check `skipped` for omitted work.
 
 The `time` object describes one invocation or statement execution. It carries
-`kind` (`theta`, `o` or `unknown`), `expression`, `certainty`, `growth`, `dimensions`,
+`kind` (`theta` or `unknown` for check results), `expression`, `certainty`, `growth`, `dimensions`,
 `assumptions` and `evidence`. Growth is `constant`, `logarithmic`, `linear`,
 `sequential`, `nested`, `triangular` or `unknown`. Each dimension lists its
 `name`, `symbol` and `definition` in expression order. Read the verdict directly.
@@ -60,6 +60,56 @@ Paths under the working directory are relative. Other paths are absolute. JSON
 preserves filename characters, including newlines. Paths must be valid UTF-8.
 Treat filenames and reasons as data and escape them before terminal display.
 Explanatory wording can change. Keep repeated names such as `func init` separate.
+
+## Compare two revisions
+
+Run `gobigo compare before.json after.json` to find declarations that newly
+exceed a constant budget. Use the same GoBigO binary, working directory,
+targets and package mode for both revisions. Run the installed binary directly
+so the shell receives its exit status.
+
+1. On the first revision, save a [JSON report](#json-reports).
+
+   ```bash
+   gobigo check --json --max-time=constant ./... > before.json
+   ```
+
+2. After changing the code, run the same check and compare the reports.
+
+   ```bash
+   gobigo check --json --max-time=constant ./... > after.json
+   gobigo compare before.json after.json
+   ```
+
+A check that exits `2` or `3` still produces a usable report. Stop on exit `1`.
+For package analysis, add `--package` to **both** checks. The comparison reads
+only the two saved reports. It checks their structure, verdicts and counts.
+Use trusted reports because it cannot verify which code produced them.
+
+### Read a comparison
+
+GoBigO matches declarations by the exact pair of file path and name, including
+the receiver type. Moving a function down a few lines preserves the match.
+Moving it to another file or renaming it appears as a removal and an addition.
+Duplicate keys such as two `func init` entries in one file are ambiguous.
+
+A new violation means that a unique declaration now has a proven over-budget
+verdict and did not have one before. That includes new declarations and those
+previously unassessed. An analysis improvement may reveal an existing cost.
+Only a move from over budget to within budget counts as resolved.
+
+| Exit | Meaning |
+| --- | --- |
+| `1` | A report is unreadable, malformed or incompatible, or writing the comparison failed. Both inputs need the same mode and an explicit constant budget. |
+| `2` | At least one new violation was proved. Other declarations may have incomplete coverage. |
+| `3` | No new violation was proved, but a type gap, ambiguity, removal, coverage gap or lack of matches prevents a conclusion. |
+| `0` | No new violations. Previously over-budget declarations may still be over budget. |
+
+Skipped, partial and inconclusive results on either side are coverage gaps.
+The report shows changes to whole-declaration verdicts and growth classes.
+It does not rank growth formulas, match individual statements, or count a
+changed line number as a regression. The counts can overlap. A newly added
+function that exceeds the budget counts as both added and newly over budget.
 
 ## How the check decides
 

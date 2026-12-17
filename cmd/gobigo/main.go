@@ -1,11 +1,12 @@
 // Command gobigo is the command-line interface for GoBigO, a Go-native
 // static analysis and educational tool for algorithmic complexity.
 //
-// analyze, explain, and check are read-only: they select Go source, load it,
-// discover its syntax, and classify the operations it contains, and they never
-// write to a source file, invoke the Go command, resolve a dependency, or execute
-// anything analyzed. annotate and strip may write only the selected, eligible Go
-// files.
+// analyze, explain, check and compare are read-only: the first three select Go
+// source, load it, discover its syntax, and classify the operations it contains,
+// and compare reads two saved check reports and states the difference between
+// them. None of the four writes to a source file, invokes the Go command,
+// resolves a dependency, or executes anything analyzed. annotate and strip may
+// write only the selected, eligible Go files.
 package main
 
 import (
@@ -37,6 +38,8 @@ Commands
                               Insert or refresh complexity comments.
   gobigo strip [--dry-run] TARGET...
                               Remove validated GoBigO comments.
+  gobigo compare BEFORE.json AFTER.json
+                              Compare two saved constant-budget check reports.
   gobigo help                 Show this help. Also --help or -h.
   gobigo version              Print the version. Also --version or -v.
 
@@ -81,13 +84,17 @@ Budget checks
   exclusions give partial coverage. They cannot certify the whole function.
   Malformed or overlapping directives fail the run. See docs/check.md.
 
+Comparing revisions
+  Compare two saved JSON reports to find new budget violations. Use the same
+  mode and targets with --max-time=constant. See gobigo compare --help.
+
 Exit status
-  0  Success. With a budget, all assessed work passes.
-  1  Invalid usage or operational error. A failed check reports no outcome.
+  0  Success. A comparison found no new violations. Existing ones may remain.
+  1  Invalid usage or operational error.
   2  check found a proven violation, even if other results are inconclusive.
-  3  check is inconclusive. This includes missing budgets, incomplete evidence
-     and selections with nothing to assess. Other commands can succeed with
-     no eligible files.
+     compare found a new violation.
+  3  A check or comparison is inconclusive. A check without a budget always
+     exits 3 after a successful evaluation.
 
 Analysis limits
   GoBigO checks files independently by default. With --package, analyze,
@@ -137,7 +144,7 @@ Logical storage
   measure counts logical frames and no physical bytes.
 
 Not yet implemented
-  Other budgets, project policy files and comparisons between revisions.
+  Other budgets and project policy files.
 `
 
 // commandUsage renders the help of one analysis command. The two differ only in
@@ -229,6 +236,8 @@ func run(args []string, stdout, stderr io.Writer, ver string) int {
 		return runCheck(args[1:], stdout, stderr)
 	case "annotate", "strip":
 		return runMutation(args[0], args[1:], stdout, stderr)
+	case "compare":
+		return runCompare(args[1:], stdout, stderr)
 	default:
 		reportUnknownCommand(stderr, args[0])
 		return exitFailure

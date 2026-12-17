@@ -80,7 +80,7 @@ declarations without choosing a budget, so it exits with `3` on a successful inv
 
 ## Status and documentation
 
-[Milestones through M6.7](docs/concept.md#package-analysis-and-next-milestones) are implemented.
+[Milestones through M7.2](docs/concept.md#package-analysis-and-next-milestones) are implemented.
 GoBigO checks each file independently by default. For types and simple calls defined in
 neighboring files, try
 [`gobigo analyze --package .`](docs/cli.md#package-analysis). Conditional bounds list their
@@ -88,6 +88,7 @@ assumptions. Work without enough evidence stays unknown.
 
 - [Run seven examples](examples/README.md), including two ways to count equal pairs.
 - [Understand a result](docs/analysis.md) and see which Go patterns the analyzer recognizes.
+- [Compare two revisions](docs/check.md#compare-two-revisions) using saved budget reports.
 - [Browse the documentation](docs/README.md) for annotation safety, development, QA and the roadmap.
 
 ## License

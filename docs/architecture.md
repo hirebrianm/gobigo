@@ -516,6 +516,12 @@ lines of the annotation-free tree the plan was built from, not of the bytes on d
   file metadata to the [versioned JSON contract](check.md#json-reports). Both output formats
   use the same evaluation. The CLI checks for failures before emitting a JSON document.
 
+`compare` takes a separate read-only path. The [decoder](../internal/checkreport/read.go)
+checks the schema, validates each bound through the same typed budget rules and checks
+the aggregate counts. The [comparison](../internal/checkreport/compare.go) indexes
+each side by file and receiver-qualified name and sorts only changed or ambiguous
+entries. It never opens a path taken from the report.
+
 An excluded declaration is reported separately. A statement exclusion limits evaluation
 to the remaining direct statements and marks coverage as partial. Neither exclusion
 establishes the cost of the omitted work.

@@ -12,6 +12,7 @@ Start with the [quickstart](../README.md#quickstart) or [run the examples](../ex
 | See a complete analysis | [Worked report](analysis-report.md) |
 | Check a budget or document an exception | [Budget checks](check.md) |
 | Read budget results from another tool | [JSON reports](check.md#json-reports) |
+| Find new budget violations between revisions | [Compare two reports](check.md#compare-two-revisions) |
 | Preview, insert or remove comments | [Annotation commands](cli.md#annotate-and-strip-commands) |
 | See what generated comments look like | [Annotated examples](annotation-examples.md) |
 

@@ -77,9 +77,10 @@ Implemented commands:
 | `gobigo analyze [--package] TARGET...` | Report the time complexity of the named functions and methods; read-only; exit status 0, or 1 on an invalid invocation or target, a load, parse, or analysis failure, or an output write failure. |
 | `gobigo explain [--package] TARGET...` | Show the evidence for each result, exact loop counts, and cumulative work for supported operations. Read-only, with the same exit statuses as `analyze`. |
 | `gobigo check [--package] [--max-time=constant] [--json] TARGET...` | Report the named declarations and evaluate them against an explicitly selected budget; read-only. See [Budget checks](check.md) for the outcomes and their exit statuses. |
+| `gobigo compare [--] BEFORE.json AFTER.json` | [Compare saved checks](check.md#compare-two-revisions) for new constant-budget violations. |
 | `gobigo annotate [--dry-run] [--detail=LEVEL] TARGET...` | Insert or refresh supported GoBigO annotations at `summary`, `blocks`, `statements` (default), `expressions`, or `educational` detail; dry-run diffs go to stdout and all status, including the model note, to stderr. |
 | `gobigo strip [--dry-run] TARGET...` | Remove validated GoBigO-owned annotation units without analyzing; dry-run diffs go to stdout and all status to stderr. |
-| `gobigo analyze -h`, `gobigo explain --help`, `gobigo check --help`, `gobigo annotate -h`, `gobigo strip --help` | Print that command's help to standard output; exit status 0. |
+| `gobigo analyze -h`, `gobigo explain --help`, `gobigo check --help`, `gobigo compare --help`, `gobigo annotate -h`, `gobigo strip --help` | Print that command's help to standard output; exit status 0. |
 
 All five source commands accept Go files, directories, and recursive patterns such as `./...`, in any mix, resolved
 against the current directory. A standalone file needs no module or Git repository, a missing target is a usage error
@@ -89,7 +90,11 @@ evaluates nothing and reports inconclusive.
 
 `--` separates flags from targets, so a file whose name begins with `-` can be named and the targets before it are
 kept; an unknown flag is an error, never a target. `annotate` and `strip` accept `--dry-run`, only `annotate` accepts
-`--detail=LEVEL` or `--detail LEVEL`, and only `check` accepts `--max-time=constant`.
+`--detail=LEVEL` or `--detail LEVEL`, and only `check` accepts `--max-time=constant` and `--json`.
+
+`compare` takes two regular report files in chronological order. It reads no Go
+source and follows no paths listed in the reports. Use `--` before filenames
+that begin with a dash.
 
 Read-only reports go to standard output. `annotate` and `strip` send dry-run diffs to standard output and every
 summary, notice, diagnostic, warning, and skip to stderr; in a real write run, stdout is unused.
@@ -98,7 +103,9 @@ Exit status 0 covers success, including an analysis with limited evidence, an un
 skip. Exit status 1 covers unknown commands, unknown flags, extra arguments to `help` or `version`, an invalid
 invocation or target, an attempted exclusion that is not a valid directive, and a load, parse, analysis, or output
 write failure — including a failure writing help, version, a report, or a diagnostic. It outranks every `check`
-outcome; `check` also reports 2 and 3, described in [Budget checks](check.md).
+outcome. Both [budget checks](check.md) and [comparisons](check.md#read-a-comparison)
+use statuses 2 and 3. A comparison reports newly detected violations, so an unchanged
+violation can produce a different exit status from an individual check.
 
 ## Package analysis
 

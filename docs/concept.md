@@ -193,7 +193,8 @@ flowchart TD
     F --> G[Terminal explanations]
     F --> H[Annotation planning]
     H --> I[Preview or reversible source edits]
-    F --> J[Future structured reports and integrations]
+    F --> J[JSON budget reports]
+    J --> K[Comparison across revisions]
 ```
 
 The implementation uses `go/parser`, `go/ast`, `go/token`, `go/build` and `go/types`.
@@ -262,9 +263,12 @@ The following milestones are implemented.
   [iterative binary search](analysis.md#iterative-binary-search) and
   [a direct call to a slice scan](analysis.md#returning-the-result-of-a-slice-scan).
 
+- **M7.1 and M7.2** add [JSON budget reports](check.md#json-reports) and
+  [comparison across revisions](check.md#compare-two-revisions).
+
 | Planned milestone | Focus |
 | --- | --- |
-| M7 | Structured reports, integration and regression checks across revisions. |
+| M7.3 | Use saved reports in local development and CI. |
 | M8 | Performance, hardening and broader validation against real projects and difficult inputs. |
 | M9 | Simplify the code and guides, verify the quickstart and review release readiness. |
 

@@ -1,0 +1,601 @@
+package main
+
+import (
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/hirebrianm/gobigo/internal/checkreport"
+)
+
+// These tests cover compare end to end: every report below is the real JSON
+// output of a check --json run over a real source file in a temporary
+// workspace, and every expectation is what that comparison states. Nothing here
+// hand-builds a report, so the CLI is exercised on the documents it is meant to
+// read.
+
+// compareV1 is the older revision: one established constant and one traversal
+// the constant budget proves over.
+const compareV1 = `package demo
+
+// Answer returns a constant.
+func Answer() int {
+	return 42
+}
+
+// Sum adds a slice.
+func Sum(values []int) int {
+	total := 0
+	for _, value := range values {
+		total += value
+	}
+	return total
+}
+`
+
+// compareMoved is compareV1 with the same two declarations, in the same order,
+// with the same bodies and the same bounds, pushed further down the file by
+// prose: the physical lines move and no result changes.
+const compareMoved = `package demo
+
+// Answer returns a constant.
+func Answer() int {
+	return 42
+}
+
+// Sum adds a slice. The lines of prose below push the declaration down the file
+// without changing what it does, what it returns, or how it is bounded.
+//
+// The bound is the same one traversal of the whole slice it always was, so the
+// constant budget still proves it over, and the declaration keeps its name.
+func Sum(values []int) int {
+	total := 0
+	for _, value := range values {
+		total += value
+	}
+	return total
+}
+`
+
+// compareV2 repairs Sum, which now touches one element, and adds Extra, a new
+// traversal the budget proves over.
+const compareV2 = `package demo
+
+// Answer returns a constant.
+func Answer() int {
+	return 42
+}
+
+// Sum returns one element.
+func Sum(values []int) int {
+	return values[0]
+}
+
+// Extra scans a slice.
+func Extra(values []int) int {
+	total := 0
+	for _, value := range values {
+		total += value
+	}
+	return total
+}
+`
+
+// compareDropped is compareV1 with Sum gone entirely: the key leaves the report
+// and its result is lost with it.
+const compareDropped = `package demo
+
+// Answer returns a constant.
+func Answer() int {
+	return 42
+}
+`
+
+// compareExcluded keeps Sum and excludes it whole by a directive, so the key is
+// still carried and still states no whole verdict.
+const compareExcluded = `package demo
+
+// Answer returns a constant.
+func Answer() int {
+	return 42
+}
+
+// Sum adds a slice.
+//
+//gobigo:skip-check the export contract requires the full traversal
+func Sum(values []int) int {
+	total := 0
+	for _, value := range values {
+		total += value
+	}
+	return total
+}
+`
+
+// revision writes source to one file of the workspace, runs a constant-budget
+// check over that file, and saves the JSON report under name in the workspace
+// root. It returns the check's own exit status, which is 0, 2 or 3 for every
+// report a comparison accepts.
+func revision(t *testing.T, root, name, file, source string) int {
+	t.Helper()
+	write(t, filepath.Join(root, file), source)
+	stdout, stderr, code := execute(t, "check", "--json", "--max-time="+budgetToken, file)
+	if code != exitSuccess && code != checkNeedsImprovement && code != checkInconclusive {
+		t.Fatalf("check --json %s: code=%d stderr=%q", file, code, stderr)
+	}
+	write(t, filepath.Join(root, name), stdout)
+	return code
+}
+
+// readReport reads one saved report back, so a test can prove its two sides
+// really are different documents.
+func readReport(t *testing.T, root, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(root, name))
+	if err != nil {
+		t.Fatalf("read %s: %v", name, err)
+	}
+	return string(data)
+}
+
+func TestCompareHelp(t *testing.T) {
+	root := workspace(t, map[string]string{"demo.go": compareV1})
+	before := snapshotTree(t, root)
+
+	// The last case names a report that does not exist, so a run that printed the
+	// help only after reading its arguments would fail here.
+	for _, args := range [][]string{
+		{"compare", "--help"},
+		{"compare", "-h"},
+		{"compare", "--help", "missing.json"},
+	} {
+		stdout, stderr, code := execute(t, args...)
+		if code != exitSuccess || stderr != "" || stdout != compareUsage() {
+			t.Errorf("%v: code=%d stderr=%q usage=%t", args, code, stderr, stdout == compareUsage())
+		}
+		for _, want := range []string{
+			"gobigo compare BEFORE.json AFTER.json",
+			// How the reports are made, and what the two must have in common.
+			"gobigo check --json --max-time=constant TARGET... > before.json",
+			"gobigo check --json --max-time=constant TARGET... > after.json",
+			"same mode",
+			"same targets",
+			"gobigo.check/v1",
+			// Duplicate and skip handling.
+			"ambiguous",
+			"Duplicate names",
+			"Reports from check exits 0, 2 and 3",
+			"partial declarations",
+			"Skipped",
+			"missing evidence",
+			"receiver type included",
+			// Flags and statuses.
+			"-h, --help",
+			"--",
+			"Discard output on exit 1",
+			"Exit status:",
+			"0 no new violations",
+			"1 invalid invocation",
+			"2 new violations",
+			"3 inconclusive",
+			// The command reads reports only.
+			"never reads Go source",
+		} {
+			if !strings.Contains(flatten(stdout), want) {
+				t.Errorf("compare help does not mention %q", want)
+			}
+		}
+		// The guide stays short enough to read: it is a guide, not a manual.
+		if lines := strings.Count(strings.TrimRight(stdout, "\n"), "\n") + 1; lines > 40 {
+			t.Errorf("compare help is %d lines, want a short guide", lines)
+		}
+	}
+	// The command is listed at the top level too.
+	if !strings.Contains(usage, "gobigo compare BEFORE.json AFTER.json") {
+		t.Error("the top-level usage does not list compare")
+	}
+	requireTreeUnchanged(t, root, before)
+}
+
+func TestCompareIdenticalReports(t *testing.T) {
+	root := workspace(t, map[string]string{"demo.go": compareV1})
+	revision(t, root, "before.json", "demo.go", compareV1)
+	revision(t, root, "after.json", "demo.go", compareV1)
+	before := snapshotTree(t, root)
+
+	stdout, stderr, code := execute(t, "compare", "before.json", "after.json")
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want empty", stderr)
+	}
+	flat := flatten(stdout)
+	for _, want := range []string{
+		"Constant budget comparison",
+		"mode: file",
+		"before: before.json",
+		"after: after.json",
+		"Changes: none",
+		"2 matched, 2 of them unchanged",
+		"0 added", "0 removed", "0 ambiguous", "0 incomplete",
+		"0 new over budget", "0 resolved", "0 type gaps before, 0 after",
+		"outcome: no new violations",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("the report does not state %q:\n%s", want, stdout)
+		}
+	}
+	// An unchanged report carries no change lines, and the prose disclaims any
+	// wider claim than the two documents support.
+	if strings.Contains(flat, "func Sum") {
+		t.Errorf("an identical pair reported a change:\n%s", stdout)
+	}
+	if !strings.Contains(flat, "Scope: saved reports only") {
+		t.Errorf("the report does not bound its own scope:\n%s", stdout)
+	}
+	requireTreeUnchanged(t, root, before)
+}
+
+func TestCompareMovedLinesAreUnchanged(t *testing.T) {
+	root := workspace(t, map[string]string{"demo.go": compareV1})
+	revision(t, root, "before.json", "demo.go", compareV1)
+	revision(t, root, "after.json", "demo.go", compareMoved)
+	// The two sides must really differ, or this would prove nothing about moving.
+	if readReport(t, root, "before.json") == readReport(t, root, "after.json") {
+		t.Fatal("the two revisions produced the same report, so no line moved")
+	}
+	before := snapshotTree(t, root)
+
+	stdout, stderr, code := execute(t, "compare", "before.json", "after.json")
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	flat := flatten(stdout)
+	for _, want := range []string{
+		"2 matched, 2 of them unchanged",
+		"Changes: none",
+		"0 new over budget",
+		"0 resolved",
+		"0 incomplete",
+		"outcome: no new violations",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("the report does not state %q:\n%s", want, stdout)
+		}
+	}
+	// The traversal is still over the budget on both sides, so it is an existing
+	// violation and not a new one, and the comparison says neither more nor less.
+	if strings.Contains(flat, "func Sum") {
+		t.Errorf("a declaration that only moved was reported as changed:\n%s", stdout)
+	}
+	requireTreeUnchanged(t, root, before)
+}
+
+func TestCompareResolvedAndNewOver(t *testing.T) {
+	root := workspace(t, map[string]string{"demo.go": compareV1})
+	revision(t, root, "before.json", "demo.go", compareV1)
+	revision(t, root, "after.json", "demo.go", compareV2)
+	before := snapshotTree(t, root)
+
+	stdout, stderr, code := execute(t, "compare", "before.json", "after.json")
+	if code != checkNeedsImprovement {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, checkNeedsImprovement, stderr)
+	}
+	flat := flatten(stdout)
+	for _, want := range []string{
+		"demo.go: func Sum,",
+		"resolved, over/linear → within/constant",
+		"demo.go: func Extra, line - → line",
+		"new violation, absent → over/linear",
+		"2 matched, 1 of them unchanged",
+		"1 added",
+		"1 new over budget",
+		"1 resolved",
+		"outcome: new violations",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("the report does not state %q:\n%s", want, stdout)
+		}
+	}
+	// The repaired declaration is stated apart from the new one, and the new
+	// declaration is stated as both added and over budget.
+	if !strings.Contains(flat, "line - → line") {
+		t.Errorf("a declaration absent from the older report states no old line:\n%s", stdout)
+	}
+	requireTreeUnchanged(t, root, before)
+}
+
+func TestCompareLossOfCoverage(t *testing.T) {
+	root := workspace(t, map[string]string{"demo.go": compareV1})
+	revision(t, root, "before.json", "demo.go", compareV1)
+	revision(t, root, "dropped.json", "demo.go", compareDropped)
+	revision(t, root, "excluded.json", "demo.go", compareExcluded)
+	before := snapshotTree(t, root)
+
+	cases := []struct {
+		name  string
+		after string
+		want  []string
+	}{
+		{
+			name:  "dropped",
+			after: "dropped.json",
+			want: []string{
+				"demo.go: func Sum, line",
+				"removed, over/linear → absent",
+				"1 removed",
+				"1 incomplete",
+				"0 resolved",
+				"Some declarations were removed",
+				"outcome: inconclusive",
+			},
+		},
+		{
+			name:  "excluded",
+			after: "excluded.json",
+			want: []string{
+				"demo.go: func Sum,",
+				"changed, over/linear → skipped",
+				"0 removed",
+				"1 incomplete",
+				"0 resolved",
+				"Some declarations were removed",
+				"outcome: inconclusive",
+			},
+		},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			stdout, stderr, code := execute(t, "compare", "before.json", testCase.after)
+			if code != checkInconclusive {
+				t.Fatalf("exit code = %d, want %d (stderr %q)", code, checkInconclusive, stderr)
+			}
+			flat := flatten(stdout)
+			for _, want := range testCase.want {
+				if !strings.Contains(flat, want) {
+					t.Errorf("the report does not state %q:\n%s", want, stdout)
+				}
+			}
+		})
+	}
+	requireTreeUnchanged(t, root, before)
+}
+
+func TestCompareRefusesUnusableReports(t *testing.T) {
+	root := workspace(t, map[string]string{"demo.go": compareV1})
+	revision(t, root, "before.json", "demo.go", compareV1)
+	write(t, filepath.Join(root, "pkg", "inner.go"), compareDropped)
+
+	// A report of no budget and one in package mode both decode and neither is
+	// comparable with a file-mode constant-budget report.
+	stdout, _, code := execute(t, "check", "--json", "demo.go")
+	if code != checkInconclusive {
+		t.Fatalf("bare check: code=%d, want the inconclusive status a report without a budget carries", code)
+	}
+	write(t, filepath.Join(root, "nobudget.json"), stdout)
+	stdout, _, code = execute(t, "check", "--json", "--package", "--max-time="+budgetToken, "demo.go")
+	if code != checkNeedsImprovement {
+		t.Fatalf("package check: code=%d, want the violation the file-mode check found", code)
+	}
+	write(t, filepath.Join(root, "package.json"), stdout)
+
+	write(t, filepath.Join(root, "corrupt.json"), "not a report at all\n")
+	write(t, filepath.Join(root, "truncated.json"), readReport(t, root, "before.json")[:40])
+	write(t, filepath.Join(root, "other-schema.json"), `{"schema":"gobigo.check/v2"}`)
+	before := snapshotTree(t, root)
+
+	cases := [][]string{
+		{"missing.json", "before.json"},
+		{"before.json", "pkg"},
+		{"before.json", "nobudget.json"},
+		{"before.json", "package.json"},
+		{"corrupt.json", "before.json"},
+		{"truncated.json", "before.json"},
+		{"other-schema.json", "before.json"},
+	}
+	for _, args := range cases {
+		stdout, stderr, code := execute(t, append([]string{"compare"}, args...)...)
+		if code != exitFailure || stdout != "" || stderr == "" {
+			t.Errorf("%v: code=%d stdout=%q stderr=%q, want a refusal on stderr only",
+				args, code, stdout, stderr)
+		}
+	}
+	requireTreeUnchanged(t, root, before)
+}
+
+func TestCompareOptions(t *testing.T) {
+	root := workspace(t, map[string]string{"demo.go": compareV1})
+	revision(t, root, "before.json", "demo.go", compareV1)
+	revision(t, root, "after.json", "demo.go", compareV2)
+	// The same two reports under other names: a leading dash and no useful
+	// extension. Names are ordinary files whatever they are spelled.
+	write(t, filepath.Join(root, "-weird.json"), readReport(t, root, "before.json"))
+	write(t, filepath.Join(root, "before.txt"), readReport(t, root, "before.json"))
+	before := snapshotTree(t, root)
+
+	accepted := [][]string{
+		{"before.json", "after.json"},
+		{"--", "before.json", "after.json"},
+		{"--", "-weird.json", "after.json"},
+		{"before.txt", "after.json"},
+	}
+	for _, args := range accepted {
+		_, stderr, code := execute(t, append([]string{"compare"}, args...)...)
+		if code != checkNeedsImprovement || stderr != "" {
+			t.Errorf("%v: code=%d stderr=%q, want the comparison to run", args, code, stderr)
+		}
+	}
+
+	refused := [][]string{
+		{"--json", "before.json", "after.json"},
+		{"--json=x", "before.json", "after.json"},
+		{"-x", "before.json", "after.json"},
+		{"--max-time=constant", "before.json", "after.json"},
+		{"before.json"},
+		{"before.json", "after.json", "before.json"},
+		{""},
+		{"before.json", ""},
+		{"--", "before.json", ""},
+	}
+	for _, args := range refused {
+		stdout, stderr, code := execute(t, append([]string{"compare"}, args...)...)
+		if code != exitFailure || stdout != "" || stderr == "" {
+			t.Errorf("%v: code=%d stdout=%q stderr=%q, want a refusal on stderr only",
+				args, code, stdout, stderr)
+		}
+	}
+	requireTreeUnchanged(t, root, before)
+}
+
+func TestCompareEscapesUntrustedText(t *testing.T) {
+	root := workspace(t, map[string]string{"demo.go": compareV1})
+	weird := "key\nrow.go"
+	revision(t, root, "before.json", weird, compareV1)
+	revision(t, root, "after.json", "plain.go", compareDropped)
+	// A name that will not decode, so the second half of this test has its file
+	// in place before the tree is snapshotted.
+	write(t, filepath.Join(root, "bad\tname.json"), "not a report at all\n")
+	before := snapshotTree(t, root)
+
+	stdout, stderr, code := execute(t, "compare", "before.json", "after.json")
+	if code != checkInconclusive {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, checkInconclusive, stderr)
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want empty", stderr)
+	}
+	if strings.Contains(stdout, weird) {
+		t.Errorf("a raw control character reached the report:\n%q", stdout)
+	}
+	if !strings.Contains(stdout, `key\x0arow.go`) {
+		t.Errorf("the control character is not spelled out:\n%s", stdout)
+	}
+
+	// The same holds for a name the command was given, which reaches a diagnostic
+	// when its document will not decode.
+	stdout, stderr, code = execute(t, "compare", "bad\tname.json", "before.json")
+	if code != exitFailure || stdout != "" {
+		t.Fatalf("code=%d stdout=%q, want a refusal and no report", code, stdout)
+	}
+	if strings.Contains(stderr, "\t") {
+		t.Errorf("a raw control character reached stderr: %q", stderr)
+	}
+	if !strings.Contains(stderr, `bad\x09name.json`) {
+		t.Errorf("the refused name is not spelled out: %q", stderr)
+	}
+	requireTreeUnchanged(t, root, before)
+}
+
+func TestCompareWriteFailures(t *testing.T) {
+	root := workspace(t, map[string]string{"demo.go": compareV1})
+	revision(t, root, "before.json", "demo.go", compareV1)
+	revision(t, root, "after.json", "demo.go", compareV1)
+	before := snapshotTree(t, root)
+
+	for _, out := range []io.Writer{failingWriter{}, truncatedJSONWriter{}} {
+		var errout strings.Builder
+		code := runCompare([]string{"before.json", "after.json"}, out, &errout)
+		if code != exitFailure || !strings.Contains(errout.String(), "write") {
+			t.Errorf("output failure: code=%d stderr=%q", code, errout.String())
+		}
+		if code := runCompare([]string{"--help"}, out, &errout); code != exitFailure {
+			t.Errorf("help failure: code=%d, want %d", code, exitFailure)
+		}
+	}
+	requireTreeUnchanged(t, root, before)
+}
+
+func TestCompareLongNameIsOneLine(t *testing.T) {
+	name := "budget  proof   demo   with   runs  of  spaces\nand  a  newline  plus  enough" +
+		"  other  words  to  be  long  enough  to  wrap  if  wrapping  happened  here.go"
+	if len(name) <= 100 {
+		t.Fatalf("the fixture name is %d characters, want more than 100", len(name))
+	}
+	root := workspace(t, map[string]string{name: compareV1})
+	revision(t, root, "before.json", name, compareV1)
+	revision(t, root, "after.json", name, compareDropped)
+	before := snapshotTree(t, root)
+
+	stdout, stderr, code := execute(t, "compare", "before.json", "after.json")
+	if code != checkInconclusive {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, checkInconclusive, stderr)
+	}
+	escaped := strings.ReplaceAll(name, "\n", `\x0a`)
+	var lines []string
+	for _, line := range strings.Split(stdout, "\n") {
+		if strings.Contains(line, escaped) {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) != 1 {
+		t.Fatalf("the long name reached %d lines, want exactly one:\n%s", len(lines), stdout)
+	}
+	line := lines[0]
+	if !strings.HasPrefix(line, "  ") {
+		t.Errorf("the change is not indented by two spaces: %q", line)
+	}
+	// The whole escaped name is on that one line, so nothing was truncated, and
+	// the runs of spaces inside the name survive as written.
+	for _, want := range []string{`demo   with   runs`, `spaces\x0aand  a  newline`} {
+		if !strings.Contains(line, want) {
+			t.Errorf("the change line does not state %q:\n%q", want, line)
+		}
+	}
+	if strings.Contains(stdout, "withheld") || strings.Contains(stdout, "…") {
+		t.Errorf("the report cut the long name:\n%s", stdout)
+	}
+	requireTreeUnchanged(t, root, before)
+}
+
+func TestCompareAmbiguousChangeStatesNoLines(t *testing.T) {
+	line := changeLine(checkreport.Change{
+		File:   "  widget.go ",
+		Name:   "(*Widget).  Sum",
+		Kind:   "ambiguous",
+		Before: checkreport.State{Status: "ambiguous"},
+		After:  checkreport.State{Status: "ambiguous"},
+	})
+	if strings.Contains(line, "\n") {
+		t.Errorf("the change is not one line: %q", line)
+	}
+	if !strings.Contains(line, "ambiguous") {
+		t.Errorf("the change does not say ambiguous: %q", line)
+	}
+	if strings.Contains(line, "line ") {
+		t.Errorf("the change states a line no side carries: %q", line)
+	}
+	if !strings.Contains(line, "  widget.go : (*Widget).  Sum") {
+		t.Errorf("the identity is not kept as written: %q", line)
+	}
+}
+
+func TestCompareBoundsHugeDecoderError(t *testing.T) {
+	root := workspace(t, map[string]string{"demo.go": compareV1})
+	revision(t, root, "before.json", "demo.go", compareV1)
+	huge := strings.Repeat("x", 5000)
+	doc := readReport(t, root, "before.json")
+	cut := strings.LastIndex(doc, "}")
+	if cut < 0 {
+		t.Fatal("the saved report has no closing brace")
+	}
+	write(t, filepath.Join(root, "huge.json"), doc[:cut]+`,"`+huge+`":1}`+doc[cut+1:])
+	before := snapshotTree(t, root)
+
+	stdout, stderr, code := execute(t, "compare", "huge.json", "before.json")
+	if code != exitFailure || stdout != "" {
+		t.Fatalf("code=%d stdout=%q, want a refusal and no report", code, stdout)
+	}
+	if strings.Contains(stderr, huge) {
+		t.Errorf("the refusal carries the whole %d-character member name", len(huge))
+	}
+	if !strings.Contains(stderr, "huge.json") {
+		t.Errorf("the refusal does not name the file: %q", stderr)
+	}
+	if len(stderr) > 4*causeBounds {
+		t.Errorf("the refusal is %d bytes, want a bounded line: %q", len(stderr), stderr)
+	}
+	requireTreeUnchanged(t, root, before)
+}
