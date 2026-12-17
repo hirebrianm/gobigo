@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/types"
+	"slices"
 	"strings"
 
 	"github.com/hirebrianm/gobigo/internal/syntax"
@@ -14,6 +15,8 @@ import (
 type analyzer struct {
 	// evidence carries the checker bindings and diagnostics for this file.
 	evidence evidence
+	// Sorted diagnostic offsets belong to this file alone.
+	problems problemIndex
 	// nodes maps a syntax node to its discovered *syntax.Node, so a result
 	// carries the exact node discovery reported rather than a copy.
 	nodes map[ast.Node]*syntax.Node
@@ -108,12 +111,8 @@ func validatedTree(file syntax.File) (*ast.File, error) {
 	return parsed, nil
 }
 
-// newAnalyzer prepares the state one file's analysis needs around its evidence.
-//
-// Every map it creates belongs to that file alone, so a file never reads another
-// file's nodes, classifications or caches. The evidence it holds and the two
-// indexes it is given may be shared with a sibling, because all are keyed by
-// objects that are distinct per declaration.
+// Only the helper indexes and checker bindings can be shared between files.
+// Keep syntax nodes, diagnostics and classifications local to each analyzer.
 func newAnalyzer(file syntax.File, ev evidence, scalarLeaves, scanHelpers map[*types.Func]bool) *analyzer {
 	a := &analyzer{
 		evidence:     ev,
@@ -124,6 +123,7 @@ func newAnalyzer(file syntax.File, ev evidence, scalarLeaves, scanHelpers map[*t
 		scanHelpers:  scanHelpers,
 		cumulative:   map[ast.Node]*Cumulative{},
 	}
+	a.problems = indexProblems(ev)
 	a.index(file.Nodes)
 	return a
 }
@@ -192,32 +192,46 @@ func (a *analyzer) add(node *syntax.Node, kind TargetKind, name string, class cl
 	})
 }
 
-// unsound reports whether a node lies in a subtree the type checker reported a
-// problem for.
-//
-// The check is by physical containment: a problem is reported at a position, and
-// every node whose range holds that position is on the path from the file to the
-// construct the problem is about. Those are the nodes whose cost cannot be
-// established. A problem the checker did not locate, or a node whose range the
-// syntax tree does not establish, cannot be confined to a subtree, so the whole
-// file fails closed rather than guessing at a boundary.
-//
-// Containment is what keeps one bad function from erasing the results of a good
-// one in the same file: a sibling statement's range does not hold the problem's
-// position, so it keeps its result.
+// Keep a separate sorted copy of offsets so the report preserves diagnostic order.
+type problemIndex struct {
+	// Offsets may repeat when several errors share a position.
+	offsets []int
+	// An unlocated problem can affect the entire file.
+	invalid bool
+}
+
+// A clean file needs no offset storage.
+func indexProblems(ev evidence) problemIndex {
+	if !ev.illTyped || len(ev.problems) == 0 {
+		return problemIndex{}
+	}
+	index := problemIndex{offsets: make([]int, len(ev.problems))}
+	for j, found := range ev.problems {
+		if !found.Position.Valid() {
+			return problemIndex{invalid: true}
+		}
+		index.offsets[j] = found.Position.Offset
+	}
+	slices.Sort(index.offsets)
+	return index
+}
+
+// The first offset at or after start decides containment in [start, end).
+func (i problemIndex) contains(start, end int) bool {
+	at, _ := slices.BinarySearch(i.offsets, start)
+	return at < len(i.offsets) && i.offsets[at] < end
+}
+
+// A missing range cannot exclude any diagnostics. A valid range excludes
+// errors in sibling declarations and unrelated statements.
 func (a *analyzer) unsound(node *syntax.Node) bool {
 	if !a.evidence.illTyped || len(a.evidence.problems) == 0 {
 		return false
 	}
-	for _, problem := range a.evidence.problems {
-		if !problem.Position.Valid() || !node.Range.Valid() {
-			return true
-		}
-		if problem.Position.Offset >= node.Range.Start.Offset && problem.Position.Offset < node.Range.End.Offset {
-			return true
-		}
+	if a.problems.invalid || node == nil || !node.Range.Valid() {
+		return true
 	}
-	return false
+	return a.problems.contains(node.Range.Start.Offset, node.Range.End.Offset)
 }
 
 // report assembles the analysis report.

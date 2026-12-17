@@ -73,6 +73,14 @@ the benchmark on both revisions with the same machine and Go version.
 go test -run '^$' -bench '^BenchmarkDecodeReport$' -benchmem -count 5 ./internal/checkreport
 ```
 
+To measure how type errors affect analysis, run the same 2,000 functions with
+zero, 20 and 1,000 diagnostics. The benchmark reuses the parsed file and
+includes type checking. It excludes parsing and report formatting.
+
+```bash
+go test -run '^$' -bench '^BenchmarkAnalyzeDiagnostics$' -benchmem -count 5 ./internal/analysis
+```
+
 ## Save a complexity report
 
 For a snapshot of GoBigO itself, run this from the repository root.

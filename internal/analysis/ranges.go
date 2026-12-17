@@ -640,32 +640,10 @@ func (a *analyzer) isDeclaredInside(variable *types.Var, state *traversal) bool 
 	return position >= declaration.Pos() && position < declaration.End()
 }
 
-// declarationHasProblems reports whether the checker reported a problem anywhere inside
-// one declaration.
-//
-// The count a loop states rests on the whole declaration type-checking: a problem in a
-// signature, a parameter, or another statement can leave the evidence for this loop
-// partly missing, and a count is a claim, so it is refused rather than narrowed. A
-// problem in a sibling declaration does not reach here, so the healthy functions of a
-// file are reasoned about on their own.
+// declarationHasProblems reports whether the checker reported a problem anywhere
+// inside one declaration, so a claim resting on the whole declaration is refused.
 func (a *analyzer) declarationHasProblems(declaration *ast.FuncDecl) bool {
-	if !a.evidence.illTyped || len(a.evidence.problems) == 0 {
-		return false
-	}
-	discovered := a.nodes[declaration]
-	if discovered == nil || !discovered.Range.Valid() {
-		return true
-	}
-	for _, problem := range a.evidence.problems {
-		if !problem.Position.Valid() {
-			return true
-		}
-		if problem.Position.Offset >= discovered.Range.Start.Offset &&
-			problem.Position.Offset < discovered.Range.End.Offset {
-			return true
-		}
-	}
-	return false
+	return a.unsound(a.nodes[declaration])
 }
 
 // operandIsScalar reports whether an expression is straight-line fixed-width scalar
