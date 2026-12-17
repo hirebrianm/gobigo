@@ -5,8 +5,7 @@
 // a UTF-8 byte-order mark, Unicode text, tabs, and the final-newline state
 // are all carried through unchanged. Nothing is normalized, reformatted,
 // parsed, executed, or written; snapshots retain their selected file path
-// so later milestones can correlate analysis results with physical
-// byte-offset positions.
+// so callers can match analysis results to physical byte offsets.
 //
 // Loading accepts the absolute physical paths that target selection produces
 // and enforces the same guarantees as selection (see the paths package for

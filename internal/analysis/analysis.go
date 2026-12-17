@@ -1,483 +1,72 @@
 // Package analysis classifies time and logical space from discovered Go syntax.
-// Analyze checks a single file. AnalyzePackage checks selected files together.
-// Neither loads dependencies, executes the source or retains state across calls.
 //
-// # What "time" means
-//
-// Result.Time is an inclusive time bound. Its scope depends on
-// the kind of target:
-//
-//   - For a statement or expression, the bound is the inclusive cost of that
-//     statement or expression and everything it encloses, per one execution of
-//     it. A statement executed k times therefore costs k times its reported
-//     bound; the bound itself never counts repetitions.
-//   - For a function or method declaration, and for a function literal, the
-//     bound is the inclusive cost of one invocation: the cost of the body's
-//     statements executed once, plus the cost of every call the body makes. It
-//     does not include the cost of declaring the function, and it never includes
-//     a nested closure's body unless that body is actually invoked.
-//
-// Result.Time describes individual executions. A linear or binary search
-// may carry separate best and worst cases. The binary carry loop has an
-// amortized time over a specified sequence. Neither assumes a distribution.
-//
-// # Loop trip counts and linear time
-//
-// A recognized range loop carries an exact body count in Result.Trips and, when
-// the rules can also bound it, an inclusive time of Θ(1 + n) in Result.Time:
-// exactly n body entries per entry into that loop, where n is the length the
-// ranged slice held at range entry, and zero for a nil or empty slice. The count
-// is a frequency and the bound is a cost, and the bound is never inferred from
-// the count alone: it additionally requires an established, unconditional,
-// evidenced Θ(1) bound for every statement of the body, each counted once per
-// execution and never double counted with the range control that enters it.
-//
-// The size both facts are stated in is the symbol n, carried on the count's
-// Dimension and on the bound's. n yields when the ranged parameter is itself
-// named n, so a declaration over a parameter n is stated in m: one letter never
-// names two different quantities at once.
-//
-// A single range must directly belong to a non-generic function or method,
-// traverse its own slice parameter of fixed-width scalars, and use fresh or
-// omitted iteration variables. The body must pass the completion checks.
-// The body may consist of one fixed-count for loop. Each entry costs
-// constant time, so its cumulative work is linear in the slice length.
-// Two ranges over separate slices use the nested rule below. Failed type
-// checks and generic receivers prevent these proofs.
-//
-// A pointer receiver is not a way past that last refusal. It is unwrapped to the
-// type it points at, and that type's own type parameters are what decides it, so
-// `func (b *Box[T])` states no count exactly as `func (b Box[T])` does while
-// `func (p *Plain)` states one.
-//
-// # Cumulative work of a body statement
-//
-// A direct statement of the body of one such proved loop also carries Result.Cumulative:
-// the work it performs in total over one entry into that loop. It is that statement's
-// own Θ(1) per execution taken over the exactly known number of executions one entry
-// performs, so it is Θ(n) in the same size and symbol the loop's count and bound are
-// stated in, and it is zero where the size is zero — a nil or empty slice executes the
-// statement not at all.
-//
-// It is a second quantity about the same statement and never a replacement for its
-// Time, which stays the per-execution bound. Nothing is summed twice: the statement's
-// bound is unchanged, the loop's Θ(1 + n) still includes its setup and its range
-// control and is not recomposed from these records, and the declaration's bound is
-// composed as usual. A Cumulative is deliberately not a Bound, so it can never be read
-// as an inclusive time or compared with a per-invocation budget. It says nothing about
-// how many times the enclosing declaration reaches the loop.
-//
-// Nothing else carries one: not a statement outside a proved body, not an expression
-// the rules place in no proved loop, not a declaration or a closure, and not a loop
-// the rules did not prove.
-//
-// A slice traversal keeps its own count and per-entry cost even if the
-// declaration stays unknown. The single-loop rule requires all surrounding
-// work to have established constant cost and leave the input length alone.
-// An optional final scalar return must also meet those requirements.
-//
-// # Sequential slice ranges
-//
-// Two ordinary full ranges over different slice parameters contribute
-// Θ(1 + n + m) per invocation. Both loops must complete, and the same
-// straight-line checks apply before, between and after them. A change
-// to either slice descriptor invalidates the proof. Each loop keeps its
-// own local size and body count. The declaration adds no iteration count.
-//
-// # Exact counts of a halving loop
-//
-// For n > 1, the loop halves an integer parameter using n /= 2 or
-// n = n / 2. Its size is N = max(1, n) at loop entry. Result.Halving
-// reports ⌊log₂ N⌋ body executions and one extra guard evaluation.
-// Inputs at or below one require just the initial comparison.
-//
-// A direct loop in a non-generic function or method can consist solely
-// of the halving. The function inherits its time if the loop comes
-// first and only an optional return of the parameter or a literal follows.
-//
-// A function taking and returning one int may instead initialize a local
-// counter to zero, increment it immediately after each halving and return
-// that counter. This second proof checks the whole function.
-//
-// Each operation needs an established constant cost to prove logarithmic
-// time. Result.Cumulative covers each body statement and the guard over
-// one loop entry, excluding setup. These costs explain the inclusive
-// bound and are never added to it a second time.
-//
-// # One direct halving recursion
-//
-// A declaration of the exact shape
-//
-//	func Depth(n int) int {
-//		if n <= 1 {
-//			return 0
-//		}
-//		return 1 + Depth(n/2)
-//	}
-//
-// has an established time of Θ(1 + log₂ N) per invocation, where
-// N = max(1, n). The function and parameter may be renamed. The checker
-// must resolve the self call and both references to the parameter.
-// Each step halves a positive integer and adds constant work. The proof
-// applies to this declaration alone. Calls to it retain unknown cost.
-//
-// The same declaration carries Result.Space with an additional bound of
-// Θ(1 + log₂ N), an output bound of Θ(1) and a stack bound of
-// Θ(1 + log₂ N), all established and unconditional, and no total and no
-// cumulative allocation. Each invocation retains one constant-size
-// logical frame, and only a non-base frame waits on a child and adds one
-// after that child returns, the base case having no child, so the maximum
-// number of frames outstanding at once is exactly 1 + ⌊log₂ N⌋ including
-// the base case, and an input at or below one gives that single frame. Those frames are part of the
-// additional space and are counted there once, so the stack bound and the
-// additional bound are one storage fact stated twice. The stack bound is
-// a model of logical frames and says nothing about physical stack bytes,
-// allocation, or what a compiler or the runtime does with them. Nothing
-// here is read from the logarithmic time bound, which describes a
-// different quantity.
-//
-// # Inclusive time of nested slice ranges
-//
-// Result.NestedRanges records the independent lengths n and m at outer entry.
-// The inner body runs n·m times. When each direct statement in it has a proved,
-// unconditional constant cost, each inner traversal costs Θ(1 + m). The outer
-// range therefore costs Θ(1 + n·(m + 1)), including setup for empty slices.
-//
-// The same proof gives the inner range its own result: Θ(1 + m) per outer iteration,
-// with a body count of exactly m scoped to that one iteration. The size is stated in
-// the pair's own symbol and measured at outer entry, so it survives a declaration the
-// lift refuses and disappears where the inclusive time is unproved.
-//
-// A declaration may inherit the pair's bound under the same straight-line rules as
-// a single range.
-//
-// # Indexed sums
-//
-// A function that sums one []int by index takes Θ(1 + n) per call,
-// conditional on len being the built-in. The loop has the same cost
-// per entry. A nil or empty slice still incurs the initial comparison.
-// The rule checks the entire function, from the zeroed accumulator
-// through the single addition total += xs[i] to the final return.
-// It supplies no separate count or storage estimate.
-//
-// # Indexed products
-//
-// For the canonical product of two independent []int parameters, the loops
-// and enclosing declaration have conditional bounds. A sibling declaration
-// may shadow len. Under the built-in, each loop tests its guard once more
-// than it enters its body. An empty outer slice never starts the inner loop.
-//
-// # Dependent triangular loop counts
-//
-// The declaration
-//
-//	func CountEqualPairs(values []int) int {
-//		n := len(values)
-//		count := 0
-//		for i := 0; i < n; i++ {
-//			for j := i + 1; j < n; j++ {
-//				if values[i] == values[j] {
-//					count++
-//				}
-//			}
-//		}
-//		return count
-//	}
-//
-// carries Result.Triangular only on the outer loop. The inner
-// length is what the outer index leaves of the same slice, so the counts
-// separate a per-entry figure over the outer index from a summed figure over
-// the size alone. There are n outer iterations and n + 1 outer guard
-// evaluations, the inner loop entered n times, and for each i below n,
-// n - i - 1 inner iterations and n - i inner guard evaluations. Summed over
-// the pair the inner iterations and the guarded comparisons both total
-// n·(n - 1)/2 and the inner guard evaluations total n·(n + 1)/2. An empty
-// input makes no comparison and a single element makes exactly one inner
-// guard evaluation.
-//
-// The guarded increment is the one figure the values decide, so it is carried
-// as the two endpoints of a range from zero to n·(n - 1)/2 and never as a
-// number, and no distribution over the values is claimed. The terminating
-// guard is the one that evaluates at n and fails, so the largest index either
-// body reads is below n. Every formula is in the mathematical integers and
-// none is evaluated in a Go int, so nothing is claimed about the overflow of
-// the returned counter.
-//
-// The whole declaration is verified before any count is granted, and every
-// reference is matched by the checker's own object identity, so the counts are
-// stated in the source's own names however it spells them. The record is
-// conditional on len resolving to the predeclared built-in, which a sibling
-// file could shadow.
-//
-// # Inclusive time of the dependent pair
-//
-// Under the same assumption about len, the outer loop and the function
-// each cost Θ(1 + n²). Both bounds require a separate proof of the work
-// per operation. If that proof fails, only the counts remain.
-//
-// Setup, outer guards and posts, inner initializers and failed inner
-// guards together cost Θ(1 + n). Each pair adds a successful inner guard,
-// one comparison, at most one increment and one inner post. All take
-// constant time. There is no variable-size copy. The leading one includes
-// the initial guard even when the slice is empty.
-//
-// The loop indices increase to n. Both i + 1 and each post value are at
-// most n, so the indices cannot overflow. Counter overflow affects only
-// the returned value. The inner loop has no separate time proof.
-//
-// Result.TriangularDerivation shows how the comparison count and fixed
-// work per pair lead to the inclusive time of the outer loop. It requires
-// both proofs and uses the size and index names from the source.
-//
-// # Advice for counting equal pairs
-//
-// A verified pairwise scan can carry Result.Optimization on its
-// declaration. The advice describes a one-pass frequency map, its
-// storage and the assumptions behind its expected time. Only explain
-// and educational annotations show it. It changes neither the time
-// nor the budget verdict of the original scan.
-//
-// # Two conditional cases of a first-match scan
-//
-// The declaration
-//
-//	func FirstIndex(values []int, target int) int {
-//	    for i := 0; i < len(values); i++ {
-//	        if values[i] == target { return i }
-//	    }
-//	    return -1
-//	}
-//
-// carries Result.Search on the declaration alone. A match at the front
-// takes one comparison. A first match at the end and a miss each take n.
-// Only a miss reaches the final return. For an empty slice both cases
-// require one guard and zero comparisons.
-//
-// The tight bounds Θ(1) and Θ(1 + n) assume built-in len. Result.Time
-// remains unknown, so neither case can determine a budget verdict.
-// The rule checks each reference by object identity and requires the
-// exact control flow shown above.
-//
-// An iterative binary search using inclusive endpoints can carry the
-// same pair of cases. A first midpoint match takes Θ(1). A longest miss
-// takes Θ(1 + log₂(1 + n)), where n is the length at invocation. The
-// proof uses a safe midpoint and strict progress on both continuations.
-//
-// # Amortized time for binary carries
-//
-//	func CountCarries(n int) int {
-//	    total := 0
-//	    for i := 0; i < n; i++ {
-//	        for x := i; x%2 == 1; x /= 2 {
-//	            total++
-//	        }
-//	    }
-//	    return total
-//	}
-//
-// One operation is a complete execution of the inner loop. For n > 0,
-// the outer index runs from 0 through n-1. The inner loop runs once for
-// each trailing one of i. For k >= 1, exactly floor(n/2^k) values have
-// at least k trailing ones. The sum is less than n. Setup and a final
-// failed guard per operation give Θ(n) total work and Θ(1) amortized
-// time. For n <= 0 there is no average.
-//
-// The proof checks the whole shape by object identity and verifies
-// fixed-width costs. Only the inner loop carries Result.Amortized.
-// Neither it nor the function gains a single-execution time bound.
-//
-// # Direct calls to scalar leaves
-//
-// A scalar leaf is a non-generic free function with one named, nonblank
-// fixed-width scalar parameter and one unnamed scalar result. Its only
-// statement returns a supported scalar expression. The rule excludes
-// calls, external reads, indexing, dereferencing, division, remainder
-// and shifts. The declaration must type-check in this file.
-//
-// A direct call costs Θ(1) when the checker resolves it to a leaf and
-// argument evaluation has established constant cost. A wrapper can have
-// a constant body, but calls to the wrapper itself remain unknown.
-//
-// A function returning a direct call to a proven linear slice scan can
-// inherit its time. Both functions take one []int and return one int.
-// The caller passes its own slice unchanged. The declaration, return
-// and call each describe that same work in the caller's input length.
-//
-// # Loops over an integer parameter
-//
-// A single loop can take Θ(1 + N) time for N = max(0, n) when
-// the function takes one plain int and returns one unnamed int.
-// A zeroed accumulator can count passes or sum the indices below n.
-// A counter can also control its own loop, as in for i < n { i++ }.
-// Alternatively, a range or counted loop can update two fresh integers
-// in one simultaneous assignment and return either one after the loop.
-// Each update reads only those locals and cannot change the limit.
-// This rule supplies time only, with no separate count.
-//
-// # Fixed-count loops
-//
-// A direct loop such as for i := 0; i < 12; i++ { total += i } costs
-// Θ(1) per entry in a non-generic function or method. Integer ranges
-// such as for i := range 12 { total += i } and for range 5 { x++ }
-// qualify under the same body restrictions. The limit must be an
-// integer literal representable as an int. The body may read a fresh
-// index but cannot write it. Each statement must complete in established
-// constant time using supported local scalar operations.
-// This rule supplies no iteration count or space measure.
-//
-// # One flat integer switch
-//
-// A non-generic integer parameter or value receiver can select a string
-// literal in Θ(1) per call. The switch must be the entire body, with
-// constant cases, a default and a literal return in every clause. The
-// source fixes the maximum number of cases. Only the declaration gets
-// this time bound. Individual statement results remain unchanged.
-//
-// # One scalar guard return
-//
-// A non-generic, non-variadic function can return a scalar in Θ(1) on
-// both paths through a single if. Its condition and both returns must
-// have constant cost. The second return may follow the if or appear in
-// an else block. The declaration retains all three sets of assumptions.
-//
-// # Nil comparisons
-//
-// A direct comparison of a pointer, slice, map, channel or interface
-// variable or field with nil takes constant time under the assumption
-// that nil retains its predeclared meaning. A scalar guard can take
-// additional reference parameters when it tests each directly for nil.
-// This proves no general bound for comparing two interfaces.
-//
-// # Constant string returns
-//
-// A non-generic function or method with no parameters can return
-// a compile-time string in Θ(1) time. A method must receive a pointer,
-// a fixed-width scalar or a struct with no fields. The body consists
-// of one return and the result is an unnamed string. The expression
-// must contain no calls or conversions, including apparent built-ins
-// that a sibling file could shadow. Only the declaration gets this bound.
-//
-// # Rune counts
-//
-// Counting runes with a plain string range takes linear time in the byte
-// length. A range step consumes between one and four bytes, including one
-// for invalid UTF-8. No exact iteration count follows from byte length.
-//
-// # Direct returns
-//
-// Returning an existing string, slice, map, channel, pointer or interface
-// value copies a fixed-size reference or descriptor. This proof covers
-// the sole return statement and its enclosing declaration. It requires
-// identical types, a variable or resolved field path, fixed-cost inputs
-// and one unnamed result. It does not establish a storage bound.
+// [Analyze] checks one file. [AnalyzeWithUsage] also collects type dependencies
+// during the same pass. [AnalyzePackage] checks files from one package together
+// using the shared file set from [syntax.DiscoverTogether]. Callers select the
+// files. Analysis does no file I/O, loads no imports and executes no source.
+//
+// Each [Report] holds a [Result] per target in discovery order. Results refer to
+// the original nodes and physical source positions. Calls retain no shared state.
+// [Analyze] can run concurrently on distinct files. For the supported patterns
+// and examples, see docs/analysis.md.
+//
+// # Time and repetition
+//
+// [Result.Time] includes the work performed by the target. For a statement or
+// expression the scope is one execution. For a function, method or closure it
+// is one invocation. Defining a closure does not invoke its body.
+//
+// For example, a complete traversal of n slice elements with a fixed amount of
+// work per element takes Θ(1 + n). The fixed work remains when n is zero.
+// A constant-time increment executed on each iteration takes Θ(1) per execution
+// and Θ(n) across that traversal. [Result.Cumulative] records the latter
+// separately. It is never a per-invocation budget input.
+//
+// A frequency alone cannot prove a time bound. [Result.Trips], [Result.Halving],
+// [Result.NestedRanges], [Result.Indexed] and [Result.Triangular] describe
+// counts for specific loop shapes. [Result.Search] separates best and worst
+// cases without assuming an input distribution. [Result.Amortized] describes
+// cost per operation over a specified sequence.
 //
 // # Logical storage
 //
-// Result.Space distinguishes working storage from output per invocation.
-// Supported scalar functions and the slice sum use a fixed logical frame,
-// fixed-width locals and a single scalar result. The slice sum also reports
-// total space Θ(1 + n), counting the n existing input elements once. Iterating
-// through them needs only one element at a time. Spare capacity is excluded.
+// [Result.Space] describes one invocation. Additional storage excludes inputs
+// and the result. Output measures the result. Total includes existing input
+// elements once and excludes spare slice capacity. Stack counts outstanding
+// logical frames at peak and is already included in additional storage.
+// CumulativeAllocation counts newly allocated elements across the invocation.
 //
-// The slice allocation and copying pattern reports Θ(1) additional space and
-// Θ(n) output space per invocation, and Θ(n) cumulative allocation for the one
-// backing store make allocates, which copy writes into without allocating
-// again. Output and cumulative allocation are two measures of that same store:
-// output says the result the caller receives holds n elements, and cumulative
-// allocation says n elements were allocated to hold them. Every measure is
-// conditional on the built-ins and on the allocation succeeding, and the proof
-// states no total space.
-//
-// The temporary buffer proof covers a range over a slice of length n.
-// Each iteration copies m elements from the second slice into a fresh buffer.
-// Only the integer result of copy survives the iteration. Peak working space
-// is Θ(1 + min(1, n)·m), including a constant frame even for zero iterations.
-// Output space is Θ(1) and cumulative allocation is Θ(n·m). All three assume
-// built-in make, len and copy and successful allocation. The proof concerns
-// logical reachability and makes no prediction about garbage collection.
-//
-// The frequency map pattern reports conditional storage as well. The map holds
-// one fixed-size logical entry per distinct key, entries accumulate through the
-// traversal with no deletion, and duplicates update an existing entry, so peak
-// additional space is Θ(1 + d) and output space is Θ(1), where d is the number
-// of distinct values in the input and stays between zero and the input length.
-// The symbol is k when the parameter is itself named d. Every measure is
-// conditional on make resolving to the built-in and on the allocation
-// succeeding. The logical-entry model needs no uniform hashing assumption, and
-// the proof states no time claim.
-//
-// Space proofs use the signature and body independently of Time. An absent
-// measure is unknown. Only the recursion proof states Stack, and a record
-// carrying one is validated as a single whole record, so a stack measure
-// grafted onto another proof and a recursion record missing its stack both
-// state nothing. These estimates do not predict runtime memory usage.
+// For a frequency map that retains one fixed-size entry for each of d distinct
+// keys, peak additional space grows as Θ(1 + d). Repeated keys can increase
+// work without growing the map. Storage and time are proved independently.
+// An absent measure is unknown. The model does not predict physical memory,
+// garbage collection, caching or scheduling.
 //
 // # Cost model
 //
-// The model is the Go runtime's own arithmetic and memory-access cost for the
-// operations recognized here, with these documented assumptions:
+// Fixed-width scalar arithmetic, comparisons and assignments cost Θ(1).
+// The model excludes arbitrary-precision arithmetic and compiler optimizations.
+// Reading a slice length or capacity and indexing a slice or array each take
+// constant time after evaluating the operands. A supported scalar conversion
+// also adds constant work to its operand. Aggregate copies need separate
+// evidence. Short-circuit operations require bounds for both operands and
+// retain both sets of assumptions even when the first decides the result.
 //
-//   - A fixed-width scalar operation — arithmetic on integer, float, complex,
-//     or rune types, a comparison of two such values, a scalar variable read or
-//     write, a scalar literal — takes a constant number of machine steps
-//     regardless of the value's magnitude. This is an abstract fixed-width model:
-//     arbitrary-precision arithmetic, a constant folded by the compiler, and the
-//     body of a library call are all outside what the model describes, and it
-//     says nothing about any of them.
-//   - Built-in len and cap each read a fixed-width field of the slice
-//     descriptor in Θ(1) time. Evaluating the operand must also be bounded.
-//   - Indexing a slice or array with a scalar index is Θ(1): bounds checking and
-//     address arithmetic are both constant, and neither depends on the
-//     container's length.
-//   - Short-circuit && and || cost Θ(1) when both operands have constant
-//     cost per evaluation. Even if the left operand decides the result,
-//     the proof requires both bounds and retains their assumptions.
-//   - Assigning a fixed-width scalar copies a fixed number of bytes, so it is
-//     Θ(1). Copying an aggregate is a different question the model does not
-//     answer, so such a copy is reported unknown rather than bounded.
-//   - An explicit conversion between fixed-width scalar types takes constant
-//     time plus the cost of its operand. For a predeclared type, the proof
-//     assumes no unchecked source shadows its name with a function or a
-//     different type.
+// # Evidence and limits
 //
-// The model does not predict allocation, garbage collection, caching or
-// scheduling. An unknown result means the rules could not prove a bound.
+// A supported bound is established or conditional. [Bound.Assumptions] names
+// unresolved conditions such as successful allocation or the absence of a
+// declaration shadowing len, cap or make. Without enough evidence the cost
+// stays unknown. A supported child can still have an unknown parent.
 //
-// # Scope of type evidence
-//
-// Analyze and AnalyzeWithUsage check one tree in isolation. AnalyzePackage
-// uses the shared token positions from syntax.DiscoverTogether to resolve
-// names across supplied files. The caller determines the selection. Each
-// result points to its original node, with physical offsets in its own file.
-//
-// No importer is installed. Report.Limitations names unloaded imports.
-// Two wrappers for math/bits.OnesCount64 and math/bits.Reverse64 can
+// [Report.Limitations] describes the type context and unloaded imports.
+// Recognized wrappers for math/bits.OnesCount64 and math/bits.Reverse64 can
 // carry conditional bounds. Other import-dependent work stays unknown.
 //
-// A declaration outside the selection could shadow a built-in such as
-// len or cap. Bounds that require those built-ins retain their assumptions.
-//
-// # Ill-typed files
-//
-// Report.IllTyped reports that the type checker found a problem in the file's own
-// code, and Report.TypeErrors names those problems with their physical positions,
-// each as this analyzer's statement of what the problem means rather than as the
-// checker's prose. A diagnostic the checker reports because an import could not
-// be loaded is not one of them: that is the unresolved-import limitation, and a
-// valid file that merely imports something is never called ill typed for missing
-// context.
-//
-// The flag is not a claim about the whole file, and it does not mean the file is
-// wrong in the author's terms. What it licenses is the containment rule: a result
-// whose node lies in a subtree the checker reported a problem for is never
-// confident, because that subtree has no established cost. Sibling subtrees keep
-// their results.
-//
-// # Determinism
-//
-// Results come back in discovery order, one per target, with no dependence on
-// map iteration order. Repeated calls on the same file produce the same report,
-// and Analyze is safe to call concurrently on distinct files.
+// [Report.IllTyped] and [Report.TypeErrors] concern problems reported in the
+// file's own code. Missing import context alone does not set the flag. A type
+// error limits the affected subtree while independent siblings retain their
+// results. This check cannot determine whether the full package builds.
 package analysis
 
 import (
