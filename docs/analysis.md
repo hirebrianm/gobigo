@@ -1089,7 +1089,7 @@ clone.go
     fixed-width; call to make is not a supported operation; the cost of a call belongs
     to its callee, which this analysis does not read; call to copy is not a supported
     operation; the cost of a call belongs to its callee, which this analysis does not
-    read; and 1 more unsupported parts
+    read; and 1 more unsupported part
     size: n = len(values), measured over one invocation of the declaration
     additional space: Θ(1) (conditional) per invocation
     output space: Θ(n) (conditional) per invocation

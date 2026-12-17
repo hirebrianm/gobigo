@@ -157,25 +157,16 @@ func hasEvidence(evidence []string) bool {
 	return true
 }
 
-// causeSet collects the distinct root causes that made an operation fail.
-//
-// The cap is what bounds a reason's size. A wide or deep expression can have
-// hundreds of unsupported parts, and naming every one of them would make the
-// reason grow with the expression rather than describe it; the causes that are
-// named are the first few, and the count of the rest is reported instead.
+// causeSet retains the first two distinct reasons. Once full, it counts
+// each additional part whose reason is absent from the retained list.
 type causeSet struct {
 	list    []string
 	omitted int
 }
 
-// maxCauses is how many distinct root causes one reason names.
 const maxCauses = 2
 
-// add records one child's root cause.
-//
-// A growing child is recorded too. It is not a failed child — it carries a supported
-// bound — but its bound is not a constant, so a parent that sums its children into
-// one has to report why it cannot, and the child's own cause is that reason.
+// A supported but growing child also prevents a constant-time proof.
 func (c *causeSet) add(child classification) {
 	if child.failed() {
 		c.addCause(child.cause)
@@ -210,13 +201,14 @@ func (c *causeSet) addCause(cause string) {
 // text renders the collected causes.
 func (c causeSet) text() string {
 	text := strings.Join(c.list, "; ")
-	if c.omitted == 0 {
+	switch c.omitted {
+	case 0:
 		return text
+	case 1:
+		return text + "; and 1 more unsupported part"
+	default:
+		return text + fmt.Sprintf("; and %d more unsupported parts", c.omitted)
 	}
-	if text == "" {
-		return fmt.Sprintf("%d unsupported parts", c.omitted)
-	}
-	return text + fmt.Sprintf("; and %d more unsupported parts", c.omitted)
 }
 
 // promote builds the classification of an operation every part of which is

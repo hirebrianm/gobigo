@@ -155,7 +155,7 @@ const cloneFixture = "package demo\n" +
 const reasonClone = "Clone is not a supported constant-time function: out holds storage that is " +
 	"not fixed-width; call to make is not a supported operation; the cost of a call belongs to its " +
 	"callee, which this analysis does not read; call to copy is not a supported operation; the cost " +
-	"of a call belongs to its callee, which this analysis does not read; and 1 more unsupported parts"
+	"of a call belongs to its callee, which this analysis does not read; and 1 more unsupported part"
 
 // storageLabels are the fields a proved storage record and the size it names put on
 // an annotation, and no other result does.

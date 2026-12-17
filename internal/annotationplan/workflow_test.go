@@ -864,7 +864,7 @@ func Clone(values []int) []int {
 // gobigo+ not fixed-width; call to make is not a supported operation; the cost of a call belongs to
 // gobigo+ its callee, which this analysis does not read; call to copy is not a supported operation;
 // gobigo+ the cost of a call belongs to its callee, which this analysis does not read; and 1 more
-// gobigo+ unsupported parts)
+// gobigo+ unsupported part)
 // gobigo:end:sep
 
 `
