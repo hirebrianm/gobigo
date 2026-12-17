@@ -470,3 +470,16 @@ func TestHalfOpenGuide(t *testing.T) {
 		})
 	}
 }
+
+func TestPowerGuide(t *testing.T) {
+	src := analysisGuideBlock(t, "### Exponentiation by squaring", "go")
+	doc := checkedBudgetJSON(t, src, checkNeedsImprovement)
+	if doc.Counts != (checkreport.Counts{Evaluated: 1, Established: 1, Over: 1}) || len(doc.Findings) != 1 {
+		t.Fatalf("unexpected report: %+v", doc)
+	}
+	f := doc.Findings[0]
+	if f.Time.Growth != "logarithmic" || f.Time.Expression != "1 + log₂ N" ||
+		f.Verdict != "over" || len(f.Time.Dimensions) != 1 || f.Time.Dimensions[0].Definition != "N = max(1, exponent)" {
+		t.Errorf("unexpected finding: %+v", f)
+	}
+}

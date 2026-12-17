@@ -11,7 +11,7 @@ Start with [worked reports](analysis-report.md) or find the relevant rule.
 | Slices | [Capacity](#slice-capacity), [range](#slice-traversal-counts), [fixed work per element](#fixed-work-per-slice-element), [indexed sums](#indexed-slice-sums), [two traversals](#two-sequential-traversals) |
 | Counts | [Fixed loops](#fixed-count-loops), [integer loops](#loops-over-an-integer-parameter), [digits](#fixed-base-digit-loops), [runes](#counting-runes-in-a-string), [cumulative work](#cumulative-work-per-body-statement) |
 | Pairs | [Equal pairs](#equal-pair-scan), [nested ranges](#nested-slice-ranges) |
-| Halving | [Loops](#halving-an-integer), [binary search](#iterative-binary-search), [half-open search](#half-open-binary-search) |
+| Halving | [Loops](#halving-an-integer), [powers](#exponentiation-by-squaring), [binary search](#iterative-binary-search), [half-open search](#half-open-binary-search) |
 | Recursion | [Halving](#one-halving-recursion), [decreasing by one](#decreasing-by-one) |
 | Calls and returns | [Direct returns](#direct-returns-of-existing-values), [leaf calls](#one-call-one-leaf), [slice scans](#returning-the-result-of-a-slice-scan), [standard operations](#two-modeled-standard-operations) |
 | Other measures | [Amortized cost](#amortized-time-for-binary-carries), [logical storage](#logical-storage) |
@@ -1166,6 +1166,37 @@ Replace the addition with `total++` to count passes. The divisor must be a decim
 from 2 through 36 without separators or leading zeros. For a sum, the remainder must use
 that same base. The guard, both updates and the return must refer to the original parameter
 and local accumulator as shown. This rule makes no exact halving count or storage claim.
+
+### Exponentiation by squaring
+
+Each pass removes the lowest bit of a positive exponent. For example, an exponent of
+13 goes through 6, 3, 1 and 0. The loop runs four times and multiplies the result three times.
+
+```go
+package demo
+
+func Power(base, exponent int) int {
+    result := 1
+    for exponent > 0 {
+        if exponent&1 == 1 {
+            result *= base
+        }
+        base *= base
+        exponent >>= 1
+    }
+    return result
+}
+```
+
+Save this as `power.go` and run `gobigo explain power.go`. Both the function and the loop
+take **Θ(1 + log₂ N)** time for `N = max(1, exponent)`. A nonpositive exponent still costs
+one guard check. With a constant-time budget, `gobigo check --max-time=constant power.go`
+reports a violation and exits 2.
+
+This rule covers the fixed-width `int` operations shown above. Overflow can change the
+product but cannot affect the shift or the next loop test. The bound describes the work
+even when the mathematical result does not fit in an `int`. GoBigO uses `M` when the exponent
+is named `N`. If the base or result already uses the chosen symbol, the bound stays unknown.
 
 ### Nested slice ranges
 
