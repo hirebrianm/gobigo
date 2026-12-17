@@ -34,6 +34,7 @@ gobigo strip allocator.go
 gobigo strip ./...
 ```
 
+Use [`check --json`](check.md#json-reports) to save findings for other tools.
 For what `check` evaluates and what each of its outcomes means, see
 [Complexity budget checks](check.md).
 
@@ -75,7 +76,7 @@ Implemented commands:
 | `gobigo --version`, `gobigo -v`, `gobigo version` | Print the version to standard output; exit status 0. |
 | `gobigo analyze [--package] TARGET...` | Report the time complexity of the named functions and methods; read-only; exit status 0, or 1 on an invalid invocation or target, a load, parse, or analysis failure, or an output write failure. |
 | `gobigo explain [--package] TARGET...` | Show the evidence for each result, exact loop counts, and cumulative work for supported operations. Read-only, with the same exit statuses as `analyze`. |
-| `gobigo check [--package] [--max-time=constant] TARGET...` | Report the named declarations and evaluate them against an explicitly selected budget; read-only. See [Budget checks](check.md) for the outcomes and their exit statuses. |
+| `gobigo check [--package] [--max-time=constant] [--json] TARGET...` | Report the named declarations and evaluate them against an explicitly selected budget; read-only. See [Budget checks](check.md) for the outcomes and their exit statuses. |
 | `gobigo annotate [--dry-run] [--detail=LEVEL] TARGET...` | Insert or refresh supported GoBigO annotations at `summary`, `blocks`, `statements` (default), `expressions`, or `educational` detail; dry-run diffs go to stdout and all status, including the model note, to stderr. |
 | `gobigo strip [--dry-run] TARGET...` | Remove validated GoBigO-owned annotation units without analyzing; dry-run diffs go to stdout and all status to stderr. |
 | `gobigo analyze -h`, `gobigo explain --help`, `gobigo check --help`, `gobigo annotate -h`, `gobigo strip --help` | Print that command's help to standard output; exit status 0. |

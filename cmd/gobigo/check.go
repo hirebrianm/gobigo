@@ -1,13 +1,16 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"go/ast"
 	"io"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/hirebrianm/gobigo/internal/analysis"
+	"github.com/hirebrianm/gobigo/internal/checkreport"
 	"github.com/hirebrianm/gobigo/internal/complexityqa"
 	"github.com/hirebrianm/gobigo/internal/exemption"
 	"github.com/hirebrianm/gobigo/internal/paths"
@@ -32,6 +35,8 @@ const budgetOption = "--max-time"
 
 // budgetFlagPrefix is the spelling of the budget flag that carries a value.
 const budgetFlagPrefix = "--max-time="
+
+const jsonOption = "--json"
 
 // budgetLimit is the upper limit the supported budget states. It is not a flag
 // value: the flag takes the ASCII token budgetToken, and Θ(1) is the measured tight
@@ -67,7 +72,7 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 		failWriter(stderr, "gobigo: check: "+problem)
 		return exitFailure
 	}
-	budget, help, list, problem := parseCheckArgs(rest)
+	budget, help, jsonOut, list, problem := parseCheckArgs(rest)
 	if problem != "" {
 		failWriter(stderr, "gobigo: check: "+problem)
 		return exitFailure
@@ -76,7 +81,7 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 		return printCheckUsage(stdout)
 	}
 
-	r := runner{stdout: stdout, stderr: stderr, targets: list, packageMode: packageMode}
+	r := runner{stdout: stdout, stderr: stderr, targets: list, packageMode: packageMode, jsonMode: jsonOut}
 	origin, err := paths.Base(base)
 	if err != nil {
 		r.fail("gobigo: check: cannot resolve the current directory: " + report.Escape(err.Error()))
@@ -96,11 +101,13 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 		return exitFailure
 	}
 	r.diagnostics(selected.Diagnostics)
-	note := checkNote
-	if r.packageMode {
-		note = checkPackageNote
+	if !r.jsonMode {
+		note := checkNote
+		if r.packageMode {
+			note = checkPackageNote
+		}
+		r.note(r.stdout, note)
 	}
-	r.note(r.stdout, note)
 	// Every selected file is processed, and so is every diagnostic selection
 	// produced: a target that could not be honoured does not stop the files that
 	// were resolved, so naming a missing file with three good ones still evaluates
@@ -118,6 +125,13 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 	// siblings untrue. They are stated before the run's ending either way, because
 	// the tally they belong to is only complete once every file is processed.
 	summary := complexityqa.Aggregate(budget, result.run, result.gaps, result.typeGaps)
+	if r.jsonMode {
+		// Failed runs have diagnostics but no machine-readable verdict.
+		if r.failed {
+			return exitFailure
+		}
+		return r.emitJSON(summary, result.files)
+	}
 	if r.failed {
 		// A run with an operational failure states no outcome at all. Printing
 		// "outcome: pass" or "outcome: inconclusive" beneath a file that could not
@@ -151,12 +165,50 @@ func checkStatus(summary complexityqa.Summary) int {
 	}
 }
 
+// emitJSON only runs after evaluation succeeds. A short write invalidates
+// the document even if the writer returned a nil error.
+func (r *runner) emitJSON(summary complexityqa.Summary, files []checkreport.File) int {
+	if path, refused := invalidJSONPath(files); refused {
+		r.fail("gobigo: check: cannot report a path that is not valid UTF-8: " + report.Escape(path))
+		return exitFailure
+	}
+	doc := checkreport.New(summary, r.packageMode, files)
+	data, err := json.Marshal(doc)
+	if err != nil {
+		r.fail("gobigo: check: cannot encode the report: " + report.Escape(err.Error()))
+		return exitFailure
+	}
+	payload := append(data, '\n')
+	written, err := r.stdout.Write(payload)
+	if err != nil || written != len(payload) {
+		cause := "the write stopped short"
+		if err != nil {
+			cause = err.Error()
+		}
+		r.fail("gobigo: check: cannot write the report: " + report.Escape(cause))
+		return exitFailure
+	}
+	return checkStatus(summary)
+}
+
+// All declaration paths come from this list. Reject invalid filenames
+// before encoding/json can silently replace distinct bytes with U+FFFD.
+func invalidJSONPath(files []checkreport.File) (string, bool) {
+	for _, file := range files {
+		if !utf8.ValidString(file.Path) {
+			return file.Path, true
+		}
+	}
+	return "", false
+}
+
 // parseCheckArgs validates a complete check invocation before any file is
-// selected, loaded, or analyzed. The budget flag may precede or follow targets
-// until --, and every argument after -- is a target. It refuses an empty,
-// unsupported, or repeated budget, a malformed flag, and a missing target;
-// unknown flags are never filenames.
-func parseCheckArgs(args []string) (budget complexityqa.Budget, help bool, list []string, problem string) {
+// selected, loaded, or analyzed. The budget flag and the --json switch may
+// precede or follow targets until --, and every argument after -- is a target.
+// It refuses an empty, unsupported, or repeated budget, a repeated or valued
+// --json, a malformed flag, and a missing target; unknown flags are never
+// filenames.
+func parseCheckArgs(args []string) (budget complexityqa.Budget, help, jsonOut bool, list []string, problem string) {
 	afterSeparator := false
 	budgetSeen := false
 
@@ -164,28 +216,35 @@ func parseCheckArgs(args []string) (budget complexityqa.Budget, help bool, list 
 		switch {
 		case afterSeparator:
 			if arg == "" {
-				return complexityqa.Budget{}, false, nil, "empty target is not valid"
+				return complexityqa.Budget{}, false, false, nil, "empty target is not valid"
 			}
 			list = append(list, arg)
 		case arg == "--":
 			afterSeparator = true
 		case arg == "-h" || arg == "--help":
 			help = true
+		case arg == jsonOption:
+			if jsonOut {
+				return complexityqa.Budget{}, false, false, nil, "repeated " + jsonOption + " flag; name it at most once"
+			}
+			jsonOut = true
 		case arg == "":
-			return complexityqa.Budget{}, false, nil, "empty target is not valid"
+			return complexityqa.Budget{}, false, false, nil, "empty target is not valid"
+		case strings.HasPrefix(arg, jsonOption+"="):
+			return complexityqa.Budget{}, false, false, nil, jsonOption + " takes no value; drop the =value"
 		case arg == budgetOption, strings.HasPrefix(arg, budgetFlagPrefix):
 			if budgetSeen {
-				return complexityqa.Budget{}, false, nil, "repeated " + budgetOption + " option; name one budget"
+				return complexityqa.Budget{}, false, false, nil, "repeated " + budgetOption + " option; name one budget"
 			}
 			// The budget is a long option with no bare form, so a lone "--max-time"
 			// is malformed rather than a valueless flag.
 			value, ok := strings.CutPrefix(arg, budgetFlagPrefix)
 			if !ok {
-				return complexityqa.Budget{}, false, nil,
+				return complexityqa.Budget{}, false, false, nil,
 					"missing value for " + budgetOption + "; use " + budgetFlagPrefix + budgetToken
 			}
 			if value != budgetToken {
-				return complexityqa.Budget{}, false, nil, fmt.Sprintf(
+				return complexityqa.Budget{}, false, false, nil, fmt.Sprintf(
 					"unsupported time budget %q; use "+budgetFlagPrefix+budgetToken+
 						" to select the constant time budget of %s per invocation",
 					value, budgetLimit)
@@ -193,16 +252,16 @@ func parseCheckArgs(args []string) (budget complexityqa.Budget, help bool, list 
 			budgetSeen = true
 			budget = complexityqa.Budget{Kind: complexityqa.BudgetConstantTime}
 		case len(arg) > 1 && arg[0] == '-':
-			return complexityqa.Budget{}, false, nil, fmt.Sprintf(
+			return complexityqa.Budget{}, false, false, nil, fmt.Sprintf(
 				"unknown flag %q; use -- before a name that begins with %q", arg, "-")
 		default:
 			list = append(list, arg)
 		}
 	}
 	if !help && len(list) == 0 {
-		return complexityqa.Budget{}, help, nil, "no targets specified; name a Go file, a directory, or a recursive pattern"
+		return complexityqa.Budget{}, help, jsonOut, nil, "no targets specified; name a Go file, a directory, or a recursive pattern"
 	}
-	return budget, help, list, ""
+	return budget, help, jsonOut, list, ""
 }
 
 // checked holds what processing every selected file produced. The two kinds of
@@ -219,6 +278,10 @@ type checked struct {
 	// the type checker reported a problem in. They keep the run inconclusive
 	// without failing it, because the file was read and its proven findings stand.
 	typeGaps int
+	// files holds one metadata entry per loaded source, in the order the files
+	// were loaded, gathered only for a JSON run. It feeds the report's file list;
+	// the text report states the same facts as prose and needs none of it.
+	files []checkreport.File
 }
 
 // Analyze all selected files before comparing any bounds. A later file
@@ -233,6 +296,16 @@ func (r *runner) evaluate(budget complexityqa.Budget, files []string) checked {
 			result.gaps++
 			r.fail(r.display(path) + ": " + err.Error())
 			continue
+		}
+		if r.jsonMode {
+			// Every loaded source is listed, in load order, with the raw display
+			// path. A file-mode target is always a selected file.
+			result.files = append(result.files, checkreport.File{
+				Path:     report.RawPath(r.origin, path),
+				Selected: true,
+				TypeGap:  typeGap(found.report),
+				Imports:  len(importsOf(found.file)),
+			})
 		}
 		display := r.display(path)
 		if problem := r.directives(display, found.exemptions); problem {
@@ -272,6 +345,19 @@ func (r *runner) evaluate(budget complexityqa.Budget, files []string) checked {
 func (r *runner) evaluatePackage(budget complexityqa.Budget, files []string) checked {
 	var result checked
 	r.runPackage(files, func(found packageEvidence) {
+		// The raw display path is what the report names a declaration by and what
+		// the JSON file list carries; the escaped display names the diagnostics.
+		raw := report.RawPath(r.origin, found.file.Path)
+		if r.jsonMode {
+			// Every loaded source is listed, in load order, including the context
+			// files that supplied type evidence but are not targets.
+			result.files = append(result.files, checkreport.File{
+				Path:     raw,
+				Selected: found.selected,
+				TypeGap:  typeGap(found.report),
+				Imports:  len(importsOf(found.file)),
+			})
+		}
 		if typeGap(found.report) {
 			result.typeGaps++
 			r.fileTypeGap(found.display, found.report)
@@ -287,7 +373,7 @@ func (r *runner) evaluatePackage(budget complexityqa.Budget, files []string) che
 			result.gaps++
 			return
 		}
-		declarations, _ := named(found.report, nil, exemptions, found.file, found.display)
+		declarations, _ := named(found.report, nil, exemptions, found.file, raw)
 		result.run = merge(result.run, complexityqa.Budgeted(budget, declarations))
 	})
 	return result
@@ -463,6 +549,10 @@ func importDependents(modeled bool) string {
 // over several files states this block once per file and a block that does not
 // name its file cannot be told apart from another file's.
 func (r *runner) fileLimitations(display string, file syntax.File, result analysis.Report) {
+	// File metadata already carries these counts in JSON.
+	if r.jsonMode {
+		return
+	}
 	imports := importsOf(file)
 	if len(imports) == 0 && !typeGap(result) {
 		return
@@ -533,7 +623,8 @@ func (r *runner) declarations(path string) (evaluated, error) {
 		return evaluated{}, fmt.Errorf("could not be analyzed: %s", report.Escape(err.Error()))
 	}
 	exemptions := exemption.Recognize(snapshots[0], file)
-	declarations, universe := named(result, usage.Declarations, exemptions, file, r.display(path))
+	// Each renderer escapes the path for its output format.
+	declarations, universe := named(result, usage.Declarations, exemptions, file, report.RawPath(r.origin, path))
 	return evaluated{
 		file:         file,
 		declarations: declarations,
@@ -546,8 +637,12 @@ func (r *runner) declarations(path string) (evaluated, error) {
 
 // Pair statements and directives by node identity. Filter the parallel
 // usage records in the same pass so declarations on one line remain distinct.
+//
+// filePath is the declaration's unescaped display path. The text report escapes
+// the whole line it prints and the JSON report encodes control characters itself,
+// so neither needs a pre-escaped path and both read the raw one.
 func named(result analysis.Report, usages []analysis.DeclarationUsage, exemptions exemption.Result,
-	file syntax.File, display string) ([]complexityqa.Declaration, []analysis.DeclarationUsage) {
+	file syntax.File, filePath string) ([]complexityqa.Declaration, []analysis.DeclarationUsage) {
 	assessed := statementsOf(result)
 	var declarations []complexityqa.Declaration
 	var universe []analysis.DeclarationUsage
@@ -557,7 +652,7 @@ func named(result analysis.Report, usages []analysis.DeclarationUsage, exemption
 		}
 		decl, _ := res.Target.Node.(*ast.FuncDecl)
 		declaration := complexityqa.Declaration{
-			File:   display,
+			File:   filePath,
 			Line:   res.Target.Range.Start.Line,
 			Name:   declarationName(res),
 			Bound:  res.Time,
@@ -882,7 +977,7 @@ func outcomeText(summary complexityqa.Summary) string {
 
 // checkUsage is the help check prints for itself.
 func checkUsage() string {
-	return `gobigo check [--package] [--max-time=constant] [--] TARGET...
+	return `gobigo check [--package] [--max-time=constant] [--json] [--] TARGET...
 
 Report the time complexity of the named functions and methods of the selected
 targets, and — when a budget is selected — whether each is within it.
@@ -1008,6 +1103,8 @@ followed. By default, selecting only a symbolic link produces a notice and
 the outcome is inconclusive.
 
 Flags:
+  --json       Write one gobigo.check/v1 JSON object to stdout on exit 0, 2 or 3.
+               Diagnostics stay on stderr. Discard output on exit 1.
   --package    Check active non-test files together in each directory.
                Generated files can supply context. The budget applies only
                to selected active files. If none are active, check exits 1.
@@ -1029,6 +1126,7 @@ Examples:
   gobigo check allocator.go
   gobigo check --max-time=` + budgetToken + ` allocator.go
   gobigo check --max-time=` + budgetToken + ` ./...
+  gobigo check --json --max-time=constant ./... > check.json
   gobigo check -- allocator.go -weird-name.go
 `
 }

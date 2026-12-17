@@ -11,6 +11,7 @@ Start with the [quickstart](../README.md#quickstart) or [run the examples](../ex
 | Understand time, storage and assumptions | [Analysis guide](analysis.md) |
 | See a complete analysis | [Worked report](analysis-report.md) |
 | Check a budget or document an exception | [Budget checks](check.md) |
+| Read budget results from another tool | [JSON reports](check.md#json-reports) |
 | Preview, insert or remove comments | [Annotation commands](cli.md#annotate-and-strip-commands) |
 | See what generated comments look like | [Annotated examples](annotation-examples.md) |
 

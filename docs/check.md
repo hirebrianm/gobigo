@@ -15,9 +15,51 @@ Read the first row that applies. The order matters when different files yield di
 | 3 | Inconclusive | No budget was selected, nothing was assessed, a type-checking gap remains or some work has no comparable bound. |
 | 0 | Pass | All assessed work is within the selected budget. A partial pass covers only the statements assessed. |
 
-An operational failure takes precedence over every budget verdict. A file failure leaves findings
-from other files visible, but the report states no overall outcome. Unknown or conditional work
+An operational failure takes precedence over every budget verdict. In text mode, a file failure leaves findings
+from other files visible without an overall outcome. JSON requires a completed evaluation. Unknown or conditional work
 alone cannot pass a check or establish a violation.
+
+## JSON reports
+
+Use `--json` to capture one UTF-8 JSON object. For example, from the repository root, try this command.
+
+```bash
+gobigo check --json --max-time=constant examples/traversal.go > check.json
+```
+
+This example exits `2` because the traversal exceeds a constant budget. Read the
+report on exits `0`, `2` and `3`. Keep stderr separate for diagnostics. Discard
+stdout on exit `1`, including after a write error. Help always prints text.
+
+**Contract `gobigo.check/v1`.** Check `schema` before reading other fields.
+`mode` is `file` or `package`. `budget` is `constant` or `none`. `outcome` is
+`pass`, `needs_improvement` or `inconclusive`. Empty lists are `[]`.
+
+| Field | Contents |
+| --- | --- |
+| `files` | Each input's slash-separated `path`, `selected` flag, `type_gap` flag and number of unloaded `imports`. Context files have `selected: false`. |
+| `type_gaps` | Number of files with incomplete type information, including context. |
+| `findings` | One record per evaluated declaration with `file`, receiver-qualified `name`, physical `line`, `verdict`, `time` and `reason`. |
+| `skipped` | Excluded declarations with `file`, `name`, `line`, `directive_line` and `reason`. |
+| `partial` | Declarations with `file`, `name`, `line`, `time`, `excluded` lines and reasons, and `assessed` statements. Only the assessed statements get verdicts. |
+| `counts` | Whole declarations by verdict (`within`, `over`, `inconclusive`) and certainty (`established`, `conditional`, `unknown`), plus `evaluated`. |
+| `statements` | Statement verdict counts plus `total`, `missing` and `excluded`. Excluded statements are outside the total. |
+
+An assessed statement has `line`, `time`, `reason` and `verdict`. Its verdict can
+also be `missing` if analysis produced no record. Check `partial` before treating
+a pass as whole-declaration coverage. Check `skipped` for omitted work.
+
+The `time` object describes one invocation or statement execution. It carries
+`kind` (`theta`, `o` or `unknown`), `expression`, `certainty`, `growth`, `dimensions`,
+`assumptions` and `evidence`. Growth is `constant`, `logarithmic`, `linear`,
+`sequential`, `nested`, `triangular` or `unknown`. Each dimension lists its
+`name`, `symbol` and `definition` in expression order. Read the verdict directly.
+A measured bound alone cannot tell you whether the user selected a budget.
+
+Paths under the working directory are relative. Other paths are absolute. JSON
+preserves filename characters, including newlines. Paths must be valid UTF-8.
+Treat filenames and reasons as data and escape them before terminal display.
+Explanatory wording can change. Keep repeated names such as `func init` separate.
 
 ## How the check decides
 

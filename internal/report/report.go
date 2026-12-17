@@ -44,11 +44,18 @@ func Bound(bound analysis.Bound) string {
 // physical path otherwise. Control characters are escaped, so a filename cannot
 // inject a control sequence into a terminal.
 func Path(origin, path string) string {
+	return Escape(RawPath(origin, path))
+}
+
+// RawPath returns the slash-separated path before terminal escaping.
+// JSON needs the original text so that a literal escape sequence and a
+// control character remain distinct.
+func RawPath(origin, path string) string {
 	display := filepath.ToSlash(path)
 	if relative, err := filepath.Rel(origin, path); err == nil && !escapesBase(relative) {
 		display = filepath.ToSlash(relative)
 	}
-	return Escape(display)
+	return display
 }
 
 // Escape renders text with every control character and every invalid UTF-8 byte

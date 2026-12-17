@@ -144,6 +144,68 @@ func TestPath(t *testing.T) {
 	}
 }
 
+// TestRawPath pins the unescaped twin of Path: the same relative-or-absolute
+// slash form, but with control characters left as themselves so a JSON encoder
+// can apply its own escaping. Path must equal Escape(RawPath(...)) for every
+// input, which is what keeps the two renderers in lockstep.
+func TestRawPath(t *testing.T) {
+	tests := []struct {
+		name   string
+		origin string
+		path   string
+		want   string
+	}{
+		{
+			name:   "a file beneath the origin is relative",
+			origin: "/base",
+			path:   "/base/internal/a.go",
+			want:   "internal/a.go",
+		},
+		{
+			name:   "the origin itself",
+			origin: "/base",
+			path:   "/base",
+			want:   ".",
+		},
+		{
+			name:   "a file outside the origin stays absolute",
+			origin: "/base",
+			path:   "/other/a.go",
+			want:   "/other/a.go",
+		},
+		{
+			name:   "climbing out of the origin stays absolute",
+			origin: "/base",
+			path:   "/base/../other/a.go",
+			want:   "/base/../other/a.go",
+		},
+		{
+			name:   "control characters are left unescaped",
+			origin: "/base",
+			path:   "/base/odd\x07/a.go",
+			want:   "odd\x07/a.go",
+		},
+		{
+			name:   "C1 control characters are left unescaped",
+			origin: "/base",
+			path:   "/base/odd\u009b/a.go",
+			want:   "odd\u009b/a.go",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := report.RawPath(tt.origin, tt.path); got != tt.want {
+				t.Errorf("RawPath(%q, %q) = %q, want %q", tt.origin, tt.path, got, tt.want)
+			}
+			// Path is exactly the escaped RawPath, so the two never diverge.
+			if got := report.Path(tt.origin, tt.path); got != report.Escape(tt.want) {
+				t.Errorf("Path(%q, %q) = %q, want Escape(RawPath) = %q", tt.origin, tt.path, got,
+					report.Escape(tt.want))
+			}
+		})
+	}
+}
+
 func TestWrap(t *testing.T) {
 	tests := []struct {
 		name   string

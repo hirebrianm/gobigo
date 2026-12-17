@@ -111,7 +111,11 @@ func (r *runner) runPackage(files []string, emit func(packageEvidence)) {
 			continue
 		}
 		active += len(selected)
-		r.write(r.stdout, r.groupHeader(group.dir, loaded.Files))
+		// The group header is prose on the report stream, so a JSON run emits none;
+		// the file list it states travels in the JSON report instead.
+		if !r.jsonMode {
+			r.write(r.stdout, r.groupHeader(group.dir, loaded.Files))
+		}
 		for index, file := range loaded.Files {
 			emit(packageEvidence{
 				display:  r.display(file.Path),

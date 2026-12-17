@@ -501,7 +501,7 @@ lines of the annotation-free tree the plan was built from, not of the bytes on d
 
 ## Budget checks and exemptions
 
-`gobigo check` reuses selection, loading, discovery and analysis, then adds two read-only packages.
+`gobigo check` reuses selection, loading, discovery and analysis, then evaluates the budget and renders the result.
 
 - **`exemption.Recognize`** ([exemption.go](../internal/exemption/exemption.go)) resolves each
   `//gobigo:skip-check <reason>` directive against the comments the parser retained and the snapshot's own bytes,
@@ -512,6 +512,9 @@ lines of the annotation-free tree the plan was built from, not of the bytes on d
   against one explicitly selected budget as a pure function of its inputs, reading typed growth classes, expressions
   and dimensions rather than the prose of a bound, so a declaration with no evidence is not a constant because its
   reason sounded like one.
+- **[`checkreport`](../internal/checkreport/checkreport.go)** maps a completed summary and its
+  file metadata to the [versioned JSON contract](check.md#json-reports). Both output formats
+  use the same evaluation. The CLI checks for failures before emitting a JSON document.
 
 An excluded declaration is reported separately. A statement exclusion limits evaluation
 to the remaining direct statements and marks coverage as partial. Neither exclusion

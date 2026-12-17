@@ -174,6 +174,9 @@ type runner struct {
 	targets []string
 	// packageMode enables read-only sibling context.
 	packageMode bool
+	// jsonMode makes check emit one compact JSON report on stdout and no prose or
+	// progress, for the commands whose argument shape accepts --json.
+	jsonMode bool
 }
 
 // write reports whether text reached its stream.
