@@ -25,7 +25,7 @@ func runCompare(args []string, stdout, stderr io.Writer) int {
 		return exitFailure
 	}
 	if help {
-		return printCompareUsage(stdout)
+		return printText(stdout, compareUsage())
 	}
 
 	r := runner{stdout: stdout, stderr: stderr}
@@ -73,13 +73,7 @@ func runCompare(args []string, stdout, stderr io.Writer) int {
 	}
 
 	payload := compareReport(reports[0].Mode, list[0], list[1], comparison)
-	written, err := stdout.Write([]byte(payload))
-	if err != nil || written != len(payload) {
-		cause := "the write stopped short"
-		if err != nil {
-			cause = err.Error()
-		}
-		r.fail("gobigo: compare: cannot write the report: " + report.Escape(cause))
+	if !r.writeReport("compare", []byte(payload)) {
 		return exitFailure
 	}
 	return compareStatus(comparison.Outcome)
@@ -271,18 +265,4 @@ Exit status:
   2  new violations, even if some results are inconclusive
   3  inconclusive due to gaps, ambiguity, incomplete coverage or no matches
 `
-}
-
-// printCompareUsage writes compare's help and reports whether it reached the
-// stream. A help text that stopped short is a failure, as a report is.
-func printCompareUsage(stdout io.Writer) int {
-	usage := compareUsage()
-	written, err := stdout.Write([]byte(usage))
-	if err == nil && written != len(usage) {
-		err = io.ErrShortWrite
-	}
-	if err != nil {
-		return exitFailure
-	}
-	return exitSuccess
 }

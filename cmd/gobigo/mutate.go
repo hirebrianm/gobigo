@@ -29,7 +29,7 @@ func runMutation(command string, args []string, stdout, stderr io.Writer) int {
 		return exitFailure
 	}
 	if help {
-		return printMutationUsage(stdout, command)
+		return printText(stdout, mutationUsage(command))
 	}
 
 	origin, err := paths.Base(base)
@@ -147,13 +147,6 @@ func detailLevel(value string) (annotationplan.Detail, bool) {
 	default:
 		return "", false
 	}
-}
-
-func printMutationUsage(stdout io.Writer, command string) int {
-	if _, err := fmt.Fprint(stdout, mutationUsage(command)); err != nil {
-		return exitFailure
-	}
-	return exitSuccess
 }
 
 func mutationUsage(command string) string {

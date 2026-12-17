@@ -78,7 +78,7 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 		return exitFailure
 	}
 	if help {
-		return printCheckUsage(stdout)
+		return printText(stdout, checkUsage())
 	}
 
 	r := runner{stdout: stdout, stderr: stderr, targets: list, packageMode: packageMode, jsonMode: jsonOut}
@@ -179,16 +179,24 @@ func (r *runner) emitJSON(summary complexityqa.Summary, files []checkreport.File
 		return exitFailure
 	}
 	payload := append(data, '\n')
+	if !r.writeReport("check", payload) {
+		return exitFailure
+	}
+	return checkStatus(summary)
+}
+
+// JSON and comparison reports must reach stdout in full.
+func (r *runner) writeReport(command string, payload []byte) bool {
 	written, err := r.stdout.Write(payload)
 	if err != nil || written != len(payload) {
 		cause := "the write stopped short"
 		if err != nil {
 			cause = err.Error()
 		}
-		r.fail("gobigo: check: cannot write the report: " + report.Escape(cause))
-		return exitFailure
+		r.fail("gobigo: " + command + ": cannot write the report: " + report.Escape(cause))
+		return false
 	}
-	return checkStatus(summary)
+	return true
 }
 
 // All declaration paths come from this list. Reject invalid filenames
@@ -1129,12 +1137,4 @@ Examples:
   gobigo check --json --max-time=constant ./... > check.json
   gobigo check -- allocator.go -weird-name.go
 `
-}
-
-// printCheckUsage writes check's help and reports whether it succeeded.
-func printCheckUsage(stdout io.Writer) int {
-	if _, err := fmt.Fprint(stdout, checkUsage()); err != nil {
-		return exitFailure
-	}
-	return exitSuccess
 }

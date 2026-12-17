@@ -214,7 +214,7 @@ func main() {
 // fully testable without spawning a subprocess.
 func run(args []string, stdout, stderr io.Writer, ver string) int {
 	if len(args) == 0 {
-		return printUsage(stdout)
+		return printText(stdout, usage)
 	}
 
 	switch args[0] {
@@ -223,13 +223,13 @@ func run(args []string, stdout, stderr io.Writer, ver string) int {
 			reportArgumentError(stderr, args[0], args[1])
 			return exitFailure
 		}
-		return printUsage(stdout)
+		return printText(stdout, usage)
 	case "version", "--version", "-v":
 		if len(args) > 1 {
 			reportArgumentError(stderr, args[0], args[1])
 			return exitFailure
 		}
-		return printVersion(stdout, ver)
+		return printText(stdout, "gobigo "+ver+"\n")
 	case "analyze", "explain":
 		return runAnalysis(args[0], args[1:], stdout, stderr)
 	case "check":
@@ -244,29 +244,21 @@ func run(args []string, stdout, stderr io.Writer, ver string) int {
 	}
 }
 
-// printUsage writes the usage text and reports whether it succeeded.
-func printUsage(stdout io.Writer) int {
-	if _, err := fmt.Fprint(stdout, usage); err != nil {
+// printText returns the exit status for help and version output.
+func printText(w io.Writer, text string) int {
+	if writeText(w, text) != nil {
 		return exitFailure
 	}
 	return exitSuccess
 }
 
-// printCommandUsage writes one analysis command's help and reports whether it
-// succeeded.
-func printCommandUsage(stdout io.Writer, command string) int {
-	if _, err := fmt.Fprint(stdout, commandUsage(command)); err != nil {
-		return exitFailure
+// Call Write directly so a promoted WriteString cannot bypass the writer.
+func writeText(w io.Writer, text string) error {
+	n, err := w.Write([]byte(text))
+	if err == nil && n != len(text) {
+		err = io.ErrShortWrite
 	}
-	return exitSuccess
-}
-
-// printVersion writes the version line and reports whether it succeeded.
-func printVersion(stdout io.Writer, ver string) int {
-	if _, err := fmt.Fprintf(stdout, "gobigo %s\n", ver); err != nil {
-		return exitFailure
-	}
-	return exitSuccess
+	return err
 }
 
 // reportUnknownCommand writes an actionable diagnostic for an unrecognized

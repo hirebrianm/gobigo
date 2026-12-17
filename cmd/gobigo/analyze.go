@@ -53,7 +53,7 @@ func runAnalysis(command string, args []string, stdout, stderr io.Writer) int {
 		return exitFailure
 	}
 	if help {
-		return printCommandUsage(stdout, command)
+		return printText(stdout, commandUsage(command))
 	}
 	if len(list) == 0 {
 		// A missing target is a usage error, never an implicit current directory.
@@ -179,9 +179,9 @@ type runner struct {
 	jsonMode bool
 }
 
-// write reports whether text reached its stream.
+// A failed or incomplete write makes the command fail.
 func (r *runner) write(stream io.Writer, text string) bool {
-	if _, err := fmt.Fprint(stream, text); err != nil {
+	if writeText(stream, text) != nil {
 		r.failed = true
 		return false
 	}
