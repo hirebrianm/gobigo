@@ -1,69 +1,17 @@
-// Package complexityqa evaluates the complexity facts an analysis established
-// for a file against one explicitly selected budget.
+// Package complexityqa checks typed analysis results against a constant-time
+// budget. It reads no source files and makes no decisions from diagnostic text.
 //
-// It decides nothing about source. It never reads or writes the file system,
-// never selects a target, never resolves a dependency, never runs the Go
-// command, and retains no state between calls: Evaluate is a pure function of
-// the budget and the declarations it is given, and Aggregate is a pure function
-// of the findings it is given. Presentation lives in the caller, so the outcome
-// a run reports is decided here and rendered there.
+// [Budgeted] evaluates declarations in source order. An established Θ(1)
+// bound satisfies the O(1) budget. An established growing bound exceeds it.
+// Missing, conditional or inconsistent evidence yields an inconclusive verdict.
 //
-// # Typed facts, not text
+// Whole-declaration exclusions appear in [Run.Skipped]. Statement exclusions
+// limit the check to the remaining direct statements in [Run.Partial].
+// A pass on those statements says nothing about the excluded work.
 //
-// A Budget and a Declaration are closed typed values, and Evaluate compares the
-// facts they carry by value. Nothing here reads the prose of a bound, a reason,
-// or a diagnostic: a reason is carried through to the report for a reader, never
-// consulted for a decision. A Declaration with no evidence is therefore not a
-// constant because its Reason sounded like one.
-//
-// # The supported budget
-//
-// This release supports one budget: a constant time bound, selected as the ASCII
-// token constant. Θ(1) is a measured tight bound and O(1) is the selected upper
-// limit: a declaration passes the budget when its established tight bound is
-// exactly Θ(1) with real evidence and no assumption. Neither expression is a
-// flag value. Every other shape — missing, unknown, conditional, or
-// inconsistent — is Inconclusive, because "could not establish" is not "within
-// budget" and must never certify a declaration.
-//
-// # The supported verdict
-//
-// A proved linear, logarithmic, nested or sequential range bound exceeds a constant
-// budget. FactOf checks the typed growth class, expression and dimensions, and reads
-// the dependent triangular bound only through the one shape the analysis proves for it,
-// which is always conditional. Compare requires unconditional evidence, so a bound
-// that is only conditional stays inconclusive whatever class it states, and a
-// triangular bound is never a proven exceedance. Inconsistent facts and unsupported
-// declarations remain inconclusive.
-//
-// # Coverage is not a pass
-//
-// Aggregate refuses a pass unless a budget was selected, at least one declaration
-// was evaluated, every evaluated declaration is within budget, no declaration
-// rests on an assumption, no file could not be evaluated at all, and no file
-// carried a type-checking gap. A file that failed to load, did not parse
-// completely, failed to analyze, or was reported ill typed is a Gap, and one Gap
-// keeps the whole run Inconclusive: an unevaluated file may hold a declaration
-// that exceeds the budget, and saying "pass" would hide it. Gaps never erase the
-// findings already proven — a declaration proven over keeps its finding, and a
-// violation outranks a gap.
-//
-// # Exemptions exclude evaluation, not cost
-//
-// A developer may exclude expensive but necessary work with a directive the caller
-// resolved from the source. Excluding a unit excludes it from budget evaluation
-// and nothing else: an excluded declaration is reported as Skipped with its
-// verified identity, its location, and the reason the developer stated, and it is
-// never counted as passed or failed. A directive at statement granularity narrows
-// a declaration to its remaining direct statements, which are assessed
-// individually and reported as Partial: that is partial coverage, never a
-// certificate about the whole declaration, and the declaration's own inclusive
-// bound is carried through as context rather than discarded.
-//
-// Nothing in this package infers a bound from an exemption. The cost of excluded
-// work is not subtracted from anything, an excluded declaration keeps the bound
-// the analysis reported for it, and a run in which every unit was excluded has
-// evaluated nothing and stays Inconclusive.
+// [Aggregate] gives a proven violation precedence over incomplete coverage.
+// A pass requires a selected budget, at least one assessed unit, and no
+// violations, inconclusive results or coverage gaps.
 package complexityqa
 
 import (
@@ -73,11 +21,8 @@ import (
 	"github.com/hirebrianm/gobigo/internal/analysis"
 )
 
-// Budget is the complexity budget a check evaluates declarations against.
-//
-// The zero Budget selects no budget, because its Kind is BudgetNone. A check with
-// no budget evaluates nothing and can never pass, because certifying a declaration
-// against no policy would certify nothing.
+// Budget is the complexity budget a check evaluates declarations against. The
+// zero Budget selects no budget, and a check with no budget can never pass.
 type Budget struct {
 	// Kind names which bound the budget is stated in.
 	Kind BudgetKind
@@ -87,19 +32,15 @@ type Budget struct {
 type BudgetKind int
 
 const (
-	// BudgetNone is no budget at all: the zero Kind, so a Budget nobody filled
-	// in selects nothing rather than defaulting to a policy.
+	// BudgetNone is no budget at all, and is the zero Kind.
 	BudgetNone BudgetKind = iota
-	// BudgetConstantTime is a constant time budget, O(1) per invocation. It is
-	// the only budget this package supports, and the token a caller selects it
-	// with is BudgetTokenConstant.
+	// BudgetConstantTime is a constant time budget, O(1) per invocation, and is
+	// the only budget this package supports.
 	BudgetConstantTime
 )
 
 // BudgetTokenConstant is the ASCII token that selects the constant time budget,
-// as a caller spells it. It is the only accepted budget token, and it is not a
-// mathematical expression: Θ(1) is the measured tight bound the analysis reports
-// and O(1) is the upper limit the token selects, so neither is ever a flag value.
+// and it is the only accepted budget token.
 const BudgetTokenConstant = "constant"
 
 // String names the budget kind for a report.
@@ -112,33 +53,30 @@ func (k BudgetKind) String() string {
 	}
 }
 
-// Selected reports whether the budget was selected: a budget with no Kind
-// selects nothing, whatever else a caller attached to it.
+// Selected reports whether the budget was selected.
 func (b Budget) Selected() bool { return b.Kind == BudgetConstantTime }
 
-// Growth is an asymptotic growth class a bound asserts.
-//
-// Nested slice ranges use GrowthPolynomial for budget comparison only.
-// Reports keep the two independent sizes and the original expression.
+// Growth classifies asymptotic costs for comparison. The vocabulary is
+// broader than the bounds the analyzer currently proves. Nested ranges use
+// GrowthPolynomial and sequential ranges use GrowthLinear.
 type Growth int
 
 const (
 	// GrowthUnknown asserts no growth class.
 	GrowthUnknown Growth = iota
-	// GrowthConstant is a bound that does not grow with any input size: Θ(1).
+	// GrowthConstant is a bound that does not grow with any input size.
 	GrowthConstant
-	// GrowthLogarithmic grows with the logarithm of an input size: Θ(log n).
+	// GrowthLogarithmic grows with the logarithm of one input size.
 	GrowthLogarithmic
-	// GrowthLinear grows with one input size: Θ(n).
+	// GrowthLinear includes a single traversal and sums of independent traversals.
 	GrowthLinear
 	// GrowthPolynomial includes powers of one input and products of independent sizes.
 	GrowthPolynomial
-	// GrowthExponential grows with an exponential of an input size.
+	// GrowthExponential grows with an exponential of one input size.
 	GrowthExponential
 )
 
-// String names the growth class in asymptotic notation, so a report can name a
-// class without inventing an expression for it.
+// String names the growth class in asymptotic notation.
 func (g Growth) String() string {
 	switch g {
 	case GrowthConstant:
@@ -156,44 +94,26 @@ func (g Growth) String() string {
 	}
 }
 
-// Fact is one bounded fact a declaration carries: an asymptotic growth class and
-// how much evidence supports it.
-//
-// The zero Fact asserts nothing, so a Fact nobody filled in cannot be read as a
-// supported bound.
+// Fact carries a growth class, its evidence and any input dimensions.
+// The zero value represents an unknown bound.
 type Fact struct {
 	// Growth is the growth class the bound asserts.
 	Growth Growth
-	// Established reports that the analysis established the bound under its
-	// documented cost model, with every precondition it depends on settled.
-	// A conditional bound is not established: it rests on an assumption, and a
-	// budget check does not accept an assumption in place of evidence.
+	// Established reports that the analysis established the bound under its cost
+	// model, with every precondition it depends on settled.
 	Established bool
-	// Evidence names the rules that produced the bound. A fact with no evidence
-	// names nothing that supports it and fails closed, so an "established"
-	// bound carrying no evidence is never a fact.
+	// Evidence names the rules that produced the bound.
 	Evidence []string
-	// Dimension is the input size the bound grows in, carried from the analysis's
-	// own typed record so a report can name the size a finding is about instead of
-	// restating a symbol the reader has no way to resolve. It is zero for a class
-	// that grows with no input size, and a supported growing fact always carries
-	// one: a fact without a size it grows in is not a fact.
+	// Dimension is the input size the bound grows in, and is zero for a class that
+	// grows with no input size.
 	Dimension analysis.Dimension
-	// InnerDimension carries the second size for the two classes that state a pair
-	// of independent lengths — nested ranges and sequential ranges — in the order
-	// the bound states them, and is zero for every other class.
+	// InnerDimension carries the second size for nested and sequential ranges, in
+	// the order the bound states them, and is zero for every other class.
 	InnerDimension analysis.Dimension
 }
 
-// Supported reports whether the fact is a supported bound: a growth class this
-// package implements, established under the model, with at least one rule behind
-// it.
-//
-// The class is admitted by an exhaustive switch over the declared classes rather
-// than by excluding the unknown one, so a value outside those constants is not
-// supported: an out-of-range Growth is a value no rule produced, and reading it as
-// a bound would let an unfilled or corrupt value certify a declaration. An evidence
-// list whose entries are all blank names no rule behind it either.
+// Supported requires an established bound, a recognized growth class and
+// nonblank evidence. [FactOf] checks the original expression and dimensions.
 func (f Fact) Supported() bool {
 	if !f.Established || !hasEvidence(f.Evidence) {
 		return false
@@ -210,23 +130,20 @@ func (f Fact) Supported() bool {
 type Verdict int
 
 const (
-	// VerdictNone decides nothing. It is the zero Verdict, so a Verdict nobody
-	// filled in decides nothing rather than reading as a pass.
+	// VerdictNone decides nothing, and is the zero Verdict.
 	VerdictNone Verdict = iota
-	// VerdictWithin holds that the declaration's bound is within the budget:
-	// its established bound asserts a growth class the budget accepts.
+	// VerdictWithin holds that the established bound asserts a class the budget
+	// accepts.
 	VerdictWithin
-	// VerdictOver holds that the declaration is proven to exceed the budget:
-	// its established bound asserts a growth class that grows faster than the
-	// budget's.
+	// VerdictOver holds that the established bound asserts a class the budget does
+	// not accept.
 	VerdictOver
-	// VerdictInconclusive holds that neither can be said: the bound is missing,
-	// unsupported, conditional, inconsistent, or there is no budget to compare
-	// it against.
+	// VerdictInconclusive holds that neither can be said, because the bound is
+	// missing, unsupported, conditional or inconsistent, or no budget was selected.
 	VerdictInconclusive
 )
 
-// String names the verdict, so a report can state an outcome in one word.
+// String names the verdict.
 func (v Verdict) String() string {
 	switch v {
 	case VerdictWithin:
@@ -241,18 +158,11 @@ func (v Verdict) String() string {
 }
 
 // Decides reports whether the verdict is a decision about the declaration.
-// VerdictNone is the verdict of a comparison that never happened.
 func (v Verdict) Decides() bool { return v != VerdictNone }
 
-// Compare returns the verdict one bounded fact reaches against one budget.
-//
-// The budget must be selected and the fact must be supported; anything else is
-// Inconclusive rather than a pass, because a comparison that could not be made
-// has decided nothing. A supported constant fact is Within, which is what a
-// measured tight Θ(1) is against a selected upper limit of O(1). Every class that
-// grows faster than a constant is Over. A class that is not one of those asserts
-// nothing comparable and is Inconclusive, so no unfilled or out-of-range value is
-// ever read as a fit.
+// Compare checks a fact against the selected budget. A supported constant
+// fact is within budget and a supported growing fact is over. Without a
+// supported fact or a selected budget, the result is inconclusive.
 func Compare(budget Budget, fact Fact) Verdict {
 	if !budget.Selected() || !fact.Supported() {
 		return VerdictInconclusive
@@ -270,67 +180,48 @@ func Compare(budget Budget, fact Fact) Verdict {
 // Declaration is one named declaration a check evaluates, with the bound and the
 // explanation the analysis reported for it.
 type Declaration struct {
-	// File is the display path of the file the declaration was declared in, as
-	// the report names it.
+	// File is the display path of the file the declaration was declared in.
 	File string
-	// Line is the physical line the declaration begins on, zero when the syntax
-	// tree established none.
+	// Line is where the declaration begins, zero when the tree established none.
 	Line int
-	// Name is the declaration's own name, and its receiver type where it has
-	// one, so two methods that share a name are told apart.
+	// Name is the declaration's own name, and its receiver type where it has one,
+	// so two methods that share a name are told apart.
 	Name string
-	// Bound is the analysis's bound for the declaration per invocation. The zero
-	// Bound asserts nothing.
+	// Bound is the analysis's bound for the declaration per invocation.
 	Bound analysis.Bound
-	// Reason is the analysis's own explanation of the bound: why it holds, or
-	// exactly which construct is unsupported and why, or what a conditional bound
-	// rests on. It is the specific cause a reader needs, so it is what a finding
-	// carries; no decision depends on its wording.
+	// Reason is the analysis's own explanation of the bound, carried through to a
+	// finding for a reader.
 	Reason string
 	// Skip is the developer directive that excludes work in this declaration from
-	// budget evaluation, and reports no exclusion when the zero Skip is left in
-	// place. An exclusion changes what is evaluated and never what the analysis
-	// established: the declaration keeps its identity, its location, and the bound
-	// above whatever the directive says.
+	// budget evaluation, and the zero Skip reports no exclusion.
 	Skip Skip
 	// Statements holds the analysis's result for each direct statement of the
-	// declaration's body, in source order. It is filled in only for a declaration
-	// Skip narrows, because a declaration evaluated whole needs no statement-level
-	// result and a caller never synthesizes one. Every statement is supplied, and
-	// each excluded one is marked as such, so the narrowing rests on that marker and
-	// never on a line the two lists happen to share.
+	// declaration's body, in source order, and is filled in only for a declaration
+	// Skip narrows. Each excluded one is marked, so the narrowing never rests on a
+	// line the statements merely share.
 	Statements []Statement
 }
 
 // Skip is the exclusions one file's recognized directives state for one
 // declaration.
 type Skip struct {
-	// Reason is the developer's stated reason for excluding the whole declaration,
-	// and is empty unless Whole is true. It is carried through to a report for a
-	// reader, is retained even when no budget was selected, and is never consulted
-	// for a decision.
+	// Reason is the developer's stated reason for the whole-declaration exclusion,
+	// empty unless Whole is true, and is never consulted for a decision.
 	Reason string
-	// Line is the physical line the whole-declaration directive is on, zero when
-	// the syntax tree established none.
+	// Line is where the directive is, zero when the tree established none.
 	Line int
 	// Whole reports that a directive excludes the whole declaration, so nothing in
-	// it is evaluated. When it is false the directive excludes only the direct
-	// statements Excluded names, and the declaration is assessed statement by
-	// statement instead.
+	// it is evaluated. When it is false only the statements Excluded names go.
 	Whole bool
 	// Excluded are the direct statements the directives exclude, in source order,
-	// each with the reason its own directive states. It is empty when Whole is
-	// true, and a declaration can carry more than one excluded statement, each
-	// excluded by its own directive and for its own reason. It is what the report
-	// states, never how the narrowing is decided: a statement is excluded because
-	// the caller matched a directive to that very statement and marked it.
+	// each with the reason its own directive states, and is empty when Whole is
+	// true. The narrowing rests on the marker in Statement.Excluded.
 	Excluded []Excluded
 }
 
 // Excluded is one direct statement a directive excludes from assessment.
 type Excluded struct {
-	// Line is the physical line the statement begins on, zero when the syntax tree
-	// established none.
+	// Line is where the statement begins, zero when the tree established none.
 	Line int
 	// Reason is the developer's stated reason for this statement's own exclusion.
 	Reason string
@@ -339,87 +230,61 @@ type Excluded struct {
 // Statement is one direct statement of a declaration's body with the result the
 // analysis reported for it, bound per execution of that statement.
 type Statement struct {
-	// Line is the physical line the statement begins on, zero when the syntax tree
-	// established none.
+	// Line is where the statement begins, zero when the tree established none.
 	Line int
-	// Bound is the analysis's bound for the statement. The zero Bound asserts
-	// nothing.
+	// Bound is the analysis's bound for the statement.
 	Bound analysis.Bound
 	// Reason is the analysis's own explanation of that bound.
 	Reason string
 	// Missing reports that the analysis reported no result for the statement at
-	// all. A missing result is not an unsupported one: nothing was established, so
-	// the coverage is incomplete rather than unknown, and it must never be read as
-	// a statement that is fine.
+	// all, which differs from an unsupported one, so the coverage is incomplete.
 	Missing bool
-	// Excluded reports that a directive names this very statement, matched by the
-	// caller against the syntax the analysis reported. It is the only thing that
-	// narrows a partially checked declaration: no line is compared, so two direct
-	// statements that open on one line, or an excluded statement whose line matches
-	// another's, are told apart exactly.
+	// Excluded reports that a directive names this very statement, and is the only
+	// thing that narrows a partially checked declaration. No line is compared.
 	Excluded bool
 }
 
 // Finding is one declaration's outcome against the selected budget.
 type Finding struct {
-	// Declaration is the declaration the finding is about, carrying the
-	// analysis's own explanation of its bound.
+	// Declaration is the declaration the finding is about.
 	Declaration Declaration
-	// Verdict is the outcome of the comparison. It is never VerdictNone: every
-	// evaluated declaration is decided one way or the other.
+	// Verdict is the outcome of the comparison, and is never VerdictNone.
 	Verdict Verdict
-	// Fact is the bounded fact the comparison rested on. It asserts nothing when
-	// the bound was unsupported, so a finding can never claim a bound that was
-	// not there.
+	// Fact is the bounded fact the comparison rested on.
 	Fact Fact
-	// Conditional reports that the analysis reported a supported bound resting on
-	// assumptions this file cannot settle. Such a bound is never a fit, so the
-	// finding is Inconclusive even though a bound is present, and this is the
-	// distinction that keeps a conditional out of a pass count.
+	// Conditional reports a supported bound resting on assumptions this file
+	// cannot settle, which is never a fit and keeps the finding Inconclusive.
 	Conditional bool
-	// Reason explains why the verdict is not the one a supported bound would
-	// reach. It is empty when the verdict follows from the fact itself, so the
-	// explanation is never stated twice for one finding.
+	// Reason explains why the verdict is not the one the fact would reach.
 	Reason string
 }
 
 // Assessed is one direct statement of a partially checked declaration and the
 // outcome the check reached for it against the budget.
 type Assessed struct {
-	// Line is the physical line the statement begins on, zero when the syntax tree
-	// established none.
+	// Line is where the statement begins, zero when the tree established none.
 	Line int
-	// Bound is the analysis's bound for the statement per execution, carried
-	// through so a report renders what the analysis reported rather than a
-	// restatement of the verdict. The zero Bound asserts nothing.
+	// Bound is the analysis's bound for the statement per execution.
 	Bound analysis.Bound
 	// Verdict is the outcome for the statement against the budget.
 	Verdict Verdict
-	// Fact is the bounded fact the comparison rested on. It asserts nothing when
-	// the bound was unsupported, so an assessment can never claim a bound that was
-	// not there.
+	// Fact is the bounded fact the comparison rested on.
 	Fact Fact
 	// Conditional reports that the analysis reported a supported bound resting on
 	// assumptions this file cannot settle.
 	Conditional bool
-	// Reason explains why the verdict is not the one a supported bound would
-	// reach, and is empty when the fact alone decides it.
+	// Reason explains why the verdict is not the one the fact would reach.
 	Reason string
-	// Missing reports that the analysis reported no result for the statement, so
-	// the coverage of the declaration is incomplete.
+	// Missing reports that the analysis reported no result for the statement.
 	Missing bool
 }
 
 // Partial is one declaration the check assessed statement by statement because a
-// directive excluded one or more of its direct statements.
-//
-// A Partial is a coverage statement, not a certificate. It says which direct
-// statements were excluded, which were assessed, and what each assessment reached;
-// it says nothing about the cost of the declaration as a whole, and nothing about
-// the excluded statements is inferred from the rest.
+// directive excluded some of its direct statements. It covers the statements that
+// were assessed and says nothing about the declaration as a whole.
 type Partial struct {
-	// Declaration is the declaration, with the inclusive bound the analysis
-	// reported for it retained as context.
+	// Declaration is the declaration, retaining the inclusive bound the analysis
+	// reported for it as context.
 	Declaration Declaration
 	// Excluded are the direct statements the directive excluded, in source order.
 	Excluded []Excluded
@@ -429,41 +294,27 @@ type Partial struct {
 
 // Skipped is one declaration a directive excluded from budget evaluation entirely.
 type Skipped struct {
-	// Declaration is the declaration, with its verified identity, its location, and
-	// the bound the analysis reported for it, so an exclusion stays visible instead
-	// of disappearing from the report.
+	// Declaration is the excluded declaration, with its identity, location and bound.
 	Declaration Declaration
 	// Reason is the developer's stated reason.
 	Reason string
-	// Line is the physical line the directive is on, zero when the syntax tree
-	// established none.
+	// Line is where the directive is, zero when the tree established none.
 	Line int
 }
 
 // Run is what evaluating one set of declarations produced.
 type Run struct {
-	// Findings holds one finding per declaration evaluated whole, in the order the
-	// declarations were given.
+	// Findings holds one finding per declaration evaluated whole, in the order
+	// given.
 	Findings []Finding
-	// Skipped holds the declarations a directive excluded entirely, in the same
-	// order.
+	// Skipped holds the declarations a directive excluded entirely.
 	Skipped []Skipped
-	// Partial holds the declarations a directive narrowed to their remaining direct
-	// statements, in the same order.
+	// Partial holds the declarations a directive narrowed, in the same order.
 	Partial []Partial
 }
 
-// Budgeted evaluates every declaration against one budget, in the order they were
-// given.
-//
-// Each declaration is evaluated independently: a declaration that cannot be
-// compared is reported Inconclusive with its own reason, and no other declaration's
-// result is affected. The comparison itself is Compare, which fails closed on
-// anything but a selected budget and a supported fact.
-//
-// A declaration a directive excludes wholly becomes a Skipped entry and reaches no
-// verdict. A declaration a directive narrows becomes a Partial entry, assessed from
-// the analysis results of its remaining direct statements, and likewise reaches no
+// Budgeted evaluates declarations independently, preserving input order
+// within each result group. Whole and partial exclusions produce no
 // whole-declaration verdict.
 func Budgeted(budget Budget, declarations []Declaration) Run {
 	var run Run
@@ -495,11 +346,9 @@ func Budgeted(budget Budget, declarations []Declaration) Run {
 // assess evaluates one declaration's remaining direct statements individually.
 //
 // The caller supplies every direct statement and marks the ones a directive names,
-// and this narrows by that marker alone, so a verdict can never rest on a line the
-// statements merely share. Every remaining statement is assessed from the analysis
-// result it carried. A statement with no result is reported Missing rather than
-// compared: nothing was established for it, so the coverage of the declaration is
-// incomplete and must not be read as a statement that is fine.
+// and this narrows by that marker alone, so a verdict never rests on a line the
+// statements merely share. A statement with no result is reported Missing rather
+// than compared.
 func assess(budget Budget, declaration Declaration) Partial {
 	partial := Partial{Declaration: declaration, Excluded: declaration.Skip.Excluded}
 	for _, statement := range declaration.Statements {
@@ -528,53 +377,29 @@ func assess(budget Budget, declaration Declaration) Partial {
 // constantExpression is the expression a bound of the constant growth class states.
 const constantExpression = "1"
 
-// FactOf states the bounded fact one declaration carries, from the bound the
-// analysis reported for it.
-//
-// A bound is read as a supported fact only from its own typed fields: the tight
-// relation Θ, a growth class the analysis states, a dimension whenever the class
-// grows, an expression consistent with both, real evidence, and a certainty that is
-// established while listing no assumption. The expression is never the evidence and
-// no wording is read, so a fabricated string, a class that disagrees with the
-// expression or the dimension beside it, an absent dimension, or absent evidence
-// yields no growth class rather than a guess, and is never an exceedance or a pass.
+// FactOf validates the bound on a declaration for budget comparison.
+// A conditional bound may retain its class and evidence, but only an
+// established bound without assumptions can decide a verdict.
 func FactOf(declaration Declaration) Fact { return factOf(declaration.Bound) }
 
-// factOf states the bounded fact one bound carries.
-//
-// The class decides the consistency the bound has to satisfy. The constant class
-// states no input size, so its expression is exactly "1" and it carries no dimension
-// at all: a size beside a Θ(1) is a claim the two halves cannot both be right about.
-// A growing class must state a size a reader can resolve — a real parameter, a symbol
-// that class approves for it, and a definition built from exactly those two — and must
-// write that same symbol into its expression, because a bound that grows in a size a
-// reader cannot find is a claim nobody can check. Anything else — no class, a class
-// outside the ones read here, or a set of fields that disagrees with itself — yields no
-// fact.
+// factOf checks consistency between the growth class, expression and sizes.
+// A constant has the expression "1" and no dimensions.
 func factOf(bound analysis.Bound) Fact {
 	if !bound.Supported() || bound.Kind != analysis.Theta {
 		return Fact{}
 	}
-	// Only the two two-size classes state a second independent size: the nested pair
-	// and the sequential sum. An inner size beside any other class is a field that
-	// class has no meaning for, and it is refused rather than carried, because a
-	// report would render a size the bound does not grow in.
+	// Only the nested pair and the sequential sum state a second independent size,
+	// so an inner size beside any other class is refused.
 	if bound.Growth != analysis.GrowthNestedRanges && bound.Growth != analysis.GrowthSequentialRanges &&
 		bound.InnerDimension != (analysis.Dimension{}) {
 		return Fact{}
 	}
-	// The evidence is what supports the bound, and it has to be real: a bound
-	// whose evidence list is empty names nothing behind it, so every entry must
-	// name a rule and a blank one is not. This is the whole of the evidence test;
-	// no wording is read.
+	// An empty evidence list names nothing behind the bound, and a blank entry
+	// names no rule. This is the whole of the evidence test.
 	if !hasEvidence(bound.Evidence) {
 		return Fact{}
 	}
-	// A bound that claims to be established while still listing assumptions it
-	// rests on is inconsistent with itself, and the assumption is the part that
-	// would have to be believed. It carries no fact rather than one of its two
-	// halves being trusted: an established bound lists no assumption, and a
-	// conditional one is not established.
+	// Outstanding assumptions prevent a conclusive verdict.
 	established := bound.Certainty == analysis.CertaintyEstablished && len(bound.Assumptions) == 0
 	switch bound.Growth {
 	case analysis.GrowthConstant:
@@ -608,7 +433,8 @@ func factOf(bound analysis.Bound) Fact {
 			Dimension:   bound.Dimension,
 		}
 	case analysis.GrowthTriangular:
-		// This single-size polynomial always depends on built-in len.
+		// The only triangular shape the analysis proves is conditional on a name
+		// not being shadowed, so the fact stays unestablished and needs len.
 		if !bound.ValidTriangularTime() {
 			return Fact{}
 		}
@@ -618,10 +444,8 @@ func factOf(bound analysis.Bound) Fact {
 			Dimension: bound.Dimension,
 		}
 	case analysis.GrowthNestedRanges:
-		// The class is compared as polynomial because that is the class this
-		// comparator's order puts it in. Nothing here reads it back out of the bound:
-		// both dimensions and the whole expression are still checked as the bound
-		// states them, so a comparison against a budget never invents a shape.
+		// Nested ranges are compared as polynomial, where this comparator's order
+		// puts them, while both dimensions and the expression stay as stated.
 		if !nestedDimensionConsistent(bound) {
 			return Fact{}
 		}
@@ -633,11 +457,8 @@ func factOf(bound analysis.Bound) Fact {
 			InnerDimension: bound.InnerDimension,
 		}
 	case analysis.GrowthSequentialRanges:
-		// The sum of two complete traversals is compared as the class this
-		// comparator's order puts a bound that grows in the sum of two lengths in:
-		// Linear. Both sizes still travel on the fact unchanged, so a report renders
-		// the two lengths the bound states and not one of them, and nothing here
-		// reads the class back out of the expression.
+		// A sum of two complete traversals is compared as linear, and both sizes
+		// still travel on the fact unchanged.
 		if !sequentialDimensionConsistent(bound) {
 			return Fact{}
 		}
@@ -653,12 +474,10 @@ func factOf(bound analysis.Bound) Fact {
 	}
 }
 
-// twoLengthsConsistent checks the two sizes both two-size classes state, and never
-// the formula: two different parameter identifiers, the two symbols the shared
-// selection picks for that pair of names in the order the bound states them, and a
-// length definition for each built from its own parameter and symbol alone. The
-// caller checks the expression, because a product and a sum of the same two sizes
-// are different claims.
+// twoLengthsConsistent checks the two sizes both two-size classes state and never
+// the formula. Each parameter is a real identifier, the symbols are the ones the
+// shared selection picks for that pair, and each definition is built from its own
+// parameter. The caller checks the expression.
 func twoLengthsConsistent(bound analysis.Bound) bool {
 	outer, inner := bound.Dimension, bound.InnerDimension
 	if outer.Name == inner.Name {
@@ -672,8 +491,7 @@ func twoLengthsConsistent(bound analysis.Bound) bool {
 }
 
 // nestedDimensionConsistent checks both lengths, their order and the full product
-// formula. The formula is the nested one exactly, so a sum stated over the same two
-// sizes is refused here rather than read as a pair.
+// formula, so a sum stated over the same two sizes is refused here.
 func nestedDimensionConsistent(bound analysis.Bound) bool {
 	outer, inner := bound.Dimension, bound.InnerDimension
 	if !twoLengthsConsistent(bound) {
@@ -682,10 +500,8 @@ func nestedDimensionConsistent(bound analysis.Bound) bool {
 	return bound.Expression == analysis.NestedExpression(outer.Symbol, inner.Symbol)
 }
 
-// sequentialDimensionConsistent checks both lengths, their order — the order the
-// two traversals run in — and the full sum formula, which is the sequential one
-// exactly, so a product or a single size stated over the same two parameters is
-// refused here.
+// sequentialDimensionConsistent checks both lengths, their order, and the full
+// sum formula, so a product over the same two parameters is refused here.
 func sequentialDimensionConsistent(bound analysis.Bound) bool {
 	if !twoLengthsConsistent(bound) {
 		return false
@@ -733,8 +549,7 @@ func byteLengthConsistent(dimension analysis.Dimension) bool {
 	return dimension.Symbol == first || dimension.Symbol == alternate
 }
 
-// namedSize reports whether a dimension name is a real, non-blank Go identifier
-// rather than the blank identifier or a malformed name.
+// namedSize reports whether a name is a real, non-blank Go identifier.
 func namedSize(name string) bool {
 	return name != "" && name != "_" && token.IsIdentifier(name)
 }
@@ -747,13 +562,9 @@ func integerSymbol(parameterName string) string {
 	return "N"
 }
 
-// approvedSymbol returns the one size symbol a length over a parameter of the given
-// name may carry.
-//
-// n is the symbol a length is stated in, and it yields when the parameter owns that
-// name, so a parameter named n is stated in m. This is the same choice the analysis
-// makes for its own dimension, restated here as the closed set of symbols a consumer
-// accepts rather than as a rule read from the analysis's text.
+// approvedSymbol returns the one size symbol a length over a parameter of the
+// given name may carry, which is the choice the analysis makes for its own
+// dimension.
 func approvedSymbol(parameterName string) string {
 	if parameterName == "n" {
 		return "m"
@@ -761,7 +572,7 @@ func approvedSymbol(parameterName string) string {
 	return "n"
 }
 
-// Halving uses a lower limit of one because the logarithm needs a positive size.
+// Logarithmic bounds clamp the input at one because the logarithm needs a positive size.
 func logarithmicDimensionConsistent(dimension analysis.Dimension) bool {
 	if dimension.Name == "" || dimension.Name == "_" || !token.IsIdentifier(dimension.Name) {
 		return false
@@ -772,8 +583,7 @@ func logarithmicDimensionConsistent(dimension analysis.Dimension) bool {
 	return dimension.Definition == dimension.Symbol+" = max(1, "+dimension.Name+")"
 }
 
-// hasEvidence reports whether every entry of an evidence list names a rule: the
-// list is non-empty and no entry is empty or blank whitespace.
+// hasEvidence reports whether an evidence list is non-empty and no entry is blank.
 func hasEvidence(evidence []string) bool {
 	if len(evidence) == 0 {
 		return false
@@ -787,32 +597,19 @@ func hasEvidence(evidence []string) bool {
 }
 
 // reason explains why one finding's verdict is not what its fact would have
-// reached, and stays empty when no explanation is owed: a Within or an Over
-// verdict follows from the fact itself, so stating it again would only repeat the
-// finding's own line.
-//
-// With a budget selected the explanation names the specific cause the analysis
-// reported — the shadowing assumption a conditional bound rests on, or the
-// unsupported construct behind an unknown one — because a generic sentence that
-// says only "no supported bound" is the same for every declaration and tells the
-// reader nothing they can act on.
+// reached, and stays empty when a Within or an Over verdict follows from the fact
+// itself. With a budget selected the explanation names the specific cause the
+// analysis reported.
 func reason(budget Budget, declaration Declaration, verdict Verdict) string {
 	if verdict == VerdictWithin || verdict == VerdictOver {
 		return ""
 	}
 	if !budget.Selected() {
-		// Stated once for the run rather than per declaration: no declaration is
-		// compared without a budget, and repeating it on every line would say the
-		// same thing as often as there are declarations.
+		// A missing budget is stated once for the run, not per declaration.
 		return ""
 	}
 	if declaration.Bound.Certainty == analysis.CertaintyConditional {
-		// The conditional bound is the specific cause: it is present, and it rests
-		// on assumptions the file cannot settle, which is what keeps it out of a
-		// pass. Naming which ones the bound lists is what makes the line actionable
-		// — "len(s)" needs the predeclared name not to be shadowed — so the
-		// assumption the analysis stated is carried through rather than replaced by
-		// a generic sentence about assumptions.
+		// The listed assumptions are the actionable part of the cause.
 		if len(declaration.Bound.Assumptions) > 0 {
 			return "conditional bound, not established: it rests on " +
 				strings.Join(declaration.Bound.Assumptions, "; ")
@@ -829,23 +626,20 @@ func reason(budget Budget, declaration Declaration, verdict Verdict) string {
 type Outcome int
 
 const (
-	// OutcomeNone decides nothing. It is the zero Outcome, so a run that
-	// produced no report at all decides nothing rather than reading as a pass.
+	// OutcomeNone decides nothing, and is the zero Outcome.
 	OutcomeNone Outcome = iota
-	// OutcomePass holds that every evaluated declaration is within the budget.
-	// It requires a selected budget, at least one evaluated declaration, no
-	// violation, no conditional or unknown declaration, no unevaluated file, and
-	// no file with a type-checking gap.
+	// OutcomePass holds that every evaluated declaration is within the budget,
+	// with a budget selected, something evaluated, and nothing unresolved.
 	OutcomePass
 	// OutcomeNeedsImprovement holds that at least one declaration is proven to
 	// exceed the budget.
 	OutcomeNeedsImprovement
-	// OutcomeInconclusive holds that the run evaluated nothing, could not
-	// compare every declaration, or could not evaluate every file completely.
+	// OutcomeInconclusive holds that the run evaluated nothing, could not compare
+	// every declaration, or could not evaluate every file completely.
 	OutcomeInconclusive
 )
 
-// String names the outcome, so a report can state it once for the run.
+// String names the outcome for the whole run.
 func (o Outcome) String() string {
 	switch o {
 	case OutcomePass:
@@ -865,41 +659,26 @@ type Summary struct {
 	Outcome Outcome
 	// Budget is the budget the run evaluated against.
 	Budget Budget
-	// Findings holds one finding per evaluated declaration, in the order the
-	// declarations were given.
+	// Findings holds one finding per evaluated declaration, in the order given.
 	Findings []Finding
-	// Counts holds the per-verdict counts of those findings and the split of the
-	// inconclusive ones into the causes that produced them.
+	// Counts holds the per-verdict counts of those findings and their causes.
 	Counts Counts
-	// Gaps counts the files that could not be evaluated at all, so a declaration
-	// in one of them was not compared with the budget.
+	// Gaps counts the files that could not be evaluated at all.
 	Gaps int
 	// TypeGaps counts the files that were analyzed completely but whose own code
-	// the type checker reported a problem in. Their declarations were compared and
-	// keep their findings, but the file is not certified, so the run cannot pass.
+	// the type checker reported a problem in. The file is not certified, so the
+	// run cannot pass.
 	TypeGaps int
-	// Skipped holds the declarations a directive excluded from evaluation entirely,
-	// in the order the declarations were given.
+	// Skipped holds the declarations a directive excluded from evaluation.
 	Skipped []Skipped
-	// Partial holds the declarations a directive narrowed to their remaining direct
-	// statements, in the same order.
+	// Partial holds the declarations a directive narrowed to remaining statements.
 	Partial []Partial
-	// Statements holds the tally of the direct statements those declarations had
-	// assessed.
+	// Statements summarizes direct statements in Partial.
 	Statements StatementCounts
 }
 
-// Counts holds how many evaluated declarations reached each verdict, and the
-// breakdown of the inconclusive ones by cause.
-//
-// The four classes are distinct and none of them is inferred from another: a
-// declaration can be assessed without being established, and an unknown bound is
-// a different thing from a budget that was never selected.
-//
-// A declaration a directive excluded is counted nowhere here. An exclusion removes
-// a unit from evaluation, so counting it as evaluated, within, or unknown would
-// state something the run did not establish; Summary.Skipped and Summary.Partial
-// carry it instead.
+// Counts groups whole declarations by verdict and separately by certainty.
+// Skipped and partially assessed declarations are counted elsewhere.
 type Counts struct {
 	// Evaluated is how many declarations were compared whole.
 	Evaluated int
@@ -907,28 +686,21 @@ type Counts struct {
 	Within int
 	// Over is how many were proven to exceed the budget.
 	Over int
-	// Inconclusive is how many could not be compared: unknown, conditional,
-	// inconsistent, or unevidenced evidence.
+	// Inconclusive is how many could not be compared.
 	Inconclusive int
-	// Assessed is how many carried a supported bound at all, established or
-	// otherwise. It is the number of declarations the analysis said something
-	// definite about.
+	// Assessed is the sum of Established and Conditional.
 	Assessed int
-	// Established is how many carried a bound the analysis established with real
-	// evidence and no assumption.
+	// Established is how many carried an established bound with real evidence.
 	Established int
-	// Conditional is how many carried a bound resting on assumptions. It is a
-	// subset of Assessed and of Inconclusive, never a pass.
+	// Conditional is how many carried a bound resting on assumptions, a subset of
+	// Assessed and of Inconclusive, and never a pass.
 	Conditional int
 	// Unknown is how many carried no supported bound at all.
 	Unknown int
 }
 
-// StatementCounts holds how many direct statements a run's partially checked
-// declarations had assessed, split by what each assessment reached.
-//
-// These are statements, not declarations: a partially checked declaration is never
-// counted in Counts, because it was not compared whole.
+// StatementCounts summarizes the direct statements of partially checked
+// declarations. Total includes missing results and excludes skipped statements.
 type StatementCounts struct {
 	// Total is how many direct statements were assessed at all.
 	Total int
@@ -938,42 +710,17 @@ type StatementCounts struct {
 	Over int
 	// Inconclusive is how many could not be compared.
 	Inconclusive int
-	// Missing is how many had no analysis result at all, so the coverage of their
-	// declarations is incomplete.
+	// Missing is how many had no analysis result at all.
 	Missing int
-	// Excluded is how many direct statements a directive excluded, and so were not
-	// assessed.
+	// Excluded is how many direct statements a directive excluded.
 	Excluded int
 }
 
-// Aggregate decides one run's outcome from what its files produced.
-//
-// gaps counts the files whose declarations were not evaluated at all, and
-// typeGaps counts the files that were analyzed completely but whose own code the
-// type checker reported a problem in. The two are counted apart because they mean
-// different things — one left its declarations unevaluated, the other had them
-// evaluated without certifying them — and both keep the run from passing, because
-// either way part of the evidence is not established.
-//
-// The precedence is fixed and fails closed: a proven violation decides
-// OutcomeNeedsImprovement whatever else the run carries, because a known
-// exceedance outranks a knowledge gap — and an excluded statement's bound is never
-// consulted, so a violation can only come from what was actually assessed;
-// otherwise anything that could not be evaluated — no budget, nothing assessed at
-// all, an unevaluated declaration, a conditional or unknown one, a statement with
-// no result, an unevaluated file, or a type-checking gap — decides
-// OutcomeInconclusive; and only a selected budget with every assessed unit proven
-// within it and nothing left unresolved decides OutcomePass.
-//
-// An exclusion never licenses a pass on its own. A run in which every unit was
-// excluded assessed nothing and stays OutcomeInconclusive, and a run that passes
-// over a partially checked declaration passes for the statements it assessed and
-// not for the declaration as a whole.
-//
-// A gap never erases a proven finding: the violations are still in Summary
-// .Findings, and a file that could not be read does not turn a violation into a
-// pass or a pass into anything else than the truth about the files that were
-// read.
+// Aggregate combines declaration and statement verdicts. A proven overage
+// takes precedence, even when some work could not be checked. gaps counts
+// unevaluated files and typeGaps counts evaluated files with type errors.
+// Either prevents a pass. A partial declaration contributes only the
+// statements that remain after exclusions.
 func Aggregate(budget Budget, run Run, gaps int, typeGaps int) Summary {
 	summary := Summary{
 		Budget:   budget,
@@ -994,11 +741,7 @@ func Aggregate(budget Budget, run Run, gaps int, typeGaps int) Summary {
 		default:
 			summary.Counts.Inconclusive++
 		}
-		// The split of the declarations is counted by what the analysis reported
-		// for them, which is a different question from the verdict: a bound can be
-		// present and still not a fit, and a declaration with no bound at all is
-		// unknown rather than conditional. Established, conditional, and unknown
-		// are disjoint and together are the assessed declarations.
+		// Certainty and the verdict are separate. Without a budget even an established bound is inconclusive.
 		switch {
 		case finding.Fact.Supported() && finding.Fact.Established:
 			summary.Counts.Assessed++
