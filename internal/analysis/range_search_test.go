@@ -169,15 +169,72 @@ func TestRangeSearchRefusesNeighbouringShapes(t *testing.T) {
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			src := rangeFixture(testCase.options...)
-			report, _ := analyzeSource(t, src)
-			if report.IllTyped {
-				t.Fatalf("the fixture does not type check:\n%v", report.TypeErrors)
-			}
-			for _, result := range report.Results {
-				if result.Search != nil {
-					t.Errorf("a %s carries the cases:\n%s", result.Kind, dumpResults(report))
-				}
-			}
+			checkNoSearch(t, src)
 		})
 	}
+}
+
+func checkNoSearch(t *testing.T, src string) {
+	t.Helper()
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("the fixture does not type check:\n%v", report.TypeErrors)
+	}
+	for _, result := range report.Results {
+		if result.Search != nil {
+			t.Errorf("a %s carries the cases:\n%s", result.Kind, dumpResults(report))
+		}
+	}
+}
+
+const membershipSource = `package demo
+
+func Contains(values []int, key int) bool {
+	for _, value := range values {
+		if value == key {
+			return true
+		}
+	}
+	return false
+}
+`
+
+func TestRangeMembership(t *testing.T) {
+	runes := strings.Replace(membershipSource, "values []int, key int", "values string, key rune", 1)
+	for _, tc := range []struct {
+		name, src string
+		strategy  analysis.SearchStrategy
+		unit      string
+	}{
+		{"slice", membershipSource, analysis.SearchRange, ""},
+		{"string", runes, analysis.SearchRuneRange, " in bytes"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkRangeSearch(t, tc.src, tc.strategy, analysis.Dimension{Name: "values", Symbol: "n", Definition: "n = len(values)" + tc.unit})
+			short := strings.ReplaceAll(tc.src, "values", "n")
+			checkRangeSearch(t, short, tc.strategy, analysis.Dimension{Name: "n", Symbol: "m", Definition: "m = len(n)" + tc.unit})
+			collisions := strings.NewReplacer("values", "n", "key", "m", "value", "N").Replace(tc.src)
+			checkRangeSearch(t, collisions, tc.strategy, analysis.Dimension{Name: "n", Symbol: "M", Definition: "M = len(n)" + tc.unit})
+
+			for _, change := range []struct{ name, old, replacement string }{
+				{"named result", ") bool {", ") (found bool) {"},
+				{"wrong match", "return true", "return false"},
+				{"wrong miss", "return false", "return true"},
+				{"shadowed true", "package demo", "package demo\nvar true = false"},
+				{"shadowed false", "package demo", "package demo\nvar false = true"},
+				{"shadowed bool", "package demo", "package demo\ntype bool interface{}"},
+				{"match expression", "return true", "return !false"},
+				{"miss expression", "return false", "return !true"},
+				{"shadowed parameter", "_, value := range values {\n\t\tif value", "_, values := range values {\n\t\tif values"},
+			} {
+				t.Run(change.name, func(t *testing.T) {
+					checkNoSearch(t, strings.Replace(tc.src, change.old, change.replacement, 1))
+				})
+			}
+			reversed := strings.NewReplacer("return true", "return false", "return false", "return true")
+			checkNoSearch(t, reversed.Replace(tc.src))
+			checkNoSearch(t, strings.Replace(tc.src, "return true", "return found()", 1)+"\nfunc found() bool {return false}\n")
+		})
+	}
+	checkNoSearch(t, strings.Replace(membershipSource, "_, value :=", "value, _ :=", 1))
 }

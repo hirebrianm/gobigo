@@ -125,15 +125,7 @@ func TestRuneSearchRefusesNeighbouringShapes(t *testing.T) {
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			src := runeFixture(testCase.options...)
-			report, _ := analyzeSource(t, src)
-			if report.IllTyped {
-				t.Fatalf("the fixture does not type check:\n%v", report.TypeErrors)
-			}
-			for _, result := range report.Results {
-				if result.Search != nil {
-					t.Errorf("a %s carries the cases:\n%s", result.Kind, dumpResults(report))
-				}
-			}
+			checkNoSearch(t, src)
 		})
 	}
 }

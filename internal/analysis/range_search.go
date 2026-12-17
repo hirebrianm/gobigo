@@ -10,19 +10,19 @@ const rangeSearchCause = "a range scan has separate best and worst cases"
 
 const rangeSearchReason = "a first match can stop the scan early, so no single tight bound covers every input"
 
-// Both range forms return the current index on a match and -1 on a miss.
-// Neither one calls len, so a sibling cannot shadow the length operation.
+// A range search returns the first matching index or a membership flag.
+// Neither form calls len, so a sibling cannot shadow the length operation.
 func (a *analyzer) rangeSearchFacts(declaration *ast.FuncDecl) (SearchCases, bool) {
 	if declaration == nil || declaration.Recv != nil || declaration.Body == nil ||
 		declaration.Type.TypeParams != nil || a.declarationHasProblems(declaration) {
 		return SearchCases{}, false
 	}
 	values, key, strategy, ok := a.rangeSearchShape(declaration)
-	if !ok || !a.resultIsPlainInt(declaration) {
+	if !ok {
 		return SearchCases{}, false
 	}
 	body := declaration.Body.List
-	if len(body) != 2 || !searchReturnsMissing(body[1]) {
+	if len(body) != 2 {
 		return SearchCases{}, false
 	}
 	loop, ok := body[0].(*ast.RangeStmt)
@@ -30,8 +30,15 @@ func (a *analyzer) rangeSearchFacts(declaration *ast.FuncDecl) (SearchCases, boo
 		return SearchCases{}, false
 	}
 	index, element, ok := a.rangeSearchVariables(loop, strategy)
-	if !ok || rangeSearchShadows(index, element, values, key) ||
-		!a.rangeSearchGuard(loop.Body, key, index, element) {
+	if !ok || rangeSearchShadows(index, element, values, key) {
+		return SearchCases{}, false
+	}
+	want := a.rangeMatchResult(declaration, index, body[1])
+	if want == nil {
+		return SearchCases{}, false
+	}
+	condition, ok := a.firstMatchGuard(loop.Body, want)
+	if !ok || a.objectOf(condition.X) != element || a.objectOf(condition.Y) != key {
 		return SearchCases{}, false
 	}
 	symbol := searchSymbolFor(values.Name(), key.Name(), index.Name(), element.Name())
@@ -39,6 +46,30 @@ func (a *analyzer) rangeSearchFacts(declaration *ast.FuncDecl) (SearchCases, boo
 		return runeSearchCases(values, symbol), true
 	}
 	return rangeSearchCases(values, symbol), true
+}
+
+// Check the result type and the miss before choosing the required match.
+// A named index pairs with -1. A blank index pairs true with false.
+func (a *analyzer) rangeMatchResult(declaration *ast.FuncDecl, index *types.Var, statement ast.Stmt) types.Object {
+	if index.Name() != "_" {
+		if a.resultIsPlainInt(declaration) && searchReturnsMissing(statement) {
+			return index
+		}
+		return nil
+	}
+	results := declaration.Type.Results
+	if results == nil || len(results.List) != 1 || len(results.List[0].Names) != 0 ||
+		!a.isPredeclared(results.List[0].Type, types.Typ[types.Bool]) {
+		return nil
+	}
+	returnStatement, ok := statement.(*ast.ReturnStmt)
+	if !ok || len(returnStatement.Results) != 1 {
+		return nil
+	}
+	if !a.objectIs(returnStatement.Results[0], types.Universe.Lookup("false")) {
+		return nil
+	}
+	return types.Universe.Lookup("true")
 }
 
 // The parameter types determine the range strategy and its unit of size.
@@ -52,7 +83,7 @@ func (a *analyzer) rangeSearchShape(declaration *ast.FuncDecl) (*types.Var, *typ
 	return nil, nil, SearchScan, false
 }
 
-// Both variables must be fresh. The second is an int for slices and a rune for strings.
+// Go records a fresh int definition even for a discarded range index.
 func (a *analyzer) rangeSearchVariables(loop *ast.RangeStmt, strategy SearchStrategy) (*types.Var, *types.Var, bool) {
 	if loop.Key == nil || loop.Value == nil {
 		return nil, nil, false
@@ -85,15 +116,6 @@ func rangeSearchShadows(index, element, values, key *types.Var) bool {
 		}
 	}
 	return false
-}
-
-// The guard compares the current element to the key and returns its index.
-func (a *analyzer) rangeSearchGuard(body *ast.BlockStmt, key, index, element *types.Var) bool {
-	condition, ok := a.firstMatchGuard(body, index)
-	if !ok {
-		return false
-	}
-	return a.objectOf(condition.X) == element && a.objectOf(condition.Y) == key
 }
 
 func rangeSearchCases(values *types.Var, symbol string) SearchCases {

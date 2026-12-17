@@ -428,7 +428,26 @@ func TestScanHelpDescribesTheTwoCases(t *testing.T) {
 }
 
 func TestRangeSearchGuide(t *testing.T) {
-	src := strings.ReplaceAll(analysisGuideBlock(t, "### First match with range", "go"), "    ", "\t")
+	find := analysisGuideBlock(t, "### First match with range", "go")
+	locate := analysisGuideBlock(t, "### Finding a rune", "go")
+	contains := analysisGuideBlock(t, "### Testing membership", "go")
+	for _, tc := range []struct {
+		name, function, source, size string
+	}{
+		{"slice index", "Find", find, "n = len(values)"},
+		{"byte offset", "Locate", locate, "n = len(text) in bytes"},
+		{"slice membership", "Contains", contains, "n = len(values)"},
+		{"rune membership", "Contains", strings.Replace(contains, "values []int, key int", "values string, key rune", 1), "n = len(values) in bytes"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := strings.ReplaceAll(tc.source, "    ", "\t")
+			checkRangeGuide(t, tc.function, src, tc.size)
+		})
+	}
+}
+
+func checkRangeGuide(t *testing.T, function, src, size string) {
+	t.Helper()
 	t.Run("budget", func(t *testing.T) {
 		doc := checkedBudgetJSON(t, src, checkInconclusive)
 		if doc.Counts.Unknown != 1 || doc.Counts.Established != 0 || doc.Counts.Inconclusive != 1 {
@@ -440,8 +459,11 @@ func TestRangeSearchGuide(t *testing.T) {
 		out, err, code := execute(t, command, "--package", "find.go")
 		if code != exitSuccess || err != "" || !strings.Contains(out, "two established cases") ||
 			!strings.Contains(out, "best: Θ(1)") || !strings.Contains(out, "worst: Θ(1 + n)") ||
-			strings.Contains(out, "assuming:") || strings.Contains(out, "(conditional)") {
+			!strings.Contains(out, size) || strings.Contains(out, "assuming:") || strings.Contains(out, "(conditional)") {
 			t.Fatalf("%s returned %d, stderr %q\n%s", command, code, err, out)
+		}
+		if command == "explain" && strings.HasSuffix(size, " in bytes") && !strings.Contains(out, "UTF-8") {
+			t.Errorf("missing decoding cost in %s", out)
 		}
 	}
 	path := filepath.Join(root, "find.go")
@@ -449,39 +471,13 @@ func TestRangeSearchGuide(t *testing.T) {
 		if _, err, code := execute(t, "annotate", "--detail="+detail, "find.go"); code != exitSuccess {
 			t.Fatalf("annotate %s returned %d: %s", detail, code, err)
 		}
-		block := summaryBlock(t, readFileString(t, path), "// gobigo| Function: Find\n")
+		block := summaryBlock(t, readFileString(t, path), "// gobigo| Function: "+function+"\n")
 		if !strings.Contains(block, "Time (best): Θ(1)\n") || !strings.Contains(block, "Time (worst): Θ(1 + n)\n") ||
-			strings.Contains(block, "Assumptions:") || strings.Contains(block, "Time:") {
+			!strings.Contains(block, "Input size: "+size+"\n") || strings.Contains(block, "Assumptions:") || strings.Contains(block, "Time:") {
 			t.Errorf("unexpected %s summary:\n%s", detail, block)
 		}
 	}
 	if _, err, code := execute(t, "strip", "find.go"); code != exitSuccess || readFileString(t, path) != src {
 		t.Errorf("strip did not restore find.go, exit %d: %s", code, err)
-	}
-}
-
-func TestRuneSearchGuide(t *testing.T) {
-	src := strings.ReplaceAll(analysisGuideBlock(t, "### Finding a rune", "go"), "    ", "\t")
-	t.Run("budget", func(t *testing.T) {
-		d := checkedBudgetJSON(t, src, checkInconclusive)
-		if d.Counts.Unknown != 1 || d.Counts.Established != 0 || d.Counts.Inconclusive != 1 {
-			t.Errorf("case bounds leaked into budget: %+v", d.Counts)
-		}
-	})
-	root := workspace(t, map[string]string{"locate.go": src})
-	out, err, code := execute(t, "explain", "locate.go")
-	if code != exitSuccess || err != "" || !strings.Contains(out, "two established cases") ||
-		!strings.Contains(out, "n = len(text) in bytes") || !strings.Contains(out, "UTF-8") ||
-		strings.Contains(out, "assuming:") {
-		t.Fatalf("explain exit %d, stderr %q\n%s", code, err, out)
-	}
-	if _, err, code = execute(t, "annotate", "--detail=summary", "locate.go"); code != exitSuccess {
-		t.Fatalf("annotate exit %d: %s", code, err)
-	}
-	block := summaryBlock(t, readFileString(t, filepath.Join(root, "locate.go")), "// gobigo| Function: Locate\n")
-	for _, want := range []string{"Input size: n = len(text) in bytes", "Time (best): Θ(1)\n", "Time (worst): Θ(1 + n)\n"} {
-		if !strings.Contains(block, want) {
-			t.Errorf("missing %s in %s", want, block)
-		}
 	}
 }

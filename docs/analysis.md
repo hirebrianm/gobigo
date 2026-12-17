@@ -8,7 +8,7 @@ Start with [worked reports](analysis-report.md) or find the relevant rule.
 | Topic | Patterns |
 | --- | --- |
 | Scalars | [Conversions](#fixed-width-scalar-conversions), [nil](#comparisons-with-nil), [switches](#one-flat-integer-switch), [guards](#one-scalar-guard-return), [strings](#constant-string-returns) |
-| Slices | [Capacity](#slice-capacity), [range](#slice-traversal-counts), [fixed work per element](#fixed-work-per-slice-element), [indexed sums](#indexed-slice-sums), [first match](#first-match-with-range), [two traversals](#two-sequential-traversals) |
+| Slices | [Capacity](#slice-capacity), [range](#slice-traversal-counts), [fixed work per element](#fixed-work-per-slice-element), [indexed sums](#indexed-slice-sums), [first match](#first-match-with-range), [membership](#testing-membership), [two traversals](#two-sequential-traversals) |
 | Counts | [Fixed loops](#fixed-count-loops), [integer loops](#loops-over-an-integer-parameter), [digits](#fixed-base-digit-loops), [bytes](#reading-a-string-length), [runes](#counting-runes-in-a-string), [rune search](#finding-a-rune), [cumulative work](#cumulative-work-per-body-statement) |
 | Pairs | [Equal pairs](#equal-pair-scan), [nested ranges](#nested-slice-ranges) |
 | Halving | [Loops](#halving-an-integer), [powers](#exponentiation-by-squaring), [binary search](#iterative-binary-search), [half-open search](#half-open-binary-search) |
@@ -775,6 +775,30 @@ last rune requires a full scan of between `ceil(n/4)` and `n` steps, taking
 **Θ(1 + n)** time. Empty input still pays the setup cost. As with the
 [slice search](#first-match-with-range), the constant-time budget stays
 inconclusive because the declaration has two cases.
+
+### Testing membership
+
+When you only need to know whether a value occurs, discard the position with
+`_`. Save this as `contains.go` and run `gobigo explain contains.go`.
+
+```go
+package demo
+
+func Contains(values []int, key int) bool {
+    for _, value := range values {
+        if value == key {
+            return true
+        }
+    }
+    return false
+}
+```
+
+The first element can settle the question in **Θ(1)** time. A miss or a first
+match at the end takes **Θ(1 + n)** time. The same loop works with
+`values string, key rune`. Then `n` counts [bytes](#finding-a-rune) instead of
+slice elements. Both forms use the built-in `bool`, `true` and `false`.
+Use `--package` to check for names shadowed in sibling files.
 
 ### Iterative binary search
 

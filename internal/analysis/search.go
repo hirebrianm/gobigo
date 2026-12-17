@@ -245,8 +245,9 @@ func isMinusOne(expr ast.Expr) bool {
 	return ok && unary.Op == token.SUB && isIntegerLiteral(unary.X, searchUnit)
 }
 
-// Both scans return the current index on equality. Each caller checks its own operands.
-func (a *analyzer) firstMatchGuard(body *ast.BlockStmt, index *types.Var) (*ast.BinaryExpr, bool) {
+// A match returns the loop index or the predeclared true. The caller
+// checks that the equality compares the expected operands.
+func (a *analyzer) firstMatchGuard(body *ast.BlockStmt, want types.Object) (*ast.BinaryExpr, bool) {
 	if body == nil || len(body.List) != 1 {
 		return nil, false
 	}
@@ -256,7 +257,7 @@ func (a *analyzer) firstMatchGuard(body *ast.BlockStmt, index *types.Var) (*ast.
 		return nil, false
 	}
 	returnStatement, ok := statement.Body.List[0].(*ast.ReturnStmt)
-	if !ok || len(returnStatement.Results) != 1 || a.objectOf(returnStatement.Results[0]) != index {
+	if !ok || len(returnStatement.Results) != 1 || !a.objectIs(returnStatement.Results[0], want) {
 		return nil, false
 	}
 	condition, ok := statement.Cond.(*ast.BinaryExpr)
@@ -264,6 +265,12 @@ func (a *analyzer) firstMatchGuard(body *ast.BlockStmt, index *types.Var) (*ast.
 		return nil, false
 	}
 	return condition, true
+}
+
+// Compare objects because a declaration can shadow true or false.
+func (a *analyzer) objectIs(expr ast.Expr, want types.Object) bool {
+	ident, ok := expr.(*ast.Ident)
+	return ok && a.evidence.object(ident) == want
 }
 
 // searchGuard checks that the loop compares the element at the scan's own index against
