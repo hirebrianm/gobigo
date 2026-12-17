@@ -123,6 +123,11 @@ reasons for unknown costs and counts the rest. Use `gobigo explain` for full det
 
 ### Writing safely
 
+GoBigO supports writing changes on macOS and Linux. On systems without
+[verified file replacement](architecture.md#atomic-writeback-and-conflict-detection), use `--dry-run` to preview
+the diff. If a file needs to change, an attempted write on an unsupported platform
+leaves it untouched and exits with status 1.
+
 Only selected, eligible regular files can change. Malformed or protected regions stay
 intact. Unchanged files keep their identity and modification time. GoBigO checks for
 conflicts before an atomic rename per file. Another writer can still intervene because

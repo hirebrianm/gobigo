@@ -70,7 +70,7 @@ gobigo annotate --dry-run examples/traversal.go
 gobigo strip --dry-run examples/traversal.go
 ```
 
-Review the diff before removing `--dry-run` to write changes.
+On macOS and Linux, review the diff before removing `--dry-run` to write changes.
 See [commands and flags](docs/cli.md) and [annotation safety](docs/cli.md#annotate-and-strip-commands).
 
 ## Status and guides
