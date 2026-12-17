@@ -75,17 +75,17 @@ See [commands and flags](docs/cli.md) and [annotation safety](docs/cli.md#annota
 
 ## Status and guides
 
-[Milestones through M8](docs/concept.md#package-analysis-and-next-milestones) are implemented.
-GoBigO checks each file independently by default. Use
-[`--package`](docs/cli.md#package-analysis) to include neighboring definitions.
-Conditional bounds list their assumptions. Unproved costs stay unknown.
+GoBigO checks each file independently by default and leaves unproved costs unknown.
+Use [`--package`](docs/cli.md#package-analysis) to include neighboring definitions.
+Conditional bounds list their assumptions. See [project progress](docs/concept.md#package-analysis-and-next-milestones)
+for the latest supported patterns.
 
 - [Run seven examples](examples/README.md) and [understand the results](docs/analysis.md).
 - [Check a budget](docs/check.md) or [compare two revisions](docs/check.md#compare-two-revisions).
   Exit codes are `0` for success, `1` for an error, `2` for a violation and `3` for
   an inconclusive result. A bare `gobigo check ./...` inventories declarations and
   exits `3` because no budget was selected.
-- [Browse all guides](docs/README.md), including development, QA and the roadmap.
+- [Browse all guides](docs/README.md), including development, QA and design notes.
 
 ## License
 

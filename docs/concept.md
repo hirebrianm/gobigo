@@ -249,7 +249,7 @@ Additional implemented rules extend those reference cases.
 
 ### Package analysis and next milestones
 
-The following milestones are implemented.
+These milestones are implemented.
 
 - **M6.5** adds [read-only package analysis](cli.md#package-analysis). Sibling files
   can resolve aliases and [scalar calls](analysis.md#one-call-one-leaf). Imported
@@ -268,10 +268,12 @@ The following milestones are implemented.
 - **M8** reduces the cost of reading large reports and adds
   [fuzz tests for JSON input and annotation removal](development.md#exercise-difficult-inputs).
   Validation includes the Go standard library, command-line tools and third-party packages.
-
-| Planned milestone | Focus |
-| --- | --- |
-| M9 | Simplify the code and guides, verify the quickstart and review release readiness. |
+- **M9** simplifies the [quickstart](../README.md#quickstart) and makes the CLI report
+  an error when it cannot write a complete report. The analyzer now recognizes
+  [decreasing recursion](analysis.md#decreasing-by-one),
+  [fixed-base digit loops](analysis.md#fixed-base-digit-loops),
+  [direct `return nil`](analysis.md#direct-returns-of-existing-values) and
+  [a fixed number of calls to a slice scan](analysis.md#a-fixed-number-of-scans).
 
 The [self-check](development.md#the-advisory-self-check-trial) stays advisory while we
 measure proof coverage and stability.

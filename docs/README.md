@@ -21,7 +21,7 @@ Start with the [quickstart](../README.md#quickstart) or [run the examples](../ex
 - [Development and QA](development.md) covers local tools, required checks and CI.
 - [Architecture](architecture.md) follows source selection, analysis and safe writes.
 - [Annotation specification](annotations.md) defines ownership, formatting and preservation guarantees.
-- [Design and roadmap](concept.md) explains the cost model, scope and planned work.
+- [Design notes](concept.md) explain the cost model, scope and [milestones](concept.md#package-analysis-and-next-milestones).
 
 ## Known limits
 
@@ -29,5 +29,4 @@ GoBigO checks each file independently unless you request [package analysis](cli.
 Neither mode loads dependencies. Unresolved calls, dynamic dispatch, concurrency and
 data-dependent work can leave costs unknown. Check the assumptions beside each result,
 especially when another file could [change the meaning of a name](check.md#when-selected-files-disagree-about-a-type).
-A complexity bound describes
-how work grows with input size. Use measurements for elapsed time on a particular system.
+A bound describes how work grows with input size. Measure elapsed time on the target system.
