@@ -323,6 +323,90 @@ func TestCheckJSONWriterErrors(t *testing.T) {
 	}
 }
 
+const digitPolicySource = `package demo
+
+func Digits(n int) int {
+	total := 0
+	for n > 0 { total += n % 10; n /= 10 }
+	return total
+}
+`
+
+func checkedBudgetJSON(t *testing.T, src string, wantCode int) checkreport.Report {
+	t.Helper()
+	root := workspace(t, map[string]string{"demo.go": src})
+	before := snapshotTree(t, root)
+	stdout, stderr, code := execute(t, "check", "--json", "--max-time="+budgetToken, "demo.go")
+	requireTreeUnchanged(t, root, before)
+	if code != wantCode {
+		t.Fatalf("check returned %d, want %d (stderr %q)", code, wantCode, stderr)
+	}
+	doc, err := checkreport.Decode([]byte(stdout))
+	if err != nil {
+		t.Fatalf("strict reader rejected check output: %v\n%s", err, stdout)
+	}
+	return doc
+}
+
+func TestCheckJSONBoundsReachPolicy(t *testing.T) {
+	doc := checkedBudgetJSON(t, digitPolicySource+`
+func Factorial(n int) int { if n <= 1 { return 1 }; return n * Factorial(n-1) }
+func Close() error { return nil }
+`, checkNeedsImprovement)
+	if doc.Outcome != "needs_improvement" || doc.Budget != "constant" ||
+		doc.Counts != (checkreport.Counts{Evaluated: 3, Over: 2, Inconclusive: 1, Established: 2, Conditional: 1}) {
+		t.Errorf("outcome %q for %q budget with counts %+v", doc.Outcome, doc.Budget, doc.Counts)
+	}
+	byName := map[string]checkreport.Finding{}
+	for _, finding := range doc.Findings {
+		byName[finding.Name] = finding
+	}
+	for _, want := range []struct{ name, growth, certainty, verdict string }{
+		{"func Factorial", "linear", "established", "over"},
+		{"func Digits", "logarithmic", "established", "over"},
+		{"func Close", "constant", "conditional", "inconclusive"},
+	} {
+		got := byName[want.name]
+		if got.Time.Growth != want.growth || got.Time.Certainty != want.certainty || got.Verdict != want.verdict {
+			t.Errorf("got %+v, want %+v", got, want)
+		}
+	}
+}
+
+func TestCheckJSONSkipCheckScopesTheBudget(t *testing.T) {
+	const loop, ret = "for n > 0", "return total"
+	for _, tc := range []struct {
+		excluded, assessed       string
+		code                     int
+		outcome, verdict, growth string
+		over                     int
+	}{
+		{loop, ret, exitSuccess, "pass", "within", "constant", 0},
+		{ret, loop, checkNeedsImprovement, "needs_improvement", "over", "logarithmic", 1},
+	} {
+		t.Run(tc.excluded, func(t *testing.T) {
+			src := strings.Replace(digitPolicySource, tc.excluded, "//gobigo:skip-check reviewed separately\n\t"+tc.excluded, 1)
+			doc := checkedBudgetJSON(t, src, tc.code)
+			want := checkreport.Statements{Total: 2, Within: 2 - tc.over, Over: tc.over, Excluded: 1}
+			if doc.Outcome != tc.outcome || doc.Counts != (checkreport.Counts{}) || doc.Statements != want ||
+				len(doc.Findings)+len(doc.Skipped) != 0 || len(doc.Partial) != 1 {
+				t.Fatalf("want partial %s with %+v, got %+v", tc.outcome, want, doc)
+			}
+			part := doc.Partial[0]
+			if part.Name != "func Digits" || part.Time.Growth != "logarithmic" || len(part.Excluded) != 1 ||
+				part.Excluded[0].Line != lineOf(t, src, tc.excluded) || part.Excluded[0].Reason != "reviewed separately" ||
+				len(part.Assessed) != 2 {
+				t.Fatalf("incorrect exclusion or declaration context: %+v", part)
+			}
+			first, last := part.Assessed[0], part.Assessed[1]
+			if first.Line != lineOf(t, src, "total := 0") || first.Verdict != "within" || first.Time.Growth != "constant" ||
+				last.Line != lineOf(t, src, tc.assessed) || last.Verdict != tc.verdict || last.Time.Growth != tc.growth {
+				t.Errorf("incorrect remaining statements: %+v", part.Assessed)
+			}
+		})
+	}
+}
+
 func TestCheckJSONRejectsUnrepresentablePaths(t *testing.T) {
 	for _, selected := range []bool{true, false} {
 		var out, errout strings.Builder
