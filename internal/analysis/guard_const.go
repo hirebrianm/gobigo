@@ -2,27 +2,25 @@ package analysis
 
 import (
 	"go/ast"
+	"go/token"
 	"go/types"
 )
 
 // Check every condition and return, including paths skipped on some inputs.
-// A sequence of early returns may end with an else-if chain. Once an else
-// appears, no statements may follow the chain.
+// The body may start with short declarations and each guard may declare
+// its own variables. A sequence of early returns may end with an
+// else-if chain. Once an else appears, no statements may follow the chain.
 func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool) {
 	if declaration == nil || declaration.Body == nil {
 		return classification{}, false
 	}
 	list := declaration.Body.List
-	if len(list) == 0 {
-		return classification{}, false
-	}
-	first, ok := list[0].(*ast.IfStmt)
-	if !ok || !a.guardSignature(declaration, first.Cond) || a.declarationHasProblems(declaration) {
+	prefix, first := guardStart(list)
+	if first == nil || !a.guardSignature(declaration, first.Cond) || a.declarationHasProblems(declaration) {
 		return classification{}, false
 	}
 	// Keep only the assumptions. Each path can be checked as we reach it.
 	var assumptions []string
-	guards := 0
 	accept := func(part classification) bool {
 		if !constantPerEvaluation(part) {
 			return false
@@ -30,6 +28,14 @@ func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool
 		assumptions = appendAssumptions(assumptions, part.assumptions...)
 		return true
 	}
+	for _, decl := range list[:prefix] {
+		if !accept(a.classifyStatement(decl)) {
+			return classification{}, false
+		}
+	}
+	list = list[prefix:]
+	guards := 0
+	declared := prefix > 0
 	for {
 		if len(list) == 0 {
 			return classification{}, false
@@ -43,8 +49,16 @@ func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool
 			break
 		}
 		branch, ok := stmt.(*ast.IfStmt)
-		if !ok || branch.Init != nil || !isBooleanType(a.evidence.typeOf(branch.Cond)) {
+		if !ok || !isBooleanType(a.evidence.typeOf(branch.Cond)) {
 			return classification{}, false
+		}
+		// An optional short declaration as the guard initializer.
+		if branch.Init != nil {
+			init, ok := branch.Init.(*ast.AssignStmt)
+			if !ok || init.Tok != token.DEFINE || !accept(a.classifyStatement(init)) {
+				return classification{}, false
+			}
+			declared = true
 		}
 		guarded := guardReturn(branch.Body)
 		if guarded == nil || !accept(a.classifyExpr(branch.Cond)) || !accept(a.classifyStatement(guarded)) {
@@ -68,22 +82,31 @@ func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool
 		break
 	}
 
-	var evidence []string
-	var reason string
-	if guards == 1 {
-		evidence = guardEvidence()
-		reason = guardReason(declaration.Name.Name)
-	} else {
-		evidence = []string{
-			"the source fixes the maximum number of conditions tested",
-			"each condition and every possible return takes constant time",
-		}
-		reason = declaration.Name.Name + " tests a bounded number of conditions and executes one return, so the call takes Θ(1)"
-	}
+	evidence, reason := guardExplanation(declaration.Name.Name, guards, declared)
 	if len(assumptions) > 0 {
 		return conditionalConstant(evidence, assumptions, reason), true
 	}
 	return constant(evidence, reason), true
+}
+
+// Find the first guard before classifying any leading short declarations.
+func guardStart(list []ast.Stmt) (int, *ast.IfStmt) {
+	declared := 0
+	for declared < len(list) {
+		decl, ok := list[declared].(*ast.AssignStmt)
+		if !ok || decl.Tok != token.DEFINE {
+			break
+		}
+		declared++
+	}
+	if declared == len(list) {
+		return 0, nil
+	}
+	guard, ok := list[declared].(*ast.IfStmt)
+	if !ok {
+		return 0, nil
+	}
+	return declared, guard
 }
 
 // guardReturn reports the one return of one block, or nil when the block is not
@@ -157,6 +180,23 @@ func (a *analyzer) nilTestedParameters(condition ast.Expr) map[*types.Var]bool {
 		return true
 	})
 	return tests
+}
+
+func guardExplanation(name string, guards int, declared bool) ([]string, string) {
+	switch {
+	case declared:
+		return []string{
+			"the source bounds how many short declarations and conditions can run",
+			"each short declaration, condition and possible return takes constant time",
+		}, name + " takes Θ(1) time because the short declarations, tests and return have bounded cost"
+	case guards == 1:
+		return guardEvidence(), guardReason(name)
+	default:
+		return []string{
+			"the source fixes the maximum number of conditions tested",
+			"each condition and every possible return takes constant time",
+		}, name + " tests a bounded number of conditions and executes one return, so the call takes Θ(1)"
+	}
 }
 
 func guardEvidence() []string {

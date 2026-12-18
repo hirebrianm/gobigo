@@ -196,19 +196,19 @@ still prevents a pass, and with no budget the same flag gives an inventory from 
 ## An actual budget report
 
 Run `gobigo check --max-time=constant width.go` on the
-[Width example](analysis-report.md). Its branch leaves the cost unknown, so the
-check exits 3.
+[Width example](analysis-report.md). The bound depends on an assumption
+about `len`, so the verdict stays inconclusive and the command exits with `3`.
 
 ```text
 Note: check evaluates the named functions and methods against the budget you select and
       reports the time bound per invocation of each. Files are checked in isolation, so
       a declaration whose bound the analysis could not establish stays inconclusive.
-  width.go: func Width, line 5: unknown
-      Width is not a supported constant-time function: conditional execution is not
-      supported; how many times a branch runs depends on the condition's value, which
-      this analysis does not evaluate
+  width.go: func Width, line 5: Θ(1) (conditional)
+      conditional bound, not established: it rests on the predeclared name is not
+      shadowed by a declaration in another file of the same package, which this analysis
+      cannot read
 budget: constant time O(1) per invocation, selected with --max-time=constant
-evaluated 1 declaration: 0 within, 0 over, 1 inconclusive (0 established, 0 conditional, 1 unknown)
+evaluated 1 declaration: 0 within, 0 over, 1 inconclusive (0 established, 1 conditional, 0 unknown)
 0 files could not be evaluated, 0 with a type-checking gap
 outcome: inconclusive
 ```
@@ -250,11 +250,11 @@ outcome: pass
 Without a budget, `gobigo check width.go` reports the same bound and explains exit 3.
 
 ```text
-  width.go: func Width, line 5: unknown
+  width.go: func Width, line 5: Θ(1) (conditional)
 budget: none selected
 no budget selected; this release evaluates a constant time budget only. Use
 --max-time=constant to evaluate against it.
-evaluated 1 declaration: 0 within, 0 over, 1 inconclusive (0 established, 0 conditional, 1 unknown)
+evaluated 1 declaration: 0 within, 0 over, 1 inconclusive (0 established, 1 conditional, 0 unknown)
 0 files could not be evaluated, 0 with a type-checking gap
 outcome: inconclusive
 ```

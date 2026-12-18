@@ -103,6 +103,6 @@ for the same input and analysis context.
 ## A full report
 
 [Read the worked report](analysis-report.md) to compare the summary and detailed
-evidence for a slice sum, a scalar function and a declaration with an unknown cost.
+evidence for a slice sum, a scalar function and a conditional bound.
 
 [Documentation index](README.md)

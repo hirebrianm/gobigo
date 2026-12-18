@@ -23,6 +23,8 @@ func bothWays(lo, hi int) int { if lo > hi { return lo } else { return hi }; ret
 // Conditions and returns the rules do cover: a boolean parameter, a named
 // integer type, calls of a scalar leaf, and reads carried as assumptions.
 func (r Rank) own() int { if r < 0 { return 0 }; return int(r) }
+func seeded(lo, hi int) int { if mid := lo; mid > hi { return mid }; return hi }
+func extra(lo, hi int) int { total := lo; if lo > hi { return total }; return hi }
 func chained(lo, mid, hi int) int { if lo > mid { return lo } else if mid > hi { return mid } else { return hi } }
 func sign(ok bool) int { if !ok { return 0 }; return 1 }
 func rank(r Rank) int { if r < 0 { return -1 }; return 1 }
@@ -54,14 +56,12 @@ func named(lo, hi int) (out int) { if lo > hi { return lo }; return hi }
 func listy(lo, hi int) []int { if lo > hi { return nil }; return nil }
 
 // Refused arms and conditions: a type error, a string comparison, an arm that
-// does only something else, an else holding two statements, an
-// initializer, and arms that no rule can bound.
+// does only something else, an else holding two statements and an
+// arm that no rule can bound.
 func broken(lo, hi int) int { if lo > hi { return "wide" }; return hi }
 func widened(lo, hi int) int { if text == otherText { return 1 }; return 0 }
 func guarded(lo, hi int) int { if lo > hi { println(lo) }; return hi }
 func otherwise(lo, hi int) int { if lo > hi { return lo } else { println(hi); return hi } }
-func seeded(lo, hi int) int { if mid := lo; mid > hi { return mid }; return hi }
-func extra(lo, hi int) int { total := lo; if lo > hi { return total }; return hi }
 func opaque(lo, hi int) int { if lo > hi { return opaqueCall(lo) }; return hi }
 
 // Not a scalar leaf, so a call of it carries no bound and no arm can be proved.
@@ -112,10 +112,10 @@ func TestGuardReturnConstantTime(t *testing.T) {
 		{"func guarded", boundUnknown},
 		{"func otherwise", boundUnknown},
 		{"func chained", establishedBound},
-		{"func seeded", boundUnknown},
+		{"func seeded", establishedBound},
 		{"func opaque", boundUnknown},
 		{"func stepped", boundUnknown},
-		{"func extra", boundUnknown},
+		{"func extra", establishedBound},
 		{"func dup", boundUnknown},
 	} {
 		result := findResult(t, report, guardFile, analysis.TargetFunction, expectation.anchor)
@@ -265,7 +265,7 @@ func TestGuardSequence(t *testing.T) {
 		{"later callback", "if x<0{return 0};if work(){return 1};return 2", boundUnknown, 0},
 		{"later arm", "if x<0{return 0}else if x==0{return call()}else{return 2}", boundUnknown, 0},
 		{"final arm", "if x<0{return 0};if x==0{return 1};return call()", boundUnknown, 0},
-		{"later initializer", "if x<0{return 0};if y:=x;y>0{return y};return 1", boundUnknown, 0},
+		{"later initializer", "if x<0{return 0};if y:=x;y>0{return y};return 1", establishedBound, 0},
 		{"extra work", "if x<0{return 0};if x==0{x++;return x};return 2", boundUnknown, 0},
 		{"trailing return", "if x<0{return 0};if x==0{return 1}else{return 2};return 3", boundUnknown, 0},
 	} {
@@ -283,6 +283,47 @@ func TestGuardSequence(t *testing.T) {
 				proof := r.Reason + " " + strings.Join(r.Time.Evidence, " ")
 				if strings.Contains(proof, "one condition") || strings.Contains(proof, "two paths") || strings.Contains(proof, "one boolean condition") {
 					t.Errorf("single-guard explanation for a chain: %s", proof)
+				}
+			}
+		})
+	}
+}
+
+func TestGuardDeclarations(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, want string
+		assumptions      int
+	}{
+		{"prefix", "d:=x+1; y:=d+d;if y<0{return d};return y", establishedBound, 0},
+		{"prefix and initializer", "n:=len(a);if k:=cap(a);k>n{return k-n};return 0", conditionalBound, 2},
+		{"single initializer", "if n:=len(a);n>0{return n}else{return 0}", conditionalBound, 1},
+		{"else if", "if x<0{return 0}else if k:=cap(a);k<x{return k}else{return x}", conditionalBound, 1},
+		{"repeated", "if k:=len(a);k==x{return x};if j:=len(a);j<1{return 1};return 2", conditionalBound, 1},
+		{"several values", "if m,n:=x,x+1;m<n{return m};return x", establishedBound, 0},
+		{"opaque prefix", "d:=call();if x>0{return d};return x", boundUnknown, 0},
+		{"later prefix", "d:=x;y:=call();if d>0{return y};return 1", boundUnknown, 0},
+		{"opaque init", "if k:=call();k==x{return k};return x", boundUnknown, 0},
+		{"later callback", "if x==1{return 0}else if k:=call();k==x{return 1}else{return x}", boundUnknown, 0},
+		{"second value opaque", "if m,n:=x,call();m<n{return m};return x", boundUnknown, 0},
+		{"assignment", "if x=x+1;x>0{return x};return 0", boundUnknown, 0},
+		{"between guards", "if x<0{return 1}; n:=x+1; if n>3{return n};return 0", boundUnknown, 0},
+		{"leading assignment", "x=x+1;if x==0{return 2};return x", boundUnknown, 0},
+		{"initial side effect", "x++;if x==0{return 2};return x", boundUnknown, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := decl("var call func() int", "func Pick(x int,a []int)int{"+tc.body+"}")
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped {
+				t.Fatalf("unexpected type errors: %v", report.TypeErrors)
+			}
+			r := declarationOf(t, report, "Pick")
+			if got := describeBound(r); got != tc.want || len(r.Time.Assumptions) != tc.assumptions {
+				t.Fatalf("got %s with %v for %s, want %s with %d assumptions", got, r.Time.Assumptions, tc.body, tc.want, tc.assumptions)
+			}
+			if r.Time.Supported() {
+				proof := strings.Join(r.Time.Evidence, " ")
+				if !strings.Contains(proof, "short declaration") || strings.Contains(proof, "without an initializer") {
+					t.Errorf("inaccurate proof: %s", proof)
 				}
 			}
 		})

@@ -6,20 +6,19 @@ preview changes and the [specification](annotations.md) for formatting rules.
 
 ## An actual example
 
-This is the real output of the implemented analysis and mapping over the `statements` level, for a function that reads
-a slice length, guards the empty case with a branch, and returns a column count. The three certainty shapes appear in
-one file: the established constant inside the branch, the conditional `len` with the assumption it depends on, and the
-unknown bounds that carry their own specific reasons. The block is indented with spaces, as every code block in this
-document is; the source is tab-indented, and neither run rewrites the source's own indentation.
+Run `gobigo annotate --detail=statements width.go` on the
+[Width example](analysis-report.md). The returns have established constant
+cost. The assumption about `len` applies to both the declaration of `n` and
+the whole function. The standalone `if` stays unknown.
 
 ```go
 package demo
 
 // gobigo:begin
 // gobigo| Function: Width
-// gobigo| Time: unknown (Width is not a supported constant-time function: conditional execution is
-// gobigo+ not supported; how many times a branch runs depends on the condition's value, which this
-// gobigo+ analysis does not evaluate)
+// gobigo| Time: Θ(1) (conditional)
+// gobigo| Assumptions: the predeclared name is not shadowed by a declaration in another file of the
+// gobigo+ same package, which this analysis cannot read
 // gobigo:end:sep
 
 // Width reports the width of a row drawn from xs: zero for an empty row, and

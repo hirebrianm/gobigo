@@ -64,9 +64,28 @@ The second return can also be in an `else` block. GoBigO checks the condition an
 independently. A call with unknown cost on either path keeps the function's time unknown.
 Assumptions about built-ins such as `len` or `cap` carry through to the function.
 
-This rule covers a single `if` without an initializer and one return per path. It requires
-a non-generic, non-variadic function or [method](#guarded-methods) with named parameters and one unnamed, fixed-width
-scalar result. The bound applies to the function. The standalone `if` stays unknown.
+The rule requires one return per path in a non-generic, non-variadic function
+or [method](#guarded-methods) with named parameters and one unnamed,
+fixed-width scalar result. The bound applies to the function. The standalone
+`if` stays unknown.
+
+Short declarations can appear before the first guard or in the initializer
+of any guard. Here both `n` and `k` take constant time to compute under the
+assumptions for `len` and `cap`. Both assumptions apply to `Spare`.
+
+```go
+func Spare(xs []int) int {
+    n := len(xs)
+    if k := cap(xs); k > n {
+        return k - n
+    }
+    return 0
+}
+```
+
+GoBigO checks every initializer and destination in each `:=`. A callback
+with unknown cost keeps the whole function unknown, even in an `else if`
+that rarely runs. Assignments with `=` and increments are outside this rule.
 
 ### Several early returns
 
@@ -87,8 +106,8 @@ func Sign(x int) int {
 }
 ```
 
-The source fixes the maximum number of tests. Each guard must
-omit the initializer and return one scalar immediately. The last return can stand
+The source fixes the maximum number of tests. Each guard must return one
+scalar immediately. No other statements can come between guards. The last return can stand
 alone or end an `else if` chain in a final `else` block. Every test and return
 must have constant cost. Assumptions from any path apply to the declaration.
 For parameters admitted by a [nil test](#comparisons-with-nil), that test

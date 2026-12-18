@@ -693,10 +693,10 @@ func Length(xs []int) int {
 // Width reports a row width: zero for an empty row.
 func Width(xs []int) int {
 	n := len(xs)
-	if n == 0 {
-		return 0
+	if n != 0 {
+		n++
 	}
-	return n + 1
+	return n
 }
 `
 

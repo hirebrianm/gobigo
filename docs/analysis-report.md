@@ -3,7 +3,7 @@
 Compare `analyze` with `explain` on the same source. For the rules and assumptions
 behind each result, see the [analysis guide](analysis.md).
 
-## A function with an unknown bound
+## A function with a conditional bound
 
 Save this as `width.go`.
 
@@ -21,29 +21,34 @@ func Width(xs []int) int {
 }
 ```
 
-`gobigo analyze width.go` reports an unknown declaration cost. The assignment
-before the `if` puts this function outside the [guard rule](analysis/branches.md#one-scalar-guard-return).
+`gobigo analyze width.go` reports conditional constant time. The
+[guard rule](analysis/branches.md#one-scalar-guard-return) checks the
+short declaration, the comparison and both returns. In file mode, the
+analysis cannot rule out a different definition of `len` in another file.
 
 ```text
 Note: Bounds are inclusive: per invocation of a function or closure, and per execution
       of a statement or expression. Files are checked in isolation, so uncovered work
       stays unknown.
 width.go
-  func Width, line 5: unknown
-    Width is not a supported constant-time function: conditional execution is not
-    supported; how many times a branch runs depends on the condition's value, which this
-    analysis does not evaluate
+  func Width, line 5: Θ(1) (conditional)
+    conditional on: the predeclared name is not shadowed by a declaration in another
+                    file of the same package, which this analysis cannot read
 ```
 
-The same file under `gobigo explain` keeps that result and adds the work inside it. The branch is still unknown, but
-the comparison inside its condition, the supported declaration and returns, and the `len` it depends on are each
-reported on their own, with the evidence and the assumption behind the conditional bound:
+`gobigo explain width.go` shows how the assumption reaches the function.
+The standalone `if` still has an unknown cost. The function rule can
+account for both possible paths without knowing which one will run.
 
 ```text
-  func Width, line 5: unknown
-    Width is not a supported constant-time function: conditional execution is not
-    supported; how many times a branch runs depends on the condition's value, which this
-    analysis does not evaluate
+  func Width, line 5: Θ(1) (conditional)
+    Width takes Θ(1) time because the short declarations, tests and return have bounded
+    cost
+    because:
+        the source bounds how many short declarations and conditions can run
+        each short declaration, condition and possible return takes constant time
+    conditional on: the predeclared name is not shadowed by a declaration in another
+                    file of the same package, which this analysis cannot read
     statement, line 6:2: Θ(1) (conditional)
       short declaration of supported scalar values
       because: every initializer is a supported fixed-width scalar operation
