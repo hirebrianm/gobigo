@@ -65,8 +65,8 @@ func (f SearchCases) Valid() bool {
 	if f.Scope != searchScope || !f.Best.valid(searchBest, GrowthConstant, "1") {
 		return false
 	}
-	if f.Strategy == SearchRuneRange {
-		if !validateRuneDimension(f.Size) {
+	if f.Strategy == SearchRuneRange || f.Strategy == SearchPalindrome {
+		if !validByteLengthDimension(f.Size) {
 			return false
 		}
 	} else if !plausibleDimension(f.Size) {
@@ -75,7 +75,7 @@ func (f SearchCases) Valid() bool {
 	var growth Growth
 	var expression string
 	switch f.Strategy {
-	case SearchScan, SearchRange, SearchRuneRange:
+	case SearchScan, SearchRange, SearchRuneRange, SearchPalindrome:
 		growth, expression = GrowthLinear, linearExpression(f.Size.Symbol)
 	case SearchBisect:
 		growth, expression = GrowthLogarithmic, binarySearchWorstExpression(f.Size.Symbol)
@@ -115,6 +115,10 @@ func (a *analyzer) searchCase(declaration *ast.FuncDecl) (classification, bool) 
 	}
 	if fact, ok := a.rangeSearchFacts(declaration); ok {
 		return searchClassification(fact, rangeSearchReason, rangeSearchCause), true
+	}
+	if fact, ok := a.palindromeSearchFacts(declaration); ok {
+		return searchClassification(fact, palindromeSearchReason,
+			"a byte palindrome scan can stop before reaching the middle"), true
 	}
 	return classification{}, false
 }
@@ -219,9 +223,9 @@ func isMinusOne(expr ast.Expr) bool {
 	return ok && unary.Op == token.SUB && isIntegerLiteral(unary.X, searchUnit)
 }
 
-// A match returns the loop index or the predeclared true. The caller
-// checks that the equality compares the expected operands.
-func (a *analyzer) firstMatchGuard(body *ast.BlockStmt, want types.Object) (*ast.BinaryExpr, bool) {
+// A match returns the loop index, the predeclared true or the predeclared
+// false, checked against the supplied operator. Callers identify the operands.
+func (a *analyzer) firstMatchGuard(body *ast.BlockStmt, want types.Object, op token.Token) (*ast.BinaryExpr, bool) {
 	if body == nil || len(body.List) != 1 {
 		return nil, false
 	}
@@ -235,7 +239,7 @@ func (a *analyzer) firstMatchGuard(body *ast.BlockStmt, want types.Object) (*ast
 		return nil, false
 	}
 	condition, ok := statement.Cond.(*ast.BinaryExpr)
-	if !ok || condition.Op != token.EQL {
+	if !ok || condition.Op != op {
 		return nil, false
 	}
 	return condition, true
@@ -249,7 +253,7 @@ func (a *analyzer) objectIs(expr ast.Expr, want types.Object) bool {
 
 // The indexed scan must read and return the same index.
 func (a *analyzer) searchGuard(body *ast.BlockStmt, values, target, index *types.Var) bool {
-	condition, ok := a.firstMatchGuard(body, index)
+	condition, ok := a.firstMatchGuard(body, index, token.EQL)
 	if !ok {
 		return false
 	}

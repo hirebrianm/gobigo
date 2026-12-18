@@ -481,3 +481,17 @@ func checkRangeGuide(t *testing.T, function, src, size string) {
 		t.Errorf("strip did not restore find.go, exit %d: %s", code, err)
 	}
 }
+
+func TestBytePalindromeGuide(t *testing.T) {
+	src := analysisGuideBlock(t, "### Checking a byte palindrome", "go")
+	doc := checkedBudgetJSON(t, src, checkInconclusive)
+	if doc.Counts.Unknown != 1 || doc.Counts.Inconclusive != 1 || doc.Counts.Established != 0 {
+		t.Errorf("separate case bounds reached the budget: %+v", doc.Counts)
+	}
+	out, err, code := execute(t, "explain", "demo.go")
+	for _, want := range []string{"two conditional cases", "n = len(text) in bytes", "best: Θ(1)", "worst: Θ(1 + n)", "floor(n/2)"} {
+		if code != exitSuccess || err != "" || !strings.Contains(out, want) {
+			t.Fatalf("expected %q in palindrome report, status %d, stderr %q\n%s", want, code, err, out)
+		}
+	}
+}

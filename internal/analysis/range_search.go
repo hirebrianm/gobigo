@@ -37,7 +37,7 @@ func (a *analyzer) rangeSearchFacts(declaration *ast.FuncDecl) (SearchCases, boo
 	if want == nil {
 		return SearchCases{}, false
 	}
-	condition, ok := a.firstMatchGuard(loop.Body, want)
+	condition, ok := a.firstMatchGuard(loop.Body, want, token.EQL)
 	if !ok || a.objectOf(condition.X) != element || a.objectOf(condition.Y) != key {
 		return SearchCases{}, false
 	}
@@ -57,19 +57,25 @@ func (a *analyzer) rangeMatchResult(declaration *ast.FuncDecl, index *types.Var,
 		}
 		return nil
 	}
-	results := declaration.Type.Results
-	if results == nil || len(results.List) != 1 || len(results.List[0].Names) != 0 ||
-		!a.isPredeclared(results.List[0].Type, types.Typ[types.Bool]) {
-		return nil
-	}
-	returnStatement, ok := statement.(*ast.ReturnStmt)
-	if !ok || len(returnStatement.Results) != 1 {
-		return nil
-	}
-	if !a.objectIs(returnStatement.Results[0], types.Universe.Lookup("false")) {
+	if !a.booleanSearchResult(declaration, statement, types.Universe.Lookup("false")) {
 		return nil
 	}
 	return types.Universe.Lookup("true")
+}
+
+// Check that the declaration has one unnamed predeclared bool result and that
+// the statement returns exactly want.
+func (a *analyzer) booleanSearchResult(declaration *ast.FuncDecl, statement ast.Stmt, want types.Object) bool {
+	results := declaration.Type.Results
+	if results == nil || len(results.List) != 1 || len(results.List[0].Names) != 0 ||
+		!a.isPredeclared(results.List[0].Type, types.Typ[types.Bool]) {
+		return false
+	}
+	returnStatement, ok := statement.(*ast.ReturnStmt)
+	if !ok || len(returnStatement.Results) != 1 {
+		return false
+	}
+	return a.objectIs(returnStatement.Results[0], want)
 }
 
 // The parameter types determine the range strategy and its unit of size.

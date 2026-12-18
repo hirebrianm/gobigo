@@ -34,13 +34,13 @@ func (a *analyzer) isPlainRune(expr ast.Expr) bool {
 }
 
 func runeSearchCases(text *types.Var, symbol string) SearchCases {
-	return searchCasesPair(SearchRuneRange, runeSearchDimension(text, symbol),
+	return searchCasesPair(SearchRuneRange, byteLengthDimension(text, symbol),
 		SearchCase{Evidence: runeSearchBestEvidence(), Reason: searchBestReason()},
 		SearchCase{Growth: GrowthLinear, Expression: linearExpression(symbol),
 			Evidence: runeSearchWorstEvidence(symbol), Reason: runeSearchWorstReason()})
 }
 
-func runeSearchDimension(text *types.Var, symbol string) Dimension {
+func byteLengthDimension(text *types.Var, symbol string) Dimension {
 	name := text.Name()
 	return Dimension{Name: name, Symbol: symbol, Definition: symbol + " = len(" + name + ") in bytes"}
 }
@@ -67,7 +67,7 @@ func runeSearchWorstReason() string {
 }
 
 // Validate the byte unit before applying the shared length checks.
-func validateRuneDimension(dimension Dimension) bool {
+func validByteLengthDimension(dimension Dimension) bool {
 	const suffix = " in bytes"
 	base, ok := strings.CutSuffix(dimension.Definition, suffix)
 	if !ok {

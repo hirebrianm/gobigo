@@ -10,7 +10,7 @@ Start with [worked reports](analysis-report.md) or find the relevant rule.
 | Scalars | [Conversions](#fixed-width-scalar-conversions), [nil](#comparisons-with-nil), [switches](#one-flat-integer-switch), [guards](#one-scalar-guard-return) |
 | Slices | [Capacity](#slice-capacity), [range](#slice-traversal-counts), [per-element work](#fixed-work-per-slice-element), [indexed sums](#indexed-slice-sums), [two traversals](#two-sequential-traversals) |
 | Strings | [Byte length](#reading-a-string-length), [rune count](#counting-runes-in-a-string), [conversions](#converting-a-string-backed-value) |
-| Search | [First match](#first-match-with-range), [rune position](#finding-a-rune), [membership](#testing-membership), [binary search](#iterative-binary-search), [half-open search](#half-open-binary-search), [peak search](#finding-a-peak) |
+| Search | [First match](#first-match-with-range), [rune position](#finding-a-rune), [membership](#testing-membership), [binary search](#iterative-binary-search), [half-open search](#half-open-binary-search), [peak search](#finding-a-peak), [palindromes](#checking-a-byte-palindrome) |
 | Loops | [Fixed counts](#fixed-count-loops), [integer ranges](#loops-over-an-integer-parameter), [halving](#halving-an-integer), [digits](#fixed-base-digit-loops), [powers](#exponentiation-by-squaring), [cumulative work](#cumulative-work-per-body-statement) |
 | Maps | [Entry count](#counting-map-entries) |
 | Pairs | [Equal pairs](#equal-pair-scan), [nested ranges](#nested-slice-ranges) |
@@ -846,6 +846,33 @@ match at the end takes **Θ(1 + n)** time. The same loop works with
 `values string, key rune`. Then `n` counts [bytes](#finding-a-rune) instead of
 slice elements. Both forms use the built-in `bool`, `true` and `false`.
 Use `--package` to check for names shadowed in sibling files.
+
+### Checking a byte palindrome
+
+A string index reads one byte. This loop compares pairs from the outside in.
+Save it as `mirror.go` and run `gobigo explain mirror.go`.
+
+```go
+package demo
+
+func Symmetric(text string) bool {
+    for left, right := 0, len(text)-1; left < right; left, right = left+1, right-1 {
+        if text[left] != text[right] {
+            return false
+        }
+    }
+    return true
+}
+```
+
+For `"level"` both pairs match. For `"go"` the first pair differs. The single
+character `"é"` occupies two different UTF-8 bytes, so this function returns
+false. Use the [rune search](#finding-a-rune) to see how decoding differs.
+
+For `n = len(text)` bytes, an empty or one-byte input skips the loop. An
+immediate mismatch takes **Θ(1)** time. A palindrome uses `⌊n/2⌋` comparisons
+and takes **Θ(1 + n)** time. Both bounds assume the built-in `len`.
+The constant-time budget remains inconclusive.
 
 ### Iterative binary search
 

@@ -272,7 +272,8 @@ Since M9, GoBigO also recognizes [half-open binary search](analysis.md#half-open
 [exponentiation by squaring](analysis.md#exponentiation-by-squaring),
 [string byte length](analysis.md#reading-a-string-length),
 [string conversions](analysis.md#converting-a-string-backed-value),
-[range searches](analysis.md#first-match-with-range) and
+[range searches](analysis.md#first-match-with-range),
+[byte palindromes](analysis.md#checking-a-byte-palindrome) and
 [returning an address](analysis.md#returning-an-address).
 
 The [self-check](development.md#the-advisory-self-check-trial) stays advisory while we

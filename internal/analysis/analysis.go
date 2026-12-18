@@ -472,6 +472,9 @@ const (
 	// SearchRuneRange compares each rune from a string range with the key until the
 	// first match. The index gives the byte offset of that rune.
 	SearchRuneRange
+	// SearchPalindrome compares bytes from both ends of a string toward the center,
+	// stopping at the first mismatch.
+	SearchPalindrome
 )
 
 // SearchCases gives tight best and worst times for one input size.
