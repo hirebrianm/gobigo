@@ -724,7 +724,7 @@ func TestCheckLeavesConditionalAndUnknownInconclusive(t *testing.T) {
 		"Θ(1) (conditional)",
 		"conditional bound, not established",
 		"shadowed",
-		"conditional execution is not supported",
+		"GoBigO combines branch costs",
 	} {
 		if !strings.Contains(flat, want) {
 			t.Errorf("stdout does not contain %q:\n%s", want, stdout)

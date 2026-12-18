@@ -31,8 +31,8 @@ func Width(xs []int) int {
     // gobigo:end
     n := len(xs)
     // gobigo:begin
-    // gobigo| Time: unknown (conditional execution is not supported; how many times a branch runs
-    // gobigo+ depends on the condition's value, which this analysis does not evaluate)
+    // gobigo| Time: unknown (GoBigO combines branch costs only when it recognizes the surrounding
+    // gobigo+ function or loop)
     // gobigo:end
     if n == 0 {
         // gobigo Time: Θ(1)

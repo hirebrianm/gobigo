@@ -442,8 +442,8 @@ func (a *analyzer) classifyStatementOnce(stmt ast.Stmt) classification {
 	case *ast.DeclStmt:
 		return a.classifyDecl(node)
 	case *ast.IfStmt:
-		return unknown("conditional execution is not supported; how many times a branch runs depends on " +
-			"the condition's value, which this analysis does not evaluate")
+		// A whole-function or loop rule can still bound both paths.
+		return unknown("GoBigO combines branch costs only when it recognizes the surrounding function or loop")
 	case *ast.RangeStmt:
 		return a.classifyRange(node)
 	case *ast.ForStmt:

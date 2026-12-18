@@ -230,7 +230,7 @@ func TestDependentPairCountsLandOnTheirOwnFourTargets(t *testing.T) {
 			t.Errorf("line %d states a cumulative figure from a count: %s", request.Target.Range.Start.Line, text)
 		}
 		if strings.Contains(text, "could not prove this loop's total cost") ||
-			strings.Contains(text, "conditional execution is not supported") {
+			strings.Contains(text, "GoBigO combines branch costs") {
 			t.Errorf("line %d keeps a diagnostic its own counts contradict: %s",
 				request.Target.Range.Start.Line, text)
 		}

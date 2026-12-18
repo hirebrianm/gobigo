@@ -164,16 +164,15 @@ demo.go: would change
   analysis: 1 established, 2 conditional, 7 unknown
   unknown result at line 3: an import declaration is resolved by the compiler; no
   run-time execution is reported for it
-  unknown result at line 5: A is not a supported constant-time function: conditional
-  execution is not supported; how many times a branch runs depends on the condition's
-  value, which this analysis does not evaluate
+  unknown result at line 5: A is not a supported constant-time function: GoBigO combines
+  branch costs only when it recognizes the surrounding function or loop
   5 more unknown results not listed; use gobigo explain for the full list
   conditional assumptions: assumptions at line 6: the predeclared name is not shadowed
   by a declaration in another file of the same package, which this analysis cannot read
   imports were not loaded: 1 import; every operation that depends on one is unknown
   warning: annotation can shift source positions; debugger breakpoints, runtime.Caller,
   panic traces, profiler attribution, and coverage line numbers may move (net line-count
-  change: +16 lines)
+  change: +15 lines)
 ```
 
 [Documentation index](README.md)

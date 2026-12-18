@@ -61,8 +61,8 @@ account for both possible paths without knowing which one will run.
       conditional on: the predeclared name is not shadowed by a declaration in another
                       file of the same package, which this analysis cannot read
     statement, line 7:2: unknown
-      conditional execution is not supported; how many times a branch runs depends on
-      the condition's value, which this analysis does not evaluate
+      GoBigO combines branch costs only when it recognizes the surrounding function or
+      loop
     expression, line 7:5: Θ(1)
       comparison of fixed-width scalar values
       because: comparison of two resolved fixed-width scalars

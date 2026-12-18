@@ -26,11 +26,10 @@ const (
 	reasonTypeDecl = "a package-level type declaration introduces a type; no run-time execution is reported for it"
 	reasonVarDecl  = "a package-level var declaration is evaluated during initialization, outside the " +
 		"per-invocation and per-execution scopes this package reports"
-	reasonFor    = "the analysis could not prove this loop's total cost from its control flow and body"
-	reasonRange  = "the total cost of this range loop is not established"
-	causeRange   = reasonRange
-	reasonBranch = "conditional execution is not supported; how many times a branch runs depends on the " +
-		"condition's value, which this analysis does not evaluate"
+	reasonFor        = "the analysis could not prove this loop's total cost from its control flow and body"
+	reasonRange      = "the total cost of this range loop is not established"
+	causeRange       = reasonRange
+	reasonBranch     = "GoBigO combines branch costs only when it recognizes the surrounding function or loop"
 	reasonWalk       = "Walk is not a supported constant-time function: " + reasonFor + "; " + reasonBranch
 	reasonUnresolved = "call through Println is not resolved to a supported operation"
 	assumptionLen    = "the predeclared name is not shadowed by a declaration in another file of the same " +

@@ -178,7 +178,7 @@ func TestAnalyzeSummarizesDeclarations(t *testing.T) {
 		// supported one rests on, and the size a growing bound is stated in with
 		// the scope it is measured over. A bound of Θ(1 + n) names a letter, and
 		// the letter is not a size until the report says whose length it is.
-		"conditional execution is not supported",
+		"GoBigO combines branch costs",
 		"conditional on: the predeclared name is not shadowed",
 		"size: n = len(xs), measured over one invocation of the declaration",
 		// The model, stated once for the run.
@@ -1355,7 +1355,7 @@ func TestTripCountMutationIsRefusedWhenPromotedUnsafe(t *testing.T) {
 	if strings.Contains(stdout, "body entries:") {
 		t.Errorf("a body that can end early still states a body count:\n%s", stdout)
 	}
-	if !strings.Contains(stdout, "conditional execution is not supported") {
+	if !strings.Contains(stdout, "GoBigO combines branch costs") {
 		t.Errorf("the mutated body is not reported as unsupported:\n%s", stdout)
 	}
 }

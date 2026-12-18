@@ -258,7 +258,7 @@ func Max[T int | float64](a, b T) T {
 		{kind: analysis.TargetFunction, name: "Max", anchor: "func Max",
 			bound: boundUnknown, reason: "generic"},
 		{kind: analysis.TargetStatement, anchor: "if a > b {",
-			bound: boundUnknown, reason: "conditional execution"},
+			bound: boundUnknown, reason: "GoBigO combines branch costs"},
 		{kind: analysis.TargetExpression, anchor: "a > b",
 			bound: boundUnknown, reason: "not a resolved fixed-width scalar"},
 		{kind: analysis.TargetStatement, anchor: "return a",
@@ -600,7 +600,7 @@ func Bad(a int) int {
 // deliberately leaves alone.
 //
 // Reasoning: each of these has a cost this analysis cannot establish from the
-// file — a branch runs a data-dependent number of times, a map operation's cost
+// file. The branch has no independent bound and a map operation's cost
 // is not guaranteed by the language, an interface comparison may dispatch
 // dynamically, a channel operation waits for a peer, defer and go change when
 // work happens. None may default to constant.

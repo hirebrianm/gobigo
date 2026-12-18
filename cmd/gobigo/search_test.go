@@ -228,7 +228,7 @@ func TestAnalyzeStatesTheTwoCasesOfAScan(t *testing.T) {
 	// The scan's own statements are not targets of a summary, so nothing about the loop,
 	// the guard or the closing return appears here. The evidence behind each case belongs
 	// to explain alone, because a summary states a declaration and never its proof.
-	for _, unwanted := range []string{"statement,", "expression,", "conditional execution", "case evidence:"} {
+	for _, unwanted := range []string{"statement,", "expression,", "GoBigO combines branch costs", "case evidence:"} {
 		if strings.Contains(stdout, unwanted) {
 			t.Errorf("the summary carries %q:\n%s", unwanted, stdout)
 		}

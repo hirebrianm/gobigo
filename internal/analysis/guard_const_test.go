@@ -329,3 +329,29 @@ func TestGuardDeclarations(t *testing.T) {
 		})
 	}
 }
+
+func TestGuardStatementScope(t *testing.T) {
+	for _, tc := range []struct{ fallback, want string }{
+		{"x", establishedBound},
+		{"next()", boundUnknown},
+	} {
+		src := decl("var next func() int", "func Pick(x int) int { if x < 0 { return 0 }; return "+tc.fallback+" }")
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped {
+			t.Fatalf("fallback %q: source is ill-typed", tc.fallback)
+		}
+		if got := describeBound(declarationOf(t, report, "Pick")); got != tc.want {
+			t.Fatalf("fallback %q: Pick bound = %q, want %q", tc.fallback, got, tc.want)
+		}
+		stmt := findResult(t, report, src, analysis.TargetStatement, "if x")
+		if stmt == nil {
+			t.Fatalf("fallback %q: no result for statement \"if x\"", tc.fallback)
+		}
+		if got := describeBound(*stmt); got != boundUnknown {
+			t.Fatalf("fallback %q: statement bound = %q, want %q", tc.fallback, got, boundUnknown)
+		}
+		if stmt.Reason != "GoBigO combines branch costs only when it recognizes the surrounding function or loop" {
+			t.Fatalf("fallback %q: unexpected statement reason %q", tc.fallback, stmt.Reason)
+		}
+	}
+}
