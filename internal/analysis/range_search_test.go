@@ -53,6 +53,10 @@ func checkRangeSearch(t *testing.T, src string, strategy analysis.SearchStrategy
 		strings.Contains(worst, "all "+size.Symbol+" byte steps")) {
 		t.Errorf("unexpected rune evidence: %s", worst)
 	}
+	if strategy == analysis.SearchByteRange && (!strings.Contains(worst, "one byte") ||
+		!strings.Contains(worst, "decodes no runes") || strings.Contains(worst, "string")) {
+		t.Errorf("unexpected byte evidence: %s", worst)
+	}
 	for _, child := range report.Results {
 		if child.Target != result.Target && child.Search != nil {
 			t.Errorf("cases leaked to %s", child.Kind)
@@ -75,13 +79,14 @@ func TestRangeSearchCases(t *testing.T) {
 }
 
 func TestRangeSearchGate(t *testing.T) {
-	for _, src := range []string{rangeFixture(), runeFixture(), scanFixture(), binarySearchFixture()} {
+	for _, src := range []string{rangeFixture(), runeFixture(), scanFixture(), binarySearchFixture(), bytePairSource} {
 		report, _ := analyzeSource(t, src)
 		pair := resultAt(t, report, src, "func ").Cases()
 		if pair == nil {
 			t.Fatalf("missing cases:\n%s", dumpResults(report))
 		}
-		if pair.Strategy != analysis.SearchRange && pair.Strategy != analysis.SearchRuneRange {
+		if pair.Strategy != analysis.SearchRange && pair.Strategy != analysis.SearchRuneRange &&
+			pair.Strategy != analysis.SearchByteRange {
 			if pair.Certainty != analysis.CertaintyConditional || len(pair.Assumptions) != 1 ||
 				pair.Assumptions[0] != scanLenPrecondition {
 				t.Errorf("missing len assumption: %+v", pair)
@@ -94,7 +99,7 @@ func TestRangeSearchGate(t *testing.T) {
 			continue
 		}
 		other := analysis.SearchScan
-		if pair.Strategy == analysis.SearchRuneRange {
+		if pair.Strategy == analysis.SearchRuneRange || pair.Strategy == analysis.SearchByteRange {
 			other = analysis.SearchRange
 		}
 		for name, change := range map[string]func(*analysis.SearchCases){
@@ -338,5 +343,130 @@ func TestIndexedRangeSearchRefusesIllTyped(t *testing.T) {
 				t.Errorf("the ill typed declaration states cases:\n%s", dumpResults(report))
 			}
 		}
+	}
+}
+
+// bytePairSource is the canonical first-match range over a byte slice. The
+// flag and single-index forms derive from it.
+const bytePairSource = `package demo
+
+func Find(data []byte, key byte) int {
+	for i, b := range data {
+		if b == key {
+			return i
+		}
+	}
+	return -1
+}
+`
+
+var (
+	byteFlagReplacement = strings.NewReplacer(
+		"for i, b := range data {", "for _, b := range data {",
+		") int {", ") bool {", "return i", "return true", "return -1", "return false",
+	)
+	byteIndexedReplacement = strings.NewReplacer(
+		"for i, b := range data {", "for i := range data {",
+		"if b == key {", "if data[i] == key {",
+	)
+)
+
+// TestByteRangeSearch covers the four well-typed byte range forms, the names
+// they may use and the len shadowing that cannot reach them.
+func TestByteRangeSearch(t *testing.T) {
+	size := analysis.Dimension{Name: "data", Symbol: "n", Definition: "n = len(data) in bytes"}
+	for _, tc := range []struct{ name, src string }{
+		{"pair index", bytePairSource},
+		{"pair flag", byteFlagReplacement.Replace(bytePairSource)},
+		{"single index", byteIndexedReplacement.Replace(bytePairSource)},
+		{"single index flag", byteFlagReplacement.Replace(byteIndexedReplacement.Replace(bytePairSource))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkRangeSearch(t, tc.src, analysis.SearchByteRange, size)
+		})
+	}
+	t.Run("collision names", func(t *testing.T) {
+		collisions := strings.NewReplacer(
+			"data []byte, key byte", "n []byte, m byte",
+			"for i, b := range data {", "for i, N := range n {",
+			"if b == key {", "if N == m {",
+		).Replace(bytePairSource)
+		checkRangeSearch(t, collisions, analysis.SearchByteRange,
+			analysis.Dimension{Name: "n", Symbol: "M", Definition: "M = len(n) in bytes"})
+	})
+	t.Run("a shadowed len", func(t *testing.T) {
+		// The range never reads the built-in len, so a package-level
+		// declaration of the same name leaves the established cases alone.
+		// It trails the searched declaration, which stays the first anchor.
+		shadowed := bytePairSource + "\nfunc len(data []byte) int { return 0 }\n"
+		checkRangeSearch(t, shadowed, analysis.SearchByteRange, size)
+	})
+}
+
+func TestByteRangeGateRefusesAnElementSize(t *testing.T) {
+	report, _ := analyzeSource(t, bytePairSource)
+	record := resultAt(t, report, bytePairSource, "func ").Cases()
+	if record == nil {
+		t.Fatalf("the declaration carries no cases:\n%s", dumpResults(report))
+	}
+	broken := *record
+	broken.Size.Definition = "n = len(data)"
+	if broken.Valid() {
+		t.Error("a byte range accepted an element size")
+	}
+}
+
+func TestByteRangeSearchRefusesNearMisses(t *testing.T) {
+	// A (string, byte) range is syntactically correct, but its single-index
+	// form visits only the start of each rune and skips continuation bytes,
+	// so it can skip bytes inside a rune.
+	const stringByteRange = `package demo
+
+func Find(text string, key byte) int {
+	for i := range text {
+		if text[i] == key {
+			return i
+		}
+	}
+	return -1
+}
+`
+	flag := byteFlagReplacement.Replace(bytePairSource)
+	for _, tc := range []struct{ name, src string }{
+		{"a string range with a byte key", stringByteRange},
+		{"a uint8 spelling", strings.NewReplacer(
+			"[]byte", "[]uint8", "key byte", "key uint8",
+		).Replace(bytePairSource)},
+		{"a shadowed byte", strings.Replace(bytePairSource, "package demo",
+			"package demo\n\ntype byte = uint8", 1)},
+		{"a defined byte type", strings.NewReplacer(
+			"package demo", "package demo\n\ntype myByte byte",
+			"data []byte, key byte", "data []myByte, key myByte",
+		).Replace(bytePairSource)},
+		{"a named slice type", strings.NewReplacer(
+			"package demo", "package demo\n\ntype bytes []byte",
+			"data []byte", "data bytes",
+		).Replace(bytePairSource)},
+		{"a shifted index", strings.Replace(
+			byteIndexedReplacement.Replace(bytePairSource), "if data[i] ==", "if data[i+1] ==", 1)},
+		{"another slice", strings.NewReplacer(
+			"package demo", "package demo\n\nvar other []byte",
+			"range data", "range other",
+		).Replace(bytePairSource)},
+		{"an assignment", strings.NewReplacer(
+			"package demo", "package demo\n\nvar i int\nvar b byte",
+			"i, b := range", "i, b = range",
+		).Replace(bytePairSource)},
+		{"a reversed comparison", strings.Replace(bytePairSource, "b == key", "key == b", 1)},
+		{"a wrong returned index", strings.Replace(bytePairSource, "return i", "return i + 1", 1)},
+		{"another sentinel", strings.Replace(bytePairSource, "return -1", "return 0", 1)},
+		{"a swapped flag", strings.NewReplacer(
+			"return true", "return false",
+			"return false", "return true",
+		).Replace(flag)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkNoSearch(t, tc.src)
+		})
 	}
 }

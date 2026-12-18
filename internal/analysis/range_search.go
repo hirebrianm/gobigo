@@ -56,8 +56,11 @@ func (a *analyzer) rangeSearchFacts(declaration *ast.FuncDecl) (SearchCases, boo
 		taken = append(taken, element.Name())
 	}
 	symbol := searchSymbolFor(taken...)
-	if strategy == SearchRuneRange {
+	switch strategy {
+	case SearchRuneRange:
 		return runeSearchCases(values, symbol), true
+	case SearchByteRange:
+		return byteRangeCases(values, symbol), true
 	}
 	return rangeSearchCases(values, symbol), true
 }
@@ -106,13 +109,16 @@ func (a *analyzer) rangeSearchShape(declaration *ast.FuncDecl) (*types.Var, *typ
 	if text, key, ok := a.runeSearchParameters(declaration); ok {
 		return text, key, SearchRuneRange, true
 	}
+	if data, key, ok := a.byteRangeParameters(declaration); ok {
+		return data, key, SearchByteRange, true
+	}
 	return nil, nil, SearchScan, false
 }
 
 // Go records a fresh int definition even for a discarded range index, so
-// every present variable must be a fresh integer. The single-variable form
-// has no element, its index must be named, and only the slice strategy
-// supports it.
+// every present variable must be a fresh integer or byte. The
+// single-variable form has no element, its index must be named, and only a
+// slice strategy supports it.
 func (a *analyzer) rangeSearchVariables(loop *ast.RangeStmt, strategy SearchStrategy) (*types.Var, *types.Var, bool) {
 	if loop.Key == nil {
 		return nil, nil, false
@@ -122,7 +128,7 @@ func (a *analyzer) rangeSearchVariables(loop *ast.RangeStmt, strategy SearchStra
 		return nil, nil, false
 	}
 	if loop.Value == nil {
-		if strategy != SearchRange || index.Name() == "_" {
+		if (strategy != SearchRange && strategy != SearchByteRange) || index.Name() == "_" {
 			return nil, nil, false
 		}
 		return index, nil, true
@@ -133,6 +139,8 @@ func (a *analyzer) rangeSearchVariables(loop *ast.RangeStmt, strategy SearchStra
 		elementKind = types.Int
 	case SearchRuneRange:
 		elementKind = types.Int32
+	case SearchByteRange:
+		elementKind = types.Uint8
 	default:
 		return nil, nil, false
 	}
@@ -158,6 +166,20 @@ func rangeSearchCases(values *types.Var, symbol string) SearchCases {
 		SearchCase{Evidence: rangeSearchBestEvidence(), Reason: searchBestReason("slice")},
 		SearchCase{Growth: GrowthLinear, Expression: linearExpression(symbol),
 			Evidence: rangeSearchWorstEvidence(symbol), Reason: searchWorstReason()})
+}
+
+func byteRangeCases(values *types.Var, symbol string) SearchCases {
+	return searchCasesPair(SearchByteRange, byteLengthDimension(values, symbol),
+		SearchCase{Evidence: rangeSearchBestEvidence(), Reason: searchBestReason("slice")},
+		SearchCase{Growth: GrowthLinear, Expression: linearExpression(symbol),
+			Evidence: byteRangeWorstEvidence(symbol), Reason: searchWorstReason()})
+}
+
+// byteRangeWorstEvidence adds the one fact a byte range states beyond the
+// slice pair: every step compares a single byte and never decodes a rune.
+func byteRangeWorstEvidence(symbol string) []string {
+	return append([]string{"each step compares one byte and decodes no runes"},
+		rangeSearchWorstEvidence(symbol)...)
 }
 
 func rangeSearchBestEvidence() []string {

@@ -478,6 +478,9 @@ const (
 	// SearchByteScan compares each byte of a []byte or a string with the key until
 	// the first match. The index gives the byte offset of that position.
 	SearchByteScan
+	// SearchByteRange compares each byte of a []byte range with the key until the
+	// first match. The index gives the byte offset of that position.
+	SearchByteRange
 )
 
 // SearchCases gives tight best and worst times for one input size.
@@ -493,7 +496,7 @@ type SearchCases struct {
 	// Best and Worst are the two cases, each a tight bound over the same size.
 	Best  SearchCase
 	Worst SearchCase
-	// Both range strategies have established cases. The others depend on len.
+	// Every range strategy has established cases. The others depend on len.
 	Certainty Certainty
 	// Assumptions lists the preconditions both cases share. It is empty exactly when
 	// Certainty is CertaintyEstablished.

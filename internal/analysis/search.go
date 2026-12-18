@@ -66,7 +66,8 @@ func (f SearchCases) Valid() bool {
 	if f.Scope != searchScope || !f.Best.valid(searchBest, GrowthConstant, "1") {
 		return false
 	}
-	if f.Strategy == SearchRuneRange || f.Strategy == SearchPalindrome || f.Strategy == SearchByteScan {
+	if f.Strategy == SearchRuneRange || f.Strategy == SearchPalindrome ||
+		f.Strategy == SearchByteScan || f.Strategy == SearchByteRange {
 		if !validByteLengthDimension(f.Size) {
 			return false
 		}
@@ -76,7 +77,7 @@ func (f SearchCases) Valid() bool {
 	var growth Growth
 	var expression string
 	switch f.Strategy {
-	case SearchScan, SearchRange, SearchRuneRange, SearchPalindrome, SearchByteScan:
+	case SearchScan, SearchRange, SearchRuneRange, SearchPalindrome, SearchByteScan, SearchByteRange:
 		growth, expression = GrowthLinear, linearExpression(f.Size.Symbol)
 	case SearchBisect:
 		growth, expression = GrowthLogarithmic, binarySearchWorstExpression(f.Size.Symbol)
@@ -95,7 +96,7 @@ func (f SearchCases) Valid() bool {
 
 // A range reads the descriptor even if another file shadows len.
 func (s SearchStrategy) readsDescriptorDirectly() bool {
-	return s == SearchRange || s == SearchRuneRange
+	return s == SearchRange || s == SearchRuneRange || s == SearchByteRange
 }
 
 // Check the expected bound and require evidence and a reason.
@@ -246,11 +247,27 @@ func (a *analyzer) searchScanShape(declaration *ast.FuncDecl) (*types.Var, *type
 // one name, both types are spelled plainly, and the key is the predeclared
 // byte.
 func (a *analyzer) byteScanParameters(declaration *ast.FuncDecl) (*types.Var, *types.Var, bool) {
+	return a.byteKeyParameters(declaration, true)
+}
+
+// byteRangeParameters matches the (data []byte, key byte) pair of a byte
+// range. Only a slice qualifies: a range over a string decodes runes, and
+// its single-index form visits only rune starts, so a (string, byte) range
+// can skip bytes inside a rune.
+func (a *analyzer) byteRangeParameters(declaration *ast.FuncDecl) (*types.Var, *types.Var, bool) {
+	return a.byteKeyParameters(declaration, false)
+}
+
+// byteKeyParameters matches the two parameter fields a byte search shares: a
+// byte input and the predeclared byte key, each one plainly spelled under one
+// name. The string input is admitted only when allowString is set.
+func (a *analyzer) byteKeyParameters(declaration *ast.FuncDecl, allowString bool) (*types.Var, *types.Var, bool) {
 	fields := declaration.Type.Params.List
 	if len(fields) != 2 || !a.isPlainByte(fields[1].Type) {
 		return nil, nil, false
 	}
-	if !a.isPlainByteSlice(fields[0].Type) && !a.isPredeclared(fields[0].Type, types.Typ[types.String]) {
+	if !a.isPlainByteSlice(fields[0].Type) &&
+		(!allowString || !a.isPredeclared(fields[0].Type, types.Typ[types.String])) {
 		return nil, nil, false
 	}
 	data, ok := a.searchParameter(fields[0])

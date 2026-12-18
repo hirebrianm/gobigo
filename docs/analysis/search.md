@@ -41,6 +41,12 @@ or report membership with `true` or `false`. The proof requires a fresh
 index and an exact access to the slice being searched. It excludes
 `values[i+1]`, another slice and an index assigned with `=`.
 
+With `data []byte` and `key byte`, both range loops compare one byte per
+step. GoBigO establishes the same best and worst cases with `n` measured
+in bytes. A range over a string visits rune starts and can skip bytes
+inside a rune. To search every byte of a string, use an
+[index scan](#scanning-by-index).
+
 `gobigo check --max-time=constant find.go` exits 3. A budget requires one
 established bound for the whole declaration. Neither case alone covers every input.
 
