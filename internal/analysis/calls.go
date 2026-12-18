@@ -67,7 +67,8 @@ func scalarResult(function *types.Func) bool {
 	return scalarSignature(signature) && signature.Recv() == nil
 }
 
-// The guard rule shares the result checks and validates receivers separately.
+// The scalar leaf rule accepts exactly one unnamed fixed-width scalar result.
+// The guard rule validates result shapes itself, at any fixed count.
 func scalarSignature(signature *types.Signature) bool {
 	if signature == nil || signature.Variadic() {
 		return false

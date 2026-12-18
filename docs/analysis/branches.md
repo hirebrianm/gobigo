@@ -107,9 +107,25 @@ independently. A call with unknown cost on either path keeps the function's time
 Assumptions about built-ins such as `len` or `cap` carry through to the function.
 
 The rule requires one return per path in a non-generic, non-variadic function
-or [method](#guarded-methods) with named parameters and one unnamed,
-fixed-width scalar result. The bound applies to the function. The standalone
-`if` stays unknown.
+or [method](#guarded-methods) with named parameters and a fixed number of
+unnamed, fixed-width scalar results. The bound applies to the function. The
+standalone `if` stays unknown.
+
+For example, `First` reports whether it found an element along with its value.
+
+```go
+func First(xs []int) (int, bool) {
+    if len(xs) == 0 {
+        return 0, false
+    }
+    return xs[0], true
+}
+```
+
+Each return must supply one expression per result. The proof for `First`
+is conditional on `len` referring to the built-in function. Named results,
+mixed scalar and string results, and a single call returning the whole pair
+fall outside this rule.
 
 Short declarations can appear before the first guard or in the initializer
 of any guard. Here both `n` and `k` take constant time to compute under the
@@ -148,8 +164,8 @@ func Sign(x int) int {
 }
 ```
 
-The source fixes the maximum number of tests. Each guard must return one
-scalar immediately. No other statements can come between guards. The last return can stand
+The source fixes the maximum number of tests. Each guard must return the
+declared results immediately. No other statements can come between guards. The last return can stand
 alone or end an `else if` chain in a final `else` block. Every test and return
 must have constant cost. Assumptions from any path apply to the declaration.
 For parameters admitted by a [nil test](#comparisons-with-nil), that test

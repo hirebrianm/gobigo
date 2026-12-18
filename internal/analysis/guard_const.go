@@ -10,7 +10,8 @@ import (
 // The body may start with short declarations and each guard may declare
 // its own variables. A sequence of early returns may end with an
 // else-if chain. Once an else appears, no statements may follow the chain.
-// The result is a fixed-width scalar or the predeclared builtin string.
+// The results are a fixed number of fixed-width scalars, or the single
+// predeclared builtin string.
 func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool) {
 	if declaration == nil || declaration.Body == nil {
 		return classification{}, false
@@ -20,10 +21,8 @@ func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool
 	if first == nil || a.declarationHasProblems(declaration) {
 		return classification{}, false
 	}
-	// One signature check serves both result kinds. A string is never a
-	// fixed-width scalar, so the two result shapes are disjoint.
-	returnsString, ok := a.guardSignature(declaration, first.Cond)
-	if !ok {
+	resultCount, returnsString := a.guardSignature(declaration, first.Cond)
+	if resultCount == 0 {
 		return classification{}, false
 	}
 	// Keep only the assumptions. Each path can be checked as we reach it.
@@ -35,10 +34,15 @@ func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool
 		assumptions = appendAssumptions(assumptions, part.assumptions...)
 		return true
 	}
-	// A string return qualifies as a copy of one fixed-size descriptor. The
-	// declaration proof is whole-body only, so it never records a statement
-	// result for these returns and leaves their standalone cost alone.
+	// Every return must carry the declared result count before it is
+	// classified or indexed. A string return qualifies as a copy of one
+	// fixed-size descriptor. The declaration proof is whole-body only, so it
+	// never records a statement result for these returns and leaves their
+	// standalone cost alone.
 	acceptReturn := func(statement *ast.ReturnStmt) bool {
+		if len(statement.Results) != resultCount {
+			return false
+		}
 		if returnsString {
 			return a.stringReturnQualifies(statement.Results[0])
 		}
@@ -59,7 +63,7 @@ func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool
 		stmt := list[0]
 		list = list[1:]
 		if ret, ok := stmt.(*ast.ReturnStmt); ok {
-			if len(list) != 0 || len(ret.Results) != 1 || !acceptReturn(ret) {
+			if len(list) != 0 || !acceptReturn(ret) {
 				return classification{}, false
 			}
 			break
@@ -126,49 +130,59 @@ func guardStart(list []ast.Stmt) (int, *ast.IfStmt) {
 }
 
 // guardReturn reports the one return of one block, or nil when the block is not
-// exactly that. One result expression is asked for, so the shape is decided by
-// the syntax alone.
+// exactly that. How many results the return carries is left to the caller,
+// which knows the declared count and checks every return against it.
 func guardReturn(statement ast.Stmt) *ast.ReturnStmt {
 	block, ok := statement.(*ast.BlockStmt)
 	if !ok || block == nil || len(block.List) != 1 {
 		return nil
 	}
-	closing, ok := block.List[0].(*ast.ReturnStmt)
-	if !ok || len(closing.Results) != 1 {
-		return nil
-	}
+	closing, _ := block.List[0].(*ast.ReturnStmt)
 	return closing
 }
 
-// guardSignature checks the guard shape and reports whether the single result
-// is the predeclared builtin string. Scalars, slices and strings pass in
-// constant time; other references require a direct nil test in the condition.
-// A string is never a fixed-width scalar, so scalarSignature and the string
-// result checks are disjoint.
-func (a *analyzer) guardSignature(declaration *ast.FuncDecl, condition ast.Expr) (returnsString, ok bool) {
+// guardSignature returns the explicit result count, or zero for an unsupported
+// signature. Only a single built-in string may use the descriptor-copy rule.
+func (a *analyzer) guardSignature(declaration *ast.FuncDecl, condition ast.Expr) (resultCount int, returnsString bool) {
 	function, ok := a.evidence.defs[declaration.Name].(*types.Func)
 	if !ok {
-		return false, false
+		return 0, false
 	}
 	signature := function.Signature()
-	if signature.Variadic() || signature.TypeParams().Len() != 0 || signature.Results().Len() != 1 {
-		return false, false
+	if signature.Variadic() || signature.TypeParams().Len() != 0 {
+		return 0, false
 	}
 	if !a.guardReceiverEligible(declaration, function) {
-		return false, false
+		return 0, false
 	}
 	if !a.guardParametersEligible(function, condition) {
-		return false, false
+		return 0, false
 	}
-	if scalarSignature(signature) {
-		return false, true
+	if guardScalarResults(signature) {
+		return signature.Results().Len(), false
 	}
-	results := declaration.Type.Results
-	if results == nil || len(results.List) != 1 || len(results.List[0].Names) != 0 ||
-		!a.isPredeclared(results.List[0].Type, types.Typ[types.String]) {
-		return false, false
+	results := signature.Results()
+	if results.Len() != 1 {
+		return 0, false
 	}
-	return true, true
+	declared := declaration.Type.Results
+	if declared == nil || len(declared.List) != 1 || len(declared.List[0].Names) != 0 ||
+		!a.isPredeclared(declared.List[0].Type, types.Typ[types.String]) {
+		return 0, false
+	}
+	return 1, true
+}
+
+// guardScalarResults checks every result, including those after the first.
+func guardScalarResults(signature *types.Signature) bool {
+	results := signature.Results()
+	for index := 0; index < results.Len(); index++ {
+		result := results.At(index)
+		if result.Name() != "" || !isFixedWidthScalar(result.Type()) {
+			return false
+		}
+	}
+	return true
 }
 
 // guardReceiverEligible checks that the declaration and the signature agree on
