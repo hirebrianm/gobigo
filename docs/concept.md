@@ -296,7 +296,7 @@ rule. A test expectation for a proposed rule does not imply that the analyzer pr
 | [Integer switch](analysis.md#one-flat-integer-switch) | Θ(1) per invocation when a single switch selects a literal label from fixed integer cases. |
 | [Scalar guard return](analysis.md#one-scalar-guard-return) | Θ(1) per invocation when one `if` has a constant-cost condition and both return statements take constant time. |
 | [Fixed-count loop](analysis.md#fixed-count-loops) | Θ(1) per entry with a literal limit and a protected counter. [One fixed loop per slice element](analysis.md#fixed-work-per-slice-element) takes Θ(1 + n) overall. |
-| Slice length and indexing | Constant local cost for ordinary supported operations. |
+| Slice length and [indexing](analysis.md#indexing-slices-and-arrays) | Constant local cost for ordinary supported operations. |
 | Linear traversal | `Θ(1 + n)` including setup for a constant-cost body. |
 | Independent nested traversals | `Θ(1 + n·(m + 1))` with setup and a constant-cost inner body. |
 | Indexed first match | Best Θ(1), worst Θ(1 + n), conditional on built-in len. |

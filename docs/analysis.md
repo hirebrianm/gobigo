@@ -8,7 +8,7 @@ Start with [worked reports](analysis-report.md) or find the relevant rule.
 | Topic | Patterns |
 | --- | --- |
 | Scalars | [Conversions](#fixed-width-scalar-conversions), [nil](#comparisons-with-nil), [switches](#one-flat-integer-switch), [guards](#one-scalar-guard-return) |
-| Slices | [Capacity](#slice-capacity), [fields](#fields-of-slice-elements), [range](#slice-traversal-counts), [per-element work](#fixed-work-per-slice-element), [indexed sums](#indexed-slice-sums), [two traversals](#two-sequential-traversals) |
+| Slices | [Capacity](#slice-capacity), [indexing](#indexing-slices-and-arrays), [fields](#fields-of-slice-elements), [range](#slice-traversal-counts), [per-element work](#fixed-work-per-slice-element), [indexed sums](#indexed-slice-sums), [two traversals](#two-sequential-traversals) |
 | Strings | [Byte length](#reading-a-string-length), [rune count](#counting-runes-in-a-string), [conversions](#converting-a-string-backed-value) |
 | Search | [First match](#first-match-with-range), [rune position](#finding-a-rune), [membership](#testing-membership), [binary search](#iterative-binary-search), [half-open search](#half-open-binary-search), [peak search](#finding-a-peak), [palindromes](#checking-a-byte-palindrome) |
 | Loops | [Fixed counts](#fixed-count-loops), [integer ranges](#loops-over-an-integer-parameter), [halving](#halving-an-integer), [digits](#fixed-base-digit-loops), [powers](#exponentiation-by-squaring), [cumulative work](#cumulative-work-per-body-statement) |
@@ -195,6 +195,26 @@ capacity.go
     conditional on: the predeclared cap is not shadowed by a declaration in another file
                     of the same package, which this analysis cannot read
 ```
+
+### Indexing slices and arrays
+
+Reading or writing one fixed-width scalar takes `Θ(1)` time when the container
+and index also take constant time to evaluate. The rule follows named types
+and aliases. For example, this sort method exchanges two integers per call.
+
+```go
+package demo
+
+type Scores []int
+
+func (s Scores) Swap(i, j int) {
+    s[i], s[j] = s[j], s[i]
+}
+```
+
+The rule includes bounds checks. It does not guarantee valid indexes.
+An index such as `len(s)-1` carries the assumption about the built-in `len`.
+Map lookups and copying entire records fall outside this rule.
 
 ### Fields of slice elements
 

@@ -1049,7 +1049,7 @@ func (a *analyzer) classifyLiteral(literal *ast.BasicLit) classification {
 // what the element holds is a separate question, and reading an aggregate element
 // copies it.
 func (a *analyzer) classifyIndex(index *ast.IndexExpr) classification {
-	baseType := a.evidence.typeOf(index.X)
+	baseType := underlyingOf(a.evidence.typeOf(index.X))
 	switch baseType.(type) {
 	case *types.Slice, *types.Array:
 	default:
