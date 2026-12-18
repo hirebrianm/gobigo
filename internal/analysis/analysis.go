@@ -475,6 +475,9 @@ const (
 	// SearchPalindrome compares bytes from both ends of a string toward the center,
 	// stopping at the first mismatch.
 	SearchPalindrome
+	// SearchByteScan compares each byte of a []byte or a string with the key until
+	// the first match. The index gives the byte offset of that position.
+	SearchByteScan
 )
 
 // SearchCases gives tight best and worst times for one input size.

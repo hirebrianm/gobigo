@@ -35,7 +35,7 @@ func (a *analyzer) rangeSearchFacts(declaration *ast.FuncDecl) (SearchCases, boo
 	if !ok || rangeSearchShadows(index, element, values, key) {
 		return SearchCases{}, false
 	}
-	want := a.rangeMatchResult(declaration, index, element, body[1])
+	want := a.scanMatchResult(declaration, index, element, body[1])
 	if want == nil {
 		return SearchCases{}, false
 	}
@@ -62,11 +62,12 @@ func (a *analyzer) rangeSearchFacts(declaration *ast.FuncDecl) (SearchCases, boo
 	return rangeSearchCases(values, symbol), true
 }
 
-// Choose the match result from the result type and the miss. Over elements
-// a named index pairs with the -1 miss and a blank index with the bool miss.
-// The single-variable form has no element, so the result type alone decides
-// whether a match returns the index or the predeclared true.
-func (a *analyzer) rangeMatchResult(declaration *ast.FuncDecl, index, element *types.Var, statement ast.Stmt) types.Object {
+// Choose the object a first match hands back from the result type and the miss.
+// Over elements a named index pairs with the -1 miss and a blank index with the
+// bool miss. The single-variable range and the explicitly indexed scan have no
+// element, so the result type alone decides whether a match returns the index or
+// the predeclared true. A nil result refuses the shape.
+func (a *analyzer) scanMatchResult(declaration *ast.FuncDecl, index, element *types.Var, statement ast.Stmt) types.Object {
 	if a.resultIsPlainInt(declaration) && searchReturnsMissing(statement) {
 		if element != nil && index.Name() == "_" {
 			return nil
@@ -154,7 +155,7 @@ func rangeSearchShadows(index, element, values, key *types.Var) bool {
 
 func rangeSearchCases(values *types.Var, symbol string) SearchCases {
 	return searchCasesPair(SearchRange, searchDimension(values, symbol),
-		SearchCase{Evidence: rangeSearchBestEvidence(), Reason: searchBestReason()},
+		SearchCase{Evidence: rangeSearchBestEvidence(), Reason: searchBestReason("slice")},
 		SearchCase{Growth: GrowthLinear, Expression: linearExpression(symbol),
 			Evidence: rangeSearchWorstEvidence(symbol), Reason: searchWorstReason()})
 }

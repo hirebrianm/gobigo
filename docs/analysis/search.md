@@ -44,6 +44,42 @@ index and an exact access to the slice being searched. It excludes
 `gobigo check --max-time=constant find.go` exits 3. A budget requires one
 established bound for the whole declaration. Neither case alone covers every input.
 
+### Scanning by index
+
+Indexing a string reads one byte, and the explicit loop calls `len` directly.
+Save this as `byte.go` and run `gobigo explain byte.go`.
+
+```go
+package demo
+
+func IndexOf(text string, key byte) int {
+    for i := 0; i < len(text); i++ {
+        if text[i] == key {
+            return i
+        }
+    }
+    return -1
+}
+```
+
+`IndexOf("a界b", 'b')` returns **4** because `界` occupies bytes 1 through 3.
+Searching for the continuation byte `0x95` returns **2**, a position inside
+`界`. Indexing also reads invalid UTF-8 one byte at a time. A
+[rune search](#finding-a-rune) only reports positions where a rune starts.
+
+For `n = len(text)` bytes, a match at the front takes **Θ(1)** time.
+A last-position match or a miss takes **Θ(1 + n)**. Both bounds depend on the
+built-in `len`, so the [constant-time budget](../check.md) stays inconclusive.
+A string range reads the length directly and avoids that assumption.
+
+The same loop works with `data []byte, key byte` or `xs []int, key int`.
+For a slice, `n` counts elements. All three forms can also return a `bool`
+by returning `true` on a match and `false` after the loop.
+
+GoBigO checks the parameter types, the unit increment and the exact index
+used for each comparison. Named results, user-defined aliases and extra
+work inside the loop fall outside this rule.
+
 ### Finding a rune
 
 A string range yields a byte offset and a decoded rune. Save this as

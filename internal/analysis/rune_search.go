@@ -35,7 +35,7 @@ func (a *analyzer) isPlainRune(expr ast.Expr) bool {
 
 func runeSearchCases(text *types.Var, symbol string) SearchCases {
 	return searchCasesPair(SearchRuneRange, byteLengthDimension(text, symbol),
-		SearchCase{Evidence: runeSearchBestEvidence(), Reason: searchBestReason()},
+		SearchCase{Evidence: runeSearchBestEvidence(), Reason: searchBestReason("string")},
 		SearchCase{Growth: GrowthLinear, Expression: linearExpression(symbol),
 			Evidence: runeSearchWorstEvidence(symbol), Reason: runeSearchWorstReason()})
 }

@@ -39,6 +39,19 @@ func TestRuneSearchCases(t *testing.T) {
 			checkRangeSearch(t, tc.src, analysis.SearchRuneRange, size)
 		})
 	}
+	// The shared explanation must still identify a string as the input.
+	t.Run("best reason", func(t *testing.T) {
+		src := runeFixture()
+		report, _ := analyzeSource(t, src)
+		cases := resultAt(t, report, src, "func ").Cases()
+		if cases == nil {
+			t.Fatalf("the declaration carries no cases:\n%s", dumpResults(report))
+		}
+		if reason := cases.Best.Reason; !strings.Contains(reason, "empty string") ||
+			strings.Contains(reason, "empty slice") {
+			t.Errorf("the best reason does not name an empty string:\n%s", reason)
+		}
+	})
 }
 
 func TestRuneSearchGate(t *testing.T) {

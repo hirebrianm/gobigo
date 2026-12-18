@@ -392,7 +392,11 @@ func TestSearchCasesGateRefusesAnIncompleteRecord(t *testing.T) {
 	// gate is tested against the shape the rules actually produce.
 	src := scanFixture()
 	report, _ := analyzeSource(t, src)
-	sound := *resultAt(t, report, src, "func FirstIndex(").Search
+	record := resultAt(t, report, src, "func FirstIndex(").Cases()
+	if record == nil {
+		t.Fatalf("the declaration carries no cases the gate would read:\n%s", dumpResults(report))
+	}
+	sound := *record
 	if !sound.Valid() {
 		t.Fatalf("the record the rules produced fails the gate")
 	}
@@ -458,6 +462,9 @@ func TestSearchCasesSelectionIsTheOneGate(t *testing.T) {
 	src := scanFixture()
 	report, _ := analyzeSource(t, src)
 	sound := resultAt(t, report, src, "func FirstIndex(")
+	if sound.Search == nil {
+		t.Fatalf("the declaration carries no cases:\n%s", dumpResults(report))
+	}
 	if got := sound.Cases(); got != sound.Search {
 		t.Fatalf("the selection did not return the record the rules produced")
 	}
@@ -487,6 +494,425 @@ func TestSearchCasesSelectionIsTheOneGate(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			if got := testCase.conflict(sound).Cases(); got != nil {
 				t.Errorf("the selection rendered %+v", *got)
+			}
+		})
+	}
+}
+
+// indexedScanSource builds one explicit indexed scan over the given parameter
+// pair. The loop reads the parameter `name` and the key, and the result type and
+// the two returns are the ones that shape requires.
+func indexedScanSource(parameter, name, result, hit, miss string) string {
+	return `package demo
+
+func Find(` + parameter + `) ` + result + ` {
+	for i := 0; i < len(` + name + `); i++ {
+		if ` + name + `[i] == key {
+			return ` + hit + `
+		}
+	}
+	return ` + miss + `
+}
+`
+}
+
+// indexedByteSource builds one explicit indexed scan over (data []byte, key byte).
+func indexedByteSource(result, hit, miss string) string {
+	return indexedScanSource("data []byte, key byte", "data", result, hit, miss)
+}
+
+// indexedStringSource builds the same scan over (text string, key byte).
+func indexedStringSource(result, hit, miss string) string {
+	return indexedScanSource("text string, key byte", "text", result, hit, miss)
+}
+
+// intFlagFixture is the canonical indexed scan reporting membership instead
+// of a position.
+func intFlagFixture() string {
+	return scanFixture(
+		replace(") int {", ") bool {"),
+		replace("\t\t\treturn i", "\t\t\treturn true"),
+		replace(scanClosing, "\treturn false\n}"),
+	)
+}
+
+// TestIndexedScanByteAndBoolForms covers the new positive combinations.
+//
+// Reasoning: the explicit loop also recognizes a []byte and a string against
+// a byte key, and for all three signatures the match may hand back the
+// predeclared true and the miss the predeclared false. The byte pair states
+// its size in bytes and never claims rune semantics; the int pair keeps
+// counting elements. Every form stays conditional on the built-in len, keeps
+// the two separate cases, and claims no single time.
+func TestIndexedScanByteAndBoolForms(t *testing.T) {
+	testCases := []struct {
+		name     string
+		src      string
+		strategy analysis.SearchStrategy
+		size     analysis.Dimension
+		byIndex  bool
+		fromStr  bool
+	}{
+		{"byte slice, index", indexedByteSource("int", "i", "-1"),
+			analysis.SearchByteScan,
+			analysis.Dimension{Name: "data", Symbol: "n", Definition: "n = len(data) in bytes"}, true, false},
+		{"byte slice, flag", indexedByteSource("bool", "true", "false"),
+			analysis.SearchByteScan,
+			analysis.Dimension{Name: "data", Symbol: "n", Definition: "n = len(data) in bytes"}, false, false},
+		{"string, index", indexedStringSource("int", "i", "-1"),
+			analysis.SearchByteScan,
+			analysis.Dimension{Name: "text", Symbol: "n", Definition: "n = len(text) in bytes"}, true, true},
+		{"string, flag", indexedStringSource("bool", "true", "false"),
+			analysis.SearchByteScan,
+			analysis.Dimension{Name: "text", Symbol: "n", Definition: "n = len(text) in bytes"}, false, true},
+		{"int slice, flag", intFlagFixture(),
+			analysis.SearchScan,
+			analysis.Dimension{Name: "values", Symbol: "n", Definition: "n = len(values)"}, false, false},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, testCase.src)
+			if report.IllTyped {
+				t.Fatalf("the fixture does not type check:\n%v", report.TypeErrors)
+			}
+			result := resultAt(t, report, testCase.src, "func ")
+			cases := result.Cases()
+			if cases == nil || !cases.Valid() {
+				t.Fatalf("no valid cases:\n%s", dumpResults(report))
+			}
+			if result.Time.Supported() {
+				t.Errorf("the declaration claims a single time of %s", result.Time.Expression)
+			}
+			if cases.Strategy != testCase.strategy || cases.Size != testCase.size {
+				t.Errorf("strategy = %v, size = %+v, want %v and %+v",
+					cases.Strategy, cases.Size, testCase.strategy, testCase.size)
+			}
+			if cases.Scope != "per invocation of this declaration" {
+				t.Errorf("scope = %q", cases.Scope)
+			}
+			if cases.Certainty != analysis.CertaintyConditional || len(cases.Assumptions) != 1 ||
+				cases.Assumptions[0] != scanLenPrecondition {
+				t.Errorf("certainty = %v, assumptions = %v", cases.Certainty, cases.Assumptions)
+			}
+			if cases.Best.Kind != analysis.Theta || cases.Best.Growth != analysis.GrowthConstant ||
+				cases.Best.Expression != "1" || cases.Worst.Kind != analysis.Theta ||
+				cases.Worst.Growth != analysis.GrowthLinear || cases.Worst.Expression != "1 + n" {
+				t.Errorf("cases = %+v and %+v", cases.Best, cases.Worst)
+			}
+			if strings.Contains(result.Reason, "Θ") ||
+				!strings.Contains(result.Reason, "two separate conditional cases") {
+				t.Errorf("the reason does not state two cases without a figure:\n%s", result.Reason)
+			}
+
+			best := strings.Join(cases.Best.Evidence, " ")
+			worst := strings.Join(cases.Worst.Evidence, " ")
+			// The hit and miss clauses name what the result shape hands back.
+			if testCase.byIndex {
+				for _, want := range []string{"returns its index", "returns -1"} {
+					if !strings.Contains(worst, want) {
+						t.Errorf("the worst evidence never states %q:\n%s", want, worst)
+					}
+				}
+			} else {
+				for _, want := range []string{"returns true", "returns false"} {
+					if !strings.Contains(worst, want) {
+						t.Errorf("the worst evidence never states %q:\n%s", want, worst)
+					}
+				}
+			}
+			for _, want := range []string{"last position", "absent", "without overflowing"} {
+				if !strings.Contains(worst, want) {
+					t.Errorf("the worst evidence never states %q:\n%s", want, worst)
+				}
+			}
+			if testCase.strategy == analysis.SearchByteScan {
+				// The size counts bytes and the guard clauses name an empty
+				// input, and no clause may claim rune semantics for a byte
+				// scan.
+				for _, want := range []string{"byte", "empty input"} {
+					if !strings.Contains(best+" "+worst, want) {
+						t.Errorf("the evidence never states %q:\n%s %s", want, best, worst)
+					}
+				}
+				if !strings.Contains(cases.Best.Reason, "empty input") {
+					t.Errorf("the best reason states no empty input guard:\n%s", cases.Best.Reason)
+				}
+				if strings.Contains(best+" "+worst, "rune") {
+					t.Errorf("the byte evidence claims rune semantics:\n%s %s", best, worst)
+				}
+				if testCase.fromStr {
+					for _, want := range []string{"UTF-8 continuation byte", "invalid UTF-8"} {
+						if !strings.Contains(worst, want) {
+							t.Errorf("the string evidence never states %q:\n%s", want, worst)
+						}
+					}
+				} else if strings.Contains(worst, "UTF-8") {
+					t.Errorf("a []byte evidence claims string decoding:\n%s", worst)
+				}
+			} else if !strings.Contains(worst, "empty slice") {
+				t.Errorf("the int evidence lost the empty slice guard:\n%s", worst)
+			}
+
+			var carriers int
+			for _, candidate := range report.Results {
+				if candidate.Search != nil {
+					carriers++
+					if candidate.Kind != analysis.TargetFunction {
+						t.Errorf("a %s target carries the cases", candidate.Kind)
+					}
+				}
+			}
+			if carriers != 1 {
+				t.Errorf("%d results carry the cases, want exactly the declaration", carriers)
+			}
+		})
+	}
+}
+
+// TestIndexedScanByteRenamesAndCollisions covers the names the new forms may
+// use.
+//
+// Reasoning: the checker's object identity ties the guard, the access and the
+// comparison together however the source names them, and the size symbol
+// yields to every name the source spends on the parameter, the key or the
+// index, so the size never redefines a letter the source already reads.
+func TestIndexedScanByteRenamesAndCollisions(t *testing.T) {
+	// The parameter owns n and the index owns N, so the size is stated in M.
+	const collision = `package demo
+
+func Find(n []byte, m byte) bool {
+	for N := 0; N < len(n); N++ {
+		if n[N] == m {
+			return true
+		}
+	}
+	return false
+}
+`
+	// No name collides with the size symbols, so the size is stated in n.
+	const renamed = `package demo
+
+func IndexOf(text string, sep byte) int {
+	for pos := 0; pos < len(text); pos++ {
+		if text[pos] == sep {
+			return pos
+		}
+	}
+	return -1
+}
+`
+	testCases := []struct {
+		name string
+		src  string
+		size analysis.Dimension
+	}{
+		{"collision", collision,
+			analysis.Dimension{Name: "n", Symbol: "M", Definition: "M = len(n) in bytes"}},
+		{"renamed", renamed,
+			analysis.Dimension{Name: "text", Symbol: "n", Definition: "n = len(text) in bytes"}},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, testCase.src)
+			if report.IllTyped {
+				t.Fatalf("the fixture does not type check:\n%v", report.TypeErrors)
+			}
+			cases := resultAt(t, report, testCase.src, "func ").Cases()
+			if cases == nil || !cases.Valid() {
+				t.Fatalf("no valid cases:\n%s", dumpResults(report))
+			}
+			if cases.Size != testCase.size {
+				t.Errorf("size = %+v, want %+v", cases.Size, testCase.size)
+			}
+			if !strings.Contains(cases.Worst.Expression, testCase.size.Symbol) {
+				t.Errorf("the worst case is stated in %q, not %q", cases.Worst.Expression, testCase.size.Symbol)
+			}
+		})
+	}
+}
+
+// TestIndexedScanRefusesNearMisses covers the well-typed shapes the new forms
+// must refuse.
+//
+// Reasoning: each case differs from an accepted form in exactly the construct
+// it names and is otherwise legal Go, so a refusal cannot rest on an unrelated
+// guard. A substituted predeclared name, a named or aliased type, a different
+// stride, receiver, target or index, additional work, a named result and a
+// swapped flag are each a different shape, and none of them is the scan whose
+// two cases this rule states.
+func TestIndexedScanRefusesNearMisses(t *testing.T) {
+	byteSrc := indexedByteSource("int", "i", "-1")
+	flagSrc := indexedByteSource("bool", "true", "false")
+	stringSrc := indexedStringSource("int", "i", "-1")
+	testCases := []struct {
+		name string
+		src  string
+	}{
+		{"a shadowed byte", strings.Replace(byteSrc, "package demo", "package demo\n\ntype byte = uint8", 1)},
+		{"a defined byte type", strings.NewReplacer(
+			"package demo", "package demo\n\ntype myByte byte",
+			"data []byte, key byte", "data []myByte, key myByte",
+		).Replace(byteSrc)},
+		{"a slice alias", strings.NewReplacer(
+			"package demo", "package demo\n\ntype bytes = []byte",
+			"data []byte", "data bytes",
+		).Replace(byteSrc)},
+		// A package-level len leaves the canonical body untouched, so the refusal
+		// has to rest on the binding and not on extra work.
+		{"a package-level len", strings.Replace(byteSrc, "package demo",
+			"package demo\n\nfunc len(data []byte) int { return 0 }", 1)},
+		{"a wrong return", strings.Replace(byteSrc, "\t\t\treturn i", "\t\t\treturn len(data)", 1)},
+		{"a swapped flag", strings.NewReplacer(
+			"return true", "return false",
+			"return false", "return true",
+		).Replace(flagSrc)},
+		{"a shadowed true", strings.Replace(flagSrc, "package demo", "package demo\nvar true = false", 1)},
+		{"a shadowed false", strings.Replace(flagSrc, "package demo", "package demo\nvar false = true", 1)},
+		{"a shadowed bool", strings.Replace(flagSrc, "package demo", "package demo\ntype bool interface{}", 1)},
+		{"another stride", strings.Replace(byteSrc, "i++ {", "i += 2 {", 1)},
+		{"another index compared", strings.Replace(byteSrc, "data[i] ==", "data[0] ==", 1)},
+		{"a shifted index", strings.Replace(byteSrc, "data[i] ==", "data[i+1] ==", 1)},
+		{"reversed comparison", strings.Replace(byteSrc, "data[i] == key", "key == data[i]", 1)},
+		{"another value compared", strings.NewReplacer(
+			"package demo", "package demo\n\nvar other byte",
+			"== key {", "== other {",
+		).Replace(byteSrc)},
+		{"a match expression", strings.Replace(stringSrc, "text[i] == key", "text[i] == byte(key)", 1)},
+		{"a wrong parameter", strings.NewReplacer(
+			"package demo", "package demo\n\nvar other []byte",
+			"text[i] ==", "other[i] ==",
+		).Replace(stringSrc)},
+		{"a statement inside the loop", strings.Replace(byteSrc, "\t\tif data[i] == key {",
+			"\t\t_ = key\n\t\tif data[i] == key {", 1)},
+		{"an else branch", strings.Replace(byteSrc, "\t\t}\n\t}",
+			"\t\t} else {\n\t\t\t_ = key\n\t\t}\n\t}", 1)},
+		{"a named result", strings.Replace(byteSrc, ") int {", ") (found int) {", 1)},
+		{"a named flag result", strings.Replace(flagSrc, ") bool {", ") (ok bool) {", 1)},
+		{"a third parameter", strings.Replace(byteSrc, "key byte) int", "key byte, extra int) int", 1)},
+		{"a method", strings.NewReplacer(
+			"package demo", "package demo\n\ntype box struct{}",
+			"func Find(", "func (b box) Find(",
+		).Replace(byteSrc)},
+		{"a generic declaration", strings.Replace(byteSrc, "func Find(", "func Find[T any](", 1)},
+		{"an index declared outside the loop", strings.Replace(byteSrc, "\tfor i := 0;",
+			"\tvar i int\n\tfor i = 0;", 1)},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, testCase.src)
+			if report.IllTyped {
+				t.Fatalf("the fixture does not type check:\n%v", report.TypeErrors)
+			}
+			for _, result := range report.Results {
+				if result.Search != nil {
+					t.Errorf("a %s carries the cases:\n%s", result.Kind, dumpResults(report))
+				}
+			}
+		})
+	}
+}
+
+// TestIndexedScanRefusesIllTyped covers the near misses the checker refuses
+// inside the declaration.
+//
+// Reasoning: a key of another type cannot be compared with an element or a
+// byte, and a result shape cannot hand back a value of the other, so each of
+// these fixtures is ill typed before any rule reads it. None of them may state
+// cases.
+func TestIndexedScanRefusesIllTyped(t *testing.T) {
+	testCases := []struct {
+		name string
+		src  string
+	}{
+		{"a rune key against a string index",
+			strings.Replace(indexedStringSource("int", "i", "-1"), "key byte", "key rune", 1)},
+		{"an int key against a string index",
+			strings.Replace(indexedStringSource("int", "i", "-1"), "key byte", "key int", 1)},
+		{"a byte key against an int slice",
+			strings.Replace(indexedByteSource("int", "i", "-1"), "data []byte, key byte", "data []int, key byte", 1)},
+		{"a flag result returning the index",
+			strings.Replace(indexedByteSource("bool", "true", "false"), "return true", "return i", 1)},
+		{"an index result returning a flag",
+			strings.Replace(indexedByteSource("int", "i", "-1"), "return i", "return true", 1)},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, testCase.src)
+			if !report.IllTyped {
+				t.Fatalf("the fixture was expected not to type check:\n%v", report.TypeErrors)
+			}
+			for _, result := range report.Results {
+				if result.Search != nil {
+					t.Errorf("the ill typed declaration states cases:\n%s", dumpResults(report))
+				}
+			}
+		})
+	}
+}
+
+// TestIndexedScanByteGateRefusesMalformedFacts covers the gate over a byte
+// record.
+//
+// Reasoning: a byte pair states its size in bytes and the search guard rests
+// on the one len precondition, so a record pairing the byte strategy with an
+// element size, a logarithmic worst, or another certainty or assumption
+// contradicts itself and is refused. Each case below breaks exactly one field
+// of an otherwise sound record read out of the analysis.
+func TestIndexedScanByteGateRefusesMalformedFacts(t *testing.T) {
+	src := indexedByteSource("int", "i", "-1")
+	report, _ := analyzeSource(t, src)
+	record := resultAt(t, report, src, "func ").Cases()
+	if record == nil {
+		t.Fatalf("the declaration carries no cases the gate would read:\n%s", dumpResults(report))
+	}
+	sound := *record
+	if !sound.Valid() {
+		t.Fatalf("the record the rules produced fails the gate")
+	}
+
+	testCases := []struct {
+		name  string
+		flake func(*analysis.SearchCases)
+	}{
+		{"an element strategy over bytes", func(f *analysis.SearchCases) {
+			f.Strategy = analysis.SearchScan
+		}},
+		{"no byte unit", func(f *analysis.SearchCases) {
+			f.Size.Definition = "n = len(data)"
+		}},
+		{"a doubled unit", func(f *analysis.SearchCases) {
+			f.Size.Definition += " in bytes"
+		}},
+		{"a unit over another parameter", func(f *analysis.SearchCases) {
+			f.Size.Definition = "n = len(other) in bytes"
+		}},
+		{"a logarithmic worst", func(f *analysis.SearchCases) {
+			f.Worst.Growth = analysis.GrowthLogarithmic
+		}},
+		{"an established certainty", func(f *analysis.SearchCases) {
+			f.Certainty = analysis.CertaintyEstablished
+		}},
+		{"no assumption", func(f *analysis.SearchCases) { f.Assumptions = nil }},
+		{"a second assumption", func(f *analysis.SearchCases) {
+			f.Assumptions = append(f.Assumptions, scanLenPrecondition)
+		}},
+		{"a different precondition", func(f *analysis.SearchCases) {
+			f.Assumptions = []string{"the allocation succeeds"}
+		}},
+		{"a best case that is not constant", func(f *analysis.SearchCases) {
+			f.Best.Growth, f.Best.Expression = analysis.GrowthLinear, "1 + n"
+		}},
+		{"two cases that state the same bound", func(f *analysis.SearchCases) {
+			f.Worst.Expression = f.Best.Expression
+		}},
+		{"a case with no evidence", func(f *analysis.SearchCases) { f.Worst.Evidence = nil }},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			broken := sound
+			testCase.flake(&broken)
+			if broken.Valid() {
+				t.Errorf("the gate accepted the broken record")
 			}
 		})
 	}

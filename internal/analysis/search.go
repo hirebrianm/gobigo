@@ -35,7 +35,7 @@ const searchReason = "the scan stops at the first match, so its inclusive time d
 	"is and is stated as two separate conditional cases rather than as one tight bound"
 
 // At most six names are taken by the parameters, endpoints, midpoint and the
-// accumulator of a first-occurrence search.
+// accumulator of a first- or last-occurrence search.
 var searchSymbols = []string{"n", "m", "N", "M", "k", "L", "S"}
 
 // searchSymbolFor chooses a size symbol distinct from the source variables.
@@ -66,7 +66,7 @@ func (f SearchCases) Valid() bool {
 	if f.Scope != searchScope || !f.Best.valid(searchBest, GrowthConstant, "1") {
 		return false
 	}
-	if f.Strategy == SearchRuneRange || f.Strategy == SearchPalindrome {
+	if f.Strategy == SearchRuneRange || f.Strategy == SearchPalindrome || f.Strategy == SearchByteScan {
 		if !validByteLengthDimension(f.Size) {
 			return false
 		}
@@ -76,7 +76,7 @@ func (f SearchCases) Valid() bool {
 	var growth Growth
 	var expression string
 	switch f.Strategy {
-	case SearchScan, SearchRange, SearchRuneRange, SearchPalindrome:
+	case SearchScan, SearchRange, SearchRuneRange, SearchPalindrome, SearchByteScan:
 		growth, expression = GrowthLinear, linearExpression(f.Size.Symbol)
 	case SearchBisect:
 		growth, expression = GrowthLogarithmic, binarySearchWorstExpression(f.Size.Symbol)
@@ -139,14 +139,18 @@ func searchClassification(fact SearchCases, reason, cause string) classification
 //	}
 //
 // The two-statement body excludes extra work and changes to the inputs.
-// Only a non-generic free function with one unnamed int result qualifies.
+// Only a non-generic free function with one unnamed result qualifies, over the
+// int pair ([]int, int), the byte pair ([]byte, byte) or (string, byte). For
+// all three the result may be the int index or the predeclared bool: the match
+// returns the index or the predeclared true, and the miss returns -1 or the
+// predeclared false.
 func (a *analyzer) searchFacts(declaration *ast.FuncDecl) (SearchCases, bool) {
 	if declaration == nil || declaration.Recv != nil || declaration.Body == nil ||
 		declaration.Type.TypeParams != nil || a.declarationHasProblems(declaration) {
 		return SearchCases{}, false
 	}
-	values, target, ok := a.searchParameters(declaration)
-	if !ok || !a.resultIsPlainInt(declaration) {
+	values, target, strategy, ok := a.searchScanShape(declaration)
+	if !ok {
 		return SearchCases{}, false
 	}
 	body := declaration.Body.List
@@ -154,16 +158,56 @@ func (a *analyzer) searchFacts(declaration *ast.FuncDecl) (SearchCases, bool) {
 		return SearchCases{}, false
 	}
 	loop, ok := body[0].(*ast.ForStmt)
-	if !ok || !searchReturnsMissing(body[1]) {
+	if !ok {
 		return SearchCases{}, false
 	}
 	// Check the fresh zero-based index, unit increment and constant-cost
-	// guard against the built-in len of this slice.
-	index, ok := a.indexedHeader(loop, values)
-	if !ok || !a.searchGuard(loop.Body, values, target, index) {
+	// guard against the built-in len of this parameter.
+	index, ok := a.searchHeader(loop, values)
+	if !ok {
 		return SearchCases{}, false
 	}
-	return searchCases(values, searchSymbolFor(values.Name(), target.Name(), index.Name())), true
+	// The result shape fixes what the match must hand back and the miss
+	// statement must agree with it. This scan reads its element at the index,
+	// so it pairs no element of its own.
+	match := a.scanMatchResult(declaration, index, nil, body[1])
+	if match == nil {
+		return SearchCases{}, false
+	}
+	if !a.searchGuard(loop.Body, values, target, index, match) {
+		return SearchCases{}, false
+	}
+	// A string parameter reads its bytes, and the evidence has to name that.
+	fromString := types.Unalias(values.Type()) == types.Typ[types.String]
+	symbol := searchSymbolFor(values.Name(), target.Name(), index.Name())
+	return searchScanCases(values, strategy, fromString, match == index, symbol), true
+}
+
+// searchHeader checks the indexed scan's own header by object identity and
+// reports the fresh index. The shared header and length checks do the work, and
+// the guard cost check admits the one precondition a len over a string states
+// under its own name.
+func (a *analyzer) searchHeader(loop *ast.ForStmt, values *types.Var) (*types.Var, bool) {
+	index, bound, ok := a.strictLoopHeader(loop)
+	if !ok || !a.indexedLengthGuard(bound, values) || !searchGuardCost(a.classifyExpr(loop.Cond), values) {
+		return nil, false
+	}
+	return index, true
+}
+
+// searchGuardCost reports whether one indexed guard costs a constant. The shared
+// guard check proves that shape and admits the precondition a len over a slice
+// states. A len over a string states the same precondition under the name of
+// len, which is admitted here and only for a string parameter, so no other rule
+// reads it.
+func searchGuardCost(class classification, values *types.Var) bool {
+	if constantGuardCost(class) {
+		return true
+	}
+	bound := class.bound
+	return types.Unalias(values.Type()) == types.Typ[types.String] && constantCost(bound) &&
+		bound.Certainty == CertaintyConditional && len(bound.Assumptions) == 1 &&
+		isLenNamedShadowAssumption(bound.Assumptions[0])
 }
 
 // Require distinct parameters with the expected spelling and resolved
@@ -182,6 +226,65 @@ func (a *analyzer) searchParameters(declaration *ast.FuncDecl) (*types.Var, *typ
 		return nil, nil, false
 	}
 	return values, target, true
+}
+
+// searchScanShape reports the two parameter objects of an indexed scan and
+// the strategy its pair demands. The int pair is the original scan; a byte
+// pair reads one byte at a time from a []byte or a string.
+func (a *analyzer) searchScanShape(declaration *ast.FuncDecl) (*types.Var, *types.Var, SearchStrategy, bool) {
+	if values, target, ok := a.searchParameters(declaration); ok {
+		return values, target, SearchScan, true
+	}
+	if data, key, ok := a.byteScanParameters(declaration); ok {
+		return data, key, SearchByteScan, true
+	}
+	return nil, nil, SearchScan, false
+}
+
+// byteScanParameters matches the two parameter fields of a byte scan:
+// (data []byte, key byte) or (text string, key byte). Each field declares
+// one name, both types are spelled plainly, and the key is the predeclared
+// byte.
+func (a *analyzer) byteScanParameters(declaration *ast.FuncDecl) (*types.Var, *types.Var, bool) {
+	fields := declaration.Type.Params.List
+	if len(fields) != 2 || !a.isPlainByte(fields[1].Type) {
+		return nil, nil, false
+	}
+	if !a.isPlainByteSlice(fields[0].Type) && !a.isPredeclared(fields[0].Type, types.Typ[types.String]) {
+		return nil, nil, false
+	}
+	data, ok := a.searchParameter(fields[0])
+	// A blank name declares no parameter for the size to cite.
+	if !ok || data.Name() == "_" {
+		return nil, nil, false
+	}
+	key, ok := a.searchParameter(fields[1])
+	if !ok || key == data {
+		return nil, nil, false
+	}
+	return data, key, true
+}
+
+// The spelling alone would also accept a local alias called byte. Byte is
+// the predeclared alias of uint8, so its object is looked up by its literal
+// name in the universe, which also refuses a same-package declaration
+// substituting the name.
+func (a *analyzer) isPlainByte(expr ast.Expr) bool {
+	ident, ok := expr.(*ast.Ident)
+	return ok && ident.Name == "byte" && a.evidence.object(ident) == types.Universe.Lookup("byte")
+}
+
+// isPlainByteSlice requires both the []byte syntax and a resolved slice of
+// the predeclared byte. The checker gives byte a basic type of its own,
+// distinct from the uint8 basic it aliases, so the element is compared
+// against the universe's byte object rather than types.Typ[types.Uint8].
+func (a *analyzer) isPlainByteSlice(expr ast.Expr) bool {
+	slice, ok := expr.(*ast.ArrayType)
+	if !ok || slice.Len != nil || !a.isPlainByte(slice.Elt) {
+		return false
+	}
+	resolved, ok := types.Unalias(a.evidence.typeOf(expr)).(*types.Slice)
+	return ok && types.Unalias(resolved.Elem()) == types.Universe.Lookup("byte").Type()
 }
 
 // Look up the definition, so assignments to existing storage cannot
@@ -252,20 +355,29 @@ func (a *analyzer) objectIs(expr ast.Expr, want types.Object) bool {
 	return ok && a.evidence.object(ident) == want
 }
 
-// The indexed scan must read and return the same index.
-func (a *analyzer) searchGuard(body *ast.BlockStmt, values, target, index *types.Var) bool {
-	condition, ok := a.firstMatchGuard(body, index, token.EQL)
+// The indexed scan must read the same index the match compares against the
+// target, and the match must hand back the object the caller settled on.
+func (a *analyzer) searchGuard(body *ast.BlockStmt, values, target, index *types.Var, match types.Object) bool {
+	condition, ok := a.firstMatchGuard(body, match, token.EQL)
 	if !ok {
 		return false
 	}
 	return a.indexedTerm(condition.X, values, index) && a.objectOf(condition.Y) == target
 }
 
-func searchCases(values *types.Var, symbol string) SearchCases {
-	return searchCasesPair(SearchScan, searchDimension(values, symbol),
-		SearchCase{Evidence: searchBestEvidence(), Reason: searchBestReason()},
+// searchScanCases builds the pair of one indexed scan. The size counts the
+// elements of an int slice or the bytes of a byte input, and the evidence names
+// what each step reads and what the two worst paths hand back.
+func searchScanCases(values *types.Var, strategy SearchStrategy, fromString, byIndex bool, symbol string) SearchCases {
+	unit := scanUnitFor(strategy, byIndex, fromString)
+	size := searchDimension(values, symbol)
+	if strategy == SearchByteScan {
+		size = byteLengthDimension(values, symbol)
+	}
+	return searchCasesPair(strategy, size,
+		SearchCase{Evidence: searchBestEvidence(unit.label), Reason: searchBestReason(unit.label)},
 		SearchCase{Growth: GrowthLinear, Expression: linearExpression(symbol),
-			Evidence: searchWorstEvidence(symbol), Reason: searchWorstReason()})
+			Evidence: unit.worst(symbol), Reason: searchWorstReason()})
 }
 
 func searchCasesPair(strategy SearchStrategy, size Dimension, best, worst SearchCase) SearchCases {
@@ -287,28 +399,63 @@ func searchDimension(values *types.Var, symbol string) Dimension {
 	return Dimension{Name: name, Symbol: symbol, Definition: symbol + " = len(" + name + ")"}
 }
 
-func searchBestEvidence() []string {
+// scanUnit describes the input size, comparison and return values in the evidence.
+type scanUnit struct {
+	label string
+	step  string
+	whole string
+	hit   string
+	miss  string
+	note  string
+}
+
+// scanUnitFor names the wording of one indexed scan from its parameter pair, its
+// result shape and whether its parameter is a string.
+func scanUnitFor(strategy SearchStrategy, byIndex, fromString bool) scanUnit {
+	hit, miss := "returns its index", "returns -1"
+	if !byIndex {
+		hit, miss = "returns true", "returns false"
+	}
+	if strategy != SearchByteScan {
+		return scanUnit{label: "slice", step: "comparisons", whole: "elements", hit: hit, miss: miss}
+	}
+	unit := scanUnit{label: "input", step: "byte comparisons", whole: "bytes", hit: hit, miss: miss}
+	if fromString {
+		unit.note = "a position can be a UTF-8 continuation byte, and invalid UTF-8 is read as plain bytes"
+	}
+	return unit
+}
+
+// worst names what the scan reads and what the two worst paths hand back.
+func (u scanUnit) worst(symbol string) []string {
+	evidence := []string{
+		"the index starts at " + searchStart + " and increases by one up to " + symbol + " without overflowing",
+		"a nonempty " + u.label + " needs 1 to " + symbol + " " + u.step + ", each with constant work",
+	}
+	if u.note != "" {
+		evidence = append(evidence, u.note)
+	}
+	evidence = append(evidence,
+		"a first match at the last position "+u.hit+" from inside the loop",
+		"only an absent target reaches the failed guard and "+u.miss)
+	return append(evidence,
+		"both paths compare all "+symbol+" "+u.whole+", making the linear bound tight",
+		"the initial guard still runs on an empty "+u.label)
+}
+
+// searchBestEvidence names the guard every call evaluates and the tight constant
+// bound, over an input of one label.
+func searchBestEvidence(label string) []string {
 	return []string{
-		"every call evaluates the initial loop guard, even for an empty slice",
+		"every call evaluates the initial loop guard, even for an empty " + label,
 		"a match at the front needs just one fixed-width comparison, making the constant bound tight",
 	}
 }
 
-func searchWorstEvidence(symbol string) []string {
-	return []string{
-		"the index starts at " + searchStart + " and increases by one up to " + symbol + " without overflowing",
-		"a nonempty slice needs 1 to " + symbol + " comparisons, each with constant work",
-		"a first match at the last position returns its index from inside the loop",
-		"only an absent target reaches the failed guard and returns -1",
-		"both paths compare all " + symbol + " elements, making the linear bound tight",
-		"the initial guard still runs on an empty slice",
-	}
-}
-
 // The renderer supplies the bound beside the reason.
-func searchBestReason() string {
-	return "a match at the front ends the scan after one comparison, and an empty slice performs no " +
-		"comparison at all"
+func searchBestReason(label string) string {
+	return "a match at the front ends the scan after one comparison, and an empty " + label +
+		" performs no comparison at all"
 }
 
 func searchWorstReason() string {
