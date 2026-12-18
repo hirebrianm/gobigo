@@ -57,9 +57,10 @@ func external(rows []int) int {
 	return len(rows)
 }
 
-// other reports a fixed allowance.
+// other uses two statements, keeping the call outside the leaf rule.
 func other() int {
-	return 1
+	allowance := 1
+	return allowance
 }
 `
 

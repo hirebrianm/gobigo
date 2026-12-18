@@ -29,9 +29,15 @@ without calling another function. The type checker links the call in `Next` to t
 even though it appears later in the file. Reading `x`, executing `Twice` and adding one each take
 constant time. Both functions meet the constant-time budget.
 
-GoBigO only propagates this bound through a direct call with an argument of established constant
-cost. A third function calling `Next` would still see an unknown call cost because `Next` calls
-another function. With [package analysis](../cli.md#package-analysis), moving `Twice` into
+A leaf can take zero or more named, fixed-width scalar parameters. Its
+signature fixes the argument count. Every argument must independently have
+established constant cost, including arguments the function ignores.
+For example, `Add(x, 1)` qualifies when `Add` returns the sum of two integers.
+`Add(x, len(xs))` stays unknown because the cost of `len(xs)` is conditional.
+A single call supplying several results also falls outside this rule.
+
+A third function calling `Next` would still see an unknown call cost because
+`Next` calls another function. With [package analysis](../cli.md#package-analysis), moving `Twice` into
 an active sibling file preserves the call bound. Only `Twice` meets the storage rule.
 Run `gobigo explain call.go` for the evidence.
 This excerpt comes from `gobigo analyze call.go`.

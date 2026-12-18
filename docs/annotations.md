@@ -1749,8 +1749,8 @@ even when GoBigO cannot establish the total cost. The following line illustrates
     result := fetch(x)
 ```
 
-A direct call to a same-file scalar leaf can carry an established `Θ(1)` bound when evaluating the
-argument also takes established constant time. The checker must resolve the function object.
+A direct call to a same-file scalar leaf can carry an established `Θ(1)` bound when evaluating
+each argument also takes established constant time. The checker must resolve the function object.
 The [reference example](analysis/functions.md#one-call-one-leaf) shows why a wrapper can have a bound
 even though a further call to that wrapper stays unknown.
 

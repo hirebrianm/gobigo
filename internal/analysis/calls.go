@@ -23,20 +23,20 @@ func (a *analyzer) indexScalarLeaves(parsed *ast.File) {
 	}
 }
 
-// scalarLeaf checks the resolved signature, parameter and body together.
+// scalarLeaf checks the resolved signature, parameters and body together.
 func (a *analyzer) scalarLeaf(function *types.Func, declaration *ast.FuncDecl) bool {
 	if !scalarResult(function) {
 		return false
 	}
-	parameter := function.Signature().Params()
-	if parameter.Len() != 1 {
-		return false
-	}
-	if name := parameter.At(0).Name(); name == "" || name == "_" {
-		return false
-	}
-	if !isFixedWidthScalar(parameter.At(0).Type()) {
-		return false
+	parameters := function.Signature().Params()
+	for i := 0; i < parameters.Len(); i++ {
+		name := parameters.At(i).Name()
+		if name == "" || name == "_" {
+			return false
+		}
+		if !isFixedWidthScalar(parameters.At(i).Type()) {
+			return false
+		}
 	}
 	if a.declarationHasProblems(declaration) {
 		return false
@@ -85,7 +85,7 @@ func scalarSignature(signature *types.Signature) bool {
 
 // classifyLeafCall handles calls to functions declared with a body in the
 // analyzed scope: this file for Analyze, the selection for AnalyzePackage.
-// Only a leaf with an independently proved constant argument earns a bound.
+// Each argument must have an independently established constant cost.
 // Other callees in the index get an explicit reason.
 func (a *analyzer) classifyLeafCall(ident *ast.Ident, call *ast.CallExpr) (classification, bool) {
 	callee, _ := a.evidence.object(ident).(*types.Func)
@@ -101,27 +101,40 @@ func (a *analyzer) classifyLeafCall(ident *ast.Ident, call *ast.CallExpr) (class
 	}
 	if call.Ellipsis.IsValid() {
 		return unknown(fmt.Sprintf("%s is called with an ellipsis, so the invocation is not the supported "+
-			"one-argument form", name)), true
+			"call form", name)), true
 	}
-	if len(call.Args) != 1 {
-		return unknown(fmt.Sprintf("%s is called with the wrong number of arguments, so the invocation is not "+
-			"the supported one-argument form", name)), true
+	if len(call.Args) != callee.Signature().Params().Len() {
+		if len(call.Args) == 1 {
+			if _, ok := a.evidence.typeOf(call.Args[0]).(*types.Tuple); ok {
+				return unknown("a multi-value argument is outside the scalar leaf rule"), true
+			}
+		}
+		return unknown(fmt.Sprintf("%s is called with the wrong number of arguments", name)), true
 	}
-	argument := call.Args[0]
-	if !a.resolvedScalar(argument) {
-		return unknown(fmt.Sprintf("the argument of the call to %s is not a resolved fixed-width scalar",
-			name)), true
+	for i, argument := range call.Args {
+		if !a.resolvedScalar(argument) {
+			if len(call.Args) == 1 {
+				return unknown(fmt.Sprintf("the argument of the call to %s is not a resolved fixed-width scalar", name)), true
+			}
+			return unknown(fmt.Sprintf("argument %d of the call to %s is not a resolved fixed-width scalar", i+1, name)), true
+		}
 	}
 	if discovered := a.nodes[call]; discovered != nil && a.unsound(discovered) {
 		return unknown("the call is inside a subtree the type checker reported a problem for, so its cost " +
 			"is not classified"), true
 	}
-	child := a.classifyExpr(argument)
-	if !constantPerExecution(child) {
-		return unsupported(fmt.Sprintf("the call to %s cannot be classified because its argument must have "+
-			"established constant time", name), leafArgumentCause(child)), true
+	for i, argument := range call.Args {
+		child := a.classifyExpr(argument)
+		if !constantPerExecution(child) {
+			if len(call.Args) == 1 {
+				return unsupported(fmt.Sprintf("the call to %s cannot be classified because its argument must have "+
+					"established constant time", name), leafArgumentCause(child)), true
+			}
+			return unsupported(fmt.Sprintf("the call to %s cannot be classified because argument %d must have "+
+				"established constant time", name, i+1), leafArgumentCause(child)), true
+		}
 	}
-	return promote(a.leafCallEvidence(name, argument), leafCallReason(name), child), true
+	return constant(a.leafCallEvidence(name, call.Args), leafCallReason(name)), true
 }
 
 // calleeScope words a statement about where a callee's declaration is. An
@@ -148,17 +161,25 @@ func leafArgumentCause(child classification) string {
 }
 
 // Identify the resolved callee and the scope used to check its definition.
-func (a *analyzer) leafCallEvidence(name string, argument ast.Expr) []string {
+func (a *analyzer) leafCallEvidence(name string, arguments []ast.Expr) []string {
 	resolved := "a function object the package declares as "
 	if !a.packageMode {
 		resolved = "the function object this file declares as "
 	}
+	var argumentCost string
+	switch len(arguments) {
+	case 0:
+		argumentCost = "the call passes no arguments"
+	case 1:
+		argumentCost = "the argument " + describe(arguments[0]) + " is an established unconditional Θ(1) operation with real " +
+			"evidence, so evaluating it adds a constant"
+	default:
+		argumentCost = fmt.Sprintf("the source fixes the argument count at %d and each argument has established Θ(1) cost", len(arguments))
+	}
 	return []string{
 		"the checker resolved the callee to " + resolved + name,
-		"that declaration is a scalar leaf, one named scalar parameter, one unnamed scalar result, and a body " +
-			"of one return with no call, index, dereference, division, shift or external read",
-		"the argument " + describe(argument) + " is an established unconditional Θ(1) operation with real " +
-			"evidence, so evaluating it adds a constant",
+		"that declaration is a scalar leaf with one return and no call, index, dereference, division, shift or external read",
+		argumentCost,
 	}
 }
 

@@ -158,7 +158,7 @@ func TestAnnotateCarriesTheLeafCallAndStripRemovesIt(t *testing.T) {
 func TestHelpDescribesTheLeafCall(t *testing.T) {
 	for _, want := range []string{
 		"A direct call to a scalar leaf takes Θ(1)",
-		"evaluating the argument has established constant cost",
+		"evaluating each argument has established constant cost",
 		"Calls to wrappers, methods and closures remain unknown",
 	} {
 		if !strings.Contains(flatten(usage), want) {

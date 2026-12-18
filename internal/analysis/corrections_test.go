@@ -602,7 +602,7 @@ type reasonTotals struct {
 func measureReasons(t *testing.T, terms int) reasonTotals {
 	t.Helper()
 	var body strings.Builder
-	body.WriteString("package demo\n\nfunc g() int { return 0 }\n\nfunc Big() int {\n\treturn g()")
+	body.WriteString("package demo\n\nfunc g() int { value := 1; return value }\n\nfunc Big() int {\n\treturn g()")
 	for range terms {
 		body.WriteString(" + 1")
 	}

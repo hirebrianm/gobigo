@@ -129,8 +129,11 @@ func TestPackageScalarLeafCallAcrossFiles(t *testing.T) {
 	}{
 		{name: "a sibling leaf", callee: leaf, call: "Twice(x)", reason: "call of the scalar leaf Twice",
 			supported: true},
-		{name: "the callee takes two parameters", callee: "func Twice(x, y int) int { return x + y }",
-			call: "Twice(x)", reason: "the package declares it", callerBroken: true},
+		{name: "a two-parameter leaf", callee: "func Twice(x, y int) int { return x + y }",
+			call: "Twice(x,x)", reason: "call of the scalar leaf Twice", supported: true},
+		{name: "missing second argument", callee: "func Twice(x, y int) int { return x + y }",
+			call: "Twice(x)", reason: "wrong number of arguments", callerBroken: true},
+		{name: "a zero-parameter leaf", callee: "func Twice() int {return 2}", call: "Twice()", reason: "call of the scalar leaf Twice", supported: true},
 		{name: "the callee's body calls itself", callee: "func Twice(x int) int { return Twice(x) }",
 			call: "Twice(x)", reason: "the package declares it"},
 		{name: "the callee's body holds a problem", callee: "func Twice(x int) int { return x + wrong }",

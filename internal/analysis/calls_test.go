@@ -194,7 +194,7 @@ func TestScalarLeafCallRefusesUnsupportedCallee(t *testing.T) {
 		{"the body reads a package-level variable", "var base = 1\n\nfunc Twice(x int) int { return base + x }"},
 		{"another return follows", "func Twice(x int) int { return x + x; return x }"},
 		{"the body holds two statements", "func Twice(x int) int { doubled := x + x\n\treturn doubled }"},
-		{"the callee takes two parameters", "func Twice(x, y int) int { return x + y }"},
+		{"a non-scalar second parameter", "func Twice(x int, y string) int { return x }"},
 		{"the callee takes an unnamed parameter", "func Twice(int) int { return 0 }"},
 		{"the callee takes an interface", "func Twice(x any) int { return 0 }"},
 		{"the callee takes a blank parameter", "func Twice(_ int) int { return 0 }"},
@@ -565,4 +565,67 @@ func containsEvidence(evidence []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func TestFixedScalarArguments(t *testing.T) {
+	const defs = `func Zero() int {return 0}
+func Add(x,y int) int {return x+y}
+func Pick(x int,y float64,z bool) int {return x}
+func Blank(x int,_ int)int{return x}
+func Box(x int,v any)int{return x}
+func Pair()(int,int){return 1,2}
+func Wrapper(n int)int{return Add(n,1)}
+var next func() int`
+	for _, tc := range []struct{ call, want, detail string }{
+		{"Zero()", establishedBound, "no arguments"},
+		{"Add(x, x+1)", establishedBound, "2"},
+		{"Pick(x, 1.0, ok)", establishedBound, "3"},
+		{"Add(Zero(), Add(x,1))", establishedBound, "2"},
+		{"Add(next(), x)", boundUnknown, "argument 1"},
+		{"Add(x, next())", boundUnknown, "argument 2"},
+		{"Add(x, len(xs))", boundUnknown, "argument 2"},
+		{"Pick(x, 1.0, next()>0)", boundUnknown, "argument 3"},
+		{"Add(Pair())", boundUnknown, "multi-value"},
+		{"Blank(x,x)", boundUnknown, "not a scalar leaf"},
+		{"Box(x,x)", boundUnknown, "not a scalar leaf"},
+		{"Wrapper(x)", boundUnknown, "not a scalar leaf"},
+	} {
+		t.Run(tc.call, func(t *testing.T) {
+			src := decl("func Use(x int,xs []int,ok bool)int{return "+tc.call+"}", defs)
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped {
+				t.Fatalf("unexpected type errors: %v", report.TypeErrors)
+			}
+			call := onlyResultAt(t, report, src, tc.call, analysis.TargetExpression, "")
+			if got := describeBound(call); got != tc.want {
+				t.Errorf("call = %s, want %s (%s)", got, tc.want, call.Reason)
+			}
+			if got := describeBound(declarationOf(t, report, "Use")); got != tc.want {
+				t.Errorf("function = %s, want %s", got, tc.want)
+			}
+			if tc.want == establishedBound {
+				if len(call.Time.Evidence) != 3 || !strings.Contains(call.Time.Evidence[2], tc.detail) {
+					t.Errorf("missing argument evidence: %v", call.Time.Evidence)
+				}
+			} else if !strings.Contains(call.Reason, tc.detail) {
+				t.Errorf("missing %q in %q", tc.detail, call.Reason)
+			}
+		})
+	}
+}
+
+func TestScalarArgumentPosition(t *testing.T) {
+	for _, tc := range []struct{ call, reason string }{
+		{"Add(x)", "wrong number of arguments"},
+		{"Add(s,x)", "argument 1"},
+		{"Add(x,s)", "argument 2"},
+		{"Add(x,b)", "type checker"},
+	} {
+		src := decl("func Add(i,j int) int{return i+j}", "func Use(x int,s string,b bool)int{return "+tc.call+"}")
+		report, _ := analyzeSource(t, src)
+		if !report.IllTyped {
+			t.Fatalf("expected a type error for %s", tc.call)
+		}
+		wantUnknown(t, onlyResultAt(t, report, src, tc.call, analysis.TargetExpression, ""), tc.reason)
+	}
 }
