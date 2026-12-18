@@ -9,7 +9,7 @@ Start with [worked reports](analysis-report.md) or find the relevant rule.
 | --- | --- |
 | Scalars | [Conversions](#fixed-width-scalar-conversions), [nil](#comparisons-with-nil), [switches](#one-flat-integer-switch), [guards](#one-scalar-guard-return) |
 | Slices | [Capacity](#slice-capacity), [indexing](#indexing-slices-and-arrays), [fields](#fields-of-slice-elements), [range](#slice-traversal-counts), [per-element work](#fixed-work-per-slice-element), [indexed sums](#indexed-slice-sums), [two traversals](#two-sequential-traversals) |
-| Strings | [Byte length](#reading-a-string-length), [rune count](#counting-runes-in-a-string), [conversions](#converting-a-string-backed-value) |
+| Strings | [Byte length](#reading-a-string-length), [byte access](#reading-one-byte), [rune count](#counting-runes-in-a-string), [conversions](#converting-a-string-backed-value) |
 | Search | [First match](#first-match-with-range), [rune position](#finding-a-rune), [membership](#testing-membership), [binary search](#iterative-binary-search), [half-open search](#half-open-binary-search), [peak search](#finding-a-peak), [palindromes](#checking-a-byte-palindrome) |
 | Loops | [Fixed counts](#fixed-count-loops), [integer ranges](#loops-over-an-integer-parameter), [halving](#halving-an-integer), [digits](#fixed-base-digit-loops), [powers](#exponentiation-by-squaring), [cumulative work](#cumulative-work-per-body-statement) |
 | Maps | [Entry count](#counting-map-entries) |
@@ -715,6 +715,25 @@ variable or a string field, including named string types and aliases. The bound
 assumes that no unchecked file shadows the built-in `len`, so a constant-time
 [budget](check.md) stays inconclusive. A call such as `len(a + b)` also has to
 evaluate its argument. The rule leaves that cost open.
+
+### Reading one byte
+
+```go
+package demo
+
+func ByteAt(s string, i int) byte {
+    return s[i]
+}
+```
+
+`ByteAt("a界", 1)` returns `0xe7`, the first byte of the UTF-8 encoding of `界`.
+The index counts bytes. Reading one takes `Θ(1)` time, including the bounds check.
+An out-of-range index can still panic.
+
+The string must already be available through a variable or field. An index
+such as `len(s)-1` carries the [assumption on len](#reading-a-string-length).
+When GoBigO cannot bound `next()`, it also leaves `s[next()]` unknown.
+Finding a particular rune can require a [scan](#finding-a-rune).
 
 ### Counting runes in a string
 

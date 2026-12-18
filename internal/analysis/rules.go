@@ -751,12 +751,33 @@ func (a *analyzer) classifyExprOnce(expr ast.Expr) classification {
 	case *ast.BasicLit:
 		return a.classifyLiteral(node)
 	case *ast.IndexExpr:
+		if underlyingOf(a.evidence.typeOf(node.X)) == types.Typ[types.String] {
+			return a.classifyStringIndex(node)
+		}
 		return a.classifyIndex(node)
 	case *ast.SelectorExpr:
 		return a.classifySelector(node)
 	default:
 		return unknown(fmt.Sprintf("%s is not a supported expression shape", describe(expr)))
 	}
+}
+
+// String indexing reads a byte. Keep it separate from classifyIndex,
+// which also checks the destination of a store.
+func (a *analyzer) classifyStringIndex(index *ast.IndexExpr) classification {
+	if a.rootedVariable(index.X) == nil {
+		return unknown("reading a string byte requires an existing string variable or field")
+	}
+	if !isInteger(a.evidence.typeOf(index.Index)) {
+		return unknown("non-integer index")
+	}
+	if !a.resolvedScalar(index) {
+		return unknown("unresolved byte result")
+	}
+	return promote(
+		[]string{"direct access to an existing string with constant-time bounds checking and no rune decoding"},
+		"constant-time byte access", a.classifyExpr(index.Index),
+	)
 }
 
 // classifyBinary classifies a binary operation.

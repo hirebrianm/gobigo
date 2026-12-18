@@ -271,7 +271,7 @@ Since M9, GoBigO also recognizes [half-open binary search](analysis.md#half-open
 [peak search](analysis.md#finding-a-peak), [map entry counts](analysis.md#counting-map-entries),
 [fields of slice elements](analysis.md#fields-of-slice-elements),
 [exponentiation by squaring](analysis.md#exponentiation-by-squaring),
-[string byte length](analysis.md#reading-a-string-length),
+[string byte length](analysis.md#reading-a-string-length) and [byte access](analysis.md#reading-one-byte),
 [string conversions](analysis.md#converting-a-string-backed-value),
 [range searches](analysis.md#first-match-with-range),
 [byte palindromes](analysis.md#checking-a-byte-palindrome) and
