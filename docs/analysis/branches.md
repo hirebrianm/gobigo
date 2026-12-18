@@ -41,10 +41,35 @@ GoBigO makes no claim about the exact comparison count or storage.
 The proof covers the whole declaration. The switch statement itself still reports
 `unknown` when viewed in isolation. To qualify, the switch must be the entire body,
 with no initializer. Its tag must be the only parameter or a parameterless method's
-value receiver. The input must be a non-generic integer. Cases use integer or rune
-literals or same-file constants. At least one case and a default are required.
-Each clause returns one literal and the result must be an unnamed, built-in `string`.
-A computed label such as `fmt.Sprintf("mode %d", m)` makes the proof inapplicable.
+value receiver.
+
+### String cases and scalar results
+
+The tag can be a non-generic integer or string, including a named type.
+Each case must use literals or identifiers that resolve to constants of
+the matching kind. At least one case and a default are required.
+
+```go
+package demo
+
+func UsesReadPath(method string) bool {
+    switch method {
+    case "GET", "HEAD":
+        return true
+    default:
+        return false
+    }
+}
+```
+
+This switch takes Θ(1) time as the length of `method` varies. A length
+mismatch rules out a case immediately. Otherwise each comparison examines
+at most four bytes. The source fixes both the labels and their count.
+
+Each clause returns one value directly. The result must be unnamed.
+GoBigO recognizes string literals for a built-in string result, and integer
+or Boolean constants for the corresponding scalar result. Calls, conversions,
+computed expressions and mutable names fall outside this rule.
 
 ### One scalar guard return
 

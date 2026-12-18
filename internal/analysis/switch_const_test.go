@@ -178,3 +178,41 @@ func TestSwitchConstantTime(t *testing.T) {
 		}
 	}
 }
+
+func TestSwitchConstantCases(t *testing.T) {
+	for _, tc := range []struct{ name, extra, param, result, body, want string }{
+		{"string label", "", "string", "bool", `case "a", "b": return true; default: return false`, establishedBound},
+		{"variable result", "var x int", "string", "int", `case "yes": return x; default: return -1`, boundUnknown},
+		{"named string", "type Mode string;const enabled Mode = \"on\"", "Mode", "bool", `case enabled: return true; default: return false`, establishedBound},
+		{"string to rune", "", "string", "rune", `case "one": return '1'; default: return 0`, establishedBound},
+		{"string to string literal", "", "string", "string", `case "go": return "golang"; default: return ""`, establishedBound},
+		{"integer to boolean", "", "int", "bool", `case 1: return true; default: return false`, establishedBound},
+		{"integer to negative literal", "", "int", "int", `case 7: return -1; default: return 0`, establishedBound},
+		{"integer to plus signed literal", "", "int", "int", `case 8: return +2; default: return 0`, establishedBound},
+		{"case concatenation", "", "string", "bool", `case "x" + "!": return true; default: return false`, boundUnknown},
+		{"case conversion", "", "string", "bool", `case string("x"): return true; default: return false`, boundUnknown},
+		{"mutable case", "var c string", "string", "bool", `case c: return true; default: return false`, boundUnknown},
+		{"callback case", "var f func() string", "string", "bool", `case f(): return true; default: return false`, boundUnknown},
+		{"shadowed true", "var true bool", "string", "bool", `case "a": return true; default: return false`, boundUnknown},
+		{"computed return", "", "string", "int", `case "a": return len(tag); default: return 0`, boundUnknown},
+		{"arithmetic case", "", "int", "bool", `case tag * 2: return true; default: return false`, boundUnknown},
+		{"concatenated string return", "", "string", "string", `case "a": return "go" + "lang"; default: return ""`, boundUnknown},
+		{"side effect before return", "var x int", "string", "bool", `case "a": x = 1; return true; default: return false`, boundUnknown},
+		{"callback result in default", "var f func() bool", "string", "bool", `case "a": return true; default: return f()`, boundUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := decl(tc.extra, "func Pick(tag "+tc.param+") "+tc.result+" {switch tag {"+tc.body+"}}")
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped {
+				t.Fatalf("invalid fixture: %v", report.TypeErrors)
+			}
+			r := declarationOf(t, report, "Pick")
+			if got := describeBound(r); got != tc.want {
+				t.Fatalf("got %s, want %s: %s", got, tc.want, r.Reason)
+			}
+			if tc.want == establishedBound && tc.param == "string" && !strings.Contains(strings.Join(r.Time.Evidence, " "), "byte comparison") {
+				t.Errorf("missing string comparison evidence: %v", r.Time.Evidence)
+			}
+		})
+	}
+}
