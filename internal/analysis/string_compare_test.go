@@ -5,15 +5,19 @@ import (
 	"testing"
 )
 
-func TestStringLiteralComparison(t *testing.T) {
-	const types = "type Word string; type Entry struct{ Key Word }; const tag = \"tag\""
+func TestConstantStringComparison(t *testing.T) {
+	const types = "type Word string; type Entry struct{ Key Word }; const tag = \"tag\"; const state Word = tag; var current = tag"
 	for _, tc := range []struct{ expr, want string }{
 		{`s == ""`, establishedBound},
 		{`"approval-marker" != s`, establishedBound},
 		{`(row.Key) == ("界")`, establishedBound},
 		{"word != `raw`", establishedBound},
 		{`s == other`, boundUnknown},
-		{`s == tag`, boundUnknown},
+		{`s == tag`, establishedBound},
+		{`(state) != row.Key`, establishedBound},
+		{`s == current`, boundUnknown},
+		{`s == "a"+"b"`, boundUnknown},
+		{`s == min("a","b")`, boundUnknown},
 		{`s < "b"`, boundUnknown},
 		{`s + other == "x"`, boundUnknown},
 		{`load() == "x"`, boundUnknown},

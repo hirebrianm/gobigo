@@ -3,6 +3,7 @@ package analysis
 import (
 	"fmt"
 	"go/ast"
+	gobconstant "go/constant"
 	"go/token"
 	"go/types"
 	"slices"
@@ -780,13 +781,13 @@ func (a *analyzer) classifyStringIndex(index *ast.IndexExpr) classification {
 	)
 }
 
-// Check nil and string literal comparisons before the scalar rules.
+// Check nil and constant string comparisons before the scalar rules.
 // These operands have no general scalar bound of their own.
 func (a *analyzer) classifyBinary(binary *ast.BinaryExpr) classification {
 	if tested, ok := a.classifyNilCompare(binary); ok {
 		return tested
 	}
-	if class, ok := a.classifyLiteralComparison(binary); ok {
+	if class, ok := a.classifyStringComparison(binary); ok {
 		return class
 	}
 	left := a.classifyExpr(binary.X)
@@ -810,37 +811,49 @@ func (a *analyzer) classifyBinary(binary *ast.BinaryExpr) classification {
 	}
 }
 
-// Compare a string variable or field with a fixed literal. Computing
-// a new string could cost more than comparing it.
-func (a *analyzer) classifyLiteralComparison(binary *ast.BinaryExpr) (classification, bool) {
+// Only a literal or a name resolved to a constant qualifies. A call
+// that looks constant in isolation could resolve differently in a package.
+func (a *analyzer) fixedStringOperand(expr ast.Expr) bool {
+	switch node := expr.(type) {
+	case *ast.BasicLit:
+		if node.Kind != token.STRING {
+			return false
+		}
+	case *ast.Ident:
+		if _, ok := a.evidence.object(node).(*types.Const); !ok {
+			return false
+		}
+	default:
+		return false
+	}
+	value := a.evidence.types[expr].Value
+	return value != nil && value.Kind() == gobconstant.String
+}
+
+func (a *analyzer) classifyStringComparison(binary *ast.BinaryExpr) (classification, bool) {
 	if binary.Op != token.EQL && binary.Op != token.NEQ {
 		return classification{}, false
 	}
-	literal, ok := ast.Unparen(binary.X).(*ast.BasicLit)
-	variable := ast.Unparen(binary.Y)
-	if !ok {
-		literal, ok = ast.Unparen(binary.Y).(*ast.BasicLit)
-		variable = ast.Unparen(binary.X)
-	}
-	if !ok || literal.Kind != token.STRING {
+	left, right := ast.Unparen(binary.X), ast.Unparen(binary.Y)
+	var variable ast.Expr
+	if a.fixedStringOperand(left) {
+		variable = right
+	} else if a.fixedStringOperand(right) {
+		variable = left
+	} else {
 		return classification{}, false
 	}
-	if underlyingOf(a.evidence.typeOf(variable)) != types.Typ[types.String] {
-		return classification{}, false
-	}
-	if a.rootedVariable(variable) == nil {
-		return classification{}, false
-	}
-	if !isBooleanType(a.evidence.typeOf(binary)) {
+	if underlyingOf(a.evidence.typeOf(variable)) != types.Typ[types.String] ||
+		a.rootedVariable(variable) == nil || !isBooleanType(a.evidence.typeOf(binary)) {
 		return classification{}, false
 	}
 	if discovered := a.nodes[binary]; discovered != nil && a.unsound(discovered) {
 		return classification{}, false
 	}
 	return constant([]string{
-		"the literal fixes the maximum number of bytes to compare",
+		"the constant fixes the maximum number of bytes to compare",
 		"a length mismatch decides equality without scanning the input",
-	}, "comparison with a fixed string literal"), true
+	}, "comparison with a fixed string constant"), true
 }
 
 // classifyBoolean classifies a short-circuit && or || over two boolean operands.

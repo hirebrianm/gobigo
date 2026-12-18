@@ -9,7 +9,7 @@ Start with [worked reports](analysis-report.md) or find the relevant rule.
 | --- | --- |
 | Scalars | [Conversions](#fixed-width-scalar-conversions), [nil](#comparisons-with-nil), [switches](#one-flat-integer-switch), [guards](#one-scalar-guard-return), [early returns](#several-early-returns) |
 | Slices | [Capacity](#slice-capacity), [indexing](#indexing-slices-and-arrays), [fields](#fields-of-slice-elements), [range](#slice-traversal-counts), [per-element work](#fixed-work-per-slice-element), [indexed sums](#indexed-slice-sums), [two traversals](#two-sequential-traversals) |
-| Strings | [Byte length](#reading-a-string-length), [byte access](#reading-one-byte), [literal equality](#comparing-a-string-with-a-literal), [rune count](#counting-runes-in-a-string), [conversions](#converting-a-string-backed-value) |
+| Strings | [Byte length](#reading-a-string-length), [byte access](#reading-one-byte), [constant strings](#comparing-a-string-with-a-constant), [rune count](#counting-runes-in-a-string), [conversions](#converting-a-string-backed-value) |
 | Search | [First match](#first-match-with-range), [rune position](#finding-a-rune), [membership](#testing-membership), [binary search](#iterative-binary-search), [half-open search](#half-open-binary-search), [peak search](#finding-a-peak), [palindromes](#checking-a-byte-palindrome) |
 | Loops | [Fixed counts](#fixed-count-loops), [integer ranges](#loops-over-an-integer-parameter), [halving](#halving-an-integer), [digits](#fixed-base-digit-loops), [powers](#exponentiation-by-squaring), [cumulative work](#cumulative-work-per-body-statement) |
 | Maps | [Entry count](#counting-map-entries) |
@@ -795,7 +795,7 @@ takes conditional `Θ(1)` time. The assumption comes from `len`.
 Comparing entire strings can take more work, so this rule leaves
 a guard such as `if s == other` unknown.
 
-### Comparing a string with a literal
+### Comparing a string with a constant
 
 ```go
 package demo
@@ -810,10 +810,12 @@ decides the result immediately. If the lengths match, there are at most five
 bytes to compare. A longer literal raises that limit, but the source still
 fixes it. The number of bytes actually examined can vary.
 
-GoBigO recognizes `==` and `!=` in either order between a literal and an
-existing string variable or field. Two variable strings can share an
-arbitrarily long prefix, so their comparison stays unknown. The rule also
-leaves ordering, named constants and computed operands such as `read()` open.
+GoBigO recognizes `==` and `!=` in either order between an existing string
+variable or field and a literal or named string constant. For example,
+`const Ready = "ready"` gives `state == Ready` the same bound. With
+`var Ready = "ready"`, the value can change. Two variable strings can
+share an arbitrarily long prefix, so their comparison stays unknown.
+The rule also leaves ordering and computed operands such as `read()` open.
 
 ### Counting runes in a string
 
