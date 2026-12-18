@@ -5,62 +5,85 @@ import (
 	"go/types"
 )
 
-// composeGuard proves the condition and both possible returns separately.
-// Only one return runs. Either path must have constant cost.
+// Check every condition and return, including paths skipped on some inputs.
+// A sequence of early returns may end with an else-if chain. Once an else
+// appears, no statements may follow the chain.
 func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool) {
-	// Cheap structural refusals come first, so a declaration that is not this
-	// shape never costs a signature resolution or a scan of the diagnostics.
-	body := declaration.Body
-	if body == nil || len(body.List) == 0 || len(body.List) > 2 {
+	if declaration == nil || declaration.Body == nil {
 		return classification{}, false
 	}
-	ifStmt, ok := body.List[0].(*ast.IfStmt)
-	if !ok || ifStmt.Init != nil || !isBooleanType(a.evidence.typeOf(ifStmt.Cond)) {
+	list := declaration.Body.List
+	if len(list) == 0 {
 		return classification{}, false
 	}
-	if !a.guardSignature(declaration, ifStmt.Cond) {
+	first, ok := list[0].(*ast.IfStmt)
+	if !ok || !a.guardSignature(declaration, first.Cond) || a.declarationHasProblems(declaration) {
 		return classification{}, false
 	}
-	arms, ok := guardArms(body, ifStmt)
-	if !ok || a.declarationHasProblems(declaration) {
-		return classification{}, false
-	}
-	parts := [3]classification{a.classifyExpr(ifStmt.Cond),
-		a.classifyStatement(arms[0]), a.classifyStatement(arms[1])}
-	for _, part := range parts {
+	// Keep only the assumptions. Each path can be checked as we reach it.
+	var assumptions []string
+	guards := 0
+	accept := func(part classification) bool {
 		if !constantPerEvaluation(part) {
+			return false
+		}
+		assumptions = appendAssumptions(assumptions, part.assumptions...)
+		return true
+	}
+	for {
+		if len(list) == 0 {
 			return classification{}, false
 		}
+		stmt := list[0]
+		list = list[1:]
+		if ret, ok := stmt.(*ast.ReturnStmt); ok {
+			if len(list) != 0 || len(ret.Results) != 1 || !accept(a.classifyStatement(ret)) {
+				return classification{}, false
+			}
+			break
+		}
+		branch, ok := stmt.(*ast.IfStmt)
+		if !ok || branch.Init != nil || !isBooleanType(a.evidence.typeOf(branch.Cond)) {
+			return classification{}, false
+		}
+		guarded := guardReturn(branch.Body)
+		if guarded == nil || !accept(a.classifyExpr(branch.Cond)) || !accept(a.classifyStatement(guarded)) {
+			return classification{}, false
+		}
+		guards++
+		if branch.Else == nil {
+			continue
+		}
+		if len(list) != 0 {
+			return classification{}, false
+		}
+		if next, ok := branch.Else.(*ast.IfStmt); ok {
+			list = []ast.Stmt{next}
+			continue
+		}
+		ret := guardReturn(branch.Else)
+		if ret == nil || !accept(a.classifyStatement(ret)) {
+			return classification{}, false
+		}
+		break
 	}
-	return promote(guardEvidence(), guardReason(declaration.Name.Name), parts[:]...), true
-}
 
-// guardArms collects one guard's two returns: the one the guard holds, and the
-// one an explicit else holds or the body falls through to. An else-if is
-// refused rather than unwrapped into a second guard.
-func guardArms(body *ast.BlockStmt, ifStmt *ast.IfStmt) ([2]*ast.ReturnStmt, bool) {
-	missing := [2]*ast.ReturnStmt{}
-	guarded := guardReturn(ifStmt.Body)
-	if guarded == nil {
-		return missing, false
-	}
-	if ifStmt.Else != nil {
-		if len(body.List) != 1 {
-			return missing, false
+	var evidence []string
+	var reason string
+	if guards == 1 {
+		evidence = guardEvidence()
+		reason = guardReason(declaration.Name.Name)
+	} else {
+		evidence = []string{
+			"the source fixes the maximum number of conditions tested",
+			"each condition and every possible return takes constant time",
 		}
-		if other := guardReturn(ifStmt.Else); other != nil {
-			return [2]*ast.ReturnStmt{guarded, other}, true
-		}
-		return missing, false
+		reason = declaration.Name.Name + " tests a bounded number of conditions and executes one return, so the call takes Θ(1)"
 	}
-	if len(body.List) != 2 {
-		return missing, false
+	if len(assumptions) > 0 {
+		return conditionalConstant(evidence, assumptions, reason), true
 	}
-	fallsTo, ok := body.List[1].(*ast.ReturnStmt)
-	if !ok || len(fallsTo.Results) != 1 {
-		return missing, false
-	}
-	return [2]*ast.ReturnStmt{guarded, fallsTo}, true
+	return constant(evidence, reason), true
 }
 
 // guardReturn reports the one return of one block, or nil when the block is not

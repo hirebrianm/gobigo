@@ -7,7 +7,7 @@ Start with [worked reports](analysis-report.md) or find the relevant rule.
 
 | Topic | Patterns |
 | --- | --- |
-| Scalars | [Conversions](#fixed-width-scalar-conversions), [nil](#comparisons-with-nil), [switches](#one-flat-integer-switch), [guards](#one-scalar-guard-return) |
+| Scalars | [Conversions](#fixed-width-scalar-conversions), [nil](#comparisons-with-nil), [switches](#one-flat-integer-switch), [guards](#one-scalar-guard-return), [early returns](#several-early-returns) |
 | Slices | [Capacity](#slice-capacity), [indexing](#indexing-slices-and-arrays), [fields](#fields-of-slice-elements), [range](#slice-traversal-counts), [per-element work](#fixed-work-per-slice-element), [indexed sums](#indexed-slice-sums), [two traversals](#two-sequential-traversals) |
 | Strings | [Byte length](#reading-a-string-length), [byte access](#reading-one-byte), [rune count](#counting-runes-in-a-string), [conversions](#converting-a-string-backed-value) |
 | Search | [First match](#first-match-with-range), [rune position](#finding-a-rune), [membership](#testing-membership), [binary search](#iterative-binary-search), [half-open search](#half-open-binary-search), [peak search](#finding-a-peak), [palindromes](#checking-a-byte-palindrome) |
@@ -460,9 +460,35 @@ This rule covers a single `if` without an initializer and one return per path. I
 a non-generic, non-variadic function or [method](#guarded-methods) with named parameters and one unnamed, fixed-width
 scalar result. The bound applies to the function. The standalone `if` stays unknown.
 
+### Several early returns
+
+A sign test takes one comparison for negative inputs and two otherwise.
+All three return paths take `Θ(1)` time.
+
+```go
+package demo
+
+func Sign(x int) int {
+    if x < 0 {
+        return -1
+    }
+    if x > 0 {
+        return 1
+    }
+    return 0
+}
+```
+
+The source fixes the maximum number of tests. Each guard must
+omit the initializer and return one scalar immediately. The last return can stand
+alone or end an `else if` chain in a final `else` block. Every test and return
+must have constant cost. Assumptions from any path apply to the declaration.
+For parameters admitted by a [nil test](#comparisons-with-nil), that test
+must appear in the first condition.
+
 ### Guarded methods
 
-A method can use the same [single guard](#one-scalar-guard-return) when its
+A method can use [one guard](#one-scalar-guard-return) or [several](#several-early-returns) when its
 receiver has a fixed cost. For example, an inactive queue can report zero
 without inspecting any entries.
 
@@ -483,7 +509,7 @@ func (q *Queue) Size() int {
 ```
 
 `Size` takes `Θ(1)` time per invocation. Passing the pointer and reading either
-field take constant time. Both returns must qualify, even if one is rarely used.
+field take constant time. Every return must qualify, even if one is rarely used.
 This rule accepts the same [receiver types](#constant-string-returns) as the
 constant string return rule. Calls through a method selector still have unknown
 cost at the call site.

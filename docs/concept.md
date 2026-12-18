@@ -294,7 +294,7 @@ rule. A test expectation for a proposed rule does not imply that the analyzer pr
 | Fixed-width arithmetic | Constant local time and additional storage. |
 | Short-circuit boolean predicate | Θ(1) when both operands have constant cost, retaining any assumptions from either side. |
 | [Integer switch](analysis.md#one-flat-integer-switch) | Θ(1) per invocation when a single switch selects a literal label from fixed integer cases. |
-| [Scalar guard return](analysis.md#one-scalar-guard-return) | Θ(1) per invocation when one `if` has a constant-cost condition and both return statements take constant time. |
+| [Scalar guards](analysis.md#one-scalar-guard-return) and [early returns](analysis.md#several-early-returns) | Θ(1) when the source fixes the number of guards and every condition and return takes constant time. |
 | [Fixed-count loop](analysis.md#fixed-count-loops) | Θ(1) per entry with a literal limit and a protected counter. [One fixed loop per slice element](analysis.md#fixed-work-per-slice-element) takes Θ(1 + n) overall. |
 | Slice length and [indexing](analysis.md#indexing-slices-and-arrays) | Constant local cost for ordinary supported operations. |
 | Linear traversal | `Θ(1 + n)` including setup for a constant-cost body. |

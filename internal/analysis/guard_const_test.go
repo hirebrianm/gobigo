@@ -23,6 +23,7 @@ func bothWays(lo, hi int) int { if lo > hi { return lo } else { return hi }; ret
 // Conditions and returns the rules do cover: a boolean parameter, a named
 // integer type, calls of a scalar leaf, and reads carried as assumptions.
 func (r Rank) own() int { if r < 0 { return 0 }; return int(r) }
+func chained(lo, mid, hi int) int { if lo > mid { return lo } else if mid > hi { return mid } else { return hi } }
 func sign(ok bool) int { if !ok { return 0 }; return 1 }
 func rank(r Rank) int { if r < 0 { return -1 }; return 1 }
 func leafy(a, b int) int { if a > b { return twice(a) }; return twice(b) }
@@ -53,13 +54,12 @@ func named(lo, hi int) (out int) { if lo > hi { return lo }; return hi }
 func listy(lo, hi int) []int { if lo > hi { return nil }; return nil }
 
 // Refused arms and conditions: a type error, a string comparison, an arm that
-// does only something else, an else holding two statements, an else-if, an
+// does only something else, an else holding two statements, an
 // initializer, and arms that no rule can bound.
 func broken(lo, hi int) int { if lo > hi { return "wide" }; return hi }
 func widened(lo, hi int) int { if text == "beta" { return 1 }; return 0 }
 func guarded(lo, hi int) int { if lo > hi { println(lo) }; return hi }
 func otherwise(lo, hi int) int { if lo > hi { return lo } else { println(hi); return hi } }
-func chained(lo, mid, hi int) int { if lo > mid { return lo } else if mid > hi { return mid } else { return hi } }
 func seeded(lo, hi int) int { if mid := lo; mid > hi { return mid }; return hi }
 func extra(lo, hi int) int { total := lo; if lo > hi { return total }; return hi }
 func opaque(lo, hi int) int { if lo > hi { return opaqueCall(lo) }; return hi }
@@ -111,7 +111,7 @@ func TestGuardReturnConstantTime(t *testing.T) {
 		{"func widened", boundUnknown},
 		{"func guarded", boundUnknown},
 		{"func otherwise", boundUnknown},
-		{"func chained", boundUnknown},
+		{"func chained", establishedBound},
 		{"func seeded", boundUnknown},
 		{"func opaque", boundUnknown},
 		{"func stepped", boundUnknown},
@@ -248,6 +248,42 @@ func TestGuardedMethods(t *testing.T) {
 			got := describeBound(declarationOf(t, report, "Choose"))
 			if got != tc.want {
 				t.Fatalf("describeBound(Choose) = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestGuardSequence(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, want string
+		assumptions      int
+	}{
+		{"separate guards", "if x<0{return -1}; if x>0{return 1}; return 0", establishedBound, 0},
+		{"mixed", "if x<0{return -1}; if x==0{return 0}else if x==1{return 1}else{return 2}", establishedBound, 0},
+		{"both assumptions", "if x<0{return len(a)};if x==0{return cap(a)};return 0", conditionalBound, 2},
+		{"later test", "if x<0{return 0};if len(a)==0{return 1};return 2", conditionalBound, 1},
+		{"later callback", "if x<0{return 0};if work(){return 1};return 2", boundUnknown, 0},
+		{"later arm", "if x<0{return 0}else if x==0{return call()}else{return 2}", boundUnknown, 0},
+		{"final arm", "if x<0{return 0};if x==0{return 1};return call()", boundUnknown, 0},
+		{"later initializer", "if x<0{return 0};if y:=x;y>0{return y};return 1", boundUnknown, 0},
+		{"extra work", "if x<0{return 0};if x==0{x++;return x};return 2", boundUnknown, 0},
+		{"trailing return", "if x<0{return 0};if x==0{return 1}else{return 2};return 3", boundUnknown, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := decl("var work func() bool", "var call func() int", "func Pick(x int,a []int)int{"+tc.body+"}")
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped {
+				t.Fatalf("unexpected type errors: %v", report.TypeErrors)
+			}
+			r := declarationOf(t, report, "Pick")
+			if got := describeBound(r); got != tc.want || len(r.Time.Assumptions) != tc.assumptions {
+				t.Errorf("got %s with %v, want %s with %d assumptions", got, r.Time.Assumptions, tc.want, tc.assumptions)
+			}
+			if r.Time.Supported() {
+				proof := r.Reason + " " + strings.Join(r.Time.Evidence, " ")
+				if strings.Contains(proof, "one condition") || strings.Contains(proof, "two paths") || strings.Contains(proof, "one boolean condition") {
+					t.Errorf("single-guard explanation for a chain: %s", proof)
+				}
 			}
 		})
 	}
