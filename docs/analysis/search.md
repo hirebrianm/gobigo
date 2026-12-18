@@ -194,6 +194,13 @@ without adding the endpoints.
 Sorted input matters for the returned position. The cost bound holds regardless of order.
 The [constant-time check](../check.md) stays inconclusive because of the `len` assumption.
 
+Changing the comparison to at-most (`values[mid] <= key`) is the upper bound: it returns
+the insertion point after equal keys, or `len(values)` if none is greater. For
+`[]int{1, 4, 4, 9}` and key `4`, it visits indices 2 and 3 and returns **3**, while the
+lower bound returns 1, so the difference `3 - 1 = 2` counts the elements equal to 4.
+GoBigO proves the same **Θ(1 + log₂(1 + n))** bound for the declaration and the loop,
+conditional on the built-in `len`.
+
 ### Finding a peak
 
 A peak is at least as large as its neighbors. For a nonempty slice, compare
@@ -267,3 +274,16 @@ empty input pays for the initial guard without indexing the slice.
 A match updates the saved index and the search continues. At a given length,
 the shortest and longest runs differ by at most one step. Sorting matters for
 finding the first match. The time bound holds in any order.
+
+### Last occurrence
+
+The mirror of the [first occurrence](#first-occurrence) search uses the same closed
+interval with an at-most comparison (`items[mid] <= key`) and a nested `==` store, then
+`left = mid + 1` in that branch and `right = mid - 1` in the else. Searching
+`[]int{1, 4, 4, 4, 9}` for `4` visits indices 2, 3 and 4, records 2 and then 3, and
+returns **3**. Searching for `2` returns **-1**.
+
+With `n = len(items)`, GoBigO reports the same **Θ(1 + log₂(1 + n))** bound for the
+declaration and the loop, conditional on the built-in `len`. As with the first
+occurrence, sorting matters for finding the last match, but the bound holds in any
+order.

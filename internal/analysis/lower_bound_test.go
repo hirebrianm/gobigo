@@ -52,7 +52,7 @@ func Position(n []int, m int) int {
 	}
 }
 
-func checkIntervalSearch(t *testing.T, src, parameter, symbol string, terms ...string) {
+func checkIntervalSearch(t *testing.T, src, parameter, symbol string, terms ...string) analysis.Report {
 	t.Helper()
 	report, _ := analyzeSource(t, src)
 	decl := resultAt(t, report, src, "func ")
@@ -82,6 +82,22 @@ func checkIntervalSearch(t *testing.T, src, parameter, symbol string, terms ...s
 		if carriesAForeignFact(r) || (r.Time.Growth == analysis.GrowthLogarithmic &&
 			r.Target != decl.Target && r.Target != loop.Target) {
 			t.Errorf("unexpected result:\n%s", dumpResults(report))
+		}
+	}
+	return report
+}
+
+// checkRefusesSource asserts that a refused fixture stays well typed and that no
+// result carries a logarithmic bound.
+func checkRefusesSource(t *testing.T, src string) {
+	t.Helper()
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("the fixture does not type check:\n%v", report.TypeErrors)
+	}
+	for _, result := range report.Results {
+		if result.Time.Growth == analysis.GrowthLogarithmic {
+			t.Errorf("a %s carries a logarithmic bound:\n%s", result.Kind, dumpResults(report))
 		}
 	}
 }
@@ -164,7 +180,9 @@ func TestLowerBoundRefusesNeighbouringShapes(t *testing.T) {
 		{"a statement before the midpoint", []nestedFixtureOption{
 			replace("m := lo +", "_ = key\n\t\tm := lo +"),
 		}},
-		{"another comparison operator", []nestedFixtureOption{replace("xs[m] < key", "xs[m] <= key")}},
+		// The at-most comparison is the upper bound's, proved by
+		// TestUpperBoundTime; a still-unsupported operator keeps this slot.
+		{"another comparison operator", []nestedFixtureOption{replace("xs[m] < key", "xs[m] >= key")}},
 		{"a reversed comparison", []nestedFixtureOption{replace("xs[m] < key", "key > xs[m]")}},
 		{"an element of another index", []nestedFixtureOption{replace("xs[m] < key", "xs[lo] < key")}},
 		{"another target", []nestedFixtureOption{replace("xs[m] < key", "xs[m] < hi")}},
@@ -233,16 +251,7 @@ func TestLowerBoundRefusesNeighbouringShapes(t *testing.T) {
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			src := lowerBoundFixture(testCase.options...)
-			report, _ := analyzeSource(t, src)
-			if report.IllTyped {
-				t.Fatalf("the fixture does not type check:\n%v", report.TypeErrors)
-			}
-			for _, result := range report.Results {
-				if result.Time.Growth == analysis.GrowthLogarithmic {
-					t.Errorf("a %s carries a logarithmic bound:\n%s", result.Kind, dumpResults(report))
-				}
-			}
+			checkRefusesSource(t, lowerBoundFixture(testCase.options...))
 		})
 	}
 }
@@ -257,5 +266,71 @@ func TestLowerBoundRefusesIllTypedEvidence(t *testing.T) {
 		if result.Time.Growth == analysis.GrowthLogarithmic {
 			t.Errorf("the ill typed declaration states a logarithmic bound:\n%s", dumpResults(report))
 		}
+	}
+}
+
+// upperBoundFixture is the canonical upper-bound search: the lower-bound
+// fixture with its comparison turned to at-most.
+func upperBoundFixture(options ...nestedFixtureOption) string {
+	src := lowerBoundFixture(replace("xs[m] < key", "xs[m] <= key"))
+	for _, option := range options {
+		src = option(src)
+	}
+	return src
+}
+
+// TestUpperBoundTime proves the upper-bound search: the half-open family
+// accepts the at-most comparison beside the strict one, and the declaration
+// and the loop carry the same conditional logarithmic bound.
+func TestUpperBoundTime(t *testing.T) {
+	const collision = `package demo
+func Position(n []int, m int) int {
+	N, M := 0, len(n)
+	for N < M {
+		k := N + (M-N)/2
+		if n[k] <= m { N = k + 1 } else { M = k }
+	}
+	return N
+}
+`
+	for _, tc := range []struct{ src, parameter, symbol string }{
+		{upperBoundFixture(), "xs", "n"},
+		{collision, "n", "L"},
+	} {
+		t.Run(tc.symbol+"/"+tc.parameter, func(t *testing.T) {
+			checkIntervalSearch(t, tc.src, tc.parameter, tc.symbol, "empty slice", "floor(w/2)", "floor((w-1)/2)", "equal keys")
+		})
+	}
+}
+
+// TestUpperBoundRefusesNeighbouringShapes keeps the near-misses the at-most
+// acceptance could have admitted. The shared guards keep their coverage in the
+// lower-bound refusals, which check the same objects under the strict test.
+func TestUpperBoundRefusesNeighbouringShapes(t *testing.T) {
+	testCases := []struct {
+		name    string
+		options []nestedFixtureOption
+	}{
+		{"a reversed comparison", []nestedFixtureOption{replace("xs[m] <= key", "key <= xs[m]")}},
+		{"an element of another index", []nestedFixtureOption{replace("xs[m] <= key", "xs[lo] <= key")}},
+		{"another target", []nestedFixtureOption{replace("xs[m] <= key", "xs[m] <= hi")}},
+		{"a nonshrinking lower update", []nestedFixtureOption{replace("lo = m + 1", "lo = lo")}},
+		{"a nonshrinking else", []nestedFixtureOption{replace("hi = m", "hi = hi")}},
+		{"the overflow-prone midpoint", []nestedFixtureOption{replace("(hi-lo)/2", "(lo+hi)/2")}},
+		{"another closing return", []nestedFixtureOption{replace("\treturn lo\n}", "\treturn hi\n}")}},
+		// The midpoint shadows the target parameter by the same name, so every
+		// reference below the loop denotes the local and not the parameter. The
+		// binding checks compare objects, not names, and refuse the shape.
+		{"a midpoint that shadows the target", []nestedFixtureOption{
+			replace("m := lo + (hi-lo)/2", "key := lo + (hi-lo)/2"),
+			replace("xs[m] <= key", "xs[key] <= key"),
+			replace("lo = m + 1", "lo = key + 1"),
+			replace("hi = m", "hi = key"),
+		}},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			checkRefusesSource(t, upperBoundFixture(testCase.options...))
+		})
 	}
 }

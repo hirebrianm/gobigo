@@ -7,9 +7,9 @@ import (
 	"slices"
 )
 
-// Lower-bound search halves a half-open interval. Peak search and the
-// first-occurrence search halve a closed one. Publish a loop result only
-// after checking the entire body.
+// The lower- and upper-bound searches halve a half-open interval. Peak search
+// and the first- and last-occurrence searches halve a closed one. Publish a
+// loop result only after checking the entire body.
 func (a *analyzer) composeIntervalSearch(declaration *ast.FuncDecl) (classification, bool) {
 	if declaration == nil || declaration.Recv != nil || declaration.Body == nil ||
 		declaration.Type.TypeParams != nil || a.declarationHasProblems(declaration) {
@@ -24,9 +24,9 @@ func (a *analyzer) composeIntervalSearch(declaration *ast.FuncDecl) (classificat
 		return classification{}, false
 	}
 	if target != nil {
-		// Two named parameters spell either the half-open lower bound or the
-		// closed first-occurrence search with its found accumulator.
-		if class, ok := a.firstOccurrenceSearch(body, values, target); ok {
+		// Two named parameters spell either the half-open lower or upper bound
+		// or the closed first- or last-occurrence search with its found accumulator.
+		if class, ok := a.occurrenceSearch(body, values, target); ok {
 			return class, true
 		}
 	}
@@ -78,8 +78,8 @@ func (a *analyzer) searchArguments(declaration *ast.FuncDecl) (*types.Var, *type
 	return values, nil, true
 }
 
-// Peak search starts at [0, len(values)-1]. The lower-bound search
-// starts at [0, len(values)).
+// Peak search starts at [0, len(values)-1]. The lower- and upper-bound
+// searches start at [0, len(values)).
 func (a *analyzer) searchEndpoints(statement ast.Stmt, values *types.Var, peak bool) (*types.Var, *types.Var, bool) {
 	if peak {
 		return a.binarySearchEndpoints(statement, values)
@@ -100,8 +100,9 @@ func (a *analyzer) intervalGuard(loop *ast.ForStmt, low, high *types.Var) bool {
 	return a.objectOf(condition.X) == low && a.objectOf(condition.Y) == high
 }
 
-// The two searches use the same updates. Peak search keeps the midpoint
-// in the left half and compares it with the next element.
+// The lower bound tests strict less and the upper bound tests at-most; both
+// use the same updates. Peak search has no target, compares the midpoint with
+// the next element and keeps the strict comparison only.
 func (a *analyzer) intervalBranch(statement ast.Stmt, values, target, low, high,
 	center *types.Var) bool {
 	choice, ok := statement.(*ast.IfStmt)
@@ -113,14 +114,15 @@ func (a *analyzer) intervalBranch(statement ast.Stmt, values, target, low, high,
 		return false
 	}
 	condition, ok := choice.Cond.(*ast.BinaryExpr)
-	if !ok || condition.Op != token.LSS || !a.indexedTerm(condition.X, values, center) {
+	if !ok || !a.indexedTerm(condition.X, values, center) {
 		return false
 	}
-	if target != nil {
-		if a.objectOf(condition.Y) != target {
+	if target == nil {
+		if condition.Op != token.LSS || !a.indexedSuccessor(condition.Y, values, center) {
 			return false
 		}
-	} else if !a.indexedSuccessor(condition.Y, values, center) {
+	} else if (condition.Op != token.LSS && condition.Op != token.LEQ) ||
+		a.objectOf(condition.Y) != target {
 		return false
 	}
 	return a.binarySearchUpdate(choice.Body.List[0], low, center, token.ADD) &&

@@ -49,22 +49,26 @@ func TestFirstOccurrenceTime(t *testing.T) {
 		{firstOccurrenceCollisionNames.Replace(firstOccurrenceFixture()), "n", "S"},
 	} {
 		t.Run(tc.symbol+"/"+tc.parameter, func(t *testing.T) {
-			checkFirstOccurrenceSearch(t, tc.src, tc.parameter, tc.symbol)
+			checkOccurrenceSearch(t, tc.src, tc.parameter, tc.symbol, "first", "last")
 		})
 	}
 }
 
-func checkFirstOccurrenceSearch(t *testing.T, src, parameter, symbol string) {
+// checkOccurrenceSearch asserts one of the two closed-interval searches: the
+// same conditional logarithmic bound as the other interval searches, plus the
+// evidence checks that keep the directions apart. The accumulator starts at the
+// miss marker, so no empty-input return value may appear in the proof, and the
+// evidence names only the proved direction.
+func checkOccurrenceSearch(t *testing.T, src, parameter, symbol, direction, other string) {
 	t.Helper()
-	checkIntervalSearch(t, src, parameter, symbol,
+	report := checkIntervalSearch(t, src, parameter, symbol,
 		"floor(w/2)", "floor((w-1)/2)", "zero when w = 1", "logarithm",
-		"without indexing", "constant time", "never ends the loop", "no order")
-	// The accumulator starts at the miss marker, so no empty-input return
-	// value may appear in the proof.
-	report, _ := analyzeSource(t, src)
+		"without indexing", "constant time", "never ends the loop", "no order",
+		"finding the "+direction+" occurrence")
 	for _, r := range report.Results {
-		if strings.Contains(strings.Join(r.Time.Evidence, " "), "returns 0") {
-			t.Errorf("evidence claims a zero return:\n%s", dumpResults(report))
+		evidence := strings.Join(r.Time.Evidence, " ")
+		if strings.Contains(evidence, "returns 0") || strings.Contains(evidence, other+" occurrence") {
+			t.Errorf("the %s-occurrence evidence claims another search's facts:\n%s", direction, dumpResults(report))
 		}
 	}
 }
@@ -207,16 +211,7 @@ func TestFirstOccurrenceRefusesNeighbouringShapes(t *testing.T) {
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			src := firstOccurrenceFixture(testCase.options...)
-			report, _ := analyzeSource(t, src)
-			if report.IllTyped {
-				t.Fatalf("the fixture does not type check:\n%v", report.TypeErrors)
-			}
-			for _, result := range report.Results {
-				if result.Time.Growth == analysis.GrowthLogarithmic {
-					t.Errorf("a %s carries a logarithmic bound:\n%s", result.Kind, dumpResults(report))
-				}
-			}
+			checkRefusesSource(t, firstOccurrenceFixture(testCase.options...))
 		})
 	}
 }
@@ -231,5 +226,95 @@ func TestFirstOccurrenceRefusesIllTypedEvidence(t *testing.T) {
 		if result.Time.Growth == analysis.GrowthLogarithmic {
 			t.Errorf("the ill typed declaration states a logarithmic bound:\n%s", dumpResults(report))
 		}
+	}
+}
+
+// lastOccurrenceFixture is the canonical last-occurrence search: the
+// first-occurrence fixture's comparison turned to at-most, with the two
+// endpoint updates mirrored so the saved match moves right.
+func lastOccurrenceFixture(options ...nestedFixtureOption) string {
+	src := `package demo
+
+func Rightmost(items []int, needle int) int {
+	left, right, found := 0, len(items)-1, -1
+	for left <= right {
+		pivot := left + (right-left)/2
+		if items[pivot] <= needle {
+			if items[pivot] == needle {
+				found = pivot
+			}
+			left = pivot + 1
+		} else {
+			right = pivot - 1
+		}
+	}
+	return found
+}
+`
+	for _, option := range options {
+		src = option(src)
+	}
+	return src
+}
+
+func TestLastOccurrenceTime(t *testing.T) {
+	for _, tc := range []struct{ src, parameter, symbol string }{
+		{lastOccurrenceFixture(), "items", "n"},
+		{firstOccurrencePartialNames.Replace(lastOccurrenceFixture()), "m", "n"},
+		{firstOccurrenceCollisionNames.Replace(lastOccurrenceFixture()), "n", "S"},
+	} {
+		t.Run(tc.symbol+"/"+tc.parameter, func(t *testing.T) {
+			checkOccurrenceSearch(t, tc.src, tc.parameter, tc.symbol, "last", "first")
+		})
+	}
+}
+
+// TestLastOccurrenceRefusesNeighbouringShapes keeps the near-misses the
+// mirrored acceptance could have admitted. The shared guards keep their
+// coverage in the first-occurrence refusals, which check the same objects
+// under the at-least comparison.
+func TestLastOccurrenceRefusesNeighbouringShapes(t *testing.T) {
+	testCases := []struct {
+		name    string
+		options []nestedFixtureOption
+	}{
+		{"the comparison of a first occurrence", []nestedFixtureOption{
+			replace("items[pivot] <= needle", "items[pivot] >= needle"),
+		}},
+		{"the updates of a first occurrence", []nestedFixtureOption{
+			replace("\t\t\tleft = pivot + 1\n\t\t} else {\n\t\t\tright = pivot - 1",
+				"\t\t\tright = pivot - 1\n\t\t} else {\n\t\t\tleft = pivot + 1"),
+		}},
+		{"a missed equality store", []nestedFixtureOption{
+			replace("\t\t\tif items[pivot] == needle {\n\t\t\t\tfound = pivot\n\t\t\t}\n\t\t\tleft = pivot + 1",
+				"\t\t\tleft = pivot + 1"),
+		}},
+		{"an equality at another index", []nestedFixtureOption{
+			replace("items[pivot] == needle", "items[left] == needle"),
+		}},
+		{"an element of another index", []nestedFixtureOption{
+			replace("items[pivot] <= needle", "items[right] <= needle"),
+		}},
+		{"the overflow-prone midpoint", []nestedFixtureOption{
+			replace("(right-left)/2", "(left+right)/2"),
+		}},
+		{"a nonshrinking update", []nestedFixtureOption{replace("left = pivot + 1", "left = left")}},
+		{"another closing return", []nestedFixtureOption{replace("\treturn found\n}", "\treturn found+1\n}")}},
+		// The midpoint shadows the target parameter by the same name, so every
+		// reference below the loop denotes the local and not the parameter. The
+		// binding checks compare objects, not names, and refuse the shape.
+		{"a midpoint that shadows the target", []nestedFixtureOption{
+			replace("pivot := left + (right-left)/2", "needle := left + (right-left)/2"),
+			replace("items[pivot] <= needle", "items[needle] <= needle"),
+			replace("items[pivot] == needle", "items[needle] == needle"),
+			replace("found = pivot", "found = needle"),
+			replace("left = pivot + 1", "left = needle + 1"),
+			replace("right = pivot - 1", "right = needle - 1"),
+		}},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			checkRefusesSource(t, lastOccurrenceFixture(testCase.options...))
+		})
 	}
 }

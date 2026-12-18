@@ -6,6 +6,8 @@ import (
 
 	"github.com/hirebrianm/gobigo/internal/analysis"
 	"github.com/hirebrianm/gobigo/internal/complexityqa"
+	"github.com/hirebrianm/gobigo/internal/source"
+	"github.com/hirebrianm/gobigo/internal/syntax"
 )
 
 const lowerBoundPrecondition = "the predeclared len is not shadowed by a declaration in another file of the " +
@@ -24,12 +26,22 @@ func lowerBound() analysis.Bound {
 }
 
 func TestLowerBoundFactIsConditionalNotProven(t *testing.T) {
-	declaration := complexityqa.Declaration{
+	checkConditionalFactIsInconclusive(t, complexityqa.Declaration{
 		File: "demo.go", Line: 3, Name: "func Position", Bound: lowerBound(),
-	}
+	})
+}
+
+// checkConditionalFactIsInconclusive holds the whole mapping a conditional
+// logarithmic search bound must satisfy: the logarithmic class over the bound's
+// own size, no establishment, no supported single time, an inconclusive
+// comparison, a conditional finding that names its cause, and an inconclusive
+// aggregate that assesses the declaration once. No unconditional verdict may
+// rest on such a bound.
+func checkConditionalFactIsInconclusive(t *testing.T, declaration complexityqa.Declaration) {
+	t.Helper()
 	fact := complexityqa.FactOf(declaration)
 	if fact.Growth != complexityqa.GrowthLogarithmic || fact.Established ||
-		fact.Dimension != lowerBound().Dimension || len(fact.Evidence) == 0 {
+		fact.Dimension != declaration.Bound.Dimension || len(fact.Evidence) == 0 {
 		t.Fatalf("fact = %+v, want the logarithmic class over the bound's own size and no establishment", fact)
 	}
 	if fact.Supported() {
@@ -58,6 +70,82 @@ func TestLowerBoundFactIsConditionalNotProven(t *testing.T) {
 		summary.Counts.Over != 0 || summary.Counts.Conditional != 1 || summary.Counts.Established != 0 {
 		t.Errorf("summary = %v %+v, want an inconclusive run that assesses one conditional declaration",
 			summary.Outcome, summary.Counts)
+	}
+}
+
+// boundarySearchSource is the canonical source of the two searches that extend
+// the proved family: the half-open upper bound and the closed last occurrence.
+const boundarySearchSource = `package demo
+
+func UpperBound(values []int, key int) int {
+	lo, hi := 0, len(values)
+	for lo < hi {
+		mid := lo + (hi-lo)/2
+		if values[mid] <= key {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	return lo
+}
+
+func LastOccurrence(items []int, key int) int {
+	left, right, found := 0, len(items)-1, -1
+	for left <= right {
+		mid := left + (right-left)/2
+		if items[mid] <= key {
+			if items[mid] == key {
+				found = mid
+			}
+			left = mid + 1
+		} else {
+			right = mid - 1
+		}
+	}
+	return found
+}
+`
+
+// TestBoundarySearchFactsStayConditional covers the two searches that extend
+// the proved family. It analyzes their real canonical source, so the mapping is
+// exercised on the conditional logarithmic bounds the rules actually state: no
+// unconditional verdict may rest on either shape.
+func TestBoundarySearchFactsStayConditional(t *testing.T) {
+	files := syntax.Discover([]source.Snapshot{{Path: "demo.go", Data: []byte(boundarySearchSource)}})
+	if len(files) != 1 {
+		t.Fatalf("discovery returned %d files, want 1", len(files))
+	}
+	if !files[0].Complete {
+		t.Fatalf("the fixture did not parse completely: %v", files[0].Diagnostics)
+	}
+	report, err := analysis.Analyze(files[0])
+	if err != nil {
+		t.Fatalf("Analyze: %v", err)
+	}
+	if report.IllTyped {
+		t.Fatalf("the fixture does not type check:\n%v", report.TypeErrors)
+	}
+	declared := map[string]analysis.Result{}
+	for _, result := range report.Results {
+		if result.Kind == analysis.TargetFunction {
+			declared[result.Name] = result
+		}
+	}
+	for _, name := range []string{"UpperBound", "LastOccurrence"} {
+		t.Run(name, func(t *testing.T) {
+			result, ok := declared[name]
+			if !ok {
+				t.Fatalf("the report carries no result for %s", name)
+			}
+			checkConditionalFactIsInconclusive(t, complexityqa.Declaration{
+				File:   "demo.go",
+				Line:   result.Target.Range.Start.Line,
+				Name:   name,
+				Bound:  result.Time,
+				Reason: result.Reason,
+			})
+		})
 	}
 }
 
