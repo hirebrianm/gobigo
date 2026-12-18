@@ -37,292 +37,8 @@ func Locate(a []int, key int) int {
 	return src
 }
 
-func TestBinarySearchStatesItsTwoCases(t *testing.T) {
-	src := binarySearchFixture()
-	report, _ := analyzeSource(t, src)
-
-	result := resultAt(t, report, src, "func Locate(")
-	cases := result.Search
-	if cases == nil {
-		t.Fatalf("the declaration carries no cases:\n%s", dumpResults(report))
-	}
-	if !cases.Valid() {
-		t.Errorf("the record the rules produced fails the gate it is required to pass")
-	}
-	if got := result.Cases(); got != result.Search {
-		t.Errorf("the selection did not return the record the rules produced")
-	}
-	if result.Time.Supported() {
-		t.Errorf("the declaration claims a single time of %s", result.Time.Expression)
-	}
-	if cases.Strategy != analysis.SearchBisect {
-		t.Errorf("strategy = %v, want the binary search strategy", cases.Strategy)
-	}
-	if cases.Scope != "per invocation of this declaration" {
-		t.Errorf("scope = %q", cases.Scope)
-	}
-	if got := cases.Size; got != (analysis.Dimension{
-		Name: "a", Symbol: "n", Definition: "n = len(a)",
-	}) {
-		t.Errorf("size = %+v", got)
-	}
-	if cases.Certainty != analysis.CertaintyConditional ||
-		len(cases.Assumptions) != 1 || cases.Assumptions[0] != scanLenPrecondition {
-		t.Errorf("certainty = %v, assumptions = %v", cases.Certainty, cases.Assumptions)
-	}
-	want := []struct {
-		caseName, expression string
-		growth               analysis.Growth
-	}{
-		{"best", "1", analysis.GrowthConstant},
-		{"worst", "1 + log₂(1 + n)", analysis.GrowthLogarithmic},
-	}
-	for _, expected := range want {
-		got := cases.Best
-		if expected.caseName == "worst" {
-			got = cases.Worst
-		}
-		if got.Case != expected.caseName || got.Kind != analysis.Theta ||
-			got.Growth != expected.growth || got.Expression != expected.expression {
-			t.Errorf("%s case = %+v, want %s of %s", expected.caseName, got, expected.caseName,
-				expected.expression)
-		}
-		if len(got.Evidence) == 0 || strings.TrimSpace(got.Reason) == "" {
-			t.Errorf("the %s case states no evidence or no explanation", expected.caseName)
-		}
-	}
-
-	// The situations the two cases divide the input into are each named, and the
-	// runtime evidence names what it does not claim.
-	best := cases.Best.Reason + strings.Join(cases.Best.Evidence, " ")
-	worst := cases.Worst.Reason + strings.Join(cases.Worst.Evidence, " ")
-	for _, text := range []struct{ stated, wanted string }{
-		{best, "initial interval guard"}, {best, "empty slice"}, {best, "tight"},
-		{worst, "empty slice"}, {worst, "floor(width/2)"}, {worst, "forced to the right side"},
-		{worst, "ceil(log₂(1 + n))"}, {worst, "lookup correctness"},
-	} {
-		if !strings.Contains(text.stated, text.wanted) {
-			t.Errorf("the cases never state %q:\n%s", text.wanted, text.stated)
-		}
-	}
-}
-
-// When the key exceeds every element, each comparison retains the right half.
-func longestMissPasses(n int) int {
-	passes := 0
-	for low, high := 0, n-1; low <= high; {
-		center := low + (high-low)/2
-		low = center + 1
-		passes++
-	}
-	return passes
-}
-
-func TestBinarySearchMissCountIsTheCeiling(t *testing.T) {
-	src := binarySearchFixture()
-	report, _ := analyzeSource(t, src)
-	cases := resultAt(t, report, src, "func Locate(").Search
-	if cases == nil {
-		t.Fatalf("the declaration carries no cases:\n%s", dumpResults(report))
-	}
-	worst := cases.Worst.Reason + strings.Join(cases.Worst.Evidence, " ")
-	if !strings.Contains(worst, "ceil(log₂(1 + n))") || !strings.Contains(worst, "constant work") {
-		t.Errorf("the worst case never states the ceiling pass count or constant work:\n%s", worst)
-	}
-	if strings.Contains(worst, "floor(log₂") {
-		t.Errorf("the worst case still states the floor pass count:\n%s", worst)
-	}
-	for _, n := range []int{0, 1, 2, 3, 4, 7, 8, 15, 16, 31, 32, 1023, 1024} {
-		if got, want := longestMissPasses(n), bits.Len(uint(n)); got != want {
-			t.Errorf("n = %d: the longest miss takes %d passes, the ceiling says %d", n, got, want)
-		}
-	}
-}
-
-func TestBinarySearchStatesTheSizeInAFreshSymbol(t *testing.T) {
-	// The parameters and the three locals spend n, m, N, M and k, so the size is
-	// stated in the next candidate.
-	const allTaken = `package demo
-
-func Locate(n []int, m int) int {
-	N, M := 0, len(n)-1
-	for N <= M {
-		k := N + (M-N)/2
-		switch {
-		case n[k] == m:
-			return k
-		case n[k] < m:
-			N = k + 1
-		default:
-			M = k - 1
-		}
-	}
-	return -1
-}
-`
-	testCases := []struct{ name, source, parameter, size string }{
-		{"plain names", binarySearchFixture(), "a", "n"},
-		{"every shared symbol taken", allTaken, "n", "L"},
-	}
-	for _, testCase := range testCases {
-		t.Run(testCase.name, func(t *testing.T) {
-			report, _ := analyzeSource(t, testCase.source)
-			cases := resultAt(t, report, testCase.source, "func ").Search
-			if cases == nil || !cases.Valid() {
-				t.Fatalf("no valid cases for the declaration:\n%s", dumpResults(report))
-			}
-			if cases.Size.Name != testCase.parameter || cases.Size.Symbol != testCase.size ||
-				cases.Size.Definition != testCase.size+" = len("+testCase.parameter+")" {
-				t.Errorf("size = %+v, want %s = len(%s)", cases.Size, testCase.size, testCase.parameter)
-			}
-			if !strings.Contains(cases.Worst.Expression, testCase.size) {
-				t.Errorf("the worst case is stated in %q, not %q", cases.Worst.Expression, testCase.size)
-			}
-		})
-	}
-}
-
-func TestBinarySearchRefusesNeighbouringShapes(t *testing.T) {
-	testCases := []struct {
-		name    string
-		options []nestedFixtureOption
-	}{
-		{"an exclusive guard", []nestedFixtureOption{replace("for low <= high {", "for low < high {")}},
-		{"a reversed guard", []nestedFixtureOption{replace("for low <= high {", "for high <= low {")}},
-		{"a loop post statement", []nestedFixtureOption{
-			replace("for low <= high {", "for ; low <= high; low++ {"),
-		}},
-		{"a midpoint off the low endpoint", []nestedFixtureOption{
-			replace("center := low +", "center := high +"),
-		}},
-		{"a midpoint that adds the endpoints", []nestedFixtureOption{
-			replace("(high-low)/2", "(low+high)/2"),
-		}},
-		{"another divisor", []nestedFixtureOption{replace("(high-low)/2", "(high-low)/3")}},
-		{"a midpoint with an extra operation", []nestedFixtureOption{
-			replace("center := low + (high-low)/2", "center := low + (high-low)/2 + 0"),
-		}},
-		{"a switch tag", []nestedFixtureOption{replace("switch {", "switch key == key {")}},
-		{"a switch initialiser", []nestedFixtureOption{replace("switch {", "switch _ = 0; {")}},
-		{"a second statement in the hit case", []nestedFixtureOption{replace("return center", "return center; key++")}},
-		{"a conditional last clause", []nestedFixtureOption{replace("default:", "case high > center:")}},
-		{"discarding the loop condition", []nestedFixtureOption{replace("low <= high", "low <= key")}},
-		{"wrong indexed operand", []nestedFixtureOption{replace("a[center] < key", "a[low] < key")}},
-		{"different target", []nestedFixtureOption{replace("a[center] < key", "a[center] < high")}},
-		{"a fourth clause", []nestedFixtureOption{
-			replace("\t\tdefault:", "\t\tcase high > center:\n\t\t\thigh = center - 1\n\t\tdefault:"),
-		}},
-		{"a labelled loop", []nestedFixtureOption{
-			replace("for low <= high {", "scan: for low <= high {"),
-			replace("return center", "break scan"),
-		}},
-		{"a fallthrough", []nestedFixtureOption{
-			replace("low = center + 1", "low = center + 1\n\t\t\tfallthrough"),
-		}},
-		{"returning the target", []nestedFixtureOption{replace("return center", "return key")}},
-		{"a reversed equality", []nestedFixtureOption{replace("a[center] == key", "key == a[center]")}},
-		{"another equality operator", []nestedFixtureOption{replace("a[center] == key", "a[center] != key")}},
-		{"another index compared", []nestedFixtureOption{replace("a[center] ==", "a[low] ==")}},
-		{"another target compared", []nestedFixtureOption{replace("== key:", "== len(a):")}},
-		{"an inclusive less-than", []nestedFixtureOption{replace("a[center] < key", "a[center] <= key")}},
-		{"a clause moving the wrong endpoint", []nestedFixtureOption{
-			replace("low = center + 1", "high = center + 1"),
-		}},
-		{"another stride", []nestedFixtureOption{replace("low = center + 1", "low = center + 2")}},
-		{"a move without arithmetic", []nestedFixtureOption{replace("low = center + 1", "low = center")}},
-		{"a default that grows the endpoint", []nestedFixtureOption{
-			replace("high = center - 1", "high = center + 1"),
-		}},
-		{"a default that moves the other endpoint", []nestedFixtureOption{
-			replace("high = center - 1", "low = center - 1"),
-		}},
-		{"a cap instead of len", []nestedFixtureOption{replace("len(a)-1", "cap(a)-1")}},
-		{"another opening literal", []nestedFixtureOption{replace("low, high := 0,", "low, high := 1,")}},
-		{"an opening endpoint off the built-in", []nestedFixtureOption{
-			replace("len(a)-1", "len(a)-2"),
-		}},
-		{"endpoints in two statements", []nestedFixtureOption{
-			replace("low, high := 0, len(a)-1", "low := 0\n\thigh := len(a)-1"),
-		}},
-		{"a statement inside the loop", []nestedFixtureOption{
-			replace("switch {", "_ = key\n\t\tswitch {"),
-		}},
-		{"a statement after the search", []nestedFixtureOption{
-			replace("\treturn -1\n}", "\treturn -1\n\treturn 0\n}"),
-		}},
-		{"another closing return", []nestedFixtureOption{replace("\treturn -1\n}", "\treturn 0\n}")}},
-		{"a positive one", []nestedFixtureOption{replace("\treturn -1\n}", "\treturn +1\n}")}},
-		{"a named result", []nestedFixtureOption{replace(") int {", ") (found int) {")}},
-		{"a third parameter", []nestedFixtureOption{replace("key int) int", "key int, extra int) int")}},
-		{"a named slice type", []nestedFixtureOption{
-			replace("package demo", "package demo\n\ntype ints []int\n"),
-			replace("a []int", "a ints"),
-		}},
-		{"a method", []nestedFixtureOption{
-			replace("package demo", "package demo\n\ntype demo struct{}\n"),
-			replace("func Locate(", "func (box demo) Locate("),
-		}},
-		{"a generic declaration", []nestedFixtureOption{replace("func Locate(", "func Locate[T any](")}},
-		{"a search in a closure", []nestedFixtureOption{
-			replace("func Locate(a []int, key int) int {", "var search = func(a []int, key int) int {"),
-			replace("\treturn -1\n}", "\treturn -1\n}\n\nvar _ = search\n"),
-		}},
-		// The midpoint shadows the target parameter by the same name, so every
-		// reference below the loop denotes the local and not the parameter. The
-		// binding checks compare objects, not names, and refuse the shape.
-		{"a midpoint that shadows the target", []nestedFixtureOption{
-			replace("center := low + (high-low)/2", "key := low + (high-low)/2"),
-			replace("a[center] == key", "a[key] == key"),
-			replace("return center", "return key"),
-			replace("a[center] < key", "a[key] < key"),
-			replace("low = center + 1", "low = key + 1"),
-			replace("high = center - 1", "high = key - 1"),
-		}},
-	}
-	for _, testCase := range testCases {
-		t.Run(testCase.name, func(t *testing.T) {
-			src := binarySearchFixture(testCase.options...)
-			report, _ := analyzeSource(t, src)
-			if report.IllTyped {
-				t.Fatalf("the fixture does not type check:\n%v", report.TypeErrors)
-			}
-			for _, result := range report.Results {
-				if result.Search != nil {
-					t.Errorf("a %s carries the cases:\n%s", result.Kind, dumpResults(report))
-				}
-			}
-		})
-	}
-}
-
-func TestBinarySearchRefusesMissingEvidence(t *testing.T) {
-	t.Run("redeclared parameter", func(t *testing.T) {
-		src := binarySearchFixture(replace("key int", "a int"))
-		report, _ := analyzeSource(t, src)
-		if !report.IllTyped {
-			t.Fatalf("the fixture was expected not to type check:\n%v", report.TypeErrors)
-		}
-		for _, result := range report.Results {
-			if result.Search != nil {
-				t.Errorf("the ill typed declaration states cases")
-			}
-		}
-	})
-
-	t.Run("sibling problem", func(t *testing.T) {
-		src := binarySearchFixture(replace("\treturn -1\n}", "\treturn -1\n}\n\nvar broken = undefinedName\n"))
-		report, _ := analyzeSource(t, src)
-		if !report.IllTyped {
-			t.Fatalf("the fixture was expected not to type check:\n%v", report.TypeErrors)
-		}
-		if cases := resultAt(t, report, src, "func Locate(").Search; cases == nil || !cases.Valid() {
-			t.Errorf("a problem in another declaration withdrew the cases of this one")
-		}
-	})
-}
-
 // searchSkeleton is the complete inclusive-interval search with one slot for the
-// statements the loop body holds after the midpoint declaration, so every accepted if
+// statements the loop body holds after the midpoint declaration, so each accepted if
 // form is a readable fixture of its own rather than a substitution over the switch.
 const searchSkeleton = `package demo
 
@@ -336,8 +52,7 @@ func Locate(a []int, key int) int {
 }
 `
 
-// binarySearchForm builds one search around the given loop-body statements, applying
-// each option in order.
+// binarySearchForm builds one search around the given loop-body statements.
 func binarySearchForm(body string, options ...nestedFixtureOption) string {
 	src := fmt.Sprintf(searchSkeleton, body)
 	for _, option := range options {
@@ -346,10 +61,65 @@ func binarySearchForm(body string, options ...nestedFixtureOption) string {
 	return src
 }
 
+// binarySearchDeclaration analyzes one fixture and returns the report and the search
+// declaration's result. The fixture must type check, the declaration must hold valid
+// cases, and the two absences every proved search owes are checked here once: the
+// selection hands back the record the rules produced, and the declaration claims no
+// single time of its own.
+func binarySearchDeclaration(t *testing.T, src string) (analysis.Report, analysis.Result) {
+	t.Helper()
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("the fixture does not type check:\n%v", report.TypeErrors)
+	}
+	result := resultAt(t, report, src, "func Locate(")
+	if result.Search == nil || !result.Search.Valid() {
+		t.Fatalf("the declaration holds no valid cases:\n%s", dumpResults(report))
+	}
+	if result.Time.Supported() {
+		t.Errorf("the declaration claims a single time of %s", result.Time.Expression)
+	}
+	if got := result.Cases(); got != result.Search {
+		t.Errorf("the selection did not return the record the rules produced")
+	}
+	return report, result
+}
+
+// refuseBinarySearch asserts that every option changes the source it is given, that
+// the result stays well typed, and that no result in it holds search cases, which is
+// how a refused shape reports itself. A mutation that names text the fixture does not
+// hold fails here instead of quietly re-testing an accepted shape.
+func refuseBinarySearch(t *testing.T, src string, options ...nestedFixtureOption) {
+	t.Helper()
+	for _, option := range options {
+		mutated := option(src)
+		if mutated == src {
+			t.Fatalf("a mutation leaves the fixture unchanged, so this case tests an accepted shape")
+		}
+		src = mutated
+	}
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("the fixture does not type check:\n%v", report.TypeErrors)
+	}
+	for _, result := range report.Results {
+		if result.Search != nil {
+			t.Errorf("a %s holds the cases:\n%s", result.Kind, dumpResults(report))
+		}
+	}
+}
+
+// shadowMidpoint renames every use of center to key across the whole fixture, so
+// the midpoint shadows the target parameter and every reference below the midpoint
+// denotes the local and not the parameter.
+func shadowMidpoint(src string) string {
+	return strings.ReplaceAll(src, "center", "key")
+}
+
 // The three if forms the search accepts beside the switch. Each spells the same
 // three-way split over the same names, the same midpoint and the same two endpoints.
 const (
-	// elseMatch ends the search on a match and carries the split as the else of the
+	// elseMatch ends the search on a match and holds the split as the else of the
 	// same if.
 	elseMatch = `		if a[center] == key {
 			return center
@@ -380,25 +150,18 @@ const (
 		}`
 )
 
-// The near-miss bodies below each differ from an accepted form in exactly the
-// construct their name states, and each is a complete loop body of its own.
+// The rejected chain bodies below are each a complete loop body that differs from an
+// accepted form in more than the one line a mutation can state.
 const (
-	// elseMatchWithoutElse drops the final else of the chained form.
-	elseMatchWithoutElse = `		if a[center] == key {
-			return center
-		} else if a[center] < key {
-			low = center + 1
-		}`
-
-	// elseMatchWithoutMatch keeps the split and drops the match.
-	elseMatchWithoutMatch = `		if a[center] < key {
+	// splitWithoutMatch keeps the split of the chained form and drops its match.
+	splitWithoutMatch = `		if a[center] < key {
 			low = center + 1
 		} else {
 			high = center - 1
 		}`
 
-	// separateMatchWithElse gives the match an else of its own.
-	separateMatchWithElse = `		if a[center] == key {
+	// matchWithElse gives the match of the two-statement form an else of its own.
+	matchWithElse = `		if a[center] == key {
 			return center
 		} else {
 			high = center - 1
@@ -409,8 +172,8 @@ const (
 			high = center - 1
 		}`
 
-	// separateMatchReversed states the split before the match.
-	separateMatchReversed = `		if a[center] < key {
+	// splitBeforeMatch states the split ahead of the match.
+	splitBeforeMatch = `		if a[center] < key {
 			low = center + 1
 		} else {
 			high = center - 1
@@ -419,168 +182,120 @@ const (
 			return center
 		}`
 
-	// splitFirstWithoutElse drops the final else that returns the midpoint.
-	splitFirstWithoutElse = `		if a[center] < key {
-			low = center + 1
-		} else if a[center] > key {
-			high = center - 1
-		}`
-
-	// splitFirstWithMatchLast moves the return into a third comparison.
-	splitFirstWithMatchLast = `		if a[center] < key {
-			low = center + 1
-		} else if a[center] > key {
-			high = center - 1
-		} else if a[center] == key {
-			return center
-		}`
-
-	// splitFirstSwappedUpdates exchanges the two updates, so neither branch pairs
-	// its comparison with the endpoint that comparison calls for.
-	splitFirstSwappedUpdates = `		if a[center] < key {
+	// exchangedUpdates pairs each comparison with the endpoint the other calls for.
+	exchangedUpdates = `		if a[center] < key {
 			high = center - 1
 		} else if a[center] > key {
 			low = center + 1
 		} else {
 			return center
 		}`
-
-	// workAfterTheChain states an accepted form and then does more work in the loop.
-	workAfterTheChain = elseMatch + `
-		_ = key`
 )
 
-// TestBinarySearchAcceptsTheIfForms covers the three if chains that state the same
-// three-way split as the switch.
-//
-// Reasoning: each chain compares the element at the midpoint against the target and
-// returns the midpoint on a match, and each keeps one half on a miss by moving one
-// endpoint past the midpoint. The proof rests on the same facts over the same objects
-// and the same size, so the record a chain carries must be exactly the record the
-// switch carries, down to the size symbol and both cases. The declaration still
-// reports two conditional cases and no single bound, and no other target in the file
-// carries the record.
-func TestBinarySearchAcceptsTheIfForms(t *testing.T) {
-	switchSrc := binarySearchFixture()
-	switchReport, _ := analyzeSource(t, switchSrc)
-	switchDeclaration := resultAt(t, switchReport, switchSrc, "func Locate(")
-	want := switchDeclaration.Search
-	if want == nil || !want.Valid() {
-		t.Fatalf("the switch carries no valid cases:\n%s", dumpResults(switchReport))
+func TestBinarySearchStatesItsTwoCases(t *testing.T) {
+	_, result := binarySearchDeclaration(t, binarySearchFixture())
+	cases := result.Search
+	if cases.Strategy != analysis.SearchBisect {
+		t.Errorf("strategy = %v, want the binary search strategy", cases.Strategy)
 	}
-	testCases := []struct{ name, body string }{
-		{"the match and the split in one chain", elseMatch},
-		{"the match and the split as two statements", separateMatch},
-		{"the split before the match", splitFirst},
+	if cases.Scope != "per invocation of this declaration" {
+		t.Errorf("scope = %q", cases.Scope)
 	}
-	for _, testCase := range testCases {
-		t.Run(testCase.name, func(t *testing.T) {
-			src := binarySearchForm(testCase.body)
-			report, _ := analyzeSource(t, src)
-			if report.IllTyped {
-				t.Fatalf("the fixture does not type check:\n%v", report.TypeErrors)
-			}
-			declaration := resultAt(t, report, src, "func Locate(")
-			cases := declaration.Search
-			if cases == nil {
-				t.Fatalf("the declaration carries no cases:\n%s", dumpResults(report))
-			}
-			if !cases.Valid() {
-				t.Errorf("the record the rules produced fails the gate it is required to pass")
-			}
-			if !reflect.DeepEqual(cases, want) {
-				t.Errorf("cases =\n%+v\nwant the record the switch carries\n%+v", cases, want)
-			}
-			if declaration.Reason != switchDeclaration.Reason {
-				t.Errorf("reason = %q, want the switch's %q", declaration.Reason, switchDeclaration.Reason)
-			}
-			if got := declaration.Cases(); got != cases {
-				t.Errorf("the selection did not return the record the rules produced")
-			}
-			if declaration.Time.Supported() {
-				t.Errorf("the declaration claims a single time of %s", declaration.Time.Expression)
-			}
-
-			var carriers int
-			for _, result := range report.Results {
-				if result.Search == nil {
-					continue
-				}
-				carriers++
-				if result.Kind != analysis.TargetFunction || result.Name != "Locate" {
-					t.Errorf("a %s target carries the cases", result.Kind)
-				}
-			}
-			if carriers != 1 {
-				t.Errorf("%d results carry the cases, want exactly the declaration", carriers)
-			}
-			for _, anchor := range []string{"for low <= high {", "return -1"} {
-				if result := resultAt(t, report, src, anchor); result.Search != nil {
-					t.Errorf("%q carries the cases", anchor)
-				}
-			}
-		})
+	if got := cases.Size; got != (analysis.Dimension{
+		Name: "a", Symbol: "n", Definition: "n = len(a)",
+	}) {
+		t.Errorf("size = %+v", got)
 	}
-}
-
-// TestBinarySearchIfFormsStateTheSizeInAFreshSymbol covers the names the chains may
-// use.
-//
-// Reasoning: every reference is matched by object identity, so the source is free to
-// rename the slice, the target and the three locals, and the size is stated in the
-// first symbol the source has not spent on one of those objects, exactly as it is for
-// the switch.
-func TestBinarySearchIfFormsStateTheSizeInAFreshSymbol(t *testing.T) {
-	const renamed = `package demo
-
-func Find(xs []int, wanted int) int {
-	lo, hi := 0, len(xs)-1
-	for lo <= hi {
-		mid := lo + (hi-lo)/2
-		if xs[mid] == wanted {
-			return mid
-		} else if xs[mid] < wanted {
-			lo = mid + 1
-		} else {
-			hi = mid - 1
+	if cases.Certainty != analysis.CertaintyConditional || len(cases.Assumptions) != 1 ||
+		cases.Assumptions[0] != scanLenPrecondition {
+		t.Errorf("certainty = %v, assumptions = %v", cases.Certainty, cases.Assumptions)
+	}
+	for _, expected := range []struct {
+		caseName, expression string
+		growth               analysis.Growth
+	}{
+		{"best", "1", analysis.GrowthConstant},
+		{"worst", "1 + log₂(1 + n)", analysis.GrowthLogarithmic},
+	} {
+		got := cases.Best
+		if expected.caseName == "worst" {
+			got = cases.Worst
+		}
+		if got.Case != expected.caseName || got.Kind != analysis.Theta ||
+			got.Growth != expected.growth || got.Expression != expected.expression {
+			t.Errorf("%s case = %+v, want %s of %s", expected.caseName, got, expected.caseName,
+				expected.expression)
+		}
+		if len(got.Evidence) == 0 || strings.TrimSpace(got.Reason) == "" {
+			t.Errorf("the %s case states no evidence or no explanation", expected.caseName)
 		}
 	}
-	return -1
-}
-`
-	// The parameters and the three locals spend n, m, N, M and k, so the size is
-	// stated in the next candidate.
-	const everySymbolTaken = `package demo
 
-func Locate(n []int, m int) int {
-	N, M := 0, len(n)-1
-	for N <= M {
-		k := N + (M-N)/2
-		if n[k] == m {
-			return k
-		} else if n[k] < m {
-			N = k + 1
-		} else {
-			M = k - 1
+	// The situations the two cases divide the input into are each named, and the
+	// evidence names what it does not claim.
+	best := cases.Best.Reason + strings.Join(cases.Best.Evidence, " ")
+	worst := cases.Worst.Reason + strings.Join(cases.Worst.Evidence, " ")
+	for _, stated := range []struct{ text, wanted string }{
+		{best, "initial interval guard"}, {best, "empty slice"}, {best, "tight"},
+		{worst, "empty slice"}, {worst, "floor(width/2)"}, {worst, "forced to the right side"},
+		{worst, "ceil(log₂(1 + n))"}, {worst, "constant work"}, {worst, "lookup correctness"},
+	} {
+		if !strings.Contains(stated.text, stated.wanted) {
+			t.Errorf("the cases never state %q:\n%s", stated.wanted, stated.text)
 		}
 	}
-	return -1
+	if strings.Contains(worst, "floor(log₂") {
+		t.Errorf("the worst case states the floor pass count instead of the ceiling")
+	}
 }
-`
+
+// TestBinarySearchMissCountIsTheCeiling checks the pass count the evidence calls the
+// ceiling against the search itself. TestBinarySearchStatesItsTwoCases checks that the
+// evidence states this ceiling and no floor.
+func TestBinarySearchMissCountIsTheCeiling(t *testing.T) {
+	for _, n := range []int{0, 1, 2, 3, 4, 7, 8, 15, 16, 31, 32, 1023, 1024} {
+		if got, want := longestMissPasses(n), bits.Len(uint(n)); got != want {
+			t.Errorf("n = %d: the longest miss takes %d passes, the ceiling says %d", n, got, want)
+		}
+	}
+}
+
+// longestMissPasses counts the passes of the search whose key exceeds every element,
+// where each comparison keeps the right half.
+func longestMissPasses(n int) int {
+	passes := 0
+	for low, high := 0, n-1; low <= high; {
+		center := low + (high-low)/2
+		low = center + 1
+		passes++
+	}
+	return passes
+}
+
+func TestBinarySearchStatesTheSizeInAFreshSymbol(t *testing.T) {
+	// Every name the search uses then spends n, m, N, M and k, so the size is stated
+	// in the next candidate. The same renaming states both spellings.
+	taken := []nestedFixtureOption{
+		replace("a []int, key int", "n []int, m int"),
+		replace("low, high := 0, len(a)-1", "N, M := 0, len(n)-1"),
+		replace("for low <= high {", "for N <= M {"),
+		replace("center := low + (high-low)/2", "k := N + (M-N)/2"),
+		replace("a[center] == key", "n[k] == m"),
+		replace("a[center] < key", "n[k] < m"),
+		replace("return center", "return k"),
+		replace("low = center + 1", "N = k + 1"),
+		replace("high = center - 1", "M = k - 1"),
+	}
 	testCases := []struct{ name, source, parameter, size string }{
-		{"plain names", renamed, "xs", "n"},
-		{"every shared symbol taken", everySymbolTaken, "n", "L"},
+		{"the switch with plain names", binarySearchFixture(), "a", "n"},
+		{"the switch with every symbol taken", binarySearchFixture(taken...), "n", "L"},
+		{"a chain with plain names", binarySearchForm(elseMatch), "a", "n"},
+		{"a chain with every symbol taken", binarySearchForm(elseMatch, taken...), "n", "L"},
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			report, _ := analyzeSource(t, testCase.source)
-			if report.IllTyped {
-				t.Fatalf("the fixture does not type check:\n%v", report.TypeErrors)
-			}
-			cases := resultAt(t, report, testCase.source, "func ").Search
-			if cases == nil || !cases.Valid() {
-				t.Fatalf("no valid cases for the declaration:\n%s", dumpResults(report))
-			}
+			_, result := binarySearchDeclaration(t, testCase.source)
+			cases := result.Search
 			if cases.Size.Name != testCase.parameter || cases.Size.Symbol != testCase.size ||
 				cases.Size.Definition != testCase.size+" = len("+testCase.parameter+")" {
 				t.Errorf("size = %+v, want %s = len(%s)", cases.Size, testCase.size, testCase.parameter)
@@ -592,136 +307,321 @@ func Locate(n []int, m int) int {
 	}
 }
 
-// refusesSearchCases asserts that a fixture stays well typed and that no result in it
-// carries search cases, which is how a refused shape reports itself.
-func refusesSearchCases(t *testing.T, src string) {
-	t.Helper()
-	report, _ := analyzeSource(t, src)
-	if report.IllTyped {
-		t.Fatalf("the fixture does not type check:\n%v", report.TypeErrors)
-	}
-	for _, result := range report.Results {
-		if result.Search != nil {
-			t.Errorf("a %s carries the cases:\n%s", result.Kind, dumpResults(report))
-		}
-	}
-}
-
-// TestBinarySearchIfFormsRefuseNeighbouringShapes covers what the chains refuse.
+// TestBinarySearchAcceptsTheIfForms covers the three if chains that state the same
+// three-way split as the switch.
 //
-// Reasoning: each mutation below changes one thing every form carries, so it is
-// checked against all three, and each complete body below differs from an accepted
-// form in exactly one construct. A missing statement, an extra statement, an if
-// initialiser, a comparison or an update paired with the wrong endpoint, another
-// object, and a return in the wrong place are each a different shape, and none of
-// them is the search whose two cases this rule states.
-func TestBinarySearchIfFormsRefuseNeighbouringShapes(t *testing.T) {
-	forms := []struct{ name, body string }{
-		{"the chained match", elseMatch},
-		{"the separate match", separateMatch},
-		{"the split first", splitFirst},
-	}
-	mutations := []struct {
-		name    string
-		options []nestedFixtureOption
-	}{
-		{"returning the target", []nestedFixtureOption{replace("return center", "return key")}},
-		{"carrying a second statement in the match", []nestedFixtureOption{
-			replace("return center", "return center; key++"),
-		}},
-		{"comparing another index", []nestedFixtureOption{replace("a[center]", "a[low]")}},
-		{"comparing with an inclusive operator", []nestedFixtureOption{
-			replace("a[center] <", "a[center] <="),
-		}},
-		{"another stride", []nestedFixtureOption{replace("low = center + 1", "low = center + 2")}},
-		{"a low update that keeps the midpoint", []nestedFixtureOption{
-			replace("low = center + 1", "low = center"),
-		}},
-		{"a high update that keeps the midpoint", []nestedFixtureOption{
-			replace("high = center - 1", "high = center"),
-		}},
-		{"a high update that grows the endpoint", []nestedFixtureOption{
-			replace("high = center - 1", "high = center + 1"),
-		}},
-		{"a split that moves the other endpoint", []nestedFixtureOption{
-			replace("high = center - 1", "low = center - 1"),
-		}},
-		{"carrying a second statement in the split", []nestedFixtureOption{
-			replace("high = center - 1", "high = center - 1\n\t\t\tkey++"),
-		}},
-		{"carrying an extra statement after the chain", []nestedFixtureOption{
-			replace("\t}\n\treturn -1", "\t\t_ = key\n\t}\n\treturn -1"),
-		}},
-		{"an if with an initialiser", []nestedFixtureOption{
-			replace("if a[center]", "if _ = key; a[center]"),
-		}},
-		// The midpoint shadows the target parameter by the same name, so every
-		// reference below it denotes the local and not the parameter. The binding
-		// checks compare objects, not names, and refuse the shape.
-		{"a midpoint that shadows the target", []nestedFixtureOption{
-			replace("center := low + (high-low)/2", "key := low + (high-low)/2"),
-			replace("a[center] ==", "a[key] =="),
-			replace("a[center] <", "a[key] <"),
-			replace("a[center] >", "a[key] >"),
-			replace("return center", "return key"),
-			replace("low = center + 1", "low = key + 1"),
-			replace("high = center - 1", "high = key - 1"),
-		}},
-	}
-	for _, mutation := range mutations {
-		for _, form := range forms {
-			t.Run(form.name+" "+mutation.name, func(t *testing.T) {
-				refusesSearchCases(t, binarySearchForm(form.body, mutation.options...))
-			})
-		}
-	}
-
-	nearMisses := []struct {
-		name string
-		body string
-	}{
-		{"a chained match without a final else", elseMatchWithoutElse},
-		{"a split with no match to return", elseMatchWithoutMatch},
-		{"a match that carries an else of its own", separateMatchWithElse},
-		{"the split stated before the match", separateMatchReversed},
-		{"a split first without a final else", splitFirstWithoutElse},
-		{"the match moved into a third comparison", splitFirstWithMatchLast},
-		{"the two updates exchanged", splitFirstSwappedUpdates},
-		{"work stated after the chain", workAfterTheChain},
-	}
-	for _, nearMiss := range nearMisses {
-		t.Run(nearMiss.name, func(t *testing.T) {
-			refusesSearchCases(t, binarySearchForm(nearMiss.body))
+// Reasoning: each chain compares the element at the midpoint against the target and
+// returns the midpoint on a match, and each keeps one half on a miss by moving one
+// endpoint past the midpoint. The proof rests on the same facts over the same objects
+// and the same size, so a chain must report exactly what the switch reports, down to
+// the size symbol and both cases, and no other target in the file reports the cases.
+func TestBinarySearchAcceptsTheIfForms(t *testing.T) {
+	_, switchResult := binarySearchDeclaration(t, binarySearchFixture())
+	for _, form := range []struct{ name, body string }{
+		{"the match and the split in one chain", elseMatch},
+		{"the match and the split as two statements", separateMatch},
+		{"the split stated first", splitFirst},
+	} {
+		t.Run(form.name, func(t *testing.T) {
+			src := binarySearchForm(form.body)
+			report, result := binarySearchDeclaration(t, src)
+			if !reflect.DeepEqual(result.Search, switchResult.Search) {
+				t.Errorf("cases =\n%+v\nwant the record the switch holds\n%+v",
+					result.Search, switchResult.Search)
+			}
+			if result.Reason != switchResult.Reason {
+				t.Errorf("reason = %q, want the switch's %q", result.Reason, switchResult.Reason)
+			}
+			var carriers int
+			for _, candidate := range report.Results {
+				if candidate.Search == nil {
+					continue
+				}
+				carriers++
+				if candidate.Kind != analysis.TargetFunction || candidate.Name != "Locate" {
+					t.Errorf("a %s target holds the cases", candidate.Kind)
+				}
+			}
+			if carriers != 1 {
+				t.Errorf("%d results hold the cases, want exactly the declaration", carriers)
+			}
+			for _, anchor := range []string{"for low <= high {", "return -1"} {
+				if other := resultAt(t, report, src, anchor); other.Search != nil {
+					t.Errorf("%q holds the cases", anchor)
+				}
+			}
 		})
 	}
 }
 
-// TestBinarySearchIfFormsRefuseMissingEvidence covers the type evidence the cases
-// rest on. A problem the checker reported inside the declaration leaves that
-// declaration without cases, while a problem in a sibling declaration is outside it
-// and withdraws nothing.
-func TestBinarySearchIfFormsRefuseMissingEvidence(t *testing.T) {
-	t.Run("redeclared parameter", func(t *testing.T) {
-		src := binarySearchForm(elseMatch, replace("key int", "a int"))
-		report, _ := analyzeSource(t, src)
-		if !report.IllTyped {
-			t.Fatalf("the fixture was expected not to type check:\n%v", report.TypeErrors)
+// TestBinarySearchRefusesNeighbouringShapes covers every shape the search refuses.
+//
+// Reasoning: the declaration checks its parameters, its result and the three statements
+// of its body before any loop shape is read, so those cases are stated once. Every
+// accepted spelling matches the loop branch on its own, so each mutation of that
+// branch is checked against all four. The last group states the constructs one
+// spelling alone has, such as the switch's clauses and the second if of a chain.
+func TestBinarySearchRefusesNeighbouringShapes(t *testing.T) {
+	switchSource := binarySearchFixture()
+	chainSource := binarySearchForm(elseMatch)
+	separateSource := binarySearchForm(separateMatch)
+	splitSource := binarySearchForm(splitFirst)
+	accepted := []struct{ name, src string }{
+		{"the switch", switchSource},
+		{"a chained match", chainSource},
+		{"the match stated apart", separateSource},
+		{"the split stated first", splitSource},
+	}
+
+	t.Run("the declaration", func(t *testing.T) {
+		testCases := []struct {
+			name    string
+			options []nestedFixtureOption
+		}{
+			{"a third parameter", []nestedFixtureOption{replace("key int) int", "key int, extra int) int")}},
+			{"a named result", []nestedFixtureOption{replace(") int {", ") (found int) {")}},
+			{"a named slice type", []nestedFixtureOption{
+				replace("package demo", "package demo\n\ntype ints []int\n"),
+				replace("a []int", "a ints"),
+			}},
+			{"a method", []nestedFixtureOption{
+				replace("package demo", "package demo\n\ntype demo struct{}\n"),
+				replace("func Locate(", "func (box demo) Locate("),
+			}},
+			{"a generic declaration", []nestedFixtureOption{replace("func Locate(", "func Locate[T any](")}},
+			{"a search in a closure", []nestedFixtureOption{
+				replace("func Locate(a []int, key int) int {", "var search = func(a []int, key int) int {"),
+				replace("\treturn -1\n}", "\treturn -1\n}\n\nvar _ = search\n"),
+			}},
+			{"a statement after the search", []nestedFixtureOption{
+				replace("\treturn -1\n}", "\treturn -1\n\treturn 0\n}"),
+			}},
+			{"another closing return", []nestedFixtureOption{replace("\treturn -1\n}", "\treturn 0\n}")}},
+			{"a positive one", []nestedFixtureOption{replace("\treturn -1\n}", "\treturn +1\n}")}},
+			{"a cap instead of len", []nestedFixtureOption{replace("len(a)-1", "cap(a)-1")}},
+			{"another opening literal", []nestedFixtureOption{replace("low, high := 0,", "low, high := 1,")}},
+			{"an opening endpoint off the built-in", []nestedFixtureOption{
+				replace("len(a)-1", "len(a)-2"),
+			}},
+			{"endpoints in two statements", []nestedFixtureOption{
+				replace("low, high := 0, len(a)-1", "low := 0\n\thigh := len(a)-1"),
+			}},
+			{"an exclusive guard", []nestedFixtureOption{replace("for low <= high {", "for low < high {")}},
+			{"a reversed guard", []nestedFixtureOption{replace("for low <= high {", "for high <= low {")}},
+			{"a loop post statement", []nestedFixtureOption{
+				replace("for low <= high {", "for ; low <= high; low++ {"),
+			}},
+			{"discarding the loop condition", []nestedFixtureOption{replace("low <= high", "low <= key")}},
+			{"a midpoint off the low endpoint", []nestedFixtureOption{
+				replace("center := low +", "center := high +"),
+			}},
+			{"a midpoint that adds the endpoints", []nestedFixtureOption{
+				replace("(high-low)/2", "(low+high)/2"),
+			}},
+			{"another divisor", []nestedFixtureOption{replace("(high-low)/2", "(high-low)/3")}},
+			{"a midpoint with an extra operation", []nestedFixtureOption{
+				replace("center := low + (high-low)/2", "center := low + (high-low)/2 + 0"),
+			}},
 		}
-		for _, result := range report.Results {
-			if result.Search != nil {
-				t.Errorf("the ill typed declaration states cases")
+		for _, testCase := range testCases {
+			t.Run(testCase.name, func(t *testing.T) {
+				refuseBinarySearch(t, switchSource, testCase.options...)
+			})
+		}
+	})
+
+	t.Run("every spelling", func(t *testing.T) {
+		mutations := []struct {
+			name    string
+			options []nestedFixtureOption
+		}{
+			{"returning the target", []nestedFixtureOption{replace("return center", "return key")}},
+			{"a second statement in the match", []nestedFixtureOption{
+				replace("return center", "return center; key++"),
+			}},
+			{"comparing another index", []nestedFixtureOption{replace("a[center]", "a[low]")}},
+			{"another target", []nestedFixtureOption{replace("a[center] < key", "a[center] < high")}},
+			{"a reversed comparison", []nestedFixtureOption{replace("a[center] < key", "key < a[center]")}},
+			{"an inclusive less-than", []nestedFixtureOption{replace("a[center] <", "a[center] <=")}},
+			{"another stride", []nestedFixtureOption{replace("low = center + 1", "low = center + 2")}},
+			{"keeping the midpoint in the low endpoint", []nestedFixtureOption{
+				replace("low = center + 1", "low = center"),
+			}},
+			{"keeping the midpoint in the high endpoint", []nestedFixtureOption{
+				replace("high = center - 1", "high = center"),
+			}},
+			{"growing the high endpoint", []nestedFixtureOption{
+				replace("high = center - 1", "high = center + 1"),
+			}},
+			{"the low update moving the other endpoint", []nestedFixtureOption{
+				replace("low = center + 1", "high = center + 1"),
+			}},
+			{"the high update moving the other endpoint", []nestedFixtureOption{
+				replace("high = center - 1", "low = center - 1"),
+			}},
+			{"a second statement in the split", []nestedFixtureOption{
+				replace("high = center - 1", "high = center - 1\n\t\t\tkey++"),
+			}},
+			{"an extra statement after the midpoint", []nestedFixtureOption{
+				replace("center := low + (high-low)/2", "center := low + (high-low)/2\n\t\t_ = key"),
+			}},
+			{"an extra statement at the end of the loop body", []nestedFixtureOption{
+				replace("\t}\n\treturn -1", "\t\t_ = key\n\t}\n\treturn -1"),
+			}},
+		}
+		for _, mutation := range mutations {
+			for _, spelling := range accepted {
+				t.Run(spelling.name+" "+mutation.name, func(t *testing.T) {
+					refuseBinarySearch(t, spelling.src, mutation.options...)
+				})
 			}
 		}
 	})
 
-	t.Run("sibling problem", func(t *testing.T) {
-		src := binarySearchForm(splitFirst, replace("package demo", "package demo\n\nvar broken = undefinedName\n"))
-		report, _ := analyzeSource(t, src)
-		if !report.IllTyped {
-			t.Fatalf("the fixture was expected not to type check:\n%v", report.TypeErrors)
+	t.Run("one spelling", func(t *testing.T) {
+		testCases := []struct {
+			name, src string
+			options   []nestedFixtureOption
+		}{
+			// The switch's own clauses and the operand mutations of its
+			// comparisons, stated against the switch alone.
+			{"a switch tag", switchSource, []nestedFixtureOption{replace("switch {", "switch key == key {")}},
+			{"a switch initialiser", switchSource, []nestedFixtureOption{replace("switch {", "switch _ = 0; {")}},
+			{"a conditional last clause", switchSource, []nestedFixtureOption{
+				replace("default:", "case high > center:"),
+			}},
+			{"a fourth clause", switchSource, []nestedFixtureOption{
+				replace("\t\tdefault:", "\t\tcase high > center:\n\t\t\thigh = center - 1\n\t\tdefault:"),
+			}},
+			{"a labelled loop", switchSource, []nestedFixtureOption{
+				replace("for low <= high {", "scan: for low <= high {"),
+				replace("return center", "break scan"),
+			}},
+			{"a fallthrough", switchSource, []nestedFixtureOption{
+				replace("low = center + 1", "low = center + 1\n\t\t\tfallthrough"),
+			}},
+			{"another equality operator", switchSource, []nestedFixtureOption{
+				replace("a[center] == key", "a[center] != key"),
+			}},
+			{"an equality with its operands reversed", switchSource, []nestedFixtureOption{
+				replace("a[center] == key", "key == a[center]"),
+			}},
+			{"the equality compared against the length", switchSource, []nestedFixtureOption{
+				replace("a[center] == key", "a[center] == len(a)"),
+			}},
+			{"the second comparison indexing the low endpoint", switchSource, []nestedFixtureOption{
+				replace("a[center] < key", "a[low] < key"),
+			}},
+			// The chains: complete bodies that no single line turns an accepted form
+			// into, every if of every chain with an initialiser of its own, the
+			// second ifs with their own elements, and the objects a binding check
+			// compares.
+			{"a chained match without its final else", chainSource, []nestedFixtureOption{
+				replace("\t\t} else {\n\t\t\thigh = center - 1\n\t\t}", "\t\t}"),
+			}},
+			{"a split with no match to return", binarySearchForm(splitWithoutMatch), nil},
+			{"a match that has an else of its own", binarySearchForm(matchWithElse), nil},
+			{"the split stated before the match", binarySearchForm(splitBeforeMatch), nil},
+			{"the two updates exchanged", binarySearchForm(exchangedUpdates), nil},
+			{"a split first without its final else", splitSource, []nestedFixtureOption{
+				replace("\t\t} else {\n\t\t\treturn center\n\t\t}", "\t\t}"),
+			}},
+			{"the match moved into a third comparison", splitSource, []nestedFixtureOption{
+				replace("\t\t} else {", "\t\t} else if a[center] == key {"),
+			}},
+			{"an initialiser on the chained match", chainSource, []nestedFixtureOption{
+				replace("if a[center] ==", "if _ = key; a[center] =="),
+			}},
+			{"an initialiser on the else-if", chainSource, []nestedFixtureOption{
+				replace("} else if a[center] <", "} else if _ = key; a[center] <"),
+			}},
+			{"another element in the else-if", chainSource, []nestedFixtureOption{
+				replace("} else if a[center] <", "} else if a[low] <"),
+			}},
+			{"an initialiser on the separate match", separateSource, []nestedFixtureOption{
+				replace("if a[center] ==", "if _ = key; a[center] =="),
+			}},
+			{"an initialiser on the second if", separateSource, []nestedFixtureOption{
+				replace("if a[center] < key {", "if _ = key; a[center] < key {"),
+			}},
+			{"another element in the second if", separateSource, []nestedFixtureOption{
+				replace("if a[center] < key {", "if a[low] < key {"),
+			}},
+			{"an initialiser on the first comparison", splitSource, []nestedFixtureOption{
+				replace("if a[center] <", "if _ = key; a[center] <"),
+			}},
+			{"an initialiser on the second comparison", splitSource, []nestedFixtureOption{
+				replace("} else if a[center] >", "} else if _ = key; a[center] >"),
+			}},
+			{"another element in the second comparison", splitSource, []nestedFixtureOption{
+				replace("a[center] >", "a[low] >"),
+			}},
+			{"an inclusive operator in the second comparison", splitSource, []nestedFixtureOption{
+				replace("a[center] >", "a[center] >="),
+			}},
+			// The midpoint shadows the target parameter by the same name, so every
+			// reference below it denotes the local and not the parameter. The binding
+			// checks compare objects, not names, and refuse the shape.
+			{"the switch whose midpoint shadows the target", switchSource, []nestedFixtureOption{
+				shadowMidpoint,
+			}},
+			{"a chained match whose midpoint shadows the target", chainSource, []nestedFixtureOption{
+				shadowMidpoint,
+			}},
+			{"the match stated apart whose midpoint shadows the target", separateSource, []nestedFixtureOption{
+				shadowMidpoint,
+			}},
+			{"the split stated first whose midpoint shadows the target", splitSource, []nestedFixtureOption{
+				shadowMidpoint,
+			}},
 		}
-		if cases := resultAt(t, report, src, "func Locate(").Search; cases == nil || !cases.Valid() {
-			t.Errorf("a problem in another declaration withdrew the cases of this one")
+		for _, testCase := range testCases {
+			t.Run(testCase.name, func(t *testing.T) {
+				refuseBinarySearch(t, testCase.src, testCase.options...)
+			})
+		}
+	})
+}
+
+// TestBinarySearchRefusesMissingEvidence covers the type evidence the cases rest on.
+// A problem the checker reported inside the declaration leaves that declaration
+// without cases, while a problem in a sibling declaration is outside it and withdraws
+// nothing. Both spellings reach the check before any shape is matched, so each
+// mutation is stated once for each.
+func TestBinarySearchRefusesMissingEvidence(t *testing.T) {
+	fixtures := []struct{ name, src string }{
+		{"the switch", binarySearchFixture()},
+		{"a chain", binarySearchForm(elseMatch)},
+	}
+	t.Run("a problem inside the declaration", func(t *testing.T) {
+		for _, fixture := range fixtures {
+			t.Run(fixture.name, func(t *testing.T) {
+				src := replace("key int", "a int")(fixture.src)
+				report, _ := analyzeSource(t, src)
+				if !report.IllTyped {
+					t.Fatalf("the fixture was expected not to type check:\n%v", report.TypeErrors)
+				}
+				for _, result := range report.Results {
+					if result.Search != nil {
+						t.Errorf("the ill typed declaration states cases")
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("a problem in a sibling declaration", func(t *testing.T) {
+		for _, fixture := range fixtures {
+			t.Run(fixture.name, func(t *testing.T) {
+				src := replace("\treturn -1\n}", "\treturn -1\n}\n\nvar broken = undefinedName\n")(fixture.src)
+				report, _ := analyzeSource(t, src)
+				if !report.IllTyped {
+					t.Fatalf("the fixture was expected not to type check:\n%v", report.TypeErrors)
+				}
+				if cases := resultAt(t, report, src, "func Locate(").Search; cases == nil || !cases.Valid() {
+					t.Errorf("a problem in another declaration withdrew the cases of this one")
+				}
+			})
 		}
 	})
 }

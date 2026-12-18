@@ -16,13 +16,9 @@ const binarySearchCause = "the inclusive time of a bounded binary search has two
 // one case, not to the declaration.
 const binarySearchReason = "a first midpoint match and a longest miss have different costs, so the search has two conditional cases"
 
-// binarySearchFacts verifies the complete inclusive-interval loop.
-// The two updates must discard the midpoint, even on a miss.
-//
-// The loop body holds the one midpoint declaration and then the whole rest of the
-// search, which is either the switch the guide documents or one of the if chains
-// that spell the same three-way split. Every spelling is proved in full, so none of
-// them admits an extra statement, an initialiser, another pairing or another object.
+// binarySearchFacts verifies the complete inclusive-interval loop: fresh endpoints,
+// a fresh midpoint, and one proved branch spelling. No spelling admits an extra
+// statement, an initialiser, another pairing or another endpoint.
 func (a *analyzer) binarySearchFacts(declaration *ast.FuncDecl) (SearchCases, bool) {
 	if declaration == nil || declaration.Recv != nil || declaration.Body == nil ||
 		declaration.Type.TypeParams != nil || a.declarationHasProblems(declaration) {
@@ -94,9 +90,8 @@ func (a *analyzer) searchEndpointPair(statement ast.Stmt) (*ast.AssignStmt, *typ
 	return assign, low, high, true
 }
 
-// binarySearchInterval reports whether one loop guards exactly these two endpoint
-// objects with the inclusive low <= high test. The caller has already refused a loop
-// with an initialiser or a post statement of its own.
+// binarySearchInterval reports whether the loop guards exactly these two endpoint
+// objects with the inclusive low <= high test.
 func (a *analyzer) binarySearchInterval(loop *ast.ForStmt, low, high *types.Var) bool {
 	condition, ok := loop.Cond.(*ast.BinaryExpr)
 	if !ok || condition.Op != token.LEQ {
@@ -105,9 +100,9 @@ func (a *analyzer) binarySearchInterval(loop *ast.ForStmt, low, high *types.Var)
 	return a.objectOf(condition.X) == low && a.objectOf(condition.Y) == high
 }
 
-// binarySearchCenter keeps the exact two-statement body the other interval searches
-// share, which is the midpoint declaration and then the one branch statement their
-// own caller checks. It refuses a body of any other length.
+// binarySearchCenter keeps the two-statement body the other interval searches
+// share: the midpoint declaration, then one branch statement. Any other length is
+// refused.
 func (a *analyzer) binarySearchCenter(body *ast.BlockStmt, low, high *types.Var) (*types.Var, bool) {
 	if body == nil || len(body.List) != 2 {
 		return nil, false
@@ -115,10 +110,9 @@ func (a *analyzer) binarySearchCenter(body *ast.BlockStmt, low, high *types.Var)
 	return a.binarySearchMidpoint(body.List[0], low, high)
 }
 
-// binarySearchMidpoint proves the one statement that declares the midpoint, which
-// every spelling of this search shares. The searches use low + (high-low)/2 to keep
-// the midpoint in range without adding the endpoints, and the local is fresh, an
-// integer, and distinct from both endpoints.
+// binarySearchMidpoint proves the midpoint declaration low + (high-low)/2, which
+// stays in range without adding the endpoints, over a fresh integer local distinct
+// from both endpoints.
 func (a *analyzer) binarySearchMidpoint(statement ast.Stmt, low, high *types.Var) (*types.Var, bool) {
 	assign, ok := statement.(*ast.AssignStmt)
 	if !ok || assign.Tok != token.DEFINE || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
@@ -141,23 +135,19 @@ func (a *analyzer) binarySearchMidpoint(statement ast.Stmt, low, high *types.Var
 		a.objectOf(difference.X) == high && a.objectOf(difference.Y) == low
 }
 
-// binarySearchBranch checks the statements the loop body holds after the midpoint
-// declaration, which are the whole rest of the search.
-//
-// One statement is either the switch or an if chain that carries the match and the
-// split together, and two statements are the match followed by the split. Each is
-// proved on its own account, and a body of any other length is refused, so no form
-// falls back to a weaker check of another.
+// binarySearchBranch checks the statements after the midpoint: one is the switch or
+// an if chain, two are the match then the split. Any other length is refused.
 func (a *analyzer) binarySearchBranch(tail []ast.Stmt, values, target, low, high, center *types.Var) bool {
 	switch len(tail) {
 	case 1:
-		if choice, ok := tail[0].(*ast.IfStmt); ok {
+		choice, isChain := tail[0].(*ast.IfStmt)
+		if isChain {
 			return a.binarySearchMatchedElse(choice, values, target, low, high, center) ||
 				a.binarySearchSplitElse(choice, values, target, low, high, center)
 		}
 		return a.binarySearchSwitch(tail[0], values, target, low, high, center)
 	case 2:
-		// The match stands alone here, so it carries no else of its own.
+		// The match stands alone here, so it has no else of its own.
 		match, isMatch := tail[0].(*ast.IfStmt)
 		split, isSplit := tail[1].(*ast.IfStmt)
 		return isMatch && isSplit && match.Else == nil &&
@@ -167,14 +157,9 @@ func (a *analyzer) binarySearchBranch(tail []ast.Stmt, values, target, low, high
 	return false
 }
 
-// binarySearchSwitch checks the loop body's one switch statement and its three
-// clauses.
-//
-// The switch carries no initialiser and no tag, holds exactly three clauses in this
-// order, and each clause body is exactly one statement: equality of the midpoint
-// element against the target returning the midpoint, less-than moving the low endpoint
-// to the midpoint plus one, and the default moving the high endpoint to the midpoint
-// minus one. Anything else is refused.
+// binarySearchSwitch checks the switch: no initialiser or tag, and exactly three
+// one-statement clauses in order, equality returning the midpoint, less-than
+// moving the low endpoint up, and the default moving the high endpoint down.
 func (a *analyzer) binarySearchSwitch(statement ast.Stmt, values, target, low, high,
 	center *types.Var) bool {
 	choice, ok := statement.(*ast.SwitchStmt)
@@ -214,9 +199,8 @@ func (a *analyzer) binarySearchCompare(clause *ast.CaseClause, values, target, c
 	return a.binarySearchCondition(clause.List[0], values, target, center, op)
 }
 
-// binarySearchCondition reports whether one expression is the comparison of the
-// element at the midpoint against the declaration's own target with exactly one
-// operator. Every spelling of the search compares those two objects and nothing else.
+// binarySearchCondition reports whether one expression compares the element at the
+// midpoint against the declaration's own target with exactly one operator.
 func (a *analyzer) binarySearchCondition(condition ast.Expr, values, target, center *types.Var,
 	op token.Token) bool {
 	test, ok := condition.(*ast.BinaryExpr)
@@ -247,78 +231,75 @@ func (a *analyzer) binarySearchUpdate(statement ast.Stmt, endpoint, center *type
 	return ok && move.Op == op && a.objectOf(move.X) == center && isIntegerLiteral(move.Y, searchUnit)
 }
 
+// binarySearchArm proves one if of a chain: no initialiser, one body statement, and
+// a condition comparing the midpoint element against the target with one operator.
+// It reports the body and the else, and the enclosing form decides what they may be.
+func (a *analyzer) binarySearchArm(choice *ast.IfStmt, values, target, center *types.Var,
+	op token.Token) (body, elseBranch ast.Stmt, ok bool) {
+	if choice.Init != nil || choice.Body == nil || len(choice.Body.List) != 1 {
+		return nil, nil, false
+	}
+	if !a.binarySearchCondition(choice.Cond, values, target, center, op) {
+		return nil, nil, false
+	}
+	return choice.Body.List[0], choice.Else, true
+}
+
 // binarySearchMatchedElse proves the first if form, which ends the search on a match
-// and carries the split as the else of that same if, one else-if comparing the
-// midpoint element against the target with strict less-than, keeping the right half
-// in its body and moving the upper endpoint down past the midpoint in its else.
+// and holds the split as the else of that same if.
 func (a *analyzer) binarySearchMatchedElse(choice *ast.IfStmt, values, target, low, high,
 	center *types.Var) bool {
-	if !a.binarySearchMatch(choice, values, target, center) {
+	match, elseBranch, ok := a.binarySearchArm(choice, values, target, center, token.EQL)
+	if !ok || !a.binarySearchReturn(match, center) {
 		return false
 	}
-	elseIf, ok := choice.Else.(*ast.IfStmt)
+	elseIf, ok := elseBranch.(*ast.IfStmt)
 	return ok && a.binarySearchSplit(elseIf, values, target, low, high, center)
 }
 
-// binarySearchSplitElse proves the third if form, which splits first and returns the
-// midpoint from the final else. The comparisons run in the other order, where
-// less-than keeps the right half, greater-than moves the upper endpoint down, and
-// only a key that is neither returns the midpoint.
+// binarySearchSplitElse proves the split-first if form: less-than keeps the right
+// half, greater-than moves the upper endpoint down, and the final else returns the
+// midpoint.
 func (a *analyzer) binarySearchSplitElse(choice *ast.IfStmt, values, target, low, high,
 	center *types.Var) bool {
-	if choice.Init != nil || choice.Body == nil || len(choice.Body.List) != 1 ||
-		!a.binarySearchCondition(choice.Cond, values, target, center, token.LSS) ||
-		!a.binarySearchUpdate(choice.Body.List[0], low, center, token.ADD) {
+	first, elseBranch, ok := a.binarySearchArm(choice, values, target, center, token.LSS)
+	if !ok || !a.binarySearchUpdate(first, low, center, token.ADD) {
 		return false
 	}
-	elseIf, ok := choice.Else.(*ast.IfStmt)
-	if !ok || elseIf.Init != nil || elseIf.Body == nil || len(elseIf.Body.List) != 1 ||
-		!a.binarySearchCondition(elseIf.Cond, values, target, center, token.GTR) ||
-		!a.binarySearchUpdate(elseIf.Body.List[0], high, center, token.SUB) {
+	elseIf, ok := elseBranch.(*ast.IfStmt)
+	if !ok {
 		return false
 	}
-	elseBody, ok := elseIf.Else.(*ast.BlockStmt)
-	if !ok || len(elseBody.List) != 1 {
+	second, finalElse, ok := a.binarySearchArm(elseIf, values, target, center, token.GTR)
+	if !ok || !a.binarySearchUpdate(second, high, center, token.SUB) {
 		return false
 	}
-	return a.binarySearchReturn(elseBody.List[0], center)
+	elseBody, ok := finalElse.(*ast.BlockStmt)
+	return ok && len(elseBody.List) == 1 &&
+		a.binarySearchReturn(elseBody.List[0], center)
 }
 
-// binarySearchMatch proves the statement that ends the search on a match, which is
-// one if with no initialiser whose single body statement returns the midpoint for the
-// equality of the midpoint element against the declaration's own target. Whether the
-// if carries an else belongs to the form that holds it.
-func (a *analyzer) binarySearchMatch(statement ast.Stmt, values, target, center *types.Var) bool {
-	choice, ok := statement.(*ast.IfStmt)
-	if !ok || choice.Init != nil || choice.Body == nil || len(choice.Body.List) != 1 {
-		return false
-	}
-	return a.binarySearchCondition(choice.Cond, values, target, center, token.EQL) &&
-		a.binarySearchReturn(choice.Body.List[0], center)
+// binarySearchMatch proves the statement that ends the search on a match: equality
+// of the midpoint element against the target, returning the midpoint.
+func (a *analyzer) binarySearchMatch(choice *ast.IfStmt, values, target, center *types.Var) bool {
+	match, _, ok := a.binarySearchArm(choice, values, target, center, token.EQL)
+	return ok && a.binarySearchReturn(match, center)
 }
 
-// binarySearchSplit proves the statement that halves the interval on a miss, which is
-// one if with no initialiser comparing the midpoint element against the target with
-// strict less-than, keeping the right half in its body and moving the upper endpoint
-// down past the midpoint in an else that is one visible block.
-func (a *analyzer) binarySearchSplit(statement ast.Stmt, values, target, low, high, center *types.Var) bool {
-	choice, ok := statement.(*ast.IfStmt)
-	if !ok || choice.Init != nil || choice.Body == nil || choice.Else == nil ||
-		len(choice.Body.List) != 1 {
+// binarySearchSplit proves the statement that halves the interval on a miss:
+// less-than keeps the right half, and the else moves the upper endpoint down.
+func (a *analyzer) binarySearchSplit(choice *ast.IfStmt, values, target, low, high, center *types.Var) bool {
+	split, elseBranch, ok := a.binarySearchArm(choice, values, target, center, token.LSS)
+	if !ok || !a.binarySearchUpdate(split, low, center, token.ADD) {
 		return false
 	}
-	elseBody, ok := choice.Else.(*ast.BlockStmt)
-	if !ok || len(elseBody.List) != 1 {
-		return false
-	}
-	return a.binarySearchCondition(choice.Cond, values, target, center, token.LSS) &&
-		a.binarySearchUpdate(choice.Body.List[0], low, center, token.ADD) &&
+	elseBody, ok := elseBranch.(*ast.BlockStmt)
+	return ok && len(elseBody.List) == 1 &&
 		a.binarySearchUpdate(elseBody.List[0], high, center, token.SUB)
 }
 
-// binarySearchReturn proves the statement that ends the search, which is one return
-// of the midpoint object and nothing else. A return of anything else, or one placed
-// in another branch, leaves the match unproved.
+// binarySearchReturn proves the statement that ends the search: one return of the
+// midpoint object and nothing else.
 func (a *analyzer) binarySearchReturn(statement ast.Stmt, center *types.Var) bool {
 	returnStatement, ok := statement.(*ast.ReturnStmt)
 	if !ok || len(returnStatement.Results) != 1 {

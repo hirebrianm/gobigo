@@ -156,16 +156,13 @@ three passes through the loop.
 
 Both cases assume the built-in `len`. The midpoint calculation avoids adding
 the endpoints, and either update discards at least half of the remaining
-candidates. GoBigO checks this loop and the `if` spellings below. It leaves the
-[constant budget](../check.md) inconclusive. Sorted input matters for finding
-the key, but the interval shrinks even on unsorted input.
+candidates. The time bounds hold for any input order, but a reliable lookup
+requires sorted input. GoBigO leaves the [constant budget](../check.md) inconclusive.
 
-An `if` chain states the same three-way split, and the report carries the same two
-cases for the same names. This is the whole loop.
+You can replace the `switch` with this `if` chain and get the same best and
+worst cases. Keep the loop guard and midpoint calculation unchanged.
 
 ```go
-    for low <= high {
-        center := low + (high-low)/2
         if a[center] == key {
             return center
         } else if a[center] < key {
@@ -173,18 +170,16 @@ cases for the same names. This is the whole loop.
         } else {
             high = center - 1
         }
-    }
 ```
 
-Two statements work as well, with the match in an `if` of its own that carries no
-`else`, followed by the split. So does the split written first, which compares
-with `<` and then with `>` and returns the midpoint from the final `else`.
+GoBigO also recognizes two variations. You can return on equality in a
+standalone `if`, then use a second `if` and `else` to choose which endpoint to
+move. Or you can test `<` and then `>`, returning the midpoint in the final
+`else` when the values are equal.
 
-The proof covers the whole loop body. An extra statement, an `if` with an
-initialiser of its own, a comparison or an update paired with the wrong endpoint,
-another object, and a return in the wrong place are each a different shape. The
-midpoint stays the same overflow-safe statement, the endpoints stay the same two
-locals, and the search still ends with `return -1`.
+The proof checks the entire loop. Extra work, an `if` initializer, a comparison
+at another index or an update to the wrong endpoint prevents GoBigO from
+reporting these cases.
 
 ### Half-open binary search
 
