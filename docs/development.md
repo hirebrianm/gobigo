@@ -58,13 +58,19 @@ The regular tests run the saved fuzz seeds. For a longer search, run one target 
 a time from the repository root.
 
 ```bash
+go test -run '^$' -fuzz '^FuzzAnalyze$' -fuzztime 1m ./internal/analysis
 go test -run '^$' -fuzz '^FuzzDecode$' -fuzztime 1m ./internal/checkreport
 go test -run '^$' -fuzz '^FuzzStrip$' -fuzztime 1m ./internal/annotate
 ```
 
-`FuzzDecode` checks that a rejected report returns no partial result and that an
-accepted report survives a JSON round trip. `FuzzStrip` checks that stripping changes
-only the reported byte ranges. Both check that the input stays intact.
+All three targets check that input bytes stay intact.
+
+- `FuzzAnalyze` varies Go source, including incomplete syntax and type errors.
+  It checks result order, node identity and the separation of unknown time
+  from best and worst cases. The analyzer never runs the input program.
+- `FuzzDecode` checks that rejected JSON produces no partial report and
+  that accepted reports survive a JSON round trip.
+- `FuzzStrip` checks that stripping changes only the reported byte ranges.
 
 To measure decoding time and allocations for a report with 10,000 findings, run
 the benchmark on both revisions with the same machine and Go version.

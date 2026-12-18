@@ -162,7 +162,13 @@ func Sum(xs []int) int {
 }
 `
 	report, file := analyzeSource(t, src)
+	requireResultsInDiscoveryOrder(t, report, file)
+}
 
+// requireResultsInDiscoveryOrder asserts that report.Results names the very nodes
+// discovery reported, and that it does so in the order discovery walked the tree.
+func requireResultsInDiscoveryOrder(t *testing.T, report analysis.Report, file syntax.File) {
+	t.Helper()
 	index := map[*syntax.Node]int{}
 	for i, node := range file.Nodes {
 		if _, seen := index[node]; !seen {
@@ -171,6 +177,9 @@ func Sum(xs []int) int {
 	}
 	previous := -1
 	for i, result := range report.Results {
+		if result.Target == nil {
+			t.Fatalf("result %d has no target", i)
+		}
 		position, ok := index[result.Target]
 		if !ok {
 			t.Fatalf("result %d names a node the discovery result does not hold", i)
@@ -201,21 +210,7 @@ func F(xs []int) int {
 	if len(report.Results) == 0 {
 		t.Fatal("the analysis produced no results")
 	}
-	for i, result := range report.Results {
-		if result.Target == nil {
-			t.Fatalf("result %d has no target", i)
-		}
-		found := false
-		for _, node := range file.Nodes {
-			if node == result.Target {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Errorf("result %d names a node that is not in the discovery result", i)
-		}
-	}
+	requireResultsInDiscoveryOrder(t, report, file)
 }
 
 // TestEveryResultCarriesAReason covers the requirement that no result can be read
