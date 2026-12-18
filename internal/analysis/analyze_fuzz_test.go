@@ -44,6 +44,8 @@ func FuzzAnalyze(f *testing.F) {
 		[]byte(palindromeSource),
 		[]byte(adjacentSource),
 		[]byte(adjacentCached),
+		[]byte(selectionSource),
+		[]byte(selectionCached),
 		[]byte(peakSource),
 		[]byte(runeFixture()),
 		[]byte(lowerBoundFixture()),

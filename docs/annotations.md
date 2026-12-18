@@ -1467,8 +1467,8 @@ Two edge cases the accounting exposes. When `m = 0`, the body executes zero time
 still evaluated `n + 1` times, so the construct costs `Θ(1 + n) = Θ(n)` for `n ≥ 1` — reporting `Θ(n·m)` for
 the whole construct would be wrong. When `n = 0` as well, the formula yields `Θ(1)`.
 
-The [adjacent swap example](analysis/loops.md#adjacent-swaps) also has
-a triangular comparison count. Its function and outer loop carry a conditional
+The [bubble sort](analysis/loops.md#adjacent-swaps) and [selection sort](analysis/loops.md#selection-sort)
+examples also have triangular comparison counts. Each function and its outer loop carry a conditional
 `Θ(1 + n²)` bound. The equality counts and frequency-map advice below apply
 only to counting equal pairs.
 

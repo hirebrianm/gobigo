@@ -35,54 +35,51 @@ func Order(data []int) []int {
 `
 
 func TestAdjacentPasses(t *testing.T) {
-	tests := []struct {
-		name   string
-		src    string
-		symbol string
-	}{
-		{"len(data) bound", adjacentSource, "n"},
-		{"width local", adjacentCached, "width"},
+	requireSortBounds(t, adjacentSource, "n", "adjacent")
+	requireSortBounds(t, adjacentCached, "width", "adjacent")
+}
+
+func requireSortBounds(t *testing.T, src, symbol, kind string) {
+	t.Helper()
+
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("%s: source ill-typed", kind)
 	}
-	for _, tc := range tests {
-		report, _ := analyzeSource(t, tc.src)
-		if report.IllTyped {
-			t.Fatalf("%s: source ill-typed", tc.name)
+	function := declarationOf(t, report, "Order")
+	outer := findResult(t, report, src, analysis.TargetStatement, "for pass")
+	if outer == nil {
+		t.Fatalf("%s: no result for outer pass loop", kind)
+	}
+	inner := findResult(t, report, src, analysis.TargetStatement, "for k")
+	if inner == nil {
+		t.Fatalf("%s: no result for inner loop", kind)
+	}
+	for _, r := range []analysis.Result{function, *outer} {
+		if !r.Time.ValidTriangularTime() {
+			t.Fatalf("%s: invalid triangular time", kind)
 		}
-		function := declarationOf(t, report, "Order")
-		outer := findResult(t, report, tc.src, analysis.TargetStatement, "for pass")
-		if outer == nil {
-			t.Fatalf("%s: no result for outer pass loop", tc.name)
+		if r.Time.Dimension.Name != "data" {
+			t.Fatalf("%s: dimension name = %q, want data", kind, r.Time.Dimension.Name)
 		}
-		inner := findResult(t, report, tc.src, analysis.TargetStatement, "for k")
-		if inner == nil {
-			t.Fatalf("%s: no result for inner swap loop", tc.name)
+		if r.Time.Dimension.Symbol != symbol {
+			t.Fatalf("%s: dimension symbol = %q, want %q", kind, r.Time.Dimension.Symbol, symbol)
 		}
-		for _, r := range []analysis.Result{function, *outer} {
-			if !r.Time.ValidTriangularTime() {
-				t.Fatalf("%s: invalid triangular time", tc.name)
-			}
-			if r.Time.Dimension.Name != "data" {
-				t.Fatalf("%s: dimension name = %q, want data", tc.name, r.Time.Dimension.Name)
-			}
-			if r.Time.Dimension.Symbol != tc.symbol {
-				t.Fatalf("%s: dimension symbol = %q, want %q", tc.name, r.Time.Dimension.Symbol, tc.symbol)
-			}
-			if evidence := strings.Join(r.Time.Evidence, " "); !strings.Contains(evidence, tc.symbol+"·("+tc.symbol+"-1)/2 adjacent comparisons") {
-				t.Fatalf("%s: missing triangular evidence in %q", tc.name, evidence)
-			}
-			if r.Triangular != nil {
-				t.Fatalf("%s: unexpected equality-pair Triangular metadata", tc.name)
-			}
-			if r.Optimization != nil {
-				t.Fatalf("%s: unexpected Optimization metadata", tc.name)
-			}
+		if evidence := strings.Join(r.Time.Evidence, " "); !strings.Contains(evidence, symbol+"·("+symbol+"-1)/2 "+kind+" comparisons") {
+			t.Fatalf("%s: missing triangular evidence in %q", kind, evidence)
 		}
-		if inner.Time.Supported() {
-			t.Errorf("%s: inner swap loop claims supported time", tc.name)
+		if r.Triangular != nil {
+			t.Fatalf("%s: unexpected equality-pair Triangular metadata", kind)
 		}
-		if inner.Triangular != nil {
-			t.Errorf("%s: inner swap loop claims triangular metadata without separate evidence", tc.name)
+		if r.Optimization != nil {
+			t.Fatalf("%s: unexpected Optimization metadata", kind)
 		}
+	}
+	if inner.Time.Supported() {
+		t.Errorf("%s: inner loop claims supported time", kind)
+	}
+	if inner.Triangular != nil {
+		t.Errorf("%s: inner loop claims triangular metadata without separate evidence", kind)
 	}
 }
 
@@ -137,19 +134,24 @@ func TestAdjacentRefusals(t *testing.T) {
 			if !strings.Contains(src, tc.before) {
 				src = adjacentCached
 			}
-			if strings.Count(src, tc.before) != 1 {
-				t.Fatalf("ambiguous fixture edit %q", tc.before)
-			}
-			src = strings.Replace(src, tc.before, tc.after, 1)
-			report, _ := analyzeSource(t, src)
-			if report.IllTyped {
-				t.Fatalf("unexpected type error: %v", report.TypeErrors)
-			}
-			fn := declarationOf(t, report, "Order")
-			outer := findResult(t, report, src, analysis.TargetStatement, "for pass")
-			if outer == nil || fn.Time.Supported() || outer.Time.Supported() {
-				t.Fatalf("expected an unknown function and loop in %s", src)
-			}
+			requireUnknownSort(t, src, tc.before, tc.after)
 		})
+	}
+}
+
+func requireUnknownSort(t *testing.T, src, before, after string) {
+	t.Helper()
+	if strings.Count(src, before) != 1 {
+		t.Fatalf("ambiguous fixture edit %q", before)
+	}
+	src = strings.Replace(src, before, after, 1)
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("unexpected type error: %v", report.TypeErrors)
+	}
+	fn := declarationOf(t, report, "Order")
+	outer := findResult(t, report, src, analysis.TargetStatement, "for pass")
+	if outer == nil || fn.Time.Supported() || outer.Time.Supported() {
+		t.Fatalf("expected an unknown function and loop in %s", src)
 	}
 }

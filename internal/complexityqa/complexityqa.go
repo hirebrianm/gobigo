@@ -441,7 +441,7 @@ func factOf(bound analysis.Bound) Fact {
 			Dimension:   bound.Dimension,
 		}
 	case analysis.GrowthTriangular:
-		// Both triangular traversals depend on the assumption about len.
+		// Triangular traversals depend on the assumption about len.
 		if !bound.ValidTriangularTime() {
 			return Fact{}
 		}

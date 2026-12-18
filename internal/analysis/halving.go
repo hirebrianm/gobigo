@@ -55,7 +55,7 @@ func (a *analyzer) classifyFor(loop *ast.ForStmt) classification {
 	if shape, ok := a.triangularFacts(loop); ok {
 		return a.triangularLoop(shape)
 	}
-	if class, ok := a.adjacentLoop(loop); ok {
+	if class, ok := a.sortLoop(loop); ok {
 		return class
 	}
 	if fact, ok := a.amortizedFacts(loop); ok {

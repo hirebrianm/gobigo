@@ -132,14 +132,23 @@ func TestAnnotatedIndexedPairStatesItsCondition(t *testing.T) {
 }
 
 func TestAdjacentSwapGuide(t *testing.T) {
-	src := analysisGuideBlock(t, "### Adjacent swaps", "go")
+	checkSortingGuide(t, "### Adjacent swaps", "adjacent", "one pass per element")
+}
+
+func TestSelectionSortGuide(t *testing.T) {
+	checkSortingGuide(t, "### Selection sort", "selection", "shrinking suffix")
+}
+
+func checkSortingGuide(t *testing.T, heading, kind, reason string) {
+	t.Helper()
+	src := analysisGuideBlock(t, heading, "go")
 	workspace(t, map[string]string{"order.go": src})
 	out, err, code := execute(t, "explain", "order.go")
 	if code != exitSuccess || err != "" {
 		t.Fatalf("explain returned %d: %s", code, err)
 	}
 	text := flatten(out)
-	for _, want := range []string{"Θ(1 + n²) (conditional)", "n·(n-1)/2 adjacent comparisons", "one pass per element"} {
+	for _, want := range []string{"Θ(1 + n²) (conditional)", "n·(n-1)/2 " + kind + " comparisons", reason} {
 		if !strings.Contains(text, want) {
 			t.Errorf("missing %q in %s", want, out)
 		}

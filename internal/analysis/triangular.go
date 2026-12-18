@@ -69,8 +69,8 @@ func (a *analyzer) triangularFacts(loop *ast.ForStmt) (triangularShape, bool) {
 	if !ok || a.nodes[inner] == nil || !a.nodes[inner].Range.Valid() {
 		return triangularShape{}, false
 	}
-	innerIndex, ok := a.triangularInnerHeader(inner, outerIndex, size)
-	if !ok {
+	innerIndex, limit, ok := a.suffixHeader(inner, outerIndex)
+	if !ok || a.objectOf(limit) != size {
 		return triangularShape{}, false
 	}
 	if !a.triangularGuard(inner.Body, parameter, outerIndex, innerIndex, accumulator) {
@@ -328,32 +328,28 @@ func (a *analyzer) triangularHeader(loop *ast.ForStmt, size *types.Var) (*types.
 	return index, true
 }
 
-// triangularInnerHeader checks the inner header j := outer + 1; j < size; j++ and
-// returns the fresh index.
-//
-// The initialiser adds the literal one to the outer loop's own index object, which is
-// what makes the inner count depend on the outer one rather than on a second
-// independent length.
-func (a *analyzer) triangularInnerHeader(loop *ast.ForStmt, outerIndex, size *types.Var) (*types.Var, bool) {
+// The scan starts at outer+1, which can reach the length but cannot
+// overflow. The caller verifies the right side of the strict upper bound.
+func (a *analyzer) suffixHeader(loop *ast.ForStmt, outerIndex *types.Var) (*types.Var, ast.Expr, bool) {
 	init, condition, post, ok := triangularParts(loop)
 	if !ok {
-		return nil, false
+		return nil, nil, false
 	}
 	start, ok := init.Rhs[0].(*ast.BinaryExpr)
 	if !ok || start.Op != token.ADD {
-		return nil, false
+		return nil, nil, false
 	}
 	if a.objectOf(start.X) != outerIndex || !isIntegerLiteral(start.Y, "1") {
-		return nil, false
+		return nil, nil, false
 	}
 	index, ok := a.declaredInteger(init)
-	if !ok || a.objectOf(condition.X) != index || a.objectOf(condition.Y) != size {
-		return nil, false
+	if !ok || a.objectOf(condition.X) != index {
+		return nil, nil, false
 	}
 	if post.Tok != token.INC || a.objectOf(post.X) != index {
-		return nil, false
+		return nil, nil, false
 	}
-	return index, true
+	return index, condition.Y, true
 }
 
 // triangularParts splits one loop into its initialiser, its guard and its post

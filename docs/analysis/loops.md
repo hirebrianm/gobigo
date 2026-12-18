@@ -294,3 +294,36 @@ equivalent guard `k < length-pass-1`, the reverse comparison `<`, and
 a final return of the same slice. The rule requires one `[]int` parameter
 and a parallel swap of the two compared elements. An early stop after
 a pass without swaps changes the best case and falls outside this rule.
+
+### Selection sort
+
+Selection sort scans the remaining suffix to choose where to swap.
+Replace the [bubble sort example](#adjacent-swaps) in `order.go` with
+the following function and run `gobigo explain order.go` again.
+
+```go
+package demo
+
+func Order(data []int) {
+    for pass := 0; pass < len(data); pass++ {
+        chosen := pass
+        for k := pass + 1; k < len(data); k++ {
+            if data[k] < data[chosen] {
+                chosen = k
+            }
+        }
+        data[pass], data[chosen] = data[chosen], data[pass]
+    }
+}
+```
+
+The selected index starts at the current position. Each update stores an
+index from the same suffix, so both swap positions stay in bounds.
+Each pass ends with a swap, even if both positions are the same.
+
+For `n = len(data)`, the passes make `n·(n-1)/2` comparisons in total.
+The function and outer loop take **Θ(1 + n²)** under the same assumption
+about the built-in `len`. A reversed comparison selects the largest remaining
+element at the same cost. The length may be saved before the loops and
+the function may return the same slice. An extra update of the selected
+index or an early exit prevents this proof.
