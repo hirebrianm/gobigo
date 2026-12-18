@@ -677,6 +677,9 @@ func (a *analyzer) enclosingResults(stmt ast.Stmt) (*ast.FieldList, bool) {
 // a scalar and every explicit initializer has constant cost. Each
 // specification without an initializer supplies zero values.
 func (a *analyzer) classifyDecl(decl *ast.DeclStmt) classification {
+	if compileTimeDecl(decl) {
+		return unknown("a local type or constant declaration has no per-execution cost to report")
+	}
 	generic, ok := decl.Decl.(*ast.GenDecl)
 	if !ok || generic.Tok != token.VAR {
 		return unknown("declaration inside a function body is not a supported constant-time operation")

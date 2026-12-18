@@ -63,7 +63,11 @@ func Join(a, b int) int {
 		{"Globals", map[string]string{"ops.go": globals, "names.go": shadowNames}, checkInconclusive, []string{"names.go line 3", "1 unknown"}},
 		{"Package", map[string]string{"ops.go": shadowOps, "names.go": "package other\ntype int string\n"}, exitSuccess, []string{"1 within"}},
 		{"Directory", map[string]string{"ops.go": shadowOps, "sub/names.go": shadowNames}, exitSuccess, []string{"1 within"}},
-		{"Local", map[string]string{"ops.go": shadowOps, "names.go": pre + "func Other(){type int=string}\n"}, checkInconclusive, []string{"func Join, line 2: Θ(1)"}},
+		{"Local", map[string]string{"ops.go": shadowOps, "names.go": pre + "func Other(){type int=string}\n"},
+			exitSuccess, []string{"func Join, line 2: Θ(1)", "func Other, line 2: Θ(1)", "2 within"}},
+		{"LocalStringWork", map[string]string{"ops.go": shadowOps, "names.go": pre +
+			"func Other(a,b string) string {type int=string;var x int=a;return x+b}\n"},
+			checkInconclusive, []string{"func Join, line 2: Θ(1)", "func Other, line 2: unknown", "1 within", "1 inconclusive"}},
 		{"Skipped", map[string]string{"ops.go": skip + unaffected, "names.go": shadowNames}, exitSuccess, []string{"intentional work", "1 within"}},
 		{"Partial", map[string]string{"ops.go": partial, "names.go": shadowNames}, checkInconclusive, []string{"declaration bound unknown", "separate work", "line 5: unknown", "names.go line 3", "0 within, 0 over, 1 inconclusive"}},
 		{"Over", map[string]string{"ops.go": shadowOps, "names.go": shadowNames, "other/loop.go": pre + linear}, checkNeedsImprovement, []string{"1 over", "names.go line 3", "outcome: needs improvement"}},

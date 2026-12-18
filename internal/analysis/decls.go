@@ -181,13 +181,19 @@ func (a *analyzer) classifyClosure(literal *ast.FuncLit) classification {
 	return unsupported("the function literal is not a supported constant-time closure", composed.cause)
 }
 
-// composeBody requires constant work for every statement. Unsupported
-// or growing children supply root causes for an unknown result.
-// Otherwise the body inherits the assumptions of its statements.
+// composeBody requires constant work for each executable statement.
+// A growing or unknown child leaves the whole body unproved.
 func (a *analyzer) composeBody(statements []ast.Stmt) classification {
 	var failed causeSet
 	var assumptions []string
+	skippedDecl := false
+	evidence := "every statement in the body is a supported constant-time operation"
 	for _, stmt := range statements {
+		if d, ok := stmt.(*ast.DeclStmt); ok && compileTimeDecl(d) && !a.unsound(a.nodes[d]) {
+			// A checked local type or const declaration executes no work.
+			skippedDecl = true
+			continue
+		}
 		child := a.classifyStatement(stmt)
 		failed.add(child)
 		if child.growing() {
@@ -202,15 +208,25 @@ func (a *analyzer) composeBody(statements []ast.Stmt) classification {
 			cause:  cause,
 		}
 	}
+	if skippedDecl {
+		evidence = "local types and constants add no runtime work. Every executable statement takes constant time"
+	}
 	if len(assumptions) > 0 {
 		return conditionalConstant(
-			[]string{"every statement in the body is a supported constant-time operation"},
+			[]string{evidence},
 			assumptions,
 			"the body performs only supported constant-time operations, conditional on its assumptions",
 		)
 	}
 	return constant(
-		[]string{"every statement in the body is a supported constant-time operation"},
+		[]string{evidence},
 		"the body performs only supported constant-time operations",
 	)
+}
+
+// compileTimeDecl reports whether stmt is a local type or constant
+// declaration (including an empty group, which does no runtime work).
+func compileTimeDecl(stmt *ast.DeclStmt) bool {
+	g, ok := stmt.Decl.(*ast.GenDecl)
+	return ok && (g.Tok == token.CONST || g.Tok == token.TYPE)
 }

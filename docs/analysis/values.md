@@ -53,6 +53,12 @@ assume `len` and `cap` are the built-ins. A declaration such as `var count int`
 starts at zero without evaluating an initializer. One unsupported initializer
 or a non-scalar variable leaves the cost of the group unknown.
 
+Local constants and types require no work each time a function or closure runs.
+For example, in `const unit = 4` followed by `return n * unit`, only the return
+performs work at runtime. GoBigO can prove constant time for this straight-line
+body while leaving the declaration itself without a runtime bound. A type error
+or a call of unknown cost still prevents that proof.
+
 ### Slice capacity
 
 **A capacity read is one descriptor load.** Save this example as `capacity.go`.
