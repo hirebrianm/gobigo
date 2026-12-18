@@ -230,9 +230,9 @@ growth rate.
 
 ### First occurrence
 
-The half-open search above returns where the key would sit. To return the first
-position a duplicate key occupies instead, remember the leftmost match while you
-keep halving. Save this as `first.go` and run `gobigo explain first.go`.
+The [half-open search](#half-open-binary-search) returns an insertion point.
+To find the first matching index in a sorted slice, save each match and keep
+searching to its left. Save this as `first.go` and run `gobigo explain first.go`.
 
 ```go
 package demo

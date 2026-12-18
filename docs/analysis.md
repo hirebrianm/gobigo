@@ -37,9 +37,9 @@ See [evidence and uncertainty](concept.md#34-evidence-and-uncertainty) or
 | [Conditions and early returns](analysis/branches.md) | Switches, guards, methods and nil checks |
 | [Calls and returns](analysis/functions.md) | Helpers, library operations, conversions and addresses |
 | [Loops and traversals](analysis/loops.md) | Counts, cumulative work, nested loops, [bubble sort](analysis/loops.md#adjacent-swaps) and [selection sort](analysis/loops.md#selection-sort) |
-| [Searching slices and strings](analysis/search.md) | First matches, membership, palindromes and binary search |
+| [Searching slices and strings](analysis/search.md) | First matches, membership, palindromes, binary search and [first occurrence](analysis/search.md#first-occurrence) |
 | [Shrinking inputs and amortized work](analysis/recursion.md) | Halving, powers, recursion and binary carries |
-| [Logical storage](analysis/storage.md) | Working space, output space and allocation lifetimes |
+| [Logical storage](analysis/storage.md) | Working space, output space, [recursive calls](analysis/recursion.md#recursive-calls) and allocation lifetimes |
 
 ## Equal-pair scan
 

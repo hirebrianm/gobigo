@@ -3,11 +3,12 @@
 [Analysis guide](../analysis.md) · [All documentation](../README.md)
 
 Use these examples to separate working memory, returned data and the total storage allocated
-across a call.
+across a call. GoBigO counts logical elements and call frames. The estimates exclude
+physical stack and heap bytes, spare capacity and the timing of garbage collection.
 
 ## Space per invocation
 
-For supported scalar functions, `analyze`, `explain` and the annotation summary
+For supported straight-line scalar functions, `analyze`, `explain` and the annotation summary
 show two measures. Both are `Θ(1)`.
 
 - **Additional space** covers the logical call frame and working storage, excluding inputs and the result.
@@ -19,8 +20,12 @@ Use `explain` to see the evidence.
 This rule covers non-generic functions without receivers or variadic parameters. It accepts zero or more
 fixed-width scalar inputs, one unnamed scalar result and straight-line local scalar operations ending in
 an explicit return. A function can consist of the return alone. Calls, loops and branches fall outside
-this rule. The estimates describe logical storage. They do not predict heap allocation, stack bytes
-or garbage collection.
+this rule.
+
+For [supported recursive calls](recursion.md#recursive-calls), additional space already
+includes the peak stack. Count it once. For example, a [recursion that halves its input
+to zero](recursion.md#stopping-at-zero) uses logarithmic stack space even though it
+returns a single scalar.
 
 ## Total space for the canonical slice sum
 
@@ -74,9 +79,6 @@ clone.go
 
 The [generated summary](../annotations/examples.md#76-slice-allocation-and-copying) includes the input size,
 all three conditional measures and both assumptions. It leaves time unknown and omits total space.
-
-The estimate describes logical backing elements. It does not predict heap bytes, spare capacity, or garbage
-collection.
 
 ## Conditional storage for the frequency map
 
@@ -174,7 +176,6 @@ lifetime.go
 lengths. Those are the first two of `n`, `m`, `p` and `q` that name neither parameter, so a declaration whose
 parameters are already named `n` and `m` states its sizes in `p` and `q` instead.
 
-These estimates describe logical reachability. They exclude heap bytes, spare capacity and the timing
-of garbage collection. The [generated summary](../annotations/examples.md#76-slice-allocation-and-copying)
+The [generated summary](../annotations/examples.md#76-slice-allocation-and-copying)
 includes both size definitions, all three conditional measures and both assumptions. It leaves time unknown and
 omits total space.
