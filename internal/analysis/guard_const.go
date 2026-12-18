@@ -78,8 +78,9 @@ func guardReturn(statement ast.Stmt) *ast.ReturnStmt {
 	return closing
 }
 
-// Beyond scalars and slices, admit only references the condition tests
-// directly against nil. The full condition must also have constant cost.
+// Scalars, slices and strings pass in constant time. Each use in the
+// condition and returns still needs its own proof. Other references
+// require a direct nil test in the condition.
 func (a *analyzer) guardSignature(declaration *ast.FuncDecl, condition ast.Expr) bool {
 	function, ok := a.evidence.defs[declaration.Name].(*types.Func)
 	if !ok || !scalarResult(function) {
@@ -92,7 +93,8 @@ func (a *analyzer) guardSignature(declaration *ast.FuncDecl, condition ast.Expr)
 		if name := parameter.Name(); name == "" || name == "_" {
 			return false
 		}
-		if isFixedWidthScalar(parameter.Type()) || isSliceType(parameter.Type()) {
+		if isFixedWidthScalar(parameter.Type()) || isSliceType(parameter.Type()) ||
+			underlyingOf(parameter.Type()) == types.Typ[types.String] {
 			continue
 		}
 		if tested == nil {

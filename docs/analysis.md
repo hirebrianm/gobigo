@@ -462,7 +462,7 @@ scalar result. The bound applies to the function. The standalone `if` stays unkn
 
 ### Comparisons with nil
 
-In addition to scalars and slices, a guard may take pointer, map, channel or interface
+In addition to scalars, slices and strings, a guard may take pointer, map, channel or interface
 parameters when the condition tests each of them directly against `nil`.
 
 ```go
@@ -734,6 +734,12 @@ The string must already be available through a variable or field. An index
 such as `len(s)-1` carries the [assumption on len](#reading-a-string-length).
 When GoBigO cannot bound `next()`, it also leaves `s[next()]` unknown.
 Finding a particular rune can require a [scan](#finding-a-rune).
+
+A [guard](#one-scalar-guard-return) can handle empty strings before the read.
+For example, `if len(s) == 0 { return 0 }` followed by `return s[0]`
+takes conditional `Θ(1)` time. The assumption comes from `len`.
+Comparing entire strings can take more work, so this rule leaves
+a guard such as `if s == other` unknown.
 
 ### Counting runes in a string
 
