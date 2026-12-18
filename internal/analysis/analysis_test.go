@@ -921,7 +921,7 @@ func CallsInBody(values []int) int {
 func IndexesInBody(values []int) int {
 	total := 0
 	for i, v := range values {
-		total += values[i] + v
+		total += values[i+1] + v
 	}
 	return total
 }

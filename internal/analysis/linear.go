@@ -23,7 +23,8 @@ import (
 // or control-transferring statement, a return before the range, an index, a
 // dereference, a division, a remainder, a variable shift, a store into or a read of
 // a slice the loop traverses, a generic declaration, or a declaration the checker
-// reported a problem anywhere in.
+// reported a problem anywhere in. The loop's own body is not re-checked here: the
+// range rule proved it, and the one indexed access it admits stays inside that body.
 //
 // Only a named declaration is lifted. A function literal is composed by composeBody
 // alone, so a loop inside one never reaches here and never lifts its closure.
@@ -115,8 +116,8 @@ func (a *analyzer) soleProvedLoop(statements []ast.Stmt) (int, *ast.RangeStmt, b
 // the traversal produced is the ordinary case — so the classification alone does not
 // say the invocation ends cleanly. And a result that reads the slice the loop ranges
 // over, or reaches it through an index, contradicts the fact the lift rests on: the
-// claim that nothing outside the loop touches that slice would be false, and an index
-// is storage work the rules bound without the allowlist ever admitting it.
+// claim that nothing outside the loop touches that slice would be false, and the one
+// index the allowlist admits stays inside the proved body, never in a return.
 //
 // A statement that is not a return is refused, so this is never reached for a shape
 // the caller did not already establish as the body's last statement.
@@ -140,10 +141,11 @@ func (a *analyzer) returnedOperandsComplete(statement ast.Stmt, state *traversal
 // refuses the constructs that end a traversal early, block, panic, or reach storage
 // the rules do not cover — including every read of and write to the slice parameter
 // the loop ranges over, which is what keeps the length at function entry the length
-// the loop counted. The classification is what refuses a shape the allowlist admits
-// but the rules could not actually bound: an index is on neither list of a caller's
-// making, but an unsupported one is not constant, and an assumption is a precondition
-// rather than evidence.
+// the loop counted. Straight-line checks every statement against a state carrying no
+// key, so the one indexed access the range rule admits inside its own body never
+// reaches these checks. The classification refuses what the allowlist admits but the
+// rules cannot bound: an unsupported index is not constant, and an assumption is a
+// precondition, not evidence.
 //
 // A return is not on the allowlist, so a return before the loop is refused here.
 func (a *analyzer) straightLine(statements []ast.Stmt, state *traversal) bool {

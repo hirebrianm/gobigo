@@ -247,7 +247,9 @@ Consequences the analyzer must respect:
   the stated scope. `Time` includes setup, control and the work of the body. For a supported range over a slice
   parameter of length `n`, a nil or empty slice gives zero iterations. The loop still pays its setup cost.
   When each body statement completes in established constant time, the traversal takes `Θ(1 + n)` per entry.
-  The function inherits that bound only if the surrounding work also qualifies. A [fixed-count
+  A straight-line body may read or store one element of the ranged parameter at the loop's own fresh key, which
+  stays in bounds throughout the traversal. The function inherits that bound only if the
+  surrounding work also qualifies. A [fixed-count
   loop](../analysis/loops.md#fixed-count-loops) can have a time bound without a separate `Iterations` field.
 - **Cumulative time is the count taken over one entry, and it is not an inclusive time.** The third increment reports
   it for a direct statement of a proved body: `Cumulative time` is that statement's established `Θ(1)` per execution

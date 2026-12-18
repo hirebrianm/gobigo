@@ -42,18 +42,55 @@ and [two sequential traversals](#two-sequential-traversals).
   in for that parameter. Arrays, pointers, maps, strings, channels, integers,
   functions, type parameters, `[]string` and `[]any` are outside this rule.
 - **Variables.** Omit iteration variables or declare fresh ones. The body
-  cannot assign to them or write to storage outside the declaration.
-  A checked numeric or Boolean constant can supply an operand. For example,
-  `total += v * scale` can qualify with `const scale = 2` at package scope.
+  cannot assign to them or write to storage outside the declaration, although it
+  may store one element of the ranged parameter at the loop's own key without
+  assigning the slice itself. A checked numeric or Boolean constant can supply an
+  operand. For example, `total += v * scale` can qualify with `const scale = 2`
+  at package scope.
 - **Completion.** The body must finish with straight-line scalar operations.
   This excludes early exits, branches, calls, blocking operations, `defer`,
-  `go`, indexing, dereferencing, division, remainder and shifts.
+  `go`, indexing, dereferencing, division, remainder and shifts. The one
+  exception is an access at the loop's own range key; see
+  [indexing with the range key](#indexing-with-the-range-key).
 - **Type evidence.** A type error anywhere in the declaration prevents this
   proof. Independent declarations can still qualify.
 
 The size is the length at range entry, zero for nil or empty slices. This
 uses the range semantics even when the source contains no call to `len`.
 If the parameter is named `n`, the count and evidence use `m = len(n)`.
+
+### Indexing with the range key
+
+A straight-line range body may read or store one element of the ranged
+parameter at the loop's own key. Save this example as `index_sum.go`.
+
+```go
+package demo
+
+// IndexSum adds every element of xs by its index.
+func IndexSum(xs []int) int {
+    total := 0
+    for i := range xs {
+        total += xs[i]
+    }
+    return total
+}
+```
+
+Run `gobigo analyze index_sum.go`. The loop and the function each take
+**Θ(1 + n)**, where `n = len(xs)`, with the same exact body count and
+cumulative work as any other proved traversal. With a constant budget,
+`gobigo check --max-time=constant index_sum.go` reports the function over
+budget and exits 2 because Θ(1 + n) grows with `n`.
+
+The access must be the declaration's own ranged parameter at the loop's own
+fresh key, matched by object identity and constant per execution. The key
+stays in bounds, and nothing in the body can change the key or the length the
+count names. `xs[i+1]`, `xs[0]`, another slice, the value as index, a blank
+key, a reassigned slice variable, a shadowed key, division, shifts, calls,
+early exits and branches all fall outside this rule. The exception reaches
+neither nested ranges nor fixed-count bodies, nor statements around the loop,
+and it never licenses an index outside this loop.
 
 ## Fixed and input-dependent counts
 

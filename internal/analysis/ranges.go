@@ -98,6 +98,13 @@ type traversal struct {
 	// ranged holds the loop's own iteration variables, which the body may read but
 	// may not store into.
 	ranged []*types.Var
+	// key is the loop's own fresh nonblank key, activated by traversalOf for the
+	// direct body check alone and cleared again before the state leaves it. Every
+	// other state leaves it nil, so no other rule gains the permission.
+	key *types.Var
+	// keyUsed records that the checked body indexed the parameter through key, so
+	// the count and the time can explain the access. It is a record, not a permission.
+	keyUsed bool
 }
 
 // rangeFacts establishes what one range loop can state: the exact number of times
@@ -118,13 +125,17 @@ func (a *analyzer) rangeFacts(loop *ast.RangeStmt) (*Trips, traversal, bool) {
 		return nil, traversal{}, false
 	}
 	symbol := state.dimension().Symbol
+	evidence := traversalEvidence(symbol,
+		"every statement of the body is on the allowlist of straight-line fixed-width scalar operations "+
+			"that complete, so no path leaves the traversal early")
+	if state.keyUsed {
+		evidence = append(evidence, rangeKeyEvidence)
+	}
 	return &Trips{
 		Scope:     "per entry into this loop",
 		Dimension: state.dimension(),
 		Certainty: CertaintyEstablished,
-		Evidence: traversalEvidence(symbol,
-			"every statement of the body is on the allowlist of straight-line fixed-width scalar operations "+
-				"that complete, so no path leaves the traversal early"),
+		Evidence:  evidence,
 	}, state, true
 }
 
@@ -143,6 +154,10 @@ func traversalEvidence(symbol, body string) []string {
 			"complete rather than partly missing",
 	}
 }
+
+// The size symbol depends on the parameter name. Keep this evidence independent of it.
+const rangeKeyEvidence = "the fresh range key stays in bounds because the body cannot change the key or " +
+	"the slice length"
 
 // dimension states the input size this loop's count and its bound are stated in.
 //
@@ -177,11 +192,11 @@ func (a *analyzer) rangeTime(state traversal) (classification, bool) {
 		}
 	}
 	dimension := state.dimension()
-	return linear(
-		linearTimeEvidence(dimension.Symbol),
-		dimension,
-		rangeTimeReason(dimension.Symbol),
-	), true
+	evidence := linearTimeEvidence(dimension.Symbol)
+	if state.keyUsed {
+		evidence = append(evidence, rangeKeyEvidence)
+	}
+	return linear(evidence, dimension, rangeTimeReason(dimension.Symbol)), true
 }
 
 // rangeTimeReason states why an eligible range loop's inclusive time is linear in
@@ -272,17 +287,23 @@ func dimensionSymbolFor(parameterName string) string {
 
 // traversalOf gathers everything the trip-count rule needs for one loop, and refuses
 // the loop at the first fact the rules cannot establish.
+//
+// The loop's own key is activated for this body check alone and cleared again before
+// the state is returned, so the one indexed access it admits never leaks into the
+// work a caller checks around the loop.
 func (a *analyzer) traversalOf(loop *ast.RangeStmt) (traversal, bool) {
 	state, ok := a.traversalHeader(loop)
 	if !ok {
 		return traversal{}, false
 	}
+	state.key = a.freshRangeKey(loop)
 	if !a.bodyCompletes(state.loop.Body, &state) {
 		return traversal{}, false
 	}
 	if a.declarationHasProblems(state.declaration) {
 		return traversal{}, false
 	}
+	state.key = nil
 	return state, true
 }
 
@@ -483,6 +504,22 @@ func (a *analyzer) collectRangedVariables(loop *ast.RangeStmt, state *traversal)
 	return true
 }
 
+// freshRangeKey identifies the nonblank key declared by this range header.
+func (a *analyzer) freshRangeKey(loop *ast.RangeStmt) *types.Var {
+	if loop.Key == nil || loop.Tok != token.DEFINE {
+		return nil
+	}
+	ident, ok := loop.Key.(*ast.Ident)
+	if !ok || ident.Name == "_" {
+		return nil
+	}
+	variable, ok := a.evidence.defs[ident].(*types.Var)
+	if !ok {
+		return nil
+	}
+	return variable
+}
+
 // bodyCompletes reports whether every statement of a loop body runs to completion.
 //
 // An empty body completes trivially: nothing in it can end the traversal early, and
@@ -560,8 +597,9 @@ func (a *analyzer) assignmentCompletes(assign *ast.AssignStmt, state *traversal)
 //
 // The target is classified as the destination it is and not as an operand: a shape the
 // rules justify no store for is refused here as well, whatever it reads like when it is
-// evaluated. On top of that the target must be local fixed-width scalar storage that is
-// not one of the loop's own iteration variables.
+// evaluated. On top of that the target must be storage the store allowlist admits —
+// local fixed-width scalar storage, or one element of the ranged parameter at the
+// loop's own activated key — and never one of the loop's own iteration variables.
 func (a *analyzer) incrementDestination(target ast.Expr, state *traversal) bool {
 	if !a.destination(target).supported() {
 		return false
@@ -570,12 +608,32 @@ func (a *analyzer) incrementDestination(target ast.Expr, state *traversal) bool 
 }
 
 // storeIsAllowed reports whether a statement's target is fixed-width storage the body
-// owns and not one of the loop's own iteration variables.
+// owns, one element of the ranged parameter at the loop's own activated key, or
+// neither: it is never one of the loop's own iteration variables.
 func (a *analyzer) storeIsAllowed(target ast.Expr, state *traversal) bool {
 	if a.isRangedVariable(target, state) {
 		return false
 	}
+	if a.rangeKeyAccess(target, state) {
+		return true
+	}
 	return a.isKnownVariable(target, state)
+}
+
+// rangeKeyAccess checks both operand identities and the cost of the access.
+// Only the direct body of the range loop has an active key.
+func (a *analyzer) rangeKeyAccess(expr ast.Expr, state *traversal) bool {
+	if state.parameter == nil || state.key == nil {
+		return false
+	}
+	if !a.indexedTerm(expr, state.parameter, state.key) {
+		return false
+	}
+	if !constantPerExecution(a.classifyExpr(expr)) {
+		return false
+	}
+	state.keyUsed = true
+	return true
 }
 
 // isRangedVariable reports whether an expression refers to one of the loop's own
@@ -651,8 +709,11 @@ func (a *analyzer) declarationHasProblems(declaration *ast.FuncDecl) bool {
 //
 // Division, remainder, and every shift are refused: an operation the rules classify as
 // constant per execution can still panic, so it may not complete the iteration. A call,
-// a conversion, an index, a dereference, a selector, a composite literal, and a
-// function value are refused by the same test — none of them is on the allowlist.
+// a conversion, a dereference, a selector, a composite literal, and a function value
+// are refused by the same test — none of them is on the allowlist. An index is refused
+// too, with the single exception the activated range key carries: one element of the
+// ranged parameter read at the loop's own key, which only a state carrying that key
+// admits, and only while its own direct body is being checked.
 func (a *analyzer) operandIsScalar(expr ast.Expr, state *traversal) bool {
 	switch node := expr.(type) {
 	case *ast.Ident:
@@ -660,6 +721,8 @@ func (a *analyzer) operandIsScalar(expr ast.Expr, state *traversal) bool {
 		return a.isKnownVariable(node, state) || a.knownScalarConstant(node)
 	case *ast.BasicLit:
 		return isNumericLiteral(node)
+	case *ast.IndexExpr:
+		return a.rangeKeyAccess(node, state)
 	case *ast.BinaryExpr:
 		return a.binaryCompletes(node, state)
 	case *ast.UnaryExpr:
