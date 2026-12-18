@@ -50,8 +50,12 @@ and [two sequential traversals](#two-sequential-traversals).
 - **Completion.** The body must finish with straight-line scalar operations.
   This excludes early exits, branches, calls, blocking operations, `defer`,
   `go`, indexing, dereferencing, division, remainder and shifts. The one
-  exception is an access at the loop's own range key; see
+  exception is an access at the loop's own range key. See
   [indexing with the range key](#indexing-with-the-range-key).
+  On fixed-width scalars, `+=`, `-=`, `*=`, `&=`, `|=`, `^=` and `&^=` qualify.
+  A zero divisor or a negative shift count can panic, so the proof excludes
+  `/=`, `%=`, `<<=` and `>>=`. The bit-clear expression `v &^ 0x0F` clears
+  the low four bits of `v`.
 - **Type evidence.** A type error anywhere in the declaration prevents this
   proof. Independent declarations can still qualify.
 

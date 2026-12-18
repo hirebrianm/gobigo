@@ -561,12 +561,14 @@ func (a *analyzer) statementCompletes(statement ast.Stmt, state *traversal) bool
 // isAccumulatingAssign reports whether an assignment token stores a computed value
 // into existing or fresh scalar storage.
 //
-// A compound assignment is included because the increment forms are on the allowlist
-// and `total += v` is the canonical accumulator; every other token — a range or
-// channel receive, a multi-value assignment — is refused by this test.
+// Simple assignments and compound operations are allowed on completing scalar paths.
+// A divisor can be zero and a shift count can be negative, so /=, %=, <<= and >>=
+// stay out. Destination and operand checks are separate.
 func isAccumulatingAssign(tok token.Token) bool {
 	switch tok {
-	case token.DEFINE, token.ASSIGN, token.ADD_ASSIGN:
+	case token.DEFINE, token.ASSIGN,
+		token.ADD_ASSIGN, token.SUB_ASSIGN, token.MUL_ASSIGN,
+		token.AND_ASSIGN, token.OR_ASSIGN, token.XOR_ASSIGN, token.AND_NOT_ASSIGN:
 		return true
 	default:
 		return false

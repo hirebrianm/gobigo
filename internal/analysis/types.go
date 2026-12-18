@@ -20,9 +20,8 @@ func isComparison(op token.Token) bool {
 func isArithmetic(op token.Token) bool {
 	switch op {
 	case token.ADD, token.SUB, token.MUL, token.QUO, token.REM,
-		token.AND, token.OR, token.XOR,
-		token.SHL, token.SHR,
-		token.AND_ASSIGN:
+		token.AND, token.OR, token.XOR, token.AND_NOT,
+		token.SHL, token.SHR:
 		return true
 	default:
 		return false
