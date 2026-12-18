@@ -178,11 +178,8 @@ func Shadowed(xs []int) int {
 	})
 }
 
-// TestStringWorkIsConservative covers string equality and concatenation.
-//
-// Reasoning: concatenation copies both operands and comparison can scan them, so
-// the cost depends on their lengths. The cost model documents no input-size
-// symbol yet, so the honest result is unknown rather than a guessed bound.
+// Comparing two variable strings may scan their contents. Concatenation
+// can copy both strings. Neither operation has a fixed literal bound here.
 func TestStringWorkIsConservative(t *testing.T) {
 	const src = `package demo
 

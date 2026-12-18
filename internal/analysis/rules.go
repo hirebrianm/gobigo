@@ -780,21 +780,14 @@ func (a *analyzer) classifyStringIndex(index *ast.IndexExpr) classification {
 	)
 }
 
-// classifyBinary classifies a binary operation.
-//
-// Arithmetic and comparison over resolved fixed-width scalars are constant. A
-// string operand is not: concatenation copies the operands and comparison can
-// scan them, so its cost depends on their length, which the analysis does not
-// model. A boolean operand has no arithmetic meaning but is a fixed-width
-// scalar, so a comparison of two booleans is constant. Both operands are
-// classified before either is judged, so none is dropped.
-//
-// A test of a reference against the predeclared nil is judged before that
-// rejection, because one of its operands is the nil literal, which is neither a
-// scalar nor a variable and so has no classification of its own.
+// Check nil and string literal comparisons before the scalar rules.
+// These operands have no general scalar bound of their own.
 func (a *analyzer) classifyBinary(binary *ast.BinaryExpr) classification {
 	if tested, ok := a.classifyNilCompare(binary); ok {
 		return tested
+	}
+	if class, ok := a.classifyLiteralComparison(binary); ok {
+		return class
 	}
 	left := a.classifyExpr(binary.X)
 	right := a.classifyExpr(binary.Y)
@@ -815,6 +808,39 @@ func (a *analyzer) classifyBinary(binary *ast.BinaryExpr) classification {
 	default:
 		return unknown(fmt.Sprintf("binary operator %s is not a supported operation", binary.Op))
 	}
+}
+
+// Compare a string variable or field with a fixed literal. Computing
+// a new string could cost more than comparing it.
+func (a *analyzer) classifyLiteralComparison(binary *ast.BinaryExpr) (classification, bool) {
+	if binary.Op != token.EQL && binary.Op != token.NEQ {
+		return classification{}, false
+	}
+	literal, ok := ast.Unparen(binary.X).(*ast.BasicLit)
+	variable := ast.Unparen(binary.Y)
+	if !ok {
+		literal, ok = ast.Unparen(binary.Y).(*ast.BasicLit)
+		variable = ast.Unparen(binary.X)
+	}
+	if !ok || literal.Kind != token.STRING {
+		return classification{}, false
+	}
+	if underlyingOf(a.evidence.typeOf(variable)) != types.Typ[types.String] {
+		return classification{}, false
+	}
+	if a.rootedVariable(variable) == nil {
+		return classification{}, false
+	}
+	if !isBooleanType(a.evidence.typeOf(binary)) {
+		return classification{}, false
+	}
+	if discovered := a.nodes[binary]; discovered != nil && a.unsound(discovered) {
+		return classification{}, false
+	}
+	return constant([]string{
+		"the literal fixes the maximum number of bytes to compare",
+		"a length mismatch decides equality without scanning the input",
+	}, "comparison with a fixed string literal"), true
 }
 
 // classifyBoolean classifies a short-circuit && or || over two boolean operands.

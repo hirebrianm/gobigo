@@ -25,6 +25,7 @@ func BothSized(xs, ys []int) bool { return len(xs) > 0 && len(ys) > 0 && cap(ys)
 func OpaqueCall(flag bool) bool { return flag && External(flag) }
 func DecisiveAnd(flag bool) bool { return false && External(flag) }
 func DecisiveOr(flag bool) bool { return true || External(flag) }
+func CompareText(s, t string, flag bool) bool { return s != t && flag }
 func Text(s string, flag bool) bool { return s != "" && flag }
 func Broken(flag bool) bool { return flag && 1 }
 
@@ -55,7 +56,8 @@ func TestBooleanShortCircuitTable(t *testing.T) {
 		{anchor: "flag && External(flag)", bound: boundUnknown, reason: "its callee"},
 		{anchor: "false && External(flag)", bound: boundUnknown, reason: "its callee"},
 		{anchor: "true || External(flag)", bound: boundUnknown, reason: "its callee"},
-		{anchor: `s != "" && flag`, bound: boundUnknown, reason: "s is not a resolved fixed-width scalar"},
+		{anchor: `s != "" && flag`, bound: establishedBound, reason: "If it is false"},
+		{anchor: `s != t && flag`, bound: boundUnknown, reason: "s is not a resolved fixed-width scalar"},
 		{anchor: "flag && 1", bound: boundUnknown, reason: "resolved boolean"},
 	}
 	report, _ := analyzeSource(t, booleanFile)

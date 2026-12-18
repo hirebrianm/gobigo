@@ -12,7 +12,7 @@ const guardFile = `package demo
 type Rank int
 type Grid struct{ X int }
 
-var text = "alpha"
+var text, otherText = "alpha", "beta"
 
 func twice(n int) int { return n + n }
 
@@ -57,7 +57,7 @@ func listy(lo, hi int) []int { if lo > hi { return nil }; return nil }
 // does only something else, an else holding two statements, an
 // initializer, and arms that no rule can bound.
 func broken(lo, hi int) int { if lo > hi { return "wide" }; return hi }
-func widened(lo, hi int) int { if text == "beta" { return 1 }; return 0 }
+func widened(lo, hi int) int { if text == otherText { return 1 }; return 0 }
 func guarded(lo, hi int) int { if lo > hi { println(lo) }; return hi }
 func otherwise(lo, hi int) int { if lo > hi { return lo } else { println(hi); return hi } }
 func seeded(lo, hi int) int { if mid := lo; mid > hi { return mid }; return hi }

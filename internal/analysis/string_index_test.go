@@ -49,7 +49,8 @@ func TestStringGuard(t *testing.T) {
 	for _, tc := range []struct{ name, decls, want string }{
 		{"length guard", "func First(s string) byte { if len(s)==0 {return 0};return s[0] }", conditionalBound},
 		{"named string", "type label string; func First(s label, ok bool) byte { if ok {return 0};return s[0] }", establishedBound},
-		{"whole string equality", "func First(s string) byte { if s==\"hello\" {return 0};return s[0] }", boundUnknown},
+		{"literal equality", `func First(s string) byte { if s=="hello" {return 0};return s[0] }`, establishedBound},
+		{"whole string equality", "func First(s, other string) byte { if s==other {return 0};return s[0] }", boundUnknown},
 		{"callback in one arm", "var next func() int;func First(s string, ok bool) byte {if ok {return 0};return s[next()]}", boundUnknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
