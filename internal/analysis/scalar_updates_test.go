@@ -40,10 +40,10 @@ func checkRejectedUpdate(t *testing.T, report analysis.Report, src, anchor strin
 	t.Helper()
 	loop := findLoop(t, report, src, anchor)
 	if loop.Trips != nil {
-		t.Errorf("the loop states a trip count:\n%+v", *loop.Trips)
+		t.Errorf("the loop at %q states a trip count:\n%+v", anchor, *loop.Trips)
 	}
 	if loop.Supported() {
-		t.Errorf("the loop reports a bound: %s (%s)", describeBound(loop), loop.Reason)
+		t.Errorf("the loop at %q reports a bound: %s (%s)", anchor, describeBound(loop), loop.Reason)
 	}
 }
 
@@ -55,7 +55,7 @@ func TestScalarUpdates(t *testing.T) {
 			{"indexed store", "for i := range xs", "xs[i] " + op + " i"},
 		} {
 			t.Run(op+" on a "+variant.name, func(t *testing.T) {
-				src := refusalSource(variant.header, variant.body)
+				src := rangeBodySource(variant.header, variant.body)
 				report := analyzeUpdate(t, src, false)
 				checkLinearUpdate(t, report, src, variant.header+" {")
 			})
@@ -64,13 +64,11 @@ func TestScalarUpdates(t *testing.T) {
 }
 
 func TestBitClearOperatorForms(t *testing.T) {
-	src := refusalDeclaration("xs []int, mask int", "", "for _, v := range xs",
+	const header = "for _, v := range xs"
+	src := rangeFunctionSource("xs []int, mask int", "", header,
 		"total += v &^ mask\n\t\ttotal &= mask", "total", "")
 	report := analyzeUpdate(t, src, false)
-	loop := findLoop(t, report, src, "for _, v := range xs {")
-	if got := describeBound(loop); got != "Θ(1 + n)/established" {
-		t.Errorf("the loop is %s, want Θ(1 + n)/established (reason: %s)", got, loop.Reason)
-	}
+	checkLinearUpdate(t, report, src, header+" {")
 	statement := findResult(t, report, src, analysis.TargetStatement, "total += v &^ mask")
 	if statement == nil {
 		t.Fatal("no result for the bit-clear statement")
@@ -78,14 +76,10 @@ func TestBitClearOperatorForms(t *testing.T) {
 	if got := describeBound(*statement); got != "Θ(1)/established" {
 		t.Errorf("the bit-clear statement is %s, want Θ(1)/established (reason: %s)", got, statement.Reason)
 	}
-	declaration := declarationOf(t, report, "Total")
-	if got := describeBound(declaration); got != "Θ(1 + n)/established" {
-		t.Errorf("the declaration is %s, want Θ(1 + n)/established (reason: %s)", got, declaration.Reason)
-	}
 }
 
 func TestBitClearUnknownOperandRefused(t *testing.T) {
-	src := refusalDeclaration("xs []int", "", "for _, v := range xs",
+	src := rangeFunctionSource("xs []int", "", "for _, v := range xs",
 		"total += v &^ read(v)", "total", "\nvar read func(int) int\n")
 	report := analyzeUpdate(t, src, false)
 	statement := findResult(t, report, src, analysis.TargetStatement, "total += v &^ read(v)")
@@ -108,7 +102,7 @@ func TestNonAdmittedOperators(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			// The body reads the element so that the only refusal reason is the token:
 			// had the token been admitted, the loop would have been proved.
-			src := refusalSource("for _, v := range xs", "total "+tt.op+" v")
+			src := rangeBodySource("for _, v := range xs", "total "+tt.op+" v")
 			report := analyzeUpdate(t, src, false)
 			checkRejectedUpdate(t, report, src, "for _, v := range xs {")
 		})
@@ -117,13 +111,12 @@ func TestNonAdmittedOperators(t *testing.T) {
 
 func TestScalarUpdateRefusals(t *testing.T) {
 	tests := []struct {
-		name, src, anchor string
-		broken            bool
+		name, src string
+		broken    bool
 	}{
 		{
-			name:   "an unsafe RHS",
-			src:    refusalSource("for _, v := range xs", "total -= read(v)") + "\nfunc read(x int) int { return x }\n",
-			anchor: "for _, v := range xs {",
+			name: "an unsafe RHS",
+			src:  rangeBodySource("for _, v := range xs", "total -= read(v)") + "\nfunc read(x int) int { return x }\n",
 		},
 		{
 			name: "a package-level destination",
@@ -138,29 +131,16 @@ func Total(xs []int) int {
 	return total
 }
 `,
-			anchor: "for _, v := range xs {",
 		},
 		{
-			name:   "a package-level operand",
-			src:    refusalDeclaration("xs []int", "", "for range xs", "total -= seed", "total", "\nvar seed = 3\n"),
-			anchor: "for range xs {",
+			name: "a package-level operand",
+			src:  rangeFunctionSource("xs []int", "", "for range xs", "total -= seed", "total", "\nvar seed = 3\n"),
 		},
-		{
-			name: "shifted store", src: refusalSource("for i := range xs", "xs[i+1] &^= i"), anchor: "for i := range xs {",
-		}, {name: "shift count", src: refusalSource("for i := range xs", "xs[i] <<= 1"), anchor: "for i := range xs {"}, {name: "a wrong index",
-			src:    refusalSource("for i := range xs", "total -= xs[i+1]"),
-			anchor: "for i := range xs {",
-		},
-		{
-			name:   "the loop variable modified",
-			src:    refusalSource("for _, v := range xs", "total += v\n\t\tv -= 1"),
-			anchor: "for _, v := range xs {",
-		},
-		{
-			name:   "the key modified",
-			src:    refusalSource("for i := range xs", "i ^= 1\n\t\ttotal += xs[i]"),
-			anchor: "for i := range xs {",
-		},
+		{name: "shifted store", src: rangeBodySource("for i := range xs", "xs[i+1] &^= i")},
+		{name: "shift count", src: rangeBodySource("for i := range xs", "xs[i] <<= 1")},
+		{name: "a wrong index", src: rangeBodySource("for i := range xs", "total -= xs[i+1]")},
+		{name: "the loop variable modified", src: rangeBodySource("for _, v := range xs", "total += v\n\t\tv -= 1")},
+		{name: "the key modified", src: rangeBodySource("for i := range xs", "i ^= 1\n\t\ttotal += xs[i]")},
 		{
 			name: "a string concatenation",
 			src: `package demo
@@ -173,19 +153,18 @@ func Total(xs []int, word string) string {
 	return total
 }
 `,
-			anchor: "for range xs {",
 		},
 		{
-			name:   "a string operand (explicitly invalid)",
-			src:    refusalDeclaration("xs []int, word string", "", "for _, v := range xs", "total += v &^ word", "total", ""),
-			anchor: "for _, v := range xs {",
+			name: "a string operand (explicitly invalid)",
+			src:  rangeFunctionSource("xs []int, word string", "", "for _, v := range xs", "total += v &^ word", "total", ""),
+
 			broken: true,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			report := analyzeUpdate(t, tt.src, tt.broken)
-			checkRejectedUpdate(t, report, tt.src, tt.anchor)
+			checkRejectedUpdate(t, report, tt.src, "for ")
 		})
 	}
 }
@@ -233,7 +212,7 @@ func Around(xs []int, mask int) int {
 
 func TestScalarUpdateCumulativeScope(t *testing.T) {
 	const anchor = "total -= xs[i]"
-	src := refusalSource("for i := range xs", anchor)
+	src := rangeBodySource("for i := range xs", anchor)
 	report := analyzeUpdate(t, src, false)
 	statement := findResult(t, report, src, analysis.TargetStatement, anchor)
 	if statement == nil {

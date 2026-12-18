@@ -39,6 +39,10 @@ func Raise(base, exponent int) int {
 }
 `
 
+// owningExponentFile is the two-parameter recursion with the exponent parameter itself
+// named N, so the size symbol changes to M.
+var owningExponentFile = strings.ReplaceAll(raiseFile, "exponent", "N")
+
 // signedCase is one accepted signed recursion, the size its bound is stated in, and the
 // label the subtest runs under.
 type signedCase struct {
@@ -52,7 +56,6 @@ type signedCase struct {
 func TestSignedRecursionIsLogarithmicPerInvocation(t *testing.T) {
 	owningParameter := strings.NewReplacer("Bits(n", "Bits(N", "n == 0", "N == 0", "n/2", "N/2").Replace(bitsFile)
 	renamed := strings.NewReplacer("base", "factor", "exponent", "count", "part", "half").Replace(raiseFile)
-	owningExponent := strings.ReplaceAll(raiseFile, "exponent", "N")
 	cases := []signedCase{
 		{label: "the one-parameter form", src: bitsFile, name: "Bits", symbol: "N",
 			definition: "N = 1 + abs(n)"},
@@ -64,16 +67,16 @@ func TestSignedRecursionIsLogarithmicPerInvocation(t *testing.T) {
 			name: "Raise", symbol: "N", definition: "N = 1 + abs(exponent)"},
 		{label: "renamed parameters and local", src: renamed, name: "Raise", symbol: "N",
 			definition: "N = 1 + abs(count)"},
-		{label: "an exponent that owns the symbol", src: owningExponent, name: "Raise", symbol: "M",
+		{label: "an exponent that owns the symbol", src: owningExponentFile, name: "Raise", symbol: "M",
 			definition: "M = 1 + abs(N)"},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.label, func(t *testing.T) {
 			report, _ := analyzeSource(t, testCase.src)
-			result := declarationOf(t, report, testCase.name)
 			if report.IllTyped {
 				t.Fatalf("the fixture is ill typed: %v", report.TypeErrors)
 			}
+			result := declarationOf(t, report, testCase.name)
 			if !result.Time.Supported() {
 				t.Fatalf("bound is unknown: %s", result.Reason)
 			}
@@ -131,12 +134,13 @@ func TestSignedRecursionStatesPeakLogicalStack(t *testing.T) {
 		symbol    string
 	}{
 		{src: bitsFile, name: "Bits", parameter: "n", symbol: "N"},
-		{src: strings.ReplaceAll(raiseFile, "exponent", "N"), name: "Raise", parameter: "N", symbol: "M"},
+		{src: owningExponentFile, name: "Raise", parameter: "N", symbol: "M"},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name+"/"+testCase.symbol, func(t *testing.T) {
 			report, _ := analyzeSource(t, testCase.src)
-			space := declarationOf(t, report, testCase.name).Space
+			declaration := declarationOf(t, report, testCase.name)
+			space := declaration.Space
 			if space == nil {
 				t.Fatalf("the declaration states no space:\n%s", dumpResults(report))
 			}
@@ -147,6 +151,7 @@ func TestSignedRecursionStatesPeakLogicalStack(t *testing.T) {
 				t.Fatal("the record states no stack measure")
 			}
 			expression := "1 + log₂ " + testCase.symbol
+			definition := testCase.symbol + " = 1 + abs(" + testCase.parameter + ")"
 			for name, measure := range map[string]analysis.Bound{
 				"additional space": space.Additional,
 				"stack space":      *space.Stack,
@@ -163,13 +168,9 @@ func TestSignedRecursionStatesPeakLogicalStack(t *testing.T) {
 				if len(measure.Assumptions) != 0 {
 					t.Errorf("%s carries %d assumptions: %v", name, len(measure.Assumptions), measure.Assumptions)
 				}
-				want := analysis.Dimension{
-					Name:       testCase.parameter,
-					Symbol:     testCase.symbol,
-					Definition: testCase.symbol + " = 1 + abs(" + testCase.parameter + ")",
-				}
-				if measure.Dimension.Symbol != testCase.symbol || measure.Dimension.Definition != want.Definition {
-					t.Errorf("%s is stated in %+v, want %+v", name, measure.Dimension, want)
+				if measure.Dimension.Symbol != testCase.symbol || measure.Dimension.Definition != definition {
+					t.Errorf("%s is stated in %+v, want symbol %q and definition %q",
+						name, measure.Dimension, testCase.symbol, definition)
 				}
 				if measure.InnerDimension != (analysis.Dimension{}) {
 					t.Errorf("%s states a second size: %+v", name, measure.InnerDimension)
@@ -186,7 +187,6 @@ func TestSignedRecursionStatesPeakLogicalStack(t *testing.T) {
 			if space.Scope != analysis.SpaceScope {
 				t.Errorf("scope = %q, want %q", space.Scope, analysis.SpaceScope)
 			}
-			var evidence strings.Builder
 			if !strings.Contains(strings.Join(space.Additional.Evidence, " "), "at zero") {
 				t.Error("additional space omits the base case")
 			}
@@ -194,8 +194,8 @@ func TestSignedRecursionStatesPeakLogicalStack(t *testing.T) {
 				if strings.TrimSpace(entry) == "" {
 					t.Error("the space evidence holds a blank entry")
 				}
-				evidence.WriteString(entry)
 			}
+			evidence := strings.Join(space.Evidence, " ")
 			for _, fact := range []string{
 				"retain fixed-width data while waiting",
 				"finish constant work after the child returns",
@@ -207,13 +207,13 @@ func TestSignedRecursionStatesPeakLogicalStack(t *testing.T) {
 				"output is Θ(1)",
 				"predicts no physical stack bytes",
 			} {
-				if !strings.Contains(evidence.String(), fact) {
-					t.Errorf("the space evidence does not state %q:\n%s", fact, evidence.String())
+				if !strings.Contains(evidence, fact) {
+					t.Errorf("the space evidence does not state %q:\n%s", fact, evidence)
 				}
 			}
 			// The size's own definition belongs to the record's size field.
-			if strings.Contains(evidence.String(), testCase.symbol+" = 1 + abs(") {
-				t.Errorf("the space evidence restates the size definition:\n%s", evidence.String())
+			if strings.Contains(evidence, testCase.symbol+" = 1 + abs(") {
+				t.Errorf("the space evidence restates the size definition:\n%s", evidence)
 			}
 			if !slices.Equal(space.Evidence, space.Stack.Evidence) {
 				t.Errorf("the record's evidence and the stack measure's evidence differ:\n%q\n%q",
@@ -221,7 +221,7 @@ func TestSignedRecursionStatesPeakLogicalStack(t *testing.T) {
 			}
 			// The bound and the stack measure name one size, and neither is derived
 			// from the other.
-			bound := declarationOf(t, report, testCase.name).Time
+			bound := declaration.Time
 			if bound.Expression != space.Stack.Expression || bound.Dimension != space.Stack.Dimension {
 				t.Errorf("the time bound and the stack measure name different sizes: %v and %v",
 					bound.Dimension, space.Stack.Dimension)
@@ -404,14 +404,14 @@ func TestSignedSizeIsDistinctFromTheClampedSize(t *testing.T) {
 }
 
 func TestSignedSpaceRefusesMalformedRecords(t *testing.T) {
+	// setSize states the size on both measures, which the rule requires to agree.
+	setSize := func(s *analysis.Space, name, symbol, definition string) {
+		dimension := analysis.Dimension{Name: name, Symbol: symbol, Definition: definition}
+		s.Additional.Dimension, s.Stack.Dimension = dimension, dimension
+	}
 	forged := func(symbol string) analysis.Space {
 		record := coherentRecursionSpace(symbol)
-		dimension := analysis.Dimension{
-			Name:       "n",
-			Symbol:     symbol,
-			Definition: symbol + " = 1 + abs(n)",
-		}
-		record.Additional.Dimension, record.Stack.Dimension = dimension, dimension
+		setSize(&record, "n", symbol, symbol+" = 1 + abs(n)")
 		return record
 	}
 	coherent := forged("N")
@@ -427,20 +427,16 @@ func TestSignedSpaceRefusesMalformedRecords(t *testing.T) {
 			s.Additional.Dimension.Definition, s.Stack.Dimension.Definition = "N = n", "N = n"
 		}},
 		{"a definition that defines a number", func(s *analysis.Space) {
-			dimension := analysis.Dimension{Name: "n", Symbol: "N", Definition: "0 = 1 + abs(n)"}
-			s.Additional.Dimension, s.Stack.Dimension = dimension, dimension
+			setSize(s, "n", "N", "0 = 1 + abs(n)")
 		}},
 		{"a symbol that collides with the parameter", func(s *analysis.Space) {
-			dimension := analysis.Dimension{Name: "N", Symbol: "N", Definition: "N = 1 + abs(N)"}
-			s.Additional.Dimension, s.Stack.Dimension = dimension, dimension
+			setSize(s, "N", "N", "N = 1 + abs(N)")
 		}},
 		{"a blank parameter", func(s *analysis.Space) {
-			dimension := analysis.Dimension{Name: "_", Symbol: "N", Definition: "N = 1 + abs(_)"}
-			s.Additional.Dimension, s.Stack.Dimension = dimension, dimension
+			setSize(s, "_", "N", "N = 1 + abs(_)")
 		}},
 		{"a keyword parameter", func(s *analysis.Space) {
-			dimension := analysis.Dimension{Name: "for", Symbol: "N", Definition: "N = 1 + abs(for)"}
-			s.Additional.Dimension, s.Stack.Dimension = dimension, dimension
+			setSize(s, "for", "N", "N = 1 + abs(for)")
 		}},
 		{"stack over another symbol", func(s *analysis.Space) {
 			s.Stack.Dimension.Symbol = "n"

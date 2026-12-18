@@ -59,11 +59,8 @@ func Named(xs Ints) int {
 `
 	report, _ := analyzeSource(t, src)
 	for _, name := range []string{"IndexSum", "SumBoth", "Bump", "Scale", "Named"} {
-		declaration := findResult(t, report, src, analysis.TargetFunction, "func "+name)
-		if declaration == nil {
-			t.Fatalf("no result for %s", name)
-		}
-		if got := describeBound(*declaration); got != "Θ(1 + n)/established" {
+		declaration := declarationOf(t, report, name)
+		if got := describeBound(declaration); got != "Θ(1 + n)/established" {
 			t.Errorf("%s: bound = %s, want Θ(1 + n)/established (reason: %s)",
 				name, got, declaration.Reason)
 		}
@@ -193,137 +190,70 @@ func Sum(xs []int) int {
 	}
 }
 
-// refusalSource is the canonical declaration with one header and one body substituted
-// in, so a refusal case states only what makes it refuse.
-func refusalSource(header, body string) string {
-	return refusalDeclaration("xs []int", "", header, body, "total", "")
+func rangeBodySource(header, body string) string {
+	return rangeFunctionSource("xs []int", "", header, body, "total", "")
 }
 
-// refusalDeclaration builds that declaration with the pieces a case has to vary.
-func refusalDeclaration(params, pre, header, body, closing, after string) string {
+// rangeFunctionSource builds that declaration with the pieces a case has to vary.
+func rangeFunctionSource(params, pre, header, body, closing, after string) string {
 	return "package demo\n\nfunc Total(" + params + ") int {\n\ttotal := 0\n" + pre + "\t" + header +
 		" {\n\t\t" + body + "\n\t}\n\treturn " + closing + "\n}\n" + after
 }
 
-// TestRangeKeyRefusals keeps the rule on its narrow shape. Every fixture is a range
-// loop over the declaration's own slice parameter whose body reaches into the parameter
-// somewhere the rule does not admit, so each loop states no count and no bound. The
-// last fixture is the one case the checker reports a problem in: the declaration's
-// evidence is then incomplete, and the loop is refused with the rest of it.
 func TestRangeKeyRefusals(t *testing.T) {
 	tests := []struct {
-		name, src, anchor string
-		broken            bool
+		name, src string
+		broken    bool
 	}{
+		{name: "an index expression", src: rangeBodySource("for i := range xs", "total += xs[i+1]")},
+		{name: "a constant index", src: rangeBodySource("for i := range xs", "total += xs[0] + i")},
 		{
-			name:   "an index expression",
-			src:    refusalSource("for i := range xs", "total += xs[i+1]"),
-			anchor: "for i := range xs {",
+			name: "another slice",
+			src:  rangeFunctionSource("xs, ys []int", "", "for i := range xs", "total += ys[i]", "total", ""),
 		},
-		{
-			name:   "a constant index",
-			src:    refusalSource("for i := range xs", "total += xs[0] + i"),
-			anchor: "for i := range xs {",
-		},
-		{
-			name:   "another slice",
-			src:    refusalDeclaration("xs, ys []int", "", "for i := range xs", "total += ys[i]", "total", ""),
-			anchor: "for i := range xs {",
-		},
-		{
-			name:   "the value as index",
-			src:    refusalSource("for i, v := range xs", "total += xs[v] + i"),
-			anchor: "for i, v := range xs {",
-		},
-		{
-			name:   "a blank key",
-			src:    refusalSource("for _, i := range xs", "total += xs[i]"),
-			anchor: "for _, i := range xs {",
-		},
-		{
-			name:   "the key mutated",
-			src:    refusalSource("for i := range xs", "i++\n\t\ttotal += xs[i]"),
-			anchor: "for i := range xs {",
-		},
-		{
-			name:   "the slice rebound",
-			src:    refusalSource("for i := range xs", "xs = nil\n\t\ttotal += xs[i]"),
-			anchor: "for i := range xs {",
-		},
-		{
-			name:   "the key shadowed",
-			src:    refusalSource("for i := range xs", "i := i\n\t\ttotal += xs[i]"),
-			anchor: "for i := range xs {",
-		},
-		{
-			name:   "a division of the element",
-			src:    refusalSource("for i := range xs", "total += xs[i] / 2"),
-			anchor: "for i := range xs {",
-		},
-		{
-			name:   "a shift of the element",
-			src:    refusalSource("for i := range xs", "total += xs[i] << 1"),
-			anchor: "for i := range xs {",
-		},
+		{name: "the value as index", src: rangeBodySource("for i, v := range xs", "total += xs[v] + i")},
+		{name: "a blank key", src: rangeBodySource("for _, i := range xs", "total += xs[i]")},
+		{name: "the key mutated", src: rangeBodySource("for i := range xs", "i++\n\t\ttotal += xs[i]")},
+		{name: "the slice rebound", src: rangeBodySource("for i := range xs", "xs = nil\n\t\ttotal += xs[i]")},
+		{name: "the key shadowed", src: rangeBodySource("for i := range xs", "i := i\n\t\ttotal += xs[i]")},
+		{name: "a division of the element", src: rangeBodySource("for i := range xs", "total += xs[i] / 2")},
+		{name: "a shift of the element", src: rangeBodySource("for i := range xs", "total += xs[i] << 1")},
 		{
 			name: "a call over the element",
-			src: refusalSource("for i := range xs", "total += read(xs[i])") +
+			src: rangeBodySource("for i := range xs", "total += read(xs[i])") +
 				"\nfunc read(x int) int { return x }\n",
-			anchor: "for i := range xs {",
 		},
 		{
-			name:   "an early exit",
-			src:    refusalSource("for i := range xs", "if xs[i] == 0 {\n\t\t\tbreak\n\t\t}\n\t\ttotal += xs[i]"),
-			anchor: "for i := range xs {",
+			name: "an early exit",
+			src:  rangeBodySource("for i := range xs", "if xs[i] == 0 {\n\t\t\tbreak\n\t\t}\n\t\ttotal += xs[i]"),
 		},
 		{
-			name:   "a conditional beside the safe assignment",
-			src:    refusalSource("for i := range xs", "if xs[i] > 0 {\n\t\t\ttotal++\n\t\t}\n\t\ttotal += xs[i]"),
-			anchor: "for i := range xs {",
+			name: "a conditional beside the safe assignment",
+			src:  rangeBodySource("for i := range xs", "if xs[i] > 0 {\n\t\t\ttotal++\n\t\t}\n\t\ttotal += xs[i]"),
 		},
 		{
-			name:   "an assignment header",
-			src:    refusalDeclaration("xs []int", "\tindex := 0\n\t", "for index = range xs", "total += xs[index]", "total", ""),
-			anchor: "for index = range xs {",
+			name: "an assignment header",
+			src:  rangeFunctionSource("xs []int", "\tindex := 0\n\t", "for index = range xs", "total += xs[index]", "total", ""),
 		},
+		{name: "an array", src: rangeFunctionSource("xs [4]int", "", "for i := range xs", "total += xs[i]", "total", "")},
+		{name: "a string", src: rangeFunctionSource("xs string", "", "for i := range xs", "total += int(xs[i])", "total", "")},
+		// The one fixture the checker reports a problem in: the declaration's evidence
+		// is then incomplete, and the loop is refused with the rest of it.
 		{
-			name:   "an array",
-			src:    refusalDeclaration("xs [4]int", "", "for i := range xs", "total += xs[i]", "total", ""),
-			anchor: "for i := range xs {",
-		},
-		{
-			name:   "a string",
-			src:    refusalDeclaration("xs string", "", "for i := range xs", "total += int(xs[i])", "total", ""),
-			anchor: "for i := range xs {",
-		},
-		{
-			name:   "an ill-typed declaration",
-			src:    refusalDeclaration("xs []int", "", "for i := range xs", "total += xs[i]", "total + missing", ""),
-			anchor: "for i := range xs {",
+			name: "an ill-typed declaration",
+			src:  rangeFunctionSource("xs []int", "", "for i := range xs", "total += xs[i]", "total + missing", ""),
+
 			broken: true,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			report, _ := analyzeSource(t, tt.src)
-			if report.IllTyped != tt.broken {
-				t.Fatalf("the fixture's type errors are not what this case is about: %v", report.TypeErrors)
-			}
-			loop := findLoop(t, report, tt.src, tt.anchor)
-			if loop.Trips != nil {
-				t.Errorf("the loop states a trip count:\n%+v", *loop.Trips)
-			}
-			if loop.Supported() {
-				t.Errorf("the loop reports a bound: %s (%s)", describeBound(loop), loop.Reason)
-			}
+			report := analyzeUpdate(t, tt.src, tt.broken)
+			checkRejectedUpdate(t, report, tt.src, "for ")
 		})
 	}
 }
 
-// TestRangeKeyPermissionStaysInsideTheLoop covers the scope of the extension: the key
-// admits one element of the ranged parameter inside the proved body and nowhere else.
-// In each fixture the declaration keeps its unknown while the loops keep their own
-// proofs, because the permission is carried on the body check alone.
 func TestRangeKeyPermissionStaysInsideTheLoop(t *testing.T) {
 	// provedLoop is the one indexed body the rule admits, placed in each fixture
 	// somewhere the rule does not cover.
@@ -337,19 +267,19 @@ func TestRangeKeyPermissionStaysInsideTheLoop(t *testing.T) {
 		anchors       []string
 	}{
 		{
-			name: "an index before the loop", fn: "func Peek",
+			name: "an index before the loop", fn: "Peek",
 			src: "package demo\n\nfunc Peek(xs []int) int {\n\tfirst := xs[0]\n\ttotal := 0" + provedLoop +
 				"\treturn total + first\n}\n",
 			anchors: []string{"for i := range xs {"},
 		},
 		{
-			name: "an index after the loop", fn: "func Peek",
+			name: "an index after the loop", fn: "Peek",
 			src: "package demo\n\nfunc Peek(xs []int) int {\n\ttotal := 0" + provedLoop +
 				"\tfirst := xs[0]\n\treturn total + first\n}\n",
 			anchors: []string{"for i := range xs {"},
 		},
 		{
-			name: "an index between two loops", fn: "func Seq",
+			name: "an index between two loops", fn: "Seq",
 			src: "package demo\n\nfunc Seq(xs, ys []int) int {\n\ttotal := 0" + provedLoop +
 				"\ttotal += ys[0]\n\tfor j := range ys {\n\t\ttotal += ys[j]\n\t}\n\treturn total\n}\n",
 			anchors: []string{"for i := range xs {", "for j := range ys {"},
@@ -358,13 +288,10 @@ func TestRangeKeyPermissionStaysInsideTheLoop(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			report, _ := analyzeSource(t, tt.src)
-			declaration := findResult(t, report, tt.src, analysis.TargetFunction, tt.fn)
-			if declaration == nil {
-				t.Fatalf("no result for %s", tt.fn)
-			}
+			declaration := declarationOf(t, report, tt.fn)
 			if declaration.Supported() {
 				t.Errorf("the declaration lifted a bound past an index outside the loop: %s (%s)",
-					describeBound(*declaration), declaration.Reason)
+					describeBound(declaration), declaration.Reason)
 			}
 			for _, anchor := range tt.anchors {
 				loop := findLoop(t, report, tt.src, anchor)
@@ -394,20 +321,16 @@ func Both(xs, ys []int) int {
 }
 `
 	report, _ := analyzeSource(t, src)
-	declaration := findResult(t, report, src, analysis.TargetFunction, "func Both")
-	if declaration == nil {
-		t.Fatal("no result for Both")
-	}
-	if got := describeBound(*declaration); got != "Θ(1 + n + m)/established" {
+	declaration := declarationOf(t, report, "Both")
+	if got := describeBound(declaration); got != "Θ(1 + n + m)/established" {
 		t.Errorf("Both: bound = %s, want Θ(1 + n + m)/established (reason: %s)", got, declaration.Reason)
 	}
 }
 
 // TestNestedRangesDoNotGainTheRangeKeyAccess keeps the extension out of nested ranges:
-// the inner body is checked against a state that carries no key for the outer index, so
-// an indexed access there leaves both loops unproved exactly as before. The sum reads
-// the outer index so that the fixture is well typed and the inner loop is the only
-// thing under test.
+// the inner body is checked against a state that carries no key for the outer index. The
+// sum reads the outer index so that the fixture is well typed and the inner loop is the
+// only thing under test.
 func TestNestedRangesDoNotGainTheRangeKeyAccess(t *testing.T) {
 	const src = `package demo
 
@@ -421,16 +344,9 @@ func Nested(xs, ys []int) int {
 	return total
 }
 `
-	report, _ := analyzeSource(t, src)
-	if report.IllTyped {
-		t.Fatalf("invalid fixture: %v", report.TypeErrors)
-	}
+	report := analyzeUpdate(t, src, false)
 	for _, anchor := range []string{"for i := range xs {", "for j := range ys {"} {
-		loop := findLoop(t, report, src, anchor)
-		if loop.Trips != nil || loop.Supported() {
-			t.Errorf("the loop at %q states a proof nested ranges do not have:\n%s", anchor,
-				dumpResults(report))
-		}
+		checkRejectedUpdate(t, report, src, anchor)
 	}
 }
 
@@ -450,12 +366,6 @@ func FixedBody(xs []int) int {
 	return total
 }
 `
-	report, _ := analyzeSource(t, src)
-	if report.IllTyped {
-		t.Fatalf("invalid fixture: %v", report.TypeErrors)
-	}
-	loop := findLoop(t, report, src, "for i := range xs {")
-	if loop.Trips != nil || loop.Supported() {
-		t.Errorf("the fixed-body range states a proof it does not have:\n%s", dumpResults(report))
-	}
+	report := analyzeUpdate(t, src, false)
+	checkRejectedUpdate(t, report, src, "for i := range xs {")
 }
