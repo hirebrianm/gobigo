@@ -83,10 +83,21 @@ func guardReturn(statement ast.Stmt) *ast.ReturnStmt {
 // require a direct nil test in the condition.
 func (a *analyzer) guardSignature(declaration *ast.FuncDecl, condition ast.Expr) bool {
 	function, ok := a.evidence.defs[declaration.Name].(*types.Func)
-	if !ok || !scalarResult(function) {
+	if !ok {
 		return false
 	}
-	parameters := function.Signature().Params()
+	signature := function.Signature()
+	if !scalarSignature(signature) {
+		return false
+	}
+	if signature.Recv() != nil {
+		if declaration.Recv == nil || !a.fixedCostReceiver(declaration, function) {
+			return false
+		}
+	} else if declaration.Recv != nil {
+		return false
+	}
+	parameters := signature.Params()
 	var tested map[*types.Var]bool
 	for index := 0; index < parameters.Len(); index++ {
 		parameter := parameters.At(index)

@@ -22,6 +22,7 @@ func bothWays(lo, hi int) int { if lo > hi { return lo } else { return hi }; ret
 
 // Conditions and returns the rules do cover: a boolean parameter, a named
 // integer type, calls of a scalar leaf, and reads carried as assumptions.
+func (r Rank) own() int { if r < 0 { return 0 }; return int(r) }
 func sign(ok bool) int { if !ok { return 0 }; return 1 }
 func rank(r Rank) int { if r < 0 { return -1 }; return 1 }
 func leafy(a, b int) int { if a > b { return twice(a) }; return twice(b) }
@@ -42,7 +43,6 @@ func mystery() int
 func words(word string) int { if word { return 1 }; return 0 }
 func pairedArm(lo, hi int) int { if lo > hi { return lo, hi }; return hi }
 func pairedElse(lo, hi int) int { if lo > hi { return lo }; return hi, hi }
-func (r Rank) own() int { if r < 0 { return 0 }; return int(r) }
 func generic[T ~int](a, b T) int { if a > b { return 1 }; return 0 }
 func spread(a int, rest ...int) int { if a > 0 { return 1 }; return 0 }
 func anonymous(int, int) int { if true { return 1 }; return 0 }
@@ -98,7 +98,7 @@ func TestGuardReturnConstantTime(t *testing.T) {
 		{"func words", boundUnknown},
 		{"func pairedArm", boundUnknown},
 		{"func pairedElse", boundUnknown},
-		{"func (r Rank) own", boundUnknown},
+		{"func (r Rank) own", conditionalBound},
 		{"func generic", boundUnknown},
 		{"func spread", boundUnknown},
 		{"func anonymous", boundUnknown},
@@ -199,5 +199,56 @@ func TestGuardReturnLeavesLocalFactsUnchanged(t *testing.T) {
 		t.Fatal("no statement result for the guarded return of clamp")
 	} else if describeBound(*arm) != establishedBound {
 		t.Errorf("the guarded return reports %s, want %s", describeBound(*arm), establishedBound)
+	}
+}
+
+func TestGuardedMethods(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{"active condition", decl(
+			"type Row struct{ Count int; Active bool }",
+			"func (a *Row) Choose() int { if a.Active { return a.Count }; return 0 }",
+		), establishedBound},
+		{"nil guard", decl(
+			"type Row struct{ Count int; Active bool }",
+			"func (a *Row) Choose() int { if a == nil { return 0 }; return a.Count }",
+		), conditionalBound},
+		{"scalar receiver", decl(
+			"type Rank int",
+			"func (a Rank) Choose() Rank { if a < 0 {return -a}; return a }",
+		), establishedBound},
+		{"value receiver", decl(
+			"type Row struct{ Count int; Active bool }",
+			"func (a Row) Choose() int { if a.Active {return a.Count};return 0 }",
+		), boundUnknown},
+		{"generic receiver", decl(
+			"type Row[T any] struct{ Count int; Active bool }",
+			"func (a *Row[T]) Choose() int { if a.Active {return a.Count};return 0 }",
+		), boundUnknown},
+		{"callback return arm", decl(
+			"type Row struct{ Count int; Active bool }",
+			"func apply(f func() int) int { return f() }",
+			"func (a *Row) Choose() int { if a.Active { return apply(func() int { return a.Count }) }; return 0 }",
+		), boundUnknown},
+		{"free function call", decl(
+			"type Row struct{ Count int }",
+			"func (a *Row) Value() int {if a.Count<0{return 0};return a.Count}",
+			"func Choose(a *Row) int { return a.Value() }",
+		), boundUnknown},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, tc.src)
+			if report.IllTyped {
+				t.Fatalf("unexpected type errors: %v", report.TypeErrors)
+			}
+			got := describeBound(declarationOf(t, report, "Choose"))
+			if got != tc.want {
+				t.Fatalf("describeBound(Choose) = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

@@ -61,11 +61,15 @@ func (a *analyzer) leafBody(declaration *ast.FuncDecl) bool {
 	return constantPerExecution(a.classifyStatement(closing))
 }
 
-// scalarResult checks the signature requirements common to scalar
-// storage and direct call analysis. Each rule checks its own parameters.
+// Direct calls, recursion and storage proofs require a free function.
 func scalarResult(function *types.Func) bool {
 	signature := function.Signature()
-	if signature == nil || signature.Recv() != nil || signature.Variadic() {
+	return scalarSignature(signature) && signature.Recv() == nil
+}
+
+// The guard rule shares the result checks and validates receivers separately.
+func scalarSignature(signature *types.Signature) bool {
+	if signature == nil || signature.Variadic() {
 		return false
 	}
 	if typeParams := signature.TypeParams(); typeParams != nil && typeParams.Len() > 0 {

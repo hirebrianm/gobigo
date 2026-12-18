@@ -457,8 +457,36 @@ independently. A call with unknown cost on either path keeps the function's time
 Assumptions about built-ins such as `len` or `cap` carry through to the function.
 
 This rule covers a single `if` without an initializer and one return per path. It requires
-a non-generic, non-variadic function with named parameters and one unnamed, fixed-width
+a non-generic, non-variadic function or [method](#guarded-methods) with named parameters and one unnamed, fixed-width
 scalar result. The bound applies to the function. The standalone `if` stays unknown.
+
+### Guarded methods
+
+A method can use the same [single guard](#one-scalar-guard-return) when its
+receiver has a fixed cost. For example, an inactive queue can report zero
+without inspecting any entries.
+
+```go
+package demo
+
+type Queue struct {
+    active bool
+    count  int
+}
+
+func (q *Queue) Size() int {
+    if q.active {
+        return q.count
+    }
+    return 0
+}
+```
+
+`Size` takes `Θ(1)` time per invocation. Passing the pointer and reading either
+field take constant time. Both returns must qualify, even if one is rarely used.
+This rule accepts the same [receiver types](#constant-string-returns) as the
+constant string return rule. Calls through a method selector still have unknown
+cost at the call site.
 
 ### Comparisons with nil
 
