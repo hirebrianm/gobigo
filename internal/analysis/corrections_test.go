@@ -457,11 +457,8 @@ func TestWideExpressionReasonsStayCompact(t *testing.T) {
 // TestVarDeclarationsInsideBodiesNeedSupportedStorage covers var declarations
 // inside a function body.
 //
-// Reasoning: a var declaration costs what it stores, so the declared storage must
-// be the fixed-width kind the rules account for, whether the value comes from an
-// initializer or from the zero value. An array, a slice header, and a map all
-// describe storage whose size is not fixed by its type, so declaring one is not a
-// bound the rules can defend on the strength of the statement's syntax alone.
+// An array has a fixed length, but the rule only covers scalar stores.
+// Arrays, slices and maps all fall outside it, even with no initializer.
 func TestVarDeclarationsInsideBodiesNeedSupportedStorage(t *testing.T) {
 	const src = `package demo
 
@@ -620,4 +617,40 @@ func measureReasons(t *testing.T, terms int) reasonTotals {
 		totals.total += len(result.Reason)
 	}
 	return totals
+}
+
+func TestLocalVariableGroups(t *testing.T) {
+	for _, tc := range []struct {
+		name, decls, body, want string
+		assumptions             int
+		zero, explicit          bool
+	}{
+		{"one zero", "var x int", "return x", establishedBound, 0, true, false},
+		{"zero group", "var (x,y int; z int)", "return x+y+z", establishedBound, 0, true, false},
+		{"explicit group", "var (x,y=1,2;z=x+y)", "return z", establishedBound, 0, false, true},
+		{"both", "var (x int;y=x+1)", "return y", establishedBound, 0, true, true},
+		{"assumptions", "var (x=len(xs);y int;z=cap(xs))", "return x+y+z", conditionalBound, 2, true, true},
+		{"callback", "var (x int; y=f(); z int)", "return x+y+z", boundUnknown, 0, false, false},
+		{"aggregate", "var (x int;y [8]int)", "return x+y[0]", boundUnknown, 0, false, false},
+		{"multi-value call", "var (x,y=pair();z int)", "return x+y+z", boundUnknown, 0, false, false},
+		{"empty", "var ()", "return 0", boundUnknown, 0, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := decl("var pair func()(int,int)", "func Total(xs []int,f func()int)int{"+tc.decls+";"+tc.body+"}")
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped {
+				t.Fatalf("unexpected type errors: %v", report.TypeErrors)
+			}
+			statement := resultAt(t, report, src, tc.decls)
+			for _, r := range []analysis.Result{statement, declarationOf(t, report, "Total")} {
+				if describeBound(r) != tc.want || len(r.Time.Assumptions) != tc.assumptions {
+					t.Errorf("%s = %s assuming %v, want %s with %d assumptions", r.Kind, describeBound(r), r.Time.Assumptions, tc.want, tc.assumptions)
+				}
+			}
+			text := strings.Join(statement.Time.Evidence, " ")
+			if strings.Contains(text, "zero") != tc.zero || strings.Contains(text, "initializer") != tc.explicit {
+				t.Errorf("wrong initialization evidence: %q", text)
+			}
+		})
+	}
 }

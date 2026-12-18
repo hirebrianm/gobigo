@@ -31,6 +31,28 @@ when the cost of `fetch` is unknown. This rule covers numeric and boolean scalar
 types, including named types and aliases. It excludes strings, slices, interfaces,
 pointers and type parameters. It gives no storage bound.
 
+### Local variables
+
+A local `var` declaration can group several scalar variables. GoBigO checks
+each variable and includes the cost of every initializer.
+
+```go
+package demo
+
+func FreeSlots(xs []int) int {
+    var (
+        used = len(xs)
+        allocated = cap(xs)
+    )
+    return allocated - used
+}
+```
+
+The declaration and the function take conditional `Θ(1)` time. Both
+assume `len` and `cap` are the built-ins. A declaration such as `var count int`
+starts at zero without evaluating an initializer. One unsupported initializer
+or a non-scalar variable leaves the cost of the group unknown.
+
 ### Slice capacity
 
 **A capacity read is one descriptor load.** Save this example as `capacity.go`.

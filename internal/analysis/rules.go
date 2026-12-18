@@ -673,48 +673,54 @@ func (a *analyzer) enclosingResults(stmt ast.Stmt) (*ast.FieldList, bool) {
 	}
 }
 
-// classifyDecl classifies a declaration inside a function body.
-//
-// Only a var declaration is executable here; a type or constant declaration
-// costs nothing at run time but is not an operation this package classifies, so
-// it is reported as unsupported rather than silently constant.
-//
-// A declaration with no initializer stores the zero value of what it declares,
-// which is one fixed-width store per name when the declared storage is scalar and
-// is not bounded at all when it is not — the declared type decides, exactly as it
-// does for an initializer.
+// A local var group does a fixed amount of work if every name holds
+// a scalar and every explicit initializer has constant cost. Each
+// specification without an initializer supplies zero values.
 func (a *analyzer) classifyDecl(decl *ast.DeclStmt) classification {
 	generic, ok := decl.Decl.(*ast.GenDecl)
 	if !ok || generic.Tok != token.VAR {
 		return unknown("declaration inside a function body is not a supported constant-time operation")
 	}
-	if len(generic.Specs) != 1 {
-		return unknown("multi-spec var declaration is not a supported constant-time operation")
-	}
-	spec, ok := generic.Specs[0].(*ast.ValueSpec)
-	if !ok {
+	if len(generic.Specs) == 0 {
 		return unknown("var declaration is not a supported constant-time operation")
 	}
 	var failed causeSet
 	var children []classification
-	for _, value := range spec.Values {
-		child := a.classifyExpr(value)
-		children = append(children, child)
-		failed.add(child)
-	}
-	for _, name := range spec.Names {
-		if !a.declaredScalar(name) {
-			failed.addCause(fmt.Sprintf("the declared %s holds storage that is not fixed-width", name.Name))
+	var hasZero, hasValues bool
+	for _, item := range generic.Specs {
+		spec, ok := item.(*ast.ValueSpec)
+		if !ok || len(spec.Names) == 0 {
+			return unknown("var declaration is not a supported constant-time operation")
+		}
+		if len(spec.Values) == 0 {
+			hasZero = true
+		} else {
+			hasValues = true
+			for _, value := range spec.Values {
+				child := a.classifyExpr(value)
+				children = append(children, child)
+				failed.add(child)
+			}
+		}
+		for _, name := range spec.Names {
+			if !a.declaredScalar(name) {
+				failed.addCause(fmt.Sprintf("the declared %s holds storage that is not fixed-width", name.Name))
+			}
 		}
 	}
 	if cause := failed.text(); cause != "" {
 		return unsupported("var declaration is not a supported constant-time operation", cause)
 	}
-	return promote(
-		[]string{"the initializer is a supported fixed-width scalar operation"},
-		"var declaration of supported scalar values",
-		children...,
-	)
+	var evidence string
+	switch {
+	case hasZero && hasValues:
+		evidence = "a fixed number of scalar variables use zero values and constant-time initializers"
+	case hasValues:
+		evidence = "a fixed number of scalar variables have constant-time initializers"
+	default:
+		evidence = "a fixed number of scalar variables receive their zero values"
+	}
+	return promote([]string{evidence}, "var declaration of supported scalar values", children...)
 }
 
 // classifyExpr classifies one expression per evaluation, memoized per node.
