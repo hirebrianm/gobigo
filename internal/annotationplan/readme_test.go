@@ -109,7 +109,7 @@ func Copied(rounds, values []int) int {
 	report := runAnnotate(t, dir, "lifetime.go", annotationplan.Summary, false)
 	requireClean(t, report)
 
-	documented := annotationCodeBlock(t, "../../docs/annotations.md", "**The temporary-buffer reference shape.**")
+	documented := annotationCodeBlock(t, "../../docs/annotations/examples.md", "**The temporary-buffer reference shape.**")
 	published := get(t, path)
 	begin := strings.Index(published, "// gobigo:begin\n")
 	end := strings.Index(published, "// gobigo:end:sep\n")
@@ -132,7 +132,7 @@ func Copied(rounds, values []int) int {
 	}
 }
 
-// annotationCodeBlock returns the first Go code block at or after text in a document.
+// Read the example under one unique label without crossing a section boundary.
 func annotationCodeBlock(t *testing.T, path, text string) string {
 	t.Helper()
 	content, err := os.ReadFile(path) // #nosec G304 -- the document under test.
@@ -140,19 +140,24 @@ func annotationCodeBlock(t *testing.T, path, text string) string {
 		t.Fatalf("read %s: %v", path, err)
 	}
 	doc := string(content)
-	idx := strings.Index(doc, text)
-	if idx < 0 {
+	_, rest, found := strings.Cut(doc, text)
+	if !found {
 		t.Fatalf("%s has no %q paragraph", path, text)
 	}
-	rest := doc[idx:]
+	if strings.Contains(rest, text) {
+		t.Fatalf("%s has a duplicate %q paragraph", path, text)
+	}
+	if section, _, ok := strings.Cut(rest, "\n#"); ok {
+		rest = section
+	}
 	open := strings.Index(rest, "```go\n")
 	if open < 0 {
-		t.Fatalf("the %q paragraph carries no Go code block", text)
+		t.Fatalf("%s: the %q paragraph carries no Go code block", path, text)
 	}
 	rest = rest[open+len("```go\n"):]
 	end := strings.Index(rest, "```\n")
 	if end < 0 {
-		t.Fatalf("the Go code block in the %q paragraph is not closed", text)
+		t.Fatalf("%s: the Go code block in the %q paragraph is not closed", path, text)
 	}
 	return rest[:end]
 }

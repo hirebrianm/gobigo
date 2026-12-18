@@ -11,7 +11,7 @@ Compare how many times a loop runs with how much work one iteration does.
 The `body entries` line in `explain` counts iterations per entry into the loop.
 This frequency can be known even when the total time is unknown.
 `Result.Trips` records the scope, dimension, certainty and evidence on the range
-statement. See [loop cost accounting](../annotations.md#37-loop-cost-accounting).
+statement. See [loop cost accounting](../annotations/model.md#37-loop-cost-accounting).
 
 ### Cumulative work per body statement
 

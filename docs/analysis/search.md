@@ -32,7 +32,7 @@ and looking for `8` takes three. With `n` elements, GoBigO establishes two cases
 
 The size `n = len(values)` describes the number of elements at entry. Go's `range`
 reads the slice directly. A function named `len` cannot change this traversal.
-The [indexed equivalent](../annotations.md#73-linear-traversal-with-early-return-and-input-dependent-paths)
+The [indexed equivalent](../annotations/examples.md#73-linear-traversal-with-early-return-and-input-dependent-paths)
 calls `len` explicitly, so its two bounds depend on that name.
 
 `gobigo check --max-time=constant find.go` exits 3. A budget requires one

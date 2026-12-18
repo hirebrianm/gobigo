@@ -103,7 +103,7 @@ twice.go
 ```
 
 Running `gobigo annotate twice.go` adds both measures to the function summary.
-The following output uses spaces for indentation. See [field order](annotations.md#28-label-vocabulary-and-canonical-order).
+The following output uses spaces for indentation. See [field order](annotations/format.md#28-label-vocabulary-and-canonical-order).
 
 ```go
 package demo

@@ -72,7 +72,7 @@ clone.go
         allocation succeeds
 ```
 
-The [generated summary](../annotations.md#76-slice-allocation-and-copying) includes the input size,
+The [generated summary](../annotations/examples.md#76-slice-allocation-and-copying) includes the input size,
 all three conditional measures and both assumptions. It leaves time unknown and omits total space.
 
 The estimate describes logical backing elements. It does not predict heap bytes, spare capacity, or garbage
@@ -122,7 +122,7 @@ pairs.go
         allocation succeeds
 ```
 
-The [generated summary](../annotations.md#77-map-based-optimization-and-time-space-trade-off)
+The [generated summary](../annotations/examples.md#77-map-based-optimization-and-time-space-trade-off)
 lists the size, both measures and their shared assumptions.
 
 ## Working space for an allocation lifetime
@@ -175,6 +175,6 @@ lengths. Those are the first two of `n`, `m`, `p` and `q` that name neither para
 parameters are already named `n` and `m` states its sizes in `p` and `q` instead.
 
 These estimates describe logical reachability. They exclude heap bytes, spare capacity and the timing
-of garbage collection. The [generated summary](../annotations.md#76-slice-allocation-and-copying)
+of garbage collection. The [generated summary](../annotations/examples.md#76-slice-allocation-and-copying)
 includes both size definitions, all three conditional measures and both assumptions. It leaves time unknown and
 omits total space.

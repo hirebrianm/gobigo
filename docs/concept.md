@@ -144,7 +144,7 @@ or function remains unknown.
 ## 4. Source annotations
 
 The [annotation specification](annotations.md) defines ownership, placement and safe
-editing. Compare the [detail levels](annotations.md#25-detail-levels-and-form-selection)
+editing. Compare the [detail levels](annotations/format.md#25-detail-levels-and-form-selection)
 with [worked examples](annotation-examples.md).
 
 GoBigO recognizes reserved markers on standalone line comments. It validates an entire
@@ -213,15 +213,15 @@ hashing assumptions the expected time requires. It leaves the implementation unc
 
 The reference examples through M6 are implemented.
 
-- M1 — [reversible annotations](annotations.md#71-round-trip-before-annotated-stripped),
+- M1 — [reversible annotations](annotations/examples.md#71-round-trip-before-annotated-stripped),
   the [public CLI](cli.md) in M1.5, and [budget checks and exemptions](check.md) in M1.6.
 - M2 — loop reference cases for linear traversal, independent nested ranges, indexed products and
-  guarded increments. See [loop cost accounting](annotations.md#37-loop-cost-accounting),
-  [logarithmic iteration](annotations.md#74-logarithmic-iteration) and
-  [nested loops](annotations.md#75-nested-loops-over-independent-input-collections).
+  guarded increments. See [loop cost accounting](annotations/model.md#37-loop-cost-accounting),
+  [logarithmic iteration](annotations/examples.md#74-logarithmic-iteration) and
+  [nested loops](annotations/examples.md#75-nested-loops-over-independent-input-collections).
 - M3 — logical storage for scalar functions, slice sums, clones, temporary buffers and frequency maps.
   See [logical storage](analysis/storage.md#logical-storage) and
-  [slice allocation and copying](annotations.md#76-slice-allocation-and-copying).
+  [slice allocation and copying](annotations/examples.md#76-slice-allocation-and-copying).
 - M4 — calls and composition for slice descriptor reads, same-file scalar leaves and the two
   documented standard operations. See [slice capacity](analysis/values.md#slice-capacity),
   [one call, one leaf](analysis/functions.md#one-call-one-leaf) and
@@ -229,11 +229,11 @@ The reference examples through M6 are implemented.
 - M5 — recursion and richer bounds, including halving recursion, equal-pair scans, first-match
   cases and binary carries. See [one halving recursion](analysis/recursion.md#one-halving-recursion),
   [equal-pair scan](analysis.md#equal-pair-scan),
-  [first-match scan](annotations.md#73-linear-traversal-with-early-return-and-input-dependent-paths)
+  [first-match scan](annotations/examples.md#73-linear-traversal-with-early-return-and-input-dependent-paths)
   and [amortized time for binary carries](analysis/recursion.md#amortized-time-for-binary-carries).
 - M6 — educational guidance and runnable exercises. See the
   [example catalog](../examples/README.md), the
-  [map-based trade-off](annotations.md#77-map-based-optimization-and-time-space-trade-off) and
+  [map-based trade-off](annotations/examples.md#77-map-based-optimization-and-time-space-trade-off) and
   [section 6](#6-optimization-guidance).
 
 The [analysis guide](analysis.md) groups supported patterns by topic and explains
@@ -307,7 +307,7 @@ Test standalone files, overlapping selections, directories, recursive patterns a
 paths. Include an unresolved sibling call. The unselected sibling must remain byte-identical.
 Check partial results, read-only previews and stripping without dependency resolution.
 
-The [annotation acceptance matrix](annotations.md#9-acceptance-test-matrix) covers round trips,
+The [annotation acceptance matrix](annotations/verification.md#9-acceptance-test-matrix) covers round trips,
 idempotent refresh, malformed markers and preservation of comments, syntax and formatting.
 Use table-driven tests, real-file integration tests and property checks. Compile the fixtures
 before and after editing. Include race detection and static checks in [QA](development.md).
@@ -316,5 +316,5 @@ before and after editing. Include race detection and static checks in [QA](devel
 
 [Run the examples](../examples/README.md) to compare two ways of counting equal pairs.
 The walkthrough builds the CLI, explains the cost of each approach, previews educational
-comments and tests both algorithms. See the [round trip](annotations.md#71-round-trip-before-annotated-stripped)
+comments and tests both algorithms. See the [round trip](annotations/examples.md#71-round-trip-before-annotated-stripped)
 for a byte-by-byte example of adding and removing annotations.

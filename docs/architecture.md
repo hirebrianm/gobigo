@@ -217,7 +217,7 @@ identical hand-written marker. Inline comments, block comments and text in
 strings never qualify. A valid [budget directive](check.md#excluding-expensive-but-necessary-work)
 belongs to the developer.
 
-Version 1 has six [line forms](annotations.md#22-ownership-grammar-version-1).
+Version 1 has six [line forms](annotations/format.md#22-ownership-grammar-version-1).
 Block members require a valid, non-nested block. A declared separator must
 be an actual empty line. An unresolved block protects the remaining source.
 Near misses produce notices. A malformed region prevents edits to the file.
@@ -271,12 +271,13 @@ failing any check is refused and the original bytes are returned.
 
 Insertion requires an annotation-free snapshot. Preserved near misses are
 allowed. Existing owned units must first pass through the removal path.
-See the [byte-for-byte round trip](annotations.md#71-round-trip-before-annotated-stripped).
+See the [byte-for-byte round trip](annotations/examples.md#71-round-trip-before-annotated-stripped).
 
 ## In-memory annotation refresh
 
 **`annotate.Refresh`** ([refresh.go](../internal/annotate/refresh.go)) composes the earlier
-components into the refresh lifecycle of specification section 4.4. Annotating a file that
+components into the refresh lifecycle of [specification section 4.4](annotations/lifecycle.md#44-refresh-lifecycle).
+Annotating a file that
 may already carry annotations replaces them rather than appending.
 
 The engine strips owned units in memory and discovers syntax again. Each request must target
@@ -304,7 +305,7 @@ The formatter never supplies replacement source.
 **`preview.Unified`** ([preview.go](../internal/preview/preview.go), [diff.go](../internal/preview/diff.go)) renders
 the diff the dry-run previews print, so `annotate` and `strip` share one presentation. It reads and writes nothing,
 runs no external tool, and never modifies its inputs. Identical bytes return no output, the same condition
-as specification section 4.4 step 6 performing no write.
+as [specification section 4.4](annotations/lifecycle.md#44-refresh-lifecycle) step 6 performing no write.
 
 **Deterministic.** No timestamps, colors, locale or randomness. A hunk carries three lines of
 context, overlapping context windows merge into one, and a run of changes reports its
@@ -338,7 +339,8 @@ one selected file. [Eligibility](../internal/writeback/eligibility.go) decides w
 
 **An unchanged file is skipped.** When the file still holds the analyzed bytes and the
 candidate equals them, nothing happens and the result reports no change. The directory entry,
-modification time and permission bits are kept (specification section 4.4 step 6).
+modification time and permission bits are kept
+([specification section 4.4](annotations/lifecycle.md#44-refresh-lifecycle) step 6).
 
 **Eligibility.** The target must be an existing, writable regular file at the absolute,
 canonical, physical path `internal/paths` documents. Symbolic links, directories, FIFOs,

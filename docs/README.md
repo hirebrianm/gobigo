@@ -16,6 +16,7 @@ Start with the [quickstart](../README.md#quickstart) or [run the examples](../ex
 | Find new budget violations between revisions | [Compare two reports](check.md#compare-two-revisions) |
 | Preview, insert or remove comments | [Annotation commands](cli.md#annotate-and-strip-commands) |
 | See what generated comments look like | [Annotated examples](annotation-examples.md) |
+| Check ownership and placement rules | [Lifecycle](annotations/lifecycle.md) and [safety](annotations/safety.md) |
 
 ## Contribute
 

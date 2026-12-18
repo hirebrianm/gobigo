@@ -72,7 +72,7 @@ the input is empty. Look for these equations in the outer loop's explanation.
 ```
 
 The proof assumes the built-in `len`. An unchecked file could shadow it,
-so a constant-time budget stays inconclusive. See [loop annotations](annotations.md#75-nested-loops-over-independent-input-collections)
+so a constant-time budget stays inconclusive. See [loop annotations](annotations/examples.md#75-nested-loops-over-independent-input-collections)
 for the counts and derivation at each detail level.
 
 ### Trading memory for fewer comparisons
