@@ -10,13 +10,20 @@ import (
 // The body may start with short declarations and each guard may declare
 // its own variables. A sequence of early returns may end with an
 // else-if chain. Once an else appears, no statements may follow the chain.
+// The result is a fixed-width scalar or the predeclared builtin string.
 func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool) {
 	if declaration == nil || declaration.Body == nil {
 		return classification{}, false
 	}
 	list := declaration.Body.List
 	prefix, first := guardStart(list)
-	if first == nil || !a.guardSignature(declaration, first.Cond) || a.declarationHasProblems(declaration) {
+	if first == nil || a.declarationHasProblems(declaration) {
+		return classification{}, false
+	}
+	// One signature check serves both result kinds. A string is never a
+	// fixed-width scalar, so the two result shapes are disjoint.
+	returnsString, ok := a.guardSignature(declaration, first.Cond)
+	if !ok {
 		return classification{}, false
 	}
 	// Keep only the assumptions. Each path can be checked as we reach it.
@@ -27,6 +34,15 @@ func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool
 		}
 		assumptions = appendAssumptions(assumptions, part.assumptions...)
 		return true
+	}
+	// A string return qualifies as a copy of one fixed-size descriptor. The
+	// declaration proof is whole-body only, so it never records a statement
+	// result for these returns and leaves their standalone cost alone.
+	acceptReturn := func(statement *ast.ReturnStmt) bool {
+		if returnsString {
+			return a.stringReturnQualifies(statement.Results[0])
+		}
+		return accept(a.classifyStatement(statement))
 	}
 	for _, decl := range list[:prefix] {
 		if !accept(a.classifyStatement(decl)) {
@@ -43,7 +59,7 @@ func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool
 		stmt := list[0]
 		list = list[1:]
 		if ret, ok := stmt.(*ast.ReturnStmt); ok {
-			if len(list) != 0 || len(ret.Results) != 1 || !accept(a.classifyStatement(ret)) {
+			if len(list) != 0 || len(ret.Results) != 1 || !acceptReturn(ret) {
 				return classification{}, false
 			}
 			break
@@ -61,7 +77,7 @@ func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool
 			declared = true
 		}
 		guarded := guardReturn(branch.Body)
-		if guarded == nil || !accept(a.classifyExpr(branch.Cond)) || !accept(a.classifyStatement(guarded)) {
+		if guarded == nil || !accept(a.classifyExpr(branch.Cond)) || !acceptReturn(guarded) {
 			return classification{}, false
 		}
 		guards++
@@ -76,13 +92,13 @@ func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool
 			continue
 		}
 		ret := guardReturn(branch.Else)
-		if ret == nil || !accept(a.classifyStatement(ret)) {
+		if ret == nil || !acceptReturn(ret) {
 			return classification{}, false
 		}
 		break
 	}
 
-	evidence, reason := guardExplanation(declaration.Name.Name, guards, declared)
+	evidence, reason := guardExplanation(declaration.Name.Name, guards, declared, returnsString)
 	if len(assumptions) > 0 {
 		return conditionalConstant(evidence, assumptions, reason), true
 	}
@@ -124,26 +140,51 @@ func guardReturn(statement ast.Stmt) *ast.ReturnStmt {
 	return closing
 }
 
-// Scalars, slices and strings pass in constant time. Each use in the
-// condition and returns still needs its own proof. Other references
-// require a direct nil test in the condition.
-func (a *analyzer) guardSignature(declaration *ast.FuncDecl, condition ast.Expr) bool {
+// guardSignature checks the guard shape and reports whether the single result
+// is the predeclared builtin string. Scalars, slices and strings pass in
+// constant time; other references require a direct nil test in the condition.
+// A string is never a fixed-width scalar, so scalarSignature and the string
+// result checks are disjoint.
+func (a *analyzer) guardSignature(declaration *ast.FuncDecl, condition ast.Expr) (returnsString, ok bool) {
 	function, ok := a.evidence.defs[declaration.Name].(*types.Func)
 	if !ok {
-		return false
+		return false, false
 	}
 	signature := function.Signature()
-	if !scalarSignature(signature) {
-		return false
+	if signature.Variadic() || signature.TypeParams().Len() != 0 || signature.Results().Len() != 1 {
+		return false, false
 	}
-	if signature.Recv() != nil {
-		if declaration.Recv == nil || !a.fixedCostReceiver(declaration, function) {
-			return false
-		}
-	} else if declaration.Recv != nil {
-		return false
+	if !a.guardReceiverEligible(declaration, function) {
+		return false, false
 	}
-	parameters := signature.Params()
+	if !a.guardParametersEligible(function, condition) {
+		return false, false
+	}
+	if scalarSignature(signature) {
+		return false, true
+	}
+	results := declaration.Type.Results
+	if results == nil || len(results.List) != 1 || len(results.List[0].Names) != 0 ||
+		!a.isPredeclared(results.List[0].Type, types.Typ[types.String]) {
+		return false, false
+	}
+	return true, true
+}
+
+// guardReceiverEligible checks that the declaration and the signature agree on
+// the receiver and that passing the receiver takes fixed cost.
+func (a *analyzer) guardReceiverEligible(declaration *ast.FuncDecl, function *types.Func) bool {
+	if function.Signature().Recv() != nil {
+		return declaration.Recv != nil && a.fixedCostReceiver(declaration, function)
+	}
+	return declaration.Recv == nil
+}
+
+// guardParametersEligible applies the guard's parameter rules: scalars, slices
+// and strings pass in constant time, and any other reference needs a direct nil
+// test in the condition.
+func (a *analyzer) guardParametersEligible(function *types.Func, condition ast.Expr) bool {
+	parameters := function.Signature().Params()
 	var tested map[*types.Var]bool
 	for index := 0; index < parameters.Len(); index++ {
 		parameter := parameters.At(index)
@@ -164,6 +205,22 @@ func (a *analyzer) guardSignature(declaration *ast.FuncDecl, condition ast.Expr)
 	return true
 }
 
+// stringReturnQualifies reports whether one guard return hands back a string
+// without traversing its contents: a literal or a known string constant, or an
+// existing string variable or field whose checked type is exactly the builtin
+// string after aliases. Selectors, indexes, dereferences and calls beyond a
+// rooted field path are not returned here.
+func (a *analyzer) stringReturnQualifies(returned ast.Expr) bool {
+	if a.fixedStringOperand(ast.Unparen(returned)) {
+		return true
+	}
+	if a.rootedVariable(returned) == nil {
+		return false
+	}
+	typ := a.evidence.typeOf(returned)
+	return typ != nil && types.Identical(types.Unalias(typ), types.Typ[types.String])
+}
+
 // Match by variable identity. A test of p.next says nothing about p itself.
 func (a *analyzer) nilTestedParameters(condition ast.Expr) map[*types.Var]bool {
 	tests := map[*types.Var]bool{}
@@ -182,7 +239,10 @@ func (a *analyzer) nilTestedParameters(condition ast.Expr) map[*types.Var]bool {
 	return tests
 }
 
-func guardExplanation(name string, guards int, declared bool) ([]string, string) {
+func guardExplanation(name string, guards int, declared, returnsString bool) ([]string, string) {
+	if returnsString {
+		return guardStringExplanation(name, guards, declared)
+	}
 	switch {
 	case declared:
 		return []string{
@@ -196,6 +256,30 @@ func guardExplanation(name string, guards int, declared bool) ([]string, string)
 			"the source fixes the maximum number of conditions tested",
 			"each condition and every possible return takes constant time",
 		}, name + " tests a bounded number of conditions and executes one return, so the call takes Θ(1)"
+	}
+}
+
+// stringReturnClause states what every guard return of a string result does.
+const stringReturnClause = "every possible return copies one fixed-size string descriptor without traversing its contents"
+
+func guardStringExplanation(name string, guards int, declared bool) ([]string, string) {
+	switch {
+	case declared:
+		return []string{
+			"the source bounds how many short declarations and conditions can run",
+			"each short declaration and condition takes constant time, and " + stringReturnClause,
+		}, name + " takes Θ(1) time because the short declarations and tests have bounded cost and every return copies one fixed-size string descriptor"
+	case guards == 1:
+		return []string{
+			"the function tests one boolean condition without an initializer",
+			"the second return follows the if or appears in its else block",
+			"the condition has constant cost and " + stringReturnClause,
+		}, name + " tests one condition and takes one of two paths. Each return copies one fixed-size string descriptor, so the call takes Θ(1)"
+	default:
+		return []string{
+			"the source fixes the maximum number of conditions tested",
+			stringReturnClause,
+		}, name + " tests a bounded number of conditions and copies one fixed-size string descriptor, so the call takes Θ(1)"
 	}
 }
 

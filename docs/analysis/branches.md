@@ -155,6 +155,36 @@ must have constant cost. Assumptions from any path apply to the declaration.
 For parameters admitted by a [nil test](#comparisons-with-nil), that test
 must appear in the first condition.
 
+### Guarded string returns
+
+A guard can return one unnamed result of the built-in string type. Every
+path must return a literal, a known string constant, an existing string
+variable or a field reached from a variable.
+
+```go
+package demo
+
+// OrDefault returns s, or "none" when s is empty.
+func OrDefault(s string) string {
+    if s == "" {
+        return "none"
+    }
+    return s
+}
+```
+
+`OrDefault` takes `Θ(1)` time per call. The condition compares against a fixed
+constant, and each return copies one fixed-size string descriptor. The same rule
+covers chained guards, an `else` arm, a short declaration or initializer, and a
+[guarded method](#guarded-methods), including a nil test on a pointer receiver.
+Assumptions from a built-in such as `len` carry through as they do for a scalar
+guard.
+
+The proof applies to the whole function. Returning a concatenation, a call
+result, an indexed value or an explicit dereference keeps the cost unknown.
+The condition can still use a supported call such as `len(s)` or read a
+field through a pointer. Comparing two variable strings stays unknown.
+
 ## Receivers and references
 
 ### Guarded methods
