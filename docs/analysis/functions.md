@@ -36,6 +36,12 @@ For example, `Add(x, 1)` qualifies when `Add` returns the sum of two integers.
 `Add(x, len(xs))` stays unknown because the cost of `len(xs)` is conditional.
 A single call supplying several results also falls outside this rule.
 
+A leaf can use numeric and Boolean constants whose values the type checker
+knows. With `const limit = 10`, a helper returning `x < limit` can qualify.
+Changing the declaration to `var limit = 10` makes the helper read mutable
+package storage and leaves the call unknown. GoBigO checks what each name
+refers to, including `true` and `false`.
+
 A third function calling `Next` would still see an unknown call cost because
 `Next` calls another function. With [package analysis](../cli.md#package-analysis), moving `Twice` into
 an active sibling file preserves the call bound. Only `Twice` meets the storage rule.

@@ -629,3 +629,59 @@ func TestScalarArgumentPosition(t *testing.T) {
 		wantUnknown(t, onlyResultAt(t, report, src, tc.call, analysis.TargetExpression, ""), tc.reason)
 	}
 }
+
+func TestScalarConstantOperands(t *testing.T) {
+	for _, tc := range []struct{ name, definitions, call, want string }{
+		{"literal truth", "func Ready()bool{return true}", "Ready()", establishedBound},
+		{"literal falsehood", "func Ready()bool{return false}", "Ready()", establishedBound},
+		{"named cutoff", "const limit=10; func Ready(n int)bool{return n<limit}", "Ready(x)", establishedBound},
+		{"named type", "type Scale int; const small Scale=2; func Ready(n Scale)bool{return n<small}", "Ready(1)", establishedBound},
+		{"constant formula", "const K=2*3;func Ready(n int)bool{return (n+K)<10}", "Ready(x)", establishedBound},
+		{"variable cutoff", "var limit=10;func Ready(n int)bool{return n<limit}", "Ready(x)", boundUnknown},
+		{"shadowed truth", "var true bool;func Ready()bool{return true}", "Ready()", boundUnknown},
+		{"unsafe quotient", "const K=2;func Ready(n int)bool{return n/K<10}", "Ready(x)", boundUnknown},
+		{"unsafe shift", "const K=2;func Ready(n int)bool{return n<<K<10}", "Ready(x)", boundUnknown},
+		{"text constant", "const s=\"ok\";func Ready()bool{return s==s}", "Ready()", boundUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := decl("func Caller(x int)bool{return "+tc.call+"}", tc.definitions)
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped {
+				t.Fatalf("type errors: %v", report.TypeErrors)
+			}
+			fn := declarationOf(t, report, "Caller")
+			if got := describeBound(fn); got != tc.want {
+				t.Errorf("got %s, want %s: %s", got, tc.want, fn.Reason)
+			}
+		})
+	}
+}
+
+func TestScalarConstantRange(t *testing.T) {
+	for _, tc := range []struct {
+		binding string
+		known   bool
+	}{{"const", true}, {"var", false}} {
+		src := decl(tc.binding+" scale = 2", "func Sum(a []int)int{total:=0;for _,v:=range a {total+=v*scale};return total}")
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped {
+			t.Fatalf("type errors: %v", report.TypeErrors)
+		}
+		r := declarationOf(t, report, "Sum")
+		if r.Time.Supported() != tc.known || tc.known && (r.Time.Growth != analysis.GrowthLinear || r.Time.Certainty != analysis.CertaintyEstablished) {
+			t.Errorf("%s binding: %v", tc.binding, r)
+		}
+	}
+}
+
+func TestScalarConstantEvidence(t *testing.T) {
+	src := decl("import ext \"example.org/limits\"", "const bound int = ext.Size", "func Limit()int{return bound}", "func Use()int{return Limit()}")
+	report, _ := analyzeSource(t, src)
+	if got := describeBound(declarationOf(t, report, "Use")); got != boundUnknown {
+		t.Fatalf("a call depending on an unresolved value has bound %s", got)
+	}
+	sibling := withSibling(t, "package demo\nfunc Limit()int{return Other}\nfunc Use()int{return Limit()}")
+	if got := describeBound(declarationOf(t, sibling, "Use")); got != establishedBound {
+		t.Fatalf("call with resolved sibling constant has bound %s", got)
+	}
+}

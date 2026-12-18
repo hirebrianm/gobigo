@@ -1079,14 +1079,30 @@ const capShadowAssumption = "the predeclared cap is not shadowed by a declaratio
 // Reading a stored count has a different cost model from a key lookup.
 const mapEntryCountAssumption = "the map implementation maintains an entry count readable in constant time"
 
-// classifyIdent classifies a variable reference.
-//
-// Reading a resolved fixed-width scalar is constant. Reading an aggregate is
-// not classified here, because whether the read copies storage depends on the
-// type; the assignment rules reject such a destination rather than guessing.
+// Leaf and traversal proofs need a known constant. The checker can
+// resolve a constant's type even when its value depends on an unloaded import.
+func (a *analyzer) knownScalarConstant(ident *ast.Ident) bool {
+	if _, ok := a.evidence.object(ident).(*types.Const); !ok {
+		return false
+	}
+	if !a.resolvedScalar(ident) {
+		return false
+	}
+	value := a.evidence.types[ident].Value
+	return value != nil && value.Kind() != gobconstant.Unknown
+}
+
+// A resolved type is enough to charge for a scalar read. The stricter
+// operand rule above also requires a known value.
 func (a *analyzer) classifyIdent(ident *ast.Ident) classification {
 	if !a.resolvedScalar(ident) {
 		return unknown(fmt.Sprintf("%s is not a resolved fixed-width scalar", describe(ident)))
+	}
+	if _, ok := a.evidence.object(ident).(*types.Const); ok {
+		return constant(
+			[]string{"the scalar constant requires no runtime initialization or mutable storage"},
+			"use of a scalar constant",
+		)
 	}
 	return constant(
 		[]string{"the identifier resolves to a fixed-width scalar variable"},

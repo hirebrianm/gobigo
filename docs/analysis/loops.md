@@ -43,6 +43,8 @@ and [two sequential traversals](#two-sequential-traversals).
   functions, type parameters, `[]string` and `[]any` are outside this rule.
 - **Variables.** Omit iteration variables or declare fresh ones. The body
   cannot assign to them or write to storage outside the declaration.
+  A checked numeric or Boolean constant can supply an operand. For example,
+  `total += v * scale` can qualify with `const scale = 2` at package scope.
 - **Completion.** The body must finish with straight-line scalar operations.
   This excludes early exits, branches, calls, blocking operations, `defer`,
   `go`, indexing, dereferencing, division, remainder and shifts.

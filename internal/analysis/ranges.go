@@ -656,7 +656,8 @@ func (a *analyzer) declarationHasProblems(declaration *ast.FuncDecl) bool {
 func (a *analyzer) operandIsScalar(expr ast.Expr, state *traversal) bool {
 	switch node := expr.(type) {
 	case *ast.Ident:
-		return a.isKnownVariable(node, state)
+		// A constant contributes a value without reading mutable storage.
+		return a.isKnownVariable(node, state) || a.knownScalarConstant(node)
 	case *ast.BasicLit:
 		return isNumericLiteral(node)
 	case *ast.BinaryExpr:
