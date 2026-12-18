@@ -156,9 +156,35 @@ three passes through the loop.
 
 Both cases assume the built-in `len`. The midpoint calculation avoids adding
 the endpoints, and either update discards at least half of the remaining
-candidates. GoBigO checks this specific loop and switch. It leaves the
+candidates. GoBigO checks this loop and the `if` spellings below. It leaves the
 [constant budget](../check.md) inconclusive. Sorted input matters for finding
 the key, but the interval shrinks even on unsorted input.
+
+An `if` chain states the same three-way split, and the report carries the same two
+cases for the same names. This is the whole loop.
+
+```go
+    for low <= high {
+        center := low + (high-low)/2
+        if a[center] == key {
+            return center
+        } else if a[center] < key {
+            low = center + 1
+        } else {
+            high = center - 1
+        }
+    }
+```
+
+Two statements work as well, with the match in an `if` of its own that carries no
+`else`, followed by the split. So does the split written first, which compares
+with `<` and then with `>` and returns the midpoint from the final `else`.
+
+The proof covers the whole loop body. An extra statement, an `if` with an
+initialiser of its own, a comparison or an update paired with the wrong endpoint,
+another object, and a return in the wrong place are each a different shape. The
+midpoint stays the same overflow-safe statement, the endpoints stay the same two
+locals, and the search still ends with `return -1`.
 
 ### Half-open binary search
 
