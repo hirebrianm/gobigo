@@ -12,12 +12,16 @@ import (
 func (a *analyzer) composeSwitch(declaration *ast.FuncDecl) (classification, bool) {
 	// The cheap structural refusals come first, so a declaration that is not this
 	// shape never costs a scan of the checker's diagnostics.
-	if declaration == nil || declaration.Body == nil || len(declaration.Body.List) != 1 {
+	if declaration == nil || declaration.Body == nil || len(declaration.Body.List) == 0 || len(declaration.Body.List) > 2 {
 		return classification{}, false
 	}
 	switchStmt, ok := declaration.Body.List[0].(*ast.SwitchStmt)
 	if !ok || switchStmt.Body == nil || switchStmt.Init != nil {
 		return classification{}, false
+	}
+	var fallback ast.Stmt
+	if tail := declaration.Body.List[1:]; len(tail) > 0 {
+		fallback = tail[0]
 	}
 	function, ok := a.evidence.defs[declaration.Name].(*types.Func)
 	if !ok {
@@ -49,13 +53,20 @@ func (a *analyzer) composeSwitch(declaration *ast.FuncDecl) (classification, boo
 		return classification{}, false
 	}
 	stringTag := underlyingOf(input.Type()) == types.Typ[types.String]
-	if !a.switchClauses(switchStmt.Body.List, stringTag, kind) || a.declarationHasProblems(declaration) {
+	fallback, ok = a.switchClauses(switchStmt.Body.List, stringTag, kind, fallback)
+	if !ok || a.declarationHasProblems(declaration) {
 		return classification{}, false
 	}
-	if !stringTag && kind == gobconstant.String {
+	if !a.switchReturn(fallback, kind) {
+		if !a.isTagReturn(fallback, input, signature) {
+			return classification{}, false
+		}
+		return switchConstantCost(declaration.Name.Name, input.Name(), stringTag, true), true
+	}
+	if len(declaration.Body.List) == 1 && !stringTag && kind == gobconstant.String {
 		return constant(switchEvidence(input.Name()), switchReason(declaration.Name.Name, input.Name())), true
 	}
-	return switchConstantCost(declaration.Name.Name, input.Name(), stringTag), true
+	return switchConstantCost(declaration.Name.Name, input.Name(), stringTag, false), true
 }
 
 // switchInput accepts either a value receiver or a single parameter.
@@ -82,30 +93,50 @@ func switchInput(signature *types.Signature) (*types.Var, bool) {
 	return input, isInteger(input.Type()) || underlyingOf(input.Type()) == types.Typ[types.String]
 }
 
-// The declaration's type check rejects duplicate and overflowing cases.
-func (a *analyzer) switchClauses(clauses []ast.Stmt, stringTag bool, kind gobconstant.Kind) bool {
-	defaults, cases := 0, 0
-	for _, statement := range clauses {
-		clause, ok := statement.(*ast.CaseClause)
-		if !ok || len(clause.Body) != 1 || !a.switchReturn(clause.Body[0], kind) {
-			return false
+// One fallback is required. It can be a default clause or an
+// immediate return after the switch, never both.
+func (a *analyzer) switchClauses(clauses []ast.Stmt, stringTag bool, kind gobconstant.Kind, fallback ast.Stmt) (ast.Stmt, bool) {
+	cases := 0
+	for _, stmt := range clauses {
+		clause, ok := stmt.(*ast.CaseClause)
+		if !ok || len(clause.Body) != 1 {
+			return nil, false
 		}
 		if len(clause.List) == 0 {
-			defaults++
+			if fallback != nil {
+				return nil, false
+			}
+			fallback = clause.Body[0]
 			continue
+		}
+		if !a.switchReturn(clause.Body[0], kind) {
+			return nil, false
 		}
 		cases++
 		for _, expr := range clause.List {
 			if stringTag {
 				if !a.fixedStringOperand(expr) {
-					return false
+					return nil, false
 				}
 			} else if !a.switchCase(expr) {
-				return false
+				return nil, false
 			}
 		}
 	}
-	return defaults == 1 && cases > 0
+	return fallback, fallback != nil && cases > 0
+}
+
+func (a *analyzer) isTagReturn(statement ast.Stmt, input *types.Var, signature *types.Signature) bool {
+	returnStmt, ok := statement.(*ast.ReturnStmt)
+	if !ok || len(returnStmt.Results) != 1 {
+		return false
+	}
+	ident, ok := returnStmt.Results[0].(*ast.Ident)
+	if !ok {
+		return false
+	}
+	return a.evidence.object(ident) == input &&
+		types.Identical(input.Type(), signature.Results().At(0).Type())
 }
 
 // Every clause must return a constant directly, with no call or conversion.
@@ -183,19 +214,33 @@ func switchReason(caller, input string) string {
 		"The value of " + input + " cannot increase the work beyond that fixed limit"
 }
 
-func switchConstantCost(caller, input string, stringTag bool) classification {
+func switchConstantCost(caller, input string, stringTag, returnsTag bool) classification {
 	tag := "integer"
 	if stringTag {
 		tag = "string"
 	}
 	evidence := []string{
-		"the entire body is one switch on the " + tag + " input " + input,
+		"the switch tests the " + tag + " input " + input,
 		"the source bounds the number of case tests",
-		"every clause holds one constant return and performs no other work",
+	}
+	if returnsTag {
+		evidence = append(evidence,
+			"the fallback returns the unchanged tag and all other paths return constants")
+		if stringTag {
+			evidence = append(evidence,
+				"returning a string copies only its fixed-size descriptor")
+		}
+	} else {
+		evidence = append(evidence,
+			"every path returns a constant without other work")
 	}
 	if stringTag {
 		evidence = append(evidence,
 			"a length mismatch ends each test immediately, so fixed case strings bound the byte comparison work")
 	}
-	return constant(evidence, caller+" chooses a constant result from a fixed list of "+tag+" cases")
+	reason := caller + " chooses a constant result from a fixed list of " + tag + " cases"
+	if returnsTag {
+		reason = caller + " returns a constant or the original " + tag + " input"
+	}
+	return constant(evidence, reason)
 }

@@ -39,15 +39,16 @@ fixes the number of possible comparisons, and every path returns a string litera
 GoBigO makes no claim about the exact comparison count or storage.
 
 The proof covers the whole declaration. The switch statement itself still reports
-`unknown` when viewed in isolation. To qualify, the switch must be the entire body,
-with no initializer. Its tag must be the only parameter or a parameterless method's
+`unknown` when viewed in isolation. The switch must come first and have no initializer.
+Only a final fallback return can follow it. Its tag must be the only parameter or a parameterless method's
 value receiver.
 
 ### String cases and scalar results
 
 The tag can be a non-generic integer or string, including a named type.
 Each case must use literals or identifiers that resolve to constants of
-the matching kind. At least one case and a default are required.
+the matching kind. The switch needs at least one ordinary case and a fallback.
+Use either a default clause or one return immediately after the switch.
 
 ```go
 package demo
@@ -69,7 +70,23 @@ at most four bytes. The source fixes both the labels and their count.
 Each clause returns one value directly. The result must be unnamed.
 GoBigO recognizes string literals for a built-in string result, and integer
 or Boolean constants for the corresponding scalar result. Calls, conversions,
-computed expressions and mutable names fall outside this rule.
+computed expressions and reads of unrelated variables fall outside this rule.
+
+The fallback may return the original input unchanged. A string return copies
+the descriptor and does no work proportional to the number of bytes.
+
+```go
+func Label(status string) string {
+    switch status {
+    case "pending":
+        return "Waiting"
+    }
+    return status
+}
+```
+
+Here the comparison examines at most seven bytes. Replacing the last return
+with `return status + "!"` makes the total time unknown.
 
 ### One scalar guard return
 

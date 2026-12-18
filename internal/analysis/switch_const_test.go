@@ -216,3 +216,41 @@ func TestSwitchConstantCases(t *testing.T) {
 		})
 	}
 }
+
+func TestSwitchFallbacks(t *testing.T) {
+	for _, tc := range []struct{ name, extra, code, want string }{
+		{"after switch", "", `func Pick(tag string) bool {switch tag {case "a", "b":return true};return false}`, establishedBound},
+		{"default keeps input", "", `func Pick(tag string) string {switch tag {case "a":return "b";default:return tag}}`, establishedBound},
+		{"different object", "var other string", `func Pick(tag string) string {switch tag {case "a":return "b"};return other}`, boundUnknown},
+		{"trailing tag return", "", `func Pick(tag string) string {switch tag {case "a":return "b"};return tag}`, establishedBound},
+		{"integer tag return", "", `func Pick(n int) int {switch n {case 1:return 2;case 2:return 3};return n}`, establishedBound},
+		{"method receiver", "type label int", `func (l label) Pick() bool {switch l {case 1:return true};return false}`, establishedBound},
+		{"extra return after default", "", `func Pick(tag string) string {switch tag {case "a":return "b";default:return tag};return "c"}`, boundUnknown},
+		{"side effect after switch", "var side int", `func Pick(tag string) int {switch tag {case "a":return 1};side = 1;return 0}`, boundUnknown},
+		{"computed return", "", `func Pick(tag string) string {switch tag {case "a":return "b"};return tag + tag}`, boundUnknown},
+		{"mutated tag", "", `func Pick(tag string) string {switch tag {case "a":tag = "c"};return tag}`, boundUnknown},
+		{"default only", "", `func Pick(tag string) string {switch tag {default:return tag}}`, boundUnknown},
+		{"nondefault case returns tag", "", `func Pick(tag string) string {switch tag {case "a":return tag;default:return "b"}}`, boundUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, decl(tc.extra, tc.code))
+			if report.IllTyped {
+				t.Fatalf("invalid fixture: %v", report.TypeErrors)
+			}
+			r := declarationOf(t, report, "Pick")
+			if got := describeBound(r); got != tc.want {
+				t.Fatalf("got %s, want %s: %s", got, tc.want, r.Reason)
+			}
+			if tc.want != establishedBound {
+				return
+			}
+			proof := strings.Join(r.Time.Evidence, " ")
+			if strings.Contains(tc.code, ";return ") && strings.Contains(proof, "entire body is one switch") {
+				t.Errorf("ignored trailing return: %s", proof)
+			}
+			if strings.Contains(tc.code, "return tag") && !strings.Contains(proof, "fixed-size descriptor") {
+				t.Errorf("missing cost for returning the input: %s", proof)
+			}
+		})
+	}
+}
