@@ -137,9 +137,9 @@ func TestRangeSearchRefusesNeighbouringShapes(t *testing.T) {
 		{"a statement inside the loop", []nestedFixtureOption{
 			replace("\t\tif value == key {", "\t\t_ = key\n\t\tif value == key {"),
 		}},
-		{"an index-only range", []nestedFixtureOption{
+		{"a shifted index", []nestedFixtureOption{
 			replace("for i, value := range values {", "for i := range values {"),
-			replace("if value == key {", "if values[i] == key {"),
+			replace("if value == key {", "if values[i+1] == key {"),
 		}},
 		{"an element shadowing a parameter", []nestedFixtureOption{
 			replace("for i, value := range values {", "for i, values := range values {"),
@@ -237,4 +237,106 @@ func TestRangeMembership(t *testing.T) {
 		})
 	}
 	checkNoSearch(t, strings.Replace(membershipSource, "_, value :=", "value, _ :=", 1))
+}
+
+// indexedRangeSource is the single-variable first-match scan: the guard reads
+// the slice at the loop's own index instead of a paired element.
+const indexedRangeSource = `package demo
+
+func Lookup(values []int, key int) int {
+	for i := range values {
+		if values[i] == key {
+			return i
+		}
+	}
+	return -1
+}
+`
+
+const indexedMembershipSource = `package demo
+
+func Contains(values []int, key int) bool {
+	for i := range values {
+		if values[i] == key {
+			return true
+		}
+	}
+	return false
+}
+`
+
+const stringRangeSource = `package demo
+
+func Locate(text string, key rune) int {
+	for i := range text {
+		if text[i] == key {
+			return i
+		}
+	}
+	return -1
+}
+`
+
+func TestIndexedRangeSearch(t *testing.T) {
+	size := analysis.Dimension{Name: "values", Symbol: "n", Definition: "n = len(values)"}
+	checkRangeSearch(t, indexedRangeSource, analysis.SearchRange, size)
+	checkRangeSearch(t, indexedMembershipSource, analysis.SearchRange, size)
+
+	rename := strings.NewReplacer(
+		"values []int", "n []int",
+		"key int", "m int",
+		"== key", "== m",
+		"for i := range values", "for N := range n",
+		"values[i]", "n[N]",
+		"return i", "return N",
+	)
+	collision := analysis.Dimension{Name: "n", Symbol: "M", Definition: "M = len(n)"}
+	checkRangeSearch(t, rename.Replace(indexedRangeSource), analysis.SearchRange, collision)
+	checkRangeSearch(t, rename.Replace(indexedMembershipSource), analysis.SearchRange, collision)
+}
+
+func TestIndexedRangeSearchRefusals(t *testing.T) {
+	for _, tc := range []struct{ name, src string }{
+		{"an index and return mismatch", strings.Replace(indexedRangeSource, "return i", "return key", 1)},
+		{"an unsafe index", strings.NewReplacer(
+			"func Lookup(values []int, key int) int {", "func Lookup(values []int, key int) int {\n\tvar i int",
+			"for i := range values {", "for i = range values {",
+		).Replace(indexedRangeSource)},
+		{"a wrong base", strings.NewReplacer(
+			"package demo", "package demo\nvar xs []int",
+			"values[i]", "xs[i]",
+		).Replace(indexedRangeSource)},
+		{"a changed key", strings.Replace(indexedRangeSource, "values[i] == key", "values[i] == i", 1)},
+		{"another sentinel", strings.Replace(indexedRangeSource, "return -1", "return 0", 1)},
+		{"a shadowed index", strings.NewReplacer(
+			"for i := range values {", "for key := range values {",
+			"values[i]", "values[key]",
+			"return i", "return key",
+		).Replace(indexedRangeSource)},
+		{"a wrong match", strings.Replace(indexedMembershipSource, "return true", "return false", 1)},
+		{"a shadowed true", strings.Replace(indexedMembershipSource, "package demo", "package demo\nvar true = false", 1)},
+		{"a named result", strings.Replace(indexedMembershipSource, ") bool {", ") (found bool) {", 1)},
+		{"a string range", strings.Replace(stringRangeSource, "text[i] == key", "text[i] == byte(key)", 1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkNoSearch(t, tc.src)
+		})
+	}
+}
+
+func TestIndexedRangeSearchRefusesIllTyped(t *testing.T) {
+	for _, src := range []string{
+		strings.Replace(indexedRangeSource, "key int) int", "key string) int", 1),
+		stringRangeSource,
+	} {
+		report, _ := analyzeSource(t, src)
+		if !report.IllTyped {
+			t.Fatalf("the fixture was expected not to type check:\n%v", report.TypeErrors)
+		}
+		for _, result := range report.Results {
+			if result.Search != nil {
+				t.Errorf("the ill typed declaration states cases:\n%s", dumpResults(report))
+			}
+		}
+	}
 }

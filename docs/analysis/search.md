@@ -32,8 +32,14 @@ and looking for `8` takes three. With `n` elements, GoBigO establishes two cases
 
 The size `n = len(values)` describes the number of elements at entry. Go's `range`
 reads the slice directly. A function named `len` cannot change this traversal.
-The [indexed equivalent](../annotations/examples.md#73-linear-traversal-with-early-return-and-input-dependent-paths)
+The [explicit loop](../annotations/examples.md#73-linear-traversal-with-early-return-and-input-dependent-paths)
 calls `len` explicitly, so its two bounds depend on that name.
+
+You can also use `for i := range values` and test `values[i] == target`.
+The same best and worst cases apply whether you return the index or `-1`
+or report membership with `true` or `false`. The proof requires a fresh
+index and an exact access to the slice being searched. It excludes
+`values[i+1]`, another slice and an index assigned with `=`.
 
 `gobigo check --max-time=constant find.go` exits 3. A budget requires one
 established bound for the whole declaration. Neither case alone covers every input.

@@ -11,7 +11,9 @@ const rangeSearchCause = "a range scan has separate best and worst cases"
 const rangeSearchReason = "a first match can stop the scan early, so no single tight bound covers every input"
 
 // A range search returns the first matching index or a membership flag.
-// Neither form calls len, so a sibling cannot shadow the length operation.
+// The loop either pairs a fresh index with an element or names a fresh
+// index alone and reads the slice at it. Neither form calls len, so a
+// sibling cannot shadow the length operation.
 func (a *analyzer) rangeSearchFacts(declaration *ast.FuncDecl) (SearchCases, bool) {
 	if declaration == nil || declaration.Recv != nil || declaration.Body == nil ||
 		declaration.Type.TypeParams != nil || a.declarationHasProblems(declaration) {
@@ -33,28 +35,45 @@ func (a *analyzer) rangeSearchFacts(declaration *ast.FuncDecl) (SearchCases, boo
 	if !ok || rangeSearchShadows(index, element, values, key) {
 		return SearchCases{}, false
 	}
-	want := a.rangeMatchResult(declaration, index, body[1])
+	want := a.rangeMatchResult(declaration, index, element, body[1])
 	if want == nil {
 		return SearchCases{}, false
 	}
 	condition, ok := a.firstMatchGuard(loop.Body, want, token.EQL)
-	if !ok || a.objectOf(condition.X) != element || a.objectOf(condition.Y) != key {
+	if !ok || a.objectOf(condition.Y) != key {
 		return SearchCases{}, false
 	}
-	symbol := searchSymbolFor(values.Name(), key.Name(), index.Name(), element.Name())
+	if element != nil {
+		if a.objectOf(condition.X) != element {
+			return SearchCases{}, false
+		}
+	} else if !a.indexedTerm(condition.X, values, index) ||
+		!constantPerExecution(a.classifyExpr(condition.X)) {
+		return SearchCases{}, false
+	}
+	taken := []string{values.Name(), key.Name(), index.Name()}
+	if element != nil {
+		taken = append(taken, element.Name())
+	}
+	symbol := searchSymbolFor(taken...)
 	if strategy == SearchRuneRange {
 		return runeSearchCases(values, symbol), true
 	}
 	return rangeSearchCases(values, symbol), true
 }
 
-// Check the result type and the miss before choosing the required match.
-// A named index pairs with -1. A blank index pairs true with false.
-func (a *analyzer) rangeMatchResult(declaration *ast.FuncDecl, index *types.Var, statement ast.Stmt) types.Object {
-	if index.Name() != "_" {
-		if a.resultIsPlainInt(declaration) && searchReturnsMissing(statement) {
-			return index
+// Choose the match result from the result type and the miss. Over elements
+// a named index pairs with the -1 miss and a blank index with the bool miss.
+// The single-variable form has no element, so the result type alone decides
+// whether a match returns the index or the predeclared true.
+func (a *analyzer) rangeMatchResult(declaration *ast.FuncDecl, index, element *types.Var, statement ast.Stmt) types.Object {
+	if a.resultIsPlainInt(declaration) && searchReturnsMissing(statement) {
+		if element != nil && index.Name() == "_" {
+			return nil
 		}
+		return index
+	}
+	if element != nil && index.Name() != "_" {
 		return nil
 	}
 	if !a.booleanSearchResult(declaration, statement, types.Universe.Lookup("false")) {
@@ -89,10 +108,23 @@ func (a *analyzer) rangeSearchShape(declaration *ast.FuncDecl) (*types.Var, *typ
 	return nil, nil, SearchScan, false
 }
 
-// Go records a fresh int definition even for a discarded range index.
+// Go records a fresh int definition even for a discarded range index, so
+// every present variable must be a fresh integer. The single-variable form
+// has no element, its index must be named, and only the slice strategy
+// supports it.
 func (a *analyzer) rangeSearchVariables(loop *ast.RangeStmt, strategy SearchStrategy) (*types.Var, *types.Var, bool) {
-	if loop.Key == nil || loop.Value == nil {
+	if loop.Key == nil {
 		return nil, nil, false
+	}
+	index, ok := a.freshIntegerLocal(loop.Key, types.Int)
+	if !ok {
+		return nil, nil, false
+	}
+	if loop.Value == nil {
+		if strategy != SearchRange || index.Name() == "_" {
+			return nil, nil, false
+		}
+		return index, nil, true
 	}
 	var elementKind types.BasicKind
 	switch strategy {
@@ -101,10 +133,6 @@ func (a *analyzer) rangeSearchVariables(loop *ast.RangeStmt, strategy SearchStra
 	case SearchRuneRange:
 		elementKind = types.Int32
 	default:
-		return nil, nil, false
-	}
-	index, ok := a.freshIntegerLocal(loop.Key, types.Int)
-	if !ok {
 		return nil, nil, false
 	}
 	element, ok := a.freshIntegerLocal(loop.Value, elementKind)
@@ -117,7 +145,7 @@ func (a *analyzer) rangeSearchVariables(loop *ast.RangeStmt, strategy SearchStra
 // Keep the input names unambiguous in the explanation.
 func rangeSearchShadows(index, element, values, key *types.Var) bool {
 	for _, variable := range []*types.Var{index, element} {
-		if variable.Name() == values.Name() || variable.Name() == key.Name() {
+		if variable != nil && (variable.Name() == values.Name() || variable.Name() == key.Name()) {
 			return true
 		}
 	}
