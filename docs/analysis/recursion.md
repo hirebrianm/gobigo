@@ -206,6 +206,45 @@ or `n * F(n-1)`. The guard must be `n <= 1` and `F` must resolve to this functio
 As with halving, the bound applies to the declaration alone. Two recursive calls,
 mutual recursion and arbitrary helpers need separate proofs.
 
+### Stopping at zero
+
+Save this example as `power.go` and run `gobigo explain power.go`.
+
+```go
+package demo
+
+// Raise uses one recursive call per nonzero exponent.
+func Raise(base, exponent int) int {
+    if exponent == 0 {
+        return 1
+    }
+    part := Raise(base, exponent/2)
+    if exponent%2 == 0 {
+        return part * part
+    }
+    return part * part * base
+}
+```
+
+For an exponent of `-9`, the calls visit `-9`, `-4`, `-2`, `-1` and `0`.
+Go divides integers toward zero. Even the minimum `int` shrinks safely.
+The multiplication happens after the recursive call, so overflow cannot
+change the number of calls. The proof describes cost and makes no claim
+about the returned value for negative exponents.
+
+For `N = 1 + abs(exponent)`, the peak is exactly `1 + ⌈log₂ N⌉` logical
+frames, including the base case. The magnitude is mathematical. The program
+never computes `abs`. GoBigO uses `M` if the exponent is named `N`.
+
+Time and additional space are both **Θ(1 + log₂ N)** per invocation.
+The stack is counted once in additional space. Output space is **Θ(1)**.
+The function exceeds a constant-time budget.
+
+The same argument applies to `func Bits(n int) int` with a guard that
+returns `0` when `n == 0` and a final `return 1 + Bits(n/2)`. Both forms
+require a single direct self-call. Shifting a negative integer to the right
+can leave it at `-1` forever, so the proof requires division by two.
+
 ## Cost across a sequence
 
 ### Amortized time for binary carries

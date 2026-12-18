@@ -102,7 +102,7 @@ func (s Space) recursionSupported() bool {
 // stackGrowthForSize pairs each canonical size with its supported stack bound.
 func stackGrowthForSize(dimension Dimension) Growth {
 	switch {
-	case provedHalvingSize(dimension):
+	case provedHalvingSize(dimension), dimension.SignedHalvingSize():
 		return GrowthLogarithmic
 	case provedIntegerSize(dimension):
 		return GrowthLinear

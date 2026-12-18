@@ -530,7 +530,9 @@ type Dimension struct {
 	// Definition ties Symbol to Name, for example "n = len(values)". A string range
 	// counter uses "n = len(s) in bytes". An integer traversal loop and a recursion
 	// decreasing by one use "N = max(0, n)", while a halving loop, a digit loop and a
-	// halving recursion use "N = max(1, n)". These are mathematical notation.
+	// halving recursion use "N = max(1, n)". A recursion that stops at zero uses
+	// "N = 1 + abs(n)", the magnitude of the halved parameter at entry plus one. These
+	// are mathematical notation.
 	Definition string
 }
 

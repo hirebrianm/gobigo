@@ -61,10 +61,21 @@ func logarithmic() analysis.Bound {
 	}
 }
 
-// nested is the bound the analyzer reports for a declaration whose one proved pair of
-// nested slice ranges makes its inclusive cost grow in two independent lengths: a tight
-// bound over both sizes, each carried on its own field of the bound, established, with
-// the rules that produced it named.
+func signedRecursion() analysis.Bound {
+	return analysis.Bound{
+		Kind:       analysis.Theta,
+		Expression: "1 + log₂ N",
+		Growth:     analysis.GrowthLogarithmic,
+		Dimension: analysis.Dimension{
+			Name:       "n",
+			Symbol:     "N",
+			Definition: "N = 1 + abs(n)",
+		},
+		Certainty: analysis.CertaintyEstablished,
+		Evidence:  []string{"the magnitudes reach zero in ⌈log₂ N⌉ halvings"},
+	}
+}
+
 func nested() analysis.Bound {
 	return analysis.Bound{
 		Kind:       analysis.Theta,
@@ -81,10 +92,6 @@ func nested() analysis.Bound {
 	}
 }
 
-// sequential is the bound the analyzer reports for a declaration whose two proved
-// slice traversals run one after the other: a tight bound over the sum of the two
-// lengths, each carried on its own field in the order the loops run, established,
-// with the rules that produced it named.
 func sequential() analysis.Bound {
 	return analysis.Bound{
 		Kind:       analysis.Theta,
@@ -101,18 +108,9 @@ func sequential() analysis.Bound {
 	}
 }
 
-// triangularPrecondition is the one assumption the pair's counts and its cost share,
-// restated here rather than shared with the analysis, so a change to its wording fails a
-// test.
 const triangularPrecondition = "the predeclared len is not shadowed by a declaration in another file of the " +
 	"same package, which this analysis cannot read"
 
-// triangular is the bound the analyzer reports for a declaration whose proved pair of
-// dependent indexed loops makes its inclusive cost grow in one size squared: a tight
-// bound of the triangular growth class, an expression of "1 + n²", the size carried on
-// the bound's own dimension, conditional on that one precondition, and with the rules
-// that produced it named. The pair's cost is never unconditional, so this fixture never
-// claims one.
 func triangular() analysis.Bound {
 	return analysis.Bound{
 		Kind:       analysis.Theta,
@@ -127,7 +125,6 @@ func triangular() analysis.Bound {
 	}
 }
 
-// conditional is the same bound resting on an assumption the file cannot settle.
 func conditional() analysis.Bound {
 	bound := constant()
 	bound.Certainty = analysis.CertaintyConditional
@@ -135,23 +132,16 @@ func conditional() analysis.Bound {
 	return bound
 }
 
-// inconsistent is a bound that claims to be established while still carrying the
-// assumption that certainty would have rested on. The analyzer never produces
-// one, but the evaluator must not trust either half of it.
 func inconsistent() analysis.Bound {
 	bound := constant()
 	bound.Assumptions = []string{"the predeclared name is not shadowed"}
 	return bound
 }
 
-// unknown is the bound that asserts nothing, which is what an unsupported
-// declaration carries.
 func unknown() analysis.Bound {
 	return analysis.Bound{}
 }
 
-// selected is the only budget this release supports. It carries no limit string:
-// the budget is one typed kind, and the bound it states is the constant class.
 func selected() complexityqa.Budget {
 	return complexityqa.Budget{Kind: complexityqa.BudgetConstantTime}
 }
@@ -169,10 +159,6 @@ func TestConstantBudgetAcceptsAnEstablishedConstant(t *testing.T) {
 	}
 }
 
-// TestLinearBudgetIsAProvenExceedance covers the one bound the analyzer reports that
-// grows: an established Θ(1 + n) with the size it grows in carried on the bound's own
-// dimension. It is proven over the constant budget, and the fact carries that size so
-// a report can name it.
 func TestLinearBudgetIsAProvenExceedance(t *testing.T) {
 	fact := complexityqa.FactOf(complexityqa.Declaration{Name: "Sum", Bound: linear()})
 	if !fact.Supported() || fact.Growth != complexityqa.GrowthLinear {
@@ -189,11 +175,6 @@ func TestLinearBudgetIsAProvenExceedance(t *testing.T) {
 	}
 }
 
-// TestLogarithmicBudgetIsAProvenExceedance covers the second bound the analyzer
-// reports that grows: an established Θ(1 + log₂ N) with the value that size is the
-// logarithm of carried on the bound's own dimension. It is proven over the constant
-// budget, the fact carries that size so a report can name it, and the symbol that
-// yields when the parameter owns N is admitted exactly as n is.
 func TestLogarithmicBudgetIsAProvenExceedance(t *testing.T) {
 	renamed := logarithmic()
 	renamed.Dimension = analysis.Dimension{
@@ -215,6 +196,94 @@ func TestLogarithmicBudgetIsAProvenExceedance(t *testing.T) {
 		if verdict := complexityqa.Compare(selected(), fact); verdict != complexityqa.VerdictOver {
 			t.Errorf("%s: verdict = %v, want %v", name, verdict, complexityqa.VerdictOver)
 		}
+	}
+}
+
+func TestSignedRecursionBudgetIsAProvenExceedance(t *testing.T) {
+	renamed := signedRecursion()
+	renamed.Dimension = analysis.Dimension{
+		Name: "N", Symbol: "M", Definition: "M = 1 + abs(N)",
+	}
+	renamed.Expression = "1 + log₂ M"
+
+	for name, bound := range map[string]analysis.Bound{
+		"a size stated in N": signedRecursion(), "a size stated in M": renamed,
+	} {
+		fact := complexityqa.FactOf(complexityqa.Declaration{Name: "Bits", Bound: bound})
+		if !fact.Supported() || fact.Growth != complexityqa.GrowthLogarithmic {
+			t.Errorf("%s: bound %+v yielded %+v, want the logarithmic class", name, bound, fact)
+		}
+		if !fact.Established {
+			t.Errorf("%s: an established logarithmic bound was not read as established: %+v", name, fact)
+		}
+		if fact.Dimension != bound.Dimension {
+			t.Errorf("%s: the fact carried %+v, want %+v", name, fact.Dimension, bound.Dimension)
+		}
+		if verdict := complexityqa.Compare(selected(), fact); verdict != complexityqa.VerdictOver {
+			t.Errorf("%s: verdict = %v, want %v", name, verdict, complexityqa.VerdictOver)
+		}
+	}
+}
+
+func TestSignedRecursionFactsFailClosed(t *testing.T) {
+	redefined := signedRecursion()
+	redefined.Dimension.Definition = "N = n"
+	clampedSize := signedRecursion()
+	clampedSize.Dimension.Definition = "N = max(1, n)"
+	lengthSize := signedRecursion()
+	lengthSize.Dimension.Definition = "N = len(n)"
+	numericSymbol := signedRecursion()
+	numericSymbol.Dimension.Symbol = "0"
+	numericSymbol.Expression = "1 + log₂ 0"
+	definesANumber := signedRecursion()
+	definesANumber.Dimension.Definition = "0 = 1 + abs(n)"
+	blankIdentifier := signedRecursion()
+	blankIdentifier.Dimension.Name = "_"
+	keywordIdentifier := signedRecursion()
+	keywordIdentifier.Dimension.Name = "for"
+	contradictory := signedRecursion()
+	contradictory.Expression = "1"
+	unproved := signedRecursion()
+	unproved.Certainty = analysis.CertaintyUnknown
+	conditional := signedRecursion()
+	conditional.Certainty = analysis.CertaintyConditional
+	conditional.Assumptions = []string{"the predeclared name is not shadowed"}
+	unevidenced := signedRecursion()
+	unevidenced.Evidence = nil
+
+	cases := map[string]analysis.Bound{
+		"a size defined by the bare parameter": redefined,
+		"a size defined over a slice length":   lengthSize,
+		"a symbol that is not an identifier":   numericSymbol,
+		"a definition that defines a number":   definesANumber,
+		"a parameter that is the blank":        blankIdentifier,
+		"a parameter that is a keyword":        keywordIdentifier,
+		"a class stating the constant":         contradictory,
+		"a bound of unknown certainty":         unproved,
+		"a conditional bound":                  conditional,
+		"a bound with no evidence":             unevidenced,
+	}
+	for name, bound := range cases {
+		t.Run(name, func(t *testing.T) {
+			fact := complexityqa.FactOf(complexityqa.Declaration{Name: "Bits", Bound: bound})
+			if fact.Supported() {
+				t.Errorf("bound %+v yielded a supported fact %+v", bound, fact)
+			}
+			if verdict := complexityqa.Compare(selected(), fact); verdict != complexityqa.VerdictInconclusive {
+				t.Errorf("verdict = %v, want %v", verdict, complexityqa.VerdictInconclusive)
+			}
+		})
+	}
+
+	// The clamped size stays a size of its own: it is admitted, but as the clamped
+	// logarithmic size and not as the signed one, so the two cannot be exchanged.
+	clamped := complexityqa.FactOf(complexityqa.Declaration{Name: "Depth", Bound: clampedSize})
+	if !clamped.Supported() || clamped.Dimension != logarithmic().Dimension {
+		t.Errorf("the clamped size was not read as its own: %+v", clamped)
+	}
+	signed := complexityqa.FactOf(complexityqa.Declaration{Name: "Bits", Bound: signedRecursion()})
+	if signed.Dimension == clamped.Dimension {
+		t.Errorf("both sizes read as one: %+v", signed.Dimension)
 	}
 }
 

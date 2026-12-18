@@ -20,27 +20,42 @@ type recursionFacts struct {
 	dimension Dimension
 }
 
-// recursionShape accepts a base case followed by one operation on a direct self-call.
+// recursionShape verifies a single shrinking self-call and all surrounding work.
 func (a *analyzer) recursionShape(declaration *ast.FuncDecl) (recursionFacts, bool) {
-	if declaration.Body == nil || a.declarationHasProblems(declaration) {
+	if declaration == nil || declaration.Body == nil || a.declarationHasProblems(declaration) {
+		return recursionFacts{}, false
+	}
+	body := declaration.Body.List
+	if len(body) == 4 {
+		return a.signedSquaringRecursion(declaration)
+	}
+	if len(body) != 2 {
 		return recursionFacts{}, false
 	}
 	parameter, function, ok := a.recursionSignature(declaration)
-	body := declaration.Body.List
-	if !ok || len(body) != 2 {
+	if !ok {
 		return recursionFacts{}, false
 	}
-
 	growth, ok := a.recursionGrowth(body[1], function, parameter)
-	if !ok || !a.recursionGuardReturns(body[0], parameter, growth) {
+	if !ok {
 		return recursionFacts{}, false
 	}
-	dimension := halvingDimension(parameter)
-	if growth == GrowthLinear {
-		dimension = integerDimension(parameter)
+	if a.recursionGuardReturns(body[0], parameter, growth) {
+		dimension := halvingDimension(parameter)
+		if growth == GrowthLinear {
+			dimension = integerDimension(parameter)
+		}
+		return recursionFacts{function: function, parameter: parameter, growth: growth,
+			dimension: dimension}, true
 	}
-	return recursionFacts{function: function, parameter: parameter, growth: growth,
-		dimension: dimension}, true
+	// A decrementing step is never a signed form: a parameter decreased by one does not
+	// head to zero for a negative input.
+	if growth == GrowthLogarithmic && declaration.Recv == nil && declaration.Type.TypeParams == nil &&
+		a.signedZeroGuard(body[0], parameter, recursionBase) {
+		return recursionFacts{function: function, parameter: parameter, growth: GrowthLogarithmic,
+			dimension: signedHalvingDimension(parameter)}, true
+	}
+	return recursionFacts{}, false
 }
 
 // composeRecursion applies to the declaration alone. Calls keep their own classifications.
@@ -50,6 +65,10 @@ func (a *analyzer) composeRecursion(declaration *ast.FuncDecl) (classification, 
 		return classification{}, false
 	}
 	dimension, name := facts.dimension, facts.parameter.Name()
+	if dimension.SignedHalvingSize() {
+		return logarithmic(signedRecursionEvidence(dimension, name, facts.function.Name()),
+			dimension, signedRecursionReason(dimension)), true
+	}
 	reason := recursionReason(facts.growth, dimension)
 	if facts.growth == GrowthLinear {
 		return linear(decrementEvidence(dimension, name, facts.function.Name()), dimension, reason), true
@@ -192,20 +211,23 @@ func recursionFrames(growth Growth, symbol string) string {
 	return "1 + " + halvingFormula(symbol)
 }
 
-// recursionClauses describes additional space and its stack component.
+// recursionClauses counts the peak logical stack once within additional space.
 func recursionClauses(growth Growth, dimension Dimension) (additional, stack []string) {
-	symbol, frames := dimension.Symbol, recursionFrames(growth, dimension.Symbol)
-
+	symbol := dimension.Symbol
+	frames, baseCase := recursionFrames(growth, symbol), "at an input at or below one"
 	wait := "only a non-base frame waits on a child and adds one after that child returns"
-	if growth == GrowthLinear {
+	switch {
+	case dimension.SignedHalvingSize():
+		frames, baseCase = signedFrames(symbol), zeroBaseCase
+		wait = "non-base frames retain fixed-width data while waiting and finish constant work after the child returns"
+	case growth == GrowthLinear:
 		wait = "each non-base frame waits for its child before completing one fixed-width operation"
 	}
 	additional = []string{
 		"the frames outstanding at the deepest point are exactly " + frames + ", the base case included",
 		"the declaration holds no other storage that grows with " + symbol + ", so the frames are the " +
 			"whole of the growth",
-		"the constant-width locals of one invocation are covered by the 1 the bound keeps at an input at " +
-			"or below one",
+		"the constant-width locals of one invocation are covered by the 1 the bound keeps " + baseCase,
 	}
 	stack = []string{
 		wait + ", and the base frame has no child, so the peak is exactly " + frames +

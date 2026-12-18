@@ -430,8 +430,10 @@ func factOf(bound analysis.Bound) Fact {
 				Dimension: bound.Dimension,
 			}
 		}
-		if !logarithmicDimensionConsistent(bound.Dimension) ||
-			bound.Expression != "1 + log₂ "+bound.Dimension.Symbol {
+		if !logarithmicDimensionConsistent(bound.Dimension) && !bound.Dimension.SignedHalvingSize() {
+			return Fact{}
+		}
+		if bound.Expression != "1 + log₂ "+bound.Dimension.Symbol {
 			return Fact{}
 		}
 		return Fact{
