@@ -441,8 +441,7 @@ func factOf(bound analysis.Bound) Fact {
 			Dimension:   bound.Dimension,
 		}
 	case analysis.GrowthTriangular:
-		// The only triangular shape the analysis proves is conditional on a name
-		// not being shadowed, so the fact stays unestablished and needs len.
+		// Both triangular traversals depend on the assumption about len.
 		if !bound.ValidTriangularTime() {
 			return Fact{}
 		}

@@ -42,6 +42,8 @@ func Broken() int {
 func FuzzAnalyze(f *testing.F) {
 	for _, seed := range [][]byte{
 		[]byte(palindromeSource),
+		[]byte(adjacentSource),
+		[]byte(adjacentCached),
 		[]byte(peakSource),
 		[]byte(runeFixture()),
 		[]byte(lowerBoundFixture()),

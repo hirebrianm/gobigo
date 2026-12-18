@@ -36,7 +36,7 @@ See [evidence and uncertainty](concept.md#34-evidence-and-uncertainty) or
 | [Values and containers](analysis/values.md) | Conversions, indexing, fields, maps and strings |
 | [Conditions and early returns](analysis/branches.md) | Switches, guards, methods and nil checks |
 | [Calls and returns](analysis/functions.md) | Helpers, library operations, conversions and addresses |
-| [Loops and traversals](analysis/loops.md) | Counts, cumulative work, sequential and nested loops |
+| [Loops and traversals](analysis/loops.md) | Counts, cumulative work, nested loops and [bubble sort](analysis/loops.md#adjacent-swaps) |
 | [Searching slices and strings](analysis/search.md) | First matches, membership, palindromes and binary search |
 | [Shrinking inputs and amortized work](analysis/recursion.md) | Halving, powers, recursion and binary carries |
 | [Logical storage](analysis/storage.md) | Working space, output space and allocation lifetimes |

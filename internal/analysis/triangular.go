@@ -96,22 +96,27 @@ func (a *analyzer) triangularLoop(shape triangularShape) classification {
 	)
 }
 
-// triangularBound builds the inclusive Θ(1 + symbol²) bound one proved triangular pair
-// carries, conditional on the same one precondition its counts rest on.
+// Only equality counting carries a pair-count derivation and optimization advice.
 func triangularBound(evidence []string, reason string, fact Triangular) classification {
+	c := triangularTime(evidence, reason, fact.Size, fact.Assumptions)
+	c.triangular = &fact
+	return c
+}
+
+// triangularTime builds the triangular classification shared by callers.
+func triangularTime(evidence []string, reason string, size Dimension, assumptions []string) classification {
 	return classification{
 		bound: Bound{
 			Kind:        Theta,
-			Expression:  TriangularExpression(fact.Size.Symbol),
+			Expression:  TriangularExpression(size.Symbol),
 			Growth:      GrowthTriangular,
-			Dimension:   fact.Size,
+			Dimension:   size,
 			Certainty:   CertaintyConditional,
 			Evidence:    evidence,
-			Assumptions: fact.Assumptions,
+			Assumptions: assumptions,
 		},
 		reason:      reason,
-		assumptions: fact.Assumptions,
-		triangular:  &fact,
+		assumptions: assumptions,
 	}
 }
 
@@ -258,8 +263,7 @@ func triangularDeclarationEvidence(symbol string) []string {
 	}
 }
 
-// triangularParameter returns the checker's own object for the declaration's one
-// parameter, which sumSignature has already established is written as a plain []int.
+// Both triangular rules check the []int syntax before resolving the parameter.
 func (a *analyzer) triangularParameter(declaration *ast.FuncDecl) (*types.Var, bool) {
 	fields := declaration.Type.Params.List
 	if len(fields) != 1 || len(fields[0].Names) != 1 {

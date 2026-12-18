@@ -259,3 +259,38 @@ inherits the bound only if surrounding statements are straight-line, constant-ti
 that touch neither slice. Reassigning either slice before the loop prevents a function-wide proof.
 The loop still has a local bound based on the lengths at outer entry.
 See [the annotation specification](../annotations.md) for details.
+
+### Adjacent swaps
+
+This version of bubble sort makes every pass, even on sorted input.
+Save it as `order.go` and run `gobigo explain order.go`.
+
+```go
+package demo
+
+func Order(data []int) {
+    for pass := 0; pass < len(data); pass++ {
+        for k := 0; k+1 < len(data)-pass; k++ {
+            if data[k] > data[k+1] {
+                data[k], data[k+1] = data[k+1], data[k]
+            }
+        }
+    }
+}
+```
+
+For four elements the passes compare 3, 2, 1 and 0 neighboring pairs.
+That makes six comparisons whether the input needs six swaps or none.
+For `n` elements the count is `n·(n-1)/2`. Each comparison and swap costs
+constant time. Even an empty slice tests the outer guard once.
+
+The function and outer loop therefore take **Θ(1 + n²)**, conditional
+on the built-in `len`. A constant-time budget stays inconclusive. The
+inner loop runs a different number of times on each pass, so it has
+no independent time bound here.
+
+GoBigO also accepts a length saved with `:=` before the loops, the
+equivalent guard `k < length-pass-1`, the reverse comparison `<`, and
+a final return of the same slice. The rule requires one `[]int` parameter
+and a parallel swap of the two compared elements. An early stop after
+a pass without swaps changes the best case and falls outside this rule.

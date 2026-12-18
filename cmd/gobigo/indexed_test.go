@@ -130,3 +130,25 @@ func TestAnnotatedIndexedPairStatesItsCondition(t *testing.T) {
 		t.Errorf("the preview states a cumulative figure the pair does not annotate:\n%s", stdout)
 	}
 }
+
+func TestAdjacentSwapGuide(t *testing.T) {
+	src := analysisGuideBlock(t, "### Adjacent swaps", "go")
+	workspace(t, map[string]string{"order.go": src})
+	out, err, code := execute(t, "explain", "order.go")
+	if code != exitSuccess || err != "" {
+		t.Fatalf("explain returned %d: %s", code, err)
+	}
+	text := flatten(out)
+	for _, want := range []string{"Θ(1 + n²) (conditional)", "n·(n-1)/2 adjacent comparisons", "one pass per element"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in %s", want, out)
+		}
+	}
+	if strings.Contains(text, "unordered pair") || strings.Contains(text, "frequency map") {
+		t.Fatalf("unexpected equality advice: %s", out)
+	}
+	out, _, code = execute(t, "check", "--max-time=constant", "order.go")
+	if code != checkInconclusive || !strings.Contains(out, "0 over, 1 inconclusive") || !strings.Contains(out, "1 conditional, 0 unknown") {
+		t.Fatalf("conditional check returned %d: %s", code, out)
+	}
+}

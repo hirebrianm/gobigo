@@ -232,8 +232,8 @@ type Result struct {
 	NestedRanges *NestedRanges
 	// Indexed holds conditional counts on the outer loop of an indexed product.
 	Indexed *IndexedPair
-	// Triangular holds conditional dependent counts on the outer loop of a pair
-	// whose inner length is what the outer index leaves of the same slice.
+	// Triangular holds the counts for an equal-pair scan. Adjacent swaps
+	// share the growth class but carry no equality counts or map advice.
 	Triangular *Triangular
 	// Search holds the best and worst times of a recognized search. It belongs to the
 	// declaration alone and Result.Time stays unknown beside it.

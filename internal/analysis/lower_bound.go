@@ -112,7 +112,7 @@ func (a *analyzer) intervalBranch(statement ast.Stmt, values, target, low, high,
 		if a.objectOf(condition.Y) != target {
 			return false
 		}
-	} else if !a.peakSuccessor(condition.Y, values, center) {
+	} else if !a.indexedSuccessor(condition.Y, values, center) {
 		return false
 	}
 	return a.binarySearchUpdate(choice.Body.List[0], low, center, token.ADD) &&
@@ -126,19 +126,6 @@ func (a *analyzer) setUpperToCenter(statement ast.Stmt, high, center *types.Var)
 		return false
 	}
 	return a.objectOf(assign.Lhs[0]) == high && a.objectOf(assign.Rhs[0]) == center
-}
-
-// The right side must index the same slice at center + 1, exactly.
-func (a *analyzer) peakSuccessor(right ast.Expr, values, center *types.Var) bool {
-	index, ok := right.(*ast.IndexExpr)
-	if !ok || a.objectOf(index.X) != values {
-		return false
-	}
-	term, ok := index.Index.(*ast.BinaryExpr)
-	if !ok || term.Op != token.ADD || a.objectOf(term.X) != center {
-		return false
-	}
-	return isIntegerLiteral(term.Y, searchUnit)
 }
 
 // Build separate evidence for the invocation and loop.

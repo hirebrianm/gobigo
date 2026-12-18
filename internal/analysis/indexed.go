@@ -327,6 +327,19 @@ func (a *analyzer) indexedTerm(expr ast.Expr, parameter, index *types.Var) bool 
 	return a.objectOf(term.X) == parameter && a.objectOf(term.Index) == index
 }
 
+// Match an access immediately to the right of the given index.
+func (a *analyzer) indexedSuccessor(right ast.Expr, values, center *types.Var) bool {
+	index, ok := right.(*ast.IndexExpr)
+	if !ok || a.objectOf(index.X) != values {
+		return false
+	}
+	term, ok := index.Index.(*ast.BinaryExpr)
+	if !ok || term.Op != token.ADD || a.objectOf(term.X) != center {
+		return false
+	}
+	return isIntegerLiteral(term.Y, searchUnit)
+}
+
 // innerIndexedLoop requires one indexed loop as the outer loop's only body statement.
 func innerIndexedLoop(body *ast.BlockStmt) (*ast.ForStmt, bool) {
 	if body == nil || len(body.List) != 1 {
