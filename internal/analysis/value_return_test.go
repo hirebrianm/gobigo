@@ -97,7 +97,7 @@ var plain = "alpha"
 func (h *Handle) Title() string   { return h.Name }
 func Deref(v **Box) *Box          { return *v }
 func Subscript(v []string) string { return v[0] }
-func Sliced(v []string) []string  { return v[0:1] }
+func Sliced(v *[4]string) []string { return (*v)[:] }
 func Built() []int                { return make([]int, 0) }
 func Addressed(v *Box) *Box       { return &Box{} }
 func MethodValue(h *Handle) func() string { return h.Title }

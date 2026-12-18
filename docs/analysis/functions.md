@@ -219,14 +219,42 @@ must match the single unnamed result exactly. The function must be non-generic a
 non-variadic. Each parameter must have fixed scalar or descriptor cost. Methods follow
 the [same receiver restrictions](#constant-string-returns) as constant-string returns.
 
-This rule excludes calls, indexing, slice expressions and conversions to an interface.
-It establishes no storage bound and makes no allocation guarantee.
+This rule excludes calls, indexing and conversions to an interface. A returned slice
+expression is a separate case, covered by
+[the subslice rule](#returning-a-subslice-or-substring). It establishes no storage
+bound and makes no allocation guarantee.
 
 A direct `return nil` is a separate case. For example, `func Close() error { return nil }`
 returns a fixed-size interface value. The same rule covers pointers, slices, maps and channels
 under the input and receiver restrictions above. Both the declaration and the return take
 **conditional Θ(1)** because an unchecked file could shadow [`nil`](branches.md#comparisons-with-nil).
 The constant-time budget stays inconclusive. A function calling `Close` needs its own proof.
+
+### Returning a subslice or substring
+
+Save this as `window.go` and run `gobigo check --max-time=constant window.go`.
+
+```go
+package demo
+
+func Window(values []int, lo, hi int) []int {
+    return values[lo:hi]
+}
+```
+
+`Window` passes the budget. The function and its return statement take
+**Θ(1)** time. The bounds checks and the fixed-size descriptor cost constant
+time. The view shares the original data. This proof makes no claim about
+valid indices or how much memory the view keeps alive.
+
+The [direct return restrictions](#direct-returns-of-existing-values) apply.
+GoBigO checks every layer of a view, including `values[lo:hi][:0]`, `s[lo:]`
+for an existing string, and `r.data[1:]` for a field. The base must be an
+existing slice or string of the result type. A call that computes the base
+or a bound whose cost is unknown keeps the return unknown.
+
+Omitted bounds add no assumptions. Writing `values[:len(values):cap(values)]`
+uses two built-ins, so both assumptions apply and the budget stays inconclusive.
 
 ### Returning an address
 

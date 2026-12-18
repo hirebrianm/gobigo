@@ -27,6 +27,10 @@ func (a *analyzer) composeValueReturn(declaration *ast.FuncDecl) (classification
 		a.statements[closing] = addressReturnCost("the return passes the address as one pointer")
 		return addressReturnCost("the only statement returns the address of existing storage"), true
 	}
+	if proof, ok := a.sliceReturnProof(function.Signature(), closing); ok {
+		a.statements[closing] = proof
+		return proof, true
+	}
 	proof, ok := a.valueReturnProof(function.Signature(), closing.Results[0])
 	if !ok {
 		return classification{}, false
@@ -112,6 +116,107 @@ func (a *analyzer) valueReturnProof(signature *types.Signature, returned ast.Exp
 			"passing a pointer, a scalar or an empty struct takes constant time for this receiver")
 	}
 	return constant(evidence, "return of an existing reference or descriptor"), true
+}
+
+// A subslice or substring is a view of storage the value already refers to. The
+// same declaration shape and input restrictions apply; only the returned
+// expression differs, so the same evidence is recorded on the return itself.
+func (a *analyzer) sliceReturnProof(signature *types.Signature, closing *ast.ReturnStmt) (classification, bool) {
+	outer, ok := ast.Unparen(closing.Results[0]).(*ast.SliceExpr)
+	if !ok || !a.evidence.resolved(outer) {
+		return classification{}, false
+	}
+	declared := types.Unalias(signature.Results().At(0).Type())
+	if !types.Identical(types.Unalias(a.evidence.typeOf(outer)), declared) {
+		return classification{}, false
+	}
+	assumptions, ok := a.sliceViewLayers(outer)
+	if !ok {
+		return classification{}, false
+	}
+	evidence := []string{
+		"the entire body is one return and performs no other work",
+		"the expression performs a fixed number of slice operations over storage that already exists, " +
+			"so every explicit bound is evaluated once per layer",
+		"each layer performs the constant-time bounds checks and descriptor arithmetic of one slice expression",
+		"the result is one fixed-size descriptor sharing the backing data of its base, " +
+			"so forming the view copies or traverses no element, though an explicit bound may read the container",
+	}
+	if signature.Recv() != nil {
+		evidence = append(evidence,
+			"passing a pointer, a scalar or an empty struct takes constant time for this receiver")
+	}
+	reason := "return of a subslice or substring view into existing storage"
+	if len(assumptions) > 0 {
+		return conditionalConstant(evidence, assumptions, reason), true
+	}
+	return constant(evidence, reason), true
+}
+
+// sliceViewLayers checks a returned slice expression one layer at a time, from
+// the outside in, and returns the assumptions of every bound it found. A bound
+// the rules cannot charge a constant to refuses the whole proof, and so does
+// any layer whose base is not storage the innermost expression already names.
+func (a *analyzer) sliceViewLayers(outer *ast.SliceExpr) ([]string, bool) {
+	var assumptions []string
+	slice := outer
+	for {
+		if !a.sliceLayer(slice) {
+			return nil, false
+		}
+		for _, bound := range []ast.Expr{slice.Low, slice.High, slice.Max} {
+			if bound == nil {
+				continue
+			}
+			if !isInteger(a.evidence.typeOf(bound)) {
+				return nil, false
+			}
+			class := a.classifyExpr(bound)
+			if !constantPerEvaluation(class) {
+				return nil, false
+			}
+			assumptions = appendAssumptions(assumptions, class.assumptions...)
+		}
+		next, nested := ast.Unparen(slice.X).(*ast.SliceExpr)
+		if !nested {
+			// The innermost base names the storage: a parameter, a variable or a chain
+			// of resolved fields. A base computed here is work this rule does not read.
+			if a.rootedVariable(slice.X) == nil {
+				return nil, false
+			}
+			return assumptions, true
+		}
+		slice = next
+	}
+}
+
+// sliceLayer checks one slice expression against the storage it slices, and
+// requires the slice and its base to agree on one type. A slice base and a
+// substring are views; an array, a pointer, an invalid component and a
+// three-index string are none of those.
+func (a *analyzer) sliceLayer(slice *ast.SliceExpr) bool {
+	if !a.evidence.resolved(slice) || !a.evidence.resolved(slice.X) {
+		return false
+	}
+	if !types.Identical(types.Unalias(a.evidence.typeOf(slice)), types.Unalias(a.evidence.typeOf(slice.X))) {
+		return false
+	}
+	switch stored := underlyingOf(a.evidence.typeOf(slice.X)).(type) {
+	case *types.Slice:
+		if !validDescriptorComponent(stored.Elem()) {
+			return false
+		}
+		// A three-index slice states its capacity, so it must supply both limits.
+		if slice.Slice3 {
+			return slice.High != nil && slice.Max != nil
+		}
+		return slice.Max == nil
+	case *types.Basic:
+		// A substring is a view of an existing string, and the high bound is optional.
+		return stored == types.Typ[types.String] && !slice.Slice3 && slice.Max == nil
+	default:
+		return false
+	}
 }
 
 // rootedVariable follows only parenthesized wrappers and checker-resolved fields.
