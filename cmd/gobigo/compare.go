@@ -165,8 +165,15 @@ func compareReport(mode, before, after string, comparison checkreport.Comparison
 	if comparison.Ambiguous > 0 {
 		cautions = append(cautions, "Repeated names in the same file prevent a unique match.")
 	}
-	if comparison.Incomplete > 0 {
-		cautions = append(cautions, "Some declarations were removed, excluded or lacked a whole verdict.")
+	if comparison.Removed > 0 {
+		cautions = append(cautions, "Removed declarations count as incomplete, never as resolved.")
+	}
+	// Every removal already contributes one incomplete declaration.
+	if comparison.Incomplete > comparison.Removed {
+		cautions = append(cautions, "Some declarations lack a conclusive verdict in one or both reports.")
+	}
+	if comparison.BeforeTypeGaps > 0 || comparison.AfterTypeGaps > 0 {
+		cautions = append(cautions, "Type-checking gaps limit the comparison.")
 	}
 	if comparison.Matched == 0 {
 		cautions = append(cautions, "No declarations matched uniquely across both reports.")

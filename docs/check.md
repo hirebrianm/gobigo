@@ -112,7 +112,12 @@ check that produced it.
 | `3` | No new violation was proved, but a type gap, ambiguity, removal, coverage gap or lack of matches prevents a conclusion. |
 | `0` | No new violations. Previously over-budget declarations may still be over budget. |
 
-Skipped, partial and inconclusive results on either side are coverage gaps. The report shows changes to
+The `incomplete` count includes each removed declaration once. It also includes
+declarations with skipped, partial or inconclusive results in either report.
+For example, `0 removed` and `1 incomplete` can mean that the same function
+had a conditional bound in both reports. Type-checking gaps appear separately.
+
+The report shows changes to
 whole-declaration verdicts and growth classes. It does not rank growth formulas, match individual statements, or
 count a changed line number as a regression. Counts can overlap, so a newly added function that exceeds the budget
 counts as both added and newly over budget.

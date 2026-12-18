@@ -329,7 +329,7 @@ func TestCompareLossOfCoverage(t *testing.T) {
 				"1 removed",
 				"1 incomplete",
 				"0 resolved",
-				"Some declarations were removed",
+				"Removed declarations count as incomplete",
 				"outcome: inconclusive",
 			},
 		},
@@ -342,7 +342,7 @@ func TestCompareLossOfCoverage(t *testing.T) {
 				"0 removed",
 				"1 incomplete",
 				"0 resolved",
-				"Some declarations were removed",
+				"Some declarations lack a conclusive verdict",
 				"outcome: inconclusive",
 			},
 		},
@@ -598,4 +598,41 @@ func TestCompareBoundsHugeDecoderError(t *testing.T) {
 		t.Errorf("the refusal is %d bytes, want a bounded line: %q", len(stderr), stderr)
 	}
 	requireTreeUnchanged(t, root, before)
+}
+
+func TestComparisonCautions(t *testing.T) {
+	tests := []struct {
+		name                     string
+		removed, incomplete      int
+		before, after            int
+		wantRemoved, wantMissing bool
+		wantGaps                 bool
+	}{
+		{"zero caution", 0, 0, 0, 0, false, false, false},
+		{"incomplete only", 0, 133, 0, 0, false, true, false},
+		{"removed only", 1, 1, 0, 0, true, false, false},
+		{"removed and incomplete", 1, 2, 0, 0, true, true, false},
+		{"type gap before only", 0, 0, 1, 0, false, false, true},
+		{"type gap after only", 0, 0, 0, 1, false, false, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			comparison := checkreport.Comparison{
+				Matched:        166,
+				Removed:        tc.removed,
+				Incomplete:     tc.incomplete,
+				BeforeTypeGaps: tc.before,
+				AfterTypeGaps:  tc.after,
+			}
+			output := flatten(compareReport("package", "before.json", "after.json", comparison))
+			check := func(want bool, needle string) {
+				if got := strings.Contains(output, needle); got != want {
+					t.Errorf("Contains(%q) = %v, want %v; output: %s", needle, got, want, output)
+				}
+			}
+			check(tc.wantRemoved, "Removed declarations")
+			check(tc.wantMissing, "lack a conclusive verdict")
+			check(tc.wantGaps, "Type-checking gaps")
+		})
+	}
 }
