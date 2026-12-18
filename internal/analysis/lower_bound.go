@@ -7,8 +7,9 @@ import (
 	"slices"
 )
 
-// Lower-bound search halves a half-open interval. Peak search halves
-// a closed one. Publish a loop result only after checking the entire body.
+// Lower-bound search halves a half-open interval. Peak search and the
+// first-occurrence search halve a closed one. Publish a loop result only
+// after checking the entire body.
 func (a *analyzer) composeIntervalSearch(declaration *ast.FuncDecl) (classification, bool) {
 	if declaration == nil || declaration.Recv != nil || declaration.Body == nil ||
 		declaration.Type.TypeParams != nil || a.declarationHasProblems(declaration) {
@@ -18,11 +19,18 @@ func (a *analyzer) composeIntervalSearch(declaration *ast.FuncDecl) (classificat
 	if !ok || !a.resultIsPlainInt(declaration) {
 		return classification{}, false
 	}
-	peak := target == nil
 	body := declaration.Body.List
 	if len(body) != 3 {
 		return classification{}, false
 	}
+	if target != nil {
+		// Two named parameters spell either the half-open lower bound or the
+		// closed first-occurrence search with its found accumulator.
+		if class, ok := a.firstOccurrenceSearch(body, values, target); ok {
+			return class, true
+		}
+	}
+	peak := target == nil
 	low, high, ok := a.searchEndpoints(body[0], values, peak)
 	if !ok {
 		return classification{}, false
@@ -130,6 +138,13 @@ func (a *analyzer) setUpperToCenter(statement ast.Stmt, high, center *types.Var)
 
 // Build separate evidence for the invocation and loop.
 func intervalClass(size Dimension, loopEntry, peak bool) classification {
+	return intervalClassification(size, loopEntry, intervalEvidence(size.Symbol, loopEntry, peak))
+}
+
+// intervalClassification builds the shape every proved interval search shares:
+// the conditional logarithmic bound, the len assumption and the scoped reason.
+// Only the evidence names the facts of the form that was proved.
+func intervalClassification(size Dimension, loopEntry bool, evidence []string) classification {
 	return classification{
 		bound: Bound{
 			Kind:        Theta,
@@ -137,7 +152,7 @@ func intervalClass(size Dimension, loopEntry, peak bool) classification {
 			Growth:      GrowthLogarithmic,
 			Dimension:   size,
 			Certainty:   CertaintyConditional,
-			Evidence:    intervalEvidence(size.Symbol, loopEntry, peak),
+			Evidence:    evidence,
 			Assumptions: []string{searchAssumption},
 		},
 		reason:      intervalReason(size, loopEntry),

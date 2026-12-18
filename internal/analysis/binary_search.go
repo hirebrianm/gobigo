@@ -56,11 +56,17 @@ func (a *analyzer) binarySearchEndpoints(statement ast.Stmt, values *types.Var) 
 	if !ok {
 		return nil, nil, false
 	}
-	minus, ok := assign.Rhs[1].(*ast.BinaryExpr)
+	return low, high, a.lengthMinusOne(assign.Rhs[1], values)
+}
+
+// lengthMinusOne reports whether one expression reads the predeclared len of
+// exactly the searched slice and subtracts the literal one, the last valid index.
+func (a *analyzer) lengthMinusOne(expr ast.Expr, values *types.Var) bool {
+	minus, ok := expr.(*ast.BinaryExpr)
 	if !ok || minus.Op != token.SUB || !isIntegerLiteral(minus.Y, searchUnit) {
-		return nil, nil, false
+		return false
 	}
-	return low, high, a.indexedLengthGuard(minus.X, values)
+	return a.indexedLengthGuard(minus.X, values)
 }
 
 // The searches start with two fresh integer locals. The caller checks the upper endpoint.

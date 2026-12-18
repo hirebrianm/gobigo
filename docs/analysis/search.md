@@ -227,3 +227,43 @@ Here both endpoints are candidates. Each comparison leaves `⌊w/2⌋` or
 take **Θ(1 + log₂(1 + n))** time for `n = len(samples)`, conditional on the
 built-in `len`. Input order can change the path. Every path has the same
 growth rate.
+
+### First occurrence
+
+The half-open search above returns where the key would sit. To return the first
+position a duplicate key occupies instead, remember the leftmost match while you
+keep halving. Save this as `first.go` and run `gobigo explain first.go`.
+
+```go
+package demo
+
+func FirstOf(items []int, key int) int {
+    left, right, found := 0, len(items)-1, -1
+    for left <= right {
+        mid := left + (right-left)/2
+        if items[mid] >= key {
+            if items[mid] == key {
+                found = mid
+            }
+            right = mid - 1
+        } else {
+            left = mid + 1
+        }
+    }
+    return found
+}
+```
+
+Searching `[]int{1, 4, 4, 4, 9}` for `4` visits indices 2, 0 and 1.
+The search records index 2, then replaces it with the earlier match at
+index 1. It returns **1**. Searching for `2` returns **-1**.
+
+With `n = len(items)`, GoBigO reports **Θ(1 + log₂(1 + n))** for the
+declaration and the loop, conditional on the built-in `len`. A width `w >= 1`
+leaves either `⌊w/2⌋` or `⌊(w−1)/2⌋` candidates, and `w = 1` leaves zero.
+The midpoint stays inside the interval without adding the endpoints, and an
+empty input pays for the initial guard without indexing the slice.
+
+A match updates the saved index and the search continues. At a given length,
+the shortest and longest runs differ by at most one step. Sorting matters for
+finding the first match. The time bound holds in any order.

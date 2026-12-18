@@ -34,8 +34,9 @@ const searchCause = "the inclusive time of a first-match scan has two separate c
 const searchReason = "the scan stops at the first match, so its inclusive time depends on where the target " +
 	"is and is stated as two separate conditional cases rather than as one tight bound"
 
-// At most five names are taken by the parameters, endpoints and midpoint.
-var searchSymbols = []string{"n", "m", "N", "M", "k", "L"}
+// At most six names are taken by the parameters, endpoints, midpoint and the
+// accumulator of a first-occurrence search.
+var searchSymbols = []string{"n", "m", "N", "M", "k", "L", "S"}
 
 // searchSymbolFor chooses a size symbol distinct from the source variables.
 func searchSymbolFor(taken ...string) string {
@@ -44,7 +45,7 @@ func searchSymbolFor(taken ...string) string {
 			return symbol
 		}
 	}
-	// At most five objects are ever taken, so this fallback is unreachable.
+	// At most six objects are ever taken, so this fallback is unreachable.
 	return searchSymbols[len(searchSymbols)-1]
 }
 
