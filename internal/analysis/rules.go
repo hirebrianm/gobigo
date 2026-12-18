@@ -1086,11 +1086,8 @@ func (a *analyzer) classifyIndex(index *ast.IndexExpr) classification {
 	)
 }
 
-// classifySelector classifies a struct field or package-qualified selector.
-//
-// A field of a resolved fixed-width scalar is a constant read. A method call or
-// a package-qualified name is not classified here: its cost belongs to a body
-// this analysis does not read.
+// classifySelector checks a fixed-width scalar field and the cost of
+// reaching it. The same checks apply when the field is a store target.
 func (a *analyzer) classifySelector(selector *ast.SelectorExpr) classification {
 	if !a.evidence.isResolvedSelector(selector) {
 		return unknown(fmt.Sprintf("%s is not resolved; the operation depends on an unresolved import or receiver",
@@ -1099,6 +1096,9 @@ func (a *analyzer) classifySelector(selector *ast.SelectorExpr) classification {
 	if !a.resolvedScalar(selector) {
 		return unknown(fmt.Sprintf("%s selects storage that is not a resolved fixed-width scalar",
 			describe(selector)))
+	}
+	if class, ok := a.classifyIndexedField(selector); ok {
+		return class
 	}
 	base := a.referenceClassification(selector.X)
 	if base.failed() {
@@ -1109,6 +1109,40 @@ func (a *analyzer) classifySelector(selector *ast.SelectorExpr) classification {
 		"read of a fixed-width scalar field",
 		base,
 	)
+}
+
+// For rows[i].Key, indexing and a fixed field offset locate Key without
+// copying the entire row. Computing i can still dominate the access.
+func (a *analyzer) classifyIndexedField(selector *ast.SelectorExpr) (classification, bool) {
+	index, ok := selector.X.(*ast.IndexExpr)
+	if !ok {
+		return classification{}, false
+	}
+	slice, ok := underlyingOf(a.evidence.typeOf(index.X)).(*types.Slice)
+	if !ok {
+		return classification{}, false
+	}
+	if _, ok := underlyingOf(slice.Elem()).(*types.Struct); !ok {
+		return classification{}, false
+	}
+	selection := a.evidence.selections[selector]
+	if selection == nil || selection.Kind() != types.FieldVal || len(selection.Index()) != 1 {
+		return classification{}, false
+	}
+	if !a.isValueReference(index.X) {
+		return unknown(fmt.Sprintf("the slice in %s is not a plain reference", describe(selector))), true
+	}
+	if !isInteger(a.evidence.typeOf(index.Index)) {
+		return unknown(fmt.Sprintf("%s is not a resolved integer subscript", describe(index.Index))), true
+	}
+	return promote(
+		[]string{
+			"the slice element has a direct fixed-width scalar field at a fixed offset",
+			"the cost includes computing the index, checking bounds and locating the field",
+		},
+		"access to a scalar field of a slice element",
+		a.classifyExpr(index.Index),
+	), true
 }
 
 // destination classifies the storage a store writes to.

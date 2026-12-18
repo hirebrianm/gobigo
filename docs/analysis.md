@@ -8,7 +8,7 @@ Start with [worked reports](analysis-report.md) or find the relevant rule.
 | Topic | Patterns |
 | --- | --- |
 | Scalars | [Conversions](#fixed-width-scalar-conversions), [nil](#comparisons-with-nil), [switches](#one-flat-integer-switch), [guards](#one-scalar-guard-return) |
-| Slices | [Capacity](#slice-capacity), [range](#slice-traversal-counts), [per-element work](#fixed-work-per-slice-element), [indexed sums](#indexed-slice-sums), [two traversals](#two-sequential-traversals) |
+| Slices | [Capacity](#slice-capacity), [fields](#fields-of-slice-elements), [range](#slice-traversal-counts), [per-element work](#fixed-work-per-slice-element), [indexed sums](#indexed-slice-sums), [two traversals](#two-sequential-traversals) |
 | Strings | [Byte length](#reading-a-string-length), [rune count](#counting-runes-in-a-string), [conversions](#converting-a-string-backed-value) |
 | Search | [First match](#first-match-with-range), [rune position](#finding-a-rune), [membership](#testing-membership), [binary search](#iterative-binary-search), [half-open search](#half-open-binary-search), [peak search](#finding-a-peak), [palindromes](#checking-a-byte-palindrome) |
 | Loops | [Fixed counts](#fixed-count-loops), [integer ranges](#loops-over-an-integer-parameter), [halving](#halving-an-integer), [digits](#fixed-base-digit-loops), [powers](#exponentiation-by-squaring), [cumulative work](#cumulative-work-per-body-statement) |
@@ -195,6 +195,35 @@ capacity.go
     conditional on: the predeclared cap is not shadowed by a declaration in another file
                     of the same package, which this analysis cannot read
 ```
+
+### Fields of slice elements
+
+A sort comparison can read a key without scanning the data in each record.
+
+```go
+package demo
+
+type Row struct {
+    Key     int
+    Payload []byte
+}
+
+type Rows []Row
+
+func (rows Rows) Less(i, j int) bool {
+    return rows[i].Key < rows[j].Key
+}
+```
+
+`Less` takes `Θ(1)` time per call. Each index locates a row, and the field offset
+locates its key. The payload length never enters the comparison. This bound
+covers one comparison. It says nothing about the number of comparisons in a sort.
+
+The same rule covers writing a scalar field, as in `rows[i].Key = value`.
+Computing the index and the value still counts. For example, `rows[next()].Key`
+stays unknown when GoBigO cannot bound `next()`. The rule requires a direct
+fixed-width scalar field on a struct in a slice. It does not prove that the
+index is in range or assign a cost to copying the whole struct.
 
 ### Counting map entries
 
