@@ -1,0 +1,153 @@
+# Conditions and early returns
+
+[Analysis guide](../analysis.md) · [All documentation](../README.md)
+
+Start with the possible return paths. A proof for the whole function needs a cost for every path.
+
+## Choosing a result
+
+### One flat integer switch
+
+How much work does it take to turn a mode into a label? Save this as `label.go`.
+
+```go
+package demo
+
+// Mode controls verbosity.
+type Mode int
+
+const (
+    Quiet Mode = iota
+    Loud
+)
+
+// Name returns the label of one mode.
+func (m Mode) Name() string {
+    switch m {
+    case Quiet:
+        return "quiet"
+    case Loud:
+        return "loud"
+    default:
+        return "unknown"
+    }
+}
+```
+
+Run `./bin/gobigo explain label.go`. The method takes `Θ(1)` time per call. The source
+fixes the number of possible comparisons, and every path returns a string literal.
+GoBigO makes no claim about the exact comparison count or storage.
+
+The proof covers the whole declaration. The switch statement itself still reports
+`unknown` when viewed in isolation. To qualify, the switch must be the entire body,
+with no initializer. Its tag must be the only parameter or a parameterless method's
+value receiver. The input must be a non-generic integer. Cases use integer or rune
+literals or same-file constants. At least one case and a default are required.
+Each clause returns one literal and the result must be an unnamed, built-in `string`.
+A computed label such as `fmt.Sprintf("mode %d", m)` makes the proof inapplicable.
+
+### One scalar guard return
+
+Consider a function that returns the larger of two integers.
+
+```go
+func Larger(a, b int) int {
+    if a > b {
+        return a
+    }
+    return b
+}
+```
+
+Each call makes one comparison and returns one integer, so it takes `Θ(1)` time on either path.
+The second return can also be in an `else` block. GoBigO checks the condition and both returns
+independently. A call with unknown cost on either path keeps the function's time unknown.
+Assumptions about built-ins such as `len` or `cap` carry through to the function.
+
+This rule covers a single `if` without an initializer and one return per path. It requires
+a non-generic, non-variadic function or [method](#guarded-methods) with named parameters and one unnamed, fixed-width
+scalar result. The bound applies to the function. The standalone `if` stays unknown.
+
+### Several early returns
+
+A sign test takes one comparison for negative inputs and two otherwise.
+All three return paths take `Θ(1)` time.
+
+```go
+package demo
+
+func Sign(x int) int {
+    if x < 0 {
+        return -1
+    }
+    if x > 0 {
+        return 1
+    }
+    return 0
+}
+```
+
+The source fixes the maximum number of tests. Each guard must
+omit the initializer and return one scalar immediately. The last return can stand
+alone or end an `else if` chain in a final `else` block. Every test and return
+must have constant cost. Assumptions from any path apply to the declaration.
+For parameters admitted by a [nil test](#comparisons-with-nil), that test
+must appear in the first condition.
+
+## Receivers and references
+
+### Guarded methods
+
+A method can use [one guard](#one-scalar-guard-return) or [several](#several-early-returns) when its
+receiver has a fixed cost. For example, an inactive queue can report zero
+without inspecting any entries.
+
+```go
+package demo
+
+type Queue struct {
+    active bool
+    count  int
+}
+
+func (q *Queue) Size() int {
+    if q.active {
+        return q.count
+    }
+    return 0
+}
+```
+
+`Size` takes `Θ(1)` time per invocation. Passing the pointer and reading either
+field take constant time. Every return must qualify, even if one is rarely used.
+This rule accepts the same [receiver types](functions.md#constant-string-returns) as the
+constant string return rule. Calls through a method selector still have unknown
+cost at the call site.
+
+### Comparisons with nil
+
+In addition to scalars, slices and strings, a guard may take pointer, map, channel or interface
+parameters when the condition tests each of them directly against `nil`.
+
+```go
+package demo
+
+type Node struct{ Size int }
+
+func Size(p *Node) int {
+    if p == nil {
+        return 0
+    }
+    return p.Size
+}
+```
+
+The test and both returns take constant time. The bound for `Size` is conditional
+because an unchecked file could shadow `nil`. A test on a field such as `p.next == nil`
+does not count as a test on `p`.
+
+GoBigO recognizes `==` and `!=` in either order for a variable or a resolved field.
+It does not follow calls or indexes to obtain the value. For an interface, the test
+asks whether the dynamic type is absent. If `var p *Node` has its zero value, then
+`p == nil` is true, while `any(p) == nil` is false because the interface holds a
+typed pointer. This rule does not cover that conversion or general interface equality.

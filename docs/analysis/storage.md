@@ -1,0 +1,180 @@
+# Logical storage
+
+[Analysis guide](../analysis.md) · [All documentation](../README.md)
+
+Use these examples to separate working memory, returned data and the total storage allocated
+across a call.
+
+## Space per invocation
+
+For supported scalar functions, `analyze`, `explain` and the annotation summary
+show two measures. Both are `Θ(1)`.
+
+- **Additional space** covers the logical call frame and working storage, excluding inputs and the result.
+- **Output space** covers the returned scalar.
+
+GoBigO proves each measure independently of time and omits unknown measures.
+Use `explain` to see the evidence.
+
+This rule covers non-generic functions without receivers or variadic parameters. It accepts zero or more
+fixed-width scalar inputs, one unnamed scalar result and straight-line local scalar operations ending in
+an explicit return. A function can consist of the return alone. Calls, loops and branches fall outside
+this rule. The estimates describe logical storage. They do not predict heap allocation, stack bytes
+or garbage collection.
+
+## Total space for the canonical slice sum
+
+The supported function takes one `[]int`, initializes
+a local to zero, adds each value to that local in one range loop and returns the resulting `int`.
+A single accumulator and one element at a time suffice, so working storage stays constant.
+Counting the existing `n` input elements once gives `Θ(1 + n)` total logical space. An empty or nil
+slice still needs the fixed working storage and result. The estimate excludes unused capacity
+and makes no claim about runtime allocations.
+
+## Cumulative allocation for a slice clone
+
+Save this example as `clone.go`.
+
+```go
+package demo
+
+// Clone copies values into a fresh slice.
+func Clone(values []int) []int {
+    out := make([]int, len(values))
+    copy(out, values)
+    return out
+}
+```
+
+The result contains `n` elements. The call to `make` allocates storage for those elements once,
+and `copy` fills it. Output space and cumulative allocation describe the same backing storage.
+Adding them would count it twice. An empty input produces zero output elements while the call
+frame and slice descriptors still take constant space.
+
+A sibling file could shadow any of the three built-ins. The space estimates assume the built-ins
+are available and the allocation succeeds. Time and total space remain unknown. The following
+excerpt comes from `gobigo analyze clone.go`.
+
+```text
+clone.go
+  func Clone, line 4: unknown
+    Clone is not a supported constant-time function: out holds storage that is not
+    fixed-width; call to make is not a supported operation; the cost of a call belongs
+    to its callee, which this analysis does not read; call to copy is not a supported
+    operation; the cost of a call belongs to its callee, which this analysis does not
+    read; and 1 more unsupported part
+    size: n = len(values), measured over one invocation of the declaration
+    additional space: Θ(1) (conditional) per invocation
+    output space: Θ(n) (conditional) per invocation
+    cumulative allocation: Θ(n) (conditional) per invocation
+    conditional on:
+        make, len and copy resolve to the built-ins
+        allocation succeeds
+```
+
+The [generated summary](../annotations.md#76-slice-allocation-and-copying) includes the input size,
+all three conditional measures and both assumptions. It leaves time unknown and omits total space.
+
+The estimate describes logical backing elements. It does not predict heap bytes, spare capacity, or garbage
+collection.
+
+## Conditional storage for the frequency map
+
+Save this example as `pairs.go`.
+
+```go
+package demo
+
+// CountEqualPairs counts the equal pairs in values.
+func CountEqualPairs(values []int) int {
+    seen := make(map[int]int)
+    count := 0
+    for _, v := range values {
+        count += seen[v]
+        seen[v]++
+    }
+    return count
+}
+```
+
+The map holds one logical entry per distinct value, and duplicates update an existing entry, so the peak is
+`Θ(1 + d)` additional space, where `d` counts the distinct input values and stays between zero and the input
+length. The one returned counter is `Θ(1)` output space. An empty input leaves the constant frame, map header
+and counter alone. The estimate needs no uniform hashing assumption and says nothing about hashing cost. Time
+remains unknown. The following is the real output of `gobigo analyze pairs.go`.
+
+```text
+Note: Bounds are inclusive: per invocation of a function or closure, and per execution
+      of a statement or expression. Files are checked in isolation, so uncovered work
+      stays unknown.
+pairs.go
+  func CountEqualPairs, line 4: unknown
+    CountEqualPairs is not a supported constant-time function: seen holds storage that
+    is not fixed-width; call to make is not a supported operation; the cost of a call
+    belongs to its callee, which this analysis does not read; the total cost of this
+    range loop is not established
+    size: d = number of distinct values in values, 0 <= d <= len(values), measured over
+          one invocation of the declaration
+    additional space: Θ(1 + d) (conditional) per invocation
+    output space: Θ(1) (conditional) per invocation
+    conditional on:
+        make resolves to the built-in
+        allocation succeeds
+```
+
+The [generated summary](../annotations.md#77-map-based-optimization-and-time-space-trade-off)
+lists the size, both measures and their shared assumptions.
+
+## Working space for an allocation lifetime
+
+Save this example as `lifetime.go`.
+
+```go
+package demo
+
+// Copied counts how many elements the loop copied into a throwaway buffer.
+func Copied(rounds, values []int) int {
+    total := 0
+    for range rounds {
+        tmp := make([]int, len(values))
+        total += copy(tmp, values)
+    }
+    return total
+}
+```
+
+Let `n = len(rounds)` and `m = len(values)`. Each iteration copies `m` elements into a fresh buffer.
+Only the integer returned by `copy` reaches the accumulator. No reference to the buffer survives
+the iteration, so the peak includes at most one buffer.
+
+Working space is `Θ(1 + min(1, n)·m)`. The frame contributes constant space even when `rounds` is
+empty. Cumulative allocation counts all `n` buffers over the invocation, or `Θ(n·m)` elements.
+The returned counter takes `Θ(1)` space.
+
+A sibling file could shadow any of the three built-ins, so the estimates assume they are available and that
+the allocation succeeds. Time and total space remain unknown. The following excerpt comes from
+`gobigo analyze lifetime.go`.
+
+```text
+lifetime.go
+  func Copied, line 4: unknown
+    Copied is not a supported constant-time function: the total cost of this range loop
+    is not established
+    size: n = len(rounds) and m = len(values), measured over one invocation of the
+          declaration
+    additional space: Θ(1 + min(1, n)·m) (conditional) per invocation
+    output space: Θ(1) (conditional) per invocation
+    cumulative allocation: Θ(n·m) (conditional) per invocation
+    conditional on:
+        make, len and copy resolve to the built-ins
+        allocation succeeds
+```
+
+`explain` adds the evidence behind the three measures, each stated in the letters the proof assigned to the two
+lengths. Those are the first two of `n`, `m`, `p` and `q` that name neither parameter, so a declaration whose
+parameters are already named `n` and `m` states its sizes in `p` and `q` instead.
+
+These estimates describe logical reachability. They exclude heap bytes, spare capacity and the timing
+of garbage collection. The [generated summary](../annotations.md#76-slice-allocation-and-copying)
+includes both size definitions, all three conditional measures and both assumptions. It leaves time unknown and
+omits total space.

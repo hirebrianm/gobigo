@@ -9,6 +9,7 @@ Start with the [quickstart](../README.md#quickstart) or [run the examples](../ex
 | Choose a command, target or flag | [CLI reference](cli.md) |
 | Resolve types and simple calls across files | [Package analysis](cli.md#package-analysis) |
 | Understand time, storage and assumptions | [Analysis guide](analysis.md) |
+| Find a supported pattern | [Analysis topics](analysis.md#the-supported-rules) |
 | See a complete analysis | [Worked report](analysis-report.md) |
 | Check a budget or document an exception | [Budget checks](check.md) |
 | Read budget results from another tool | [JSON reports](check.md#json-reports) |

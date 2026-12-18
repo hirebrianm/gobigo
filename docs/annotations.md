@@ -392,7 +392,7 @@ Rules the analyzer must follow:
   explicitly stated in `Assumptions`.
 - The compact form renders the case qualifier in the label, e.g. `Time (worst): Θ(n)`.
 
-**Binary carries.** For the [carry-counting loop](analysis.md#amortized-time-for-binary-carries),
+**Binary carries.** For the [carry-counting loop](analysis/recursion.md#amortized-time-for-binary-carries),
 one operation includes the entire inner traversal. In one invocation with `n > 0`, the outer
 index visits `0` through `n - 1` in order. The inner body executes fewer than `n` times in
 total, although it executes three times for `i = 7`. Setup and the final guard contribute
@@ -436,7 +436,7 @@ Four distinctions are mandatory, and the vocabulary keeps them separate:
    iterations has cumulative allocation `Θ(n·k)`. If the analysis proves that no reference survives each
    iteration, the buffers contribute `Θ(n)` to the peak for positive `k`, and zero for `k = 0`. Otherwise the
    peak remains `unknown` and `Limitations` should explain the uncertainty. The temporary buffer example
-   in the [analysis guide](analysis.md#logical-storage) uses the first slice length for the iteration count and
+   in the [analysis guide](analysis/storage.md#logical-storage) uses the first slice length for the iteration count and
    the second for the buffer length. Only the integer result of the built-in `copy` survives each iteration.
    Logical reachability makes no prediction about garbage collection or physical memory.
 4. **Total space versus the sum of the parts.** Total space is peak logical storage without double-counting
@@ -532,7 +532,7 @@ Consequences the analyzer must respect:
   parameter of length `n`, a nil or empty slice gives zero iterations. The loop still pays its setup cost.
   When each body statement completes in established constant time, the traversal takes `Θ(1 + n)` per entry.
   The function inherits that bound only if the surrounding work also qualifies. A [fixed-count
-  loop](analysis.md#fixed-count-loops) can have a time bound without a separate `Iterations` field.
+  loop](analysis/loops.md#fixed-count-loops) can have a time bound without a separate `Iterations` field.
 - **Cumulative time is the count taken over one entry, and it is not an inclusive time.** The third increment reports
   it for a direct statement of a proved body: `Cumulative time` is that statement's established `Θ(1)` per execution
   carried over the exactly known number of executions one entry into the loop performs — `Θ(n)` for the accumulator
@@ -547,7 +547,7 @@ Consequences the analyzer must respect:
   so no cost is counted twice. A cumulative total is scoped to one entry into that loop and says nothing about how
   many times the enclosing invocation reaches it; nothing outside a proved body — no other statement, no expression,
   no declaration, no unproved loop — carries any of these fields.
-- **Integer halving.** The [halving rules](analysis.md#halving-an-integer) check the guard, parameter
+- **Integer halving.** The [halving rules](analysis/recursion.md#halving-an-integer) check the guard, parameter
   identity and body. For `N = max(1, n)` at loop entry, the loop reports `Iterations: ⌊log₂ N⌋ (per execution)`
   and `Evaluations: ⌊log₂ N⌋ + 1 (per execution)`. For a parameter named `N`, use `M`. A value at or below
   one gives zero iterations and one comparison. The loop also reports `Input size` and `Time`.
@@ -1302,9 +1302,9 @@ for fixed work even on an empty slice.
 Neither case supplies a single established time for `check --max-time=constant`, so the verdict
 remains inconclusive.
 
-[Range scans](analysis.md#first-match-with-range) and [membership tests](analysis.md#testing-membership)
+[Range scans](analysis/search.md#first-match-with-range) and [membership tests](analysis/search.md#testing-membership)
 use the same two time fields. Neither loop calls `len`, so the summary omits the conditional
-qualifiers and the `Assumptions` field. A [rune search](analysis.md#finding-a-rune)
+qualifiers and the `Assumptions` field. A [rune search](analysis/search.md#finding-a-rune)
 measures input size in bytes. The budget stays inconclusive for all these searches.
 
 **Planned statement counts.** The loop and equality test would each report a total of zero
@@ -1386,7 +1386,7 @@ where the loop already reports its count as `Evaluations`. Section 3.7 defines t
 
 ### 7.4a One direct halving recursion
 
-For the [halving example](analysis.md#one-halving-recursion), `annotate --detail=statements`
+For the [halving example](analysis/recursion.md#one-halving-recursion), `annotate --detail=statements`
 produces this output, shown with four spaces per indentation level.
 
 ```go
@@ -1430,7 +1430,7 @@ point, `1 + ⌊log₂ N⌋` logical frames are active, including the base case. 
 logical storage, so `Stack space` is `Θ(1 + log₂ N)`. The `Additional space` field already includes
 that storage. Only the returned integer contributes to `Output space`.
 
-For [recursion decreasing by one](analysis.md#decreasing-by-one), the same fields use
+For [recursion decreasing by one](analysis/recursion.md#decreasing-by-one), the same fields use
 `N = max(0, n)`. Time, additional space and stack space are each `Θ(1 + N)`.
 Output space remains `Θ(1)`.
 
@@ -1638,7 +1638,7 @@ func Clone(values []int) []int {
 ```
 
 **The temporary-buffer reference shape.** The allocation-lifetime example in the
-[analysis guide](analysis.md#logical-storage) produces this summary at every detail
+[analysis guide](analysis/storage.md#logical-storage) produces this summary at every detail
 level. It states modeled logical storage under the shared assumptions and makes no
 physical memory or garbage-collection prediction.
 
@@ -1751,10 +1751,10 @@ even when GoBigO cannot establish the total cost. The following line illustrates
 
 A direct call to a same-file scalar leaf can carry an established `Θ(1)` bound when evaluating the
 argument also takes established constant time. The checker must resolve the function object.
-The [reference example](analysis.md#one-call-one-leaf) shows why a wrapper can have a bound
+The [reference example](analysis/functions.md#one-call-one-leaf) shows why a wrapper can have a bound
 even though a further call to that wrapper stays unknown.
 
-GoBigO can model [two standard library operations](analysis.md#two-modeled-standard-operations)
+GoBigO can model [two standard library operations](analysis/functions.md#two-modeled-standard-operations)
 without loading the imported package. The single-return wrappers for `OnesCount64` and `Reverse64`
 retain the signature and cost assumptions in the summary. The following block is the generated
 summary for `Count`. Calls to `Count` still have unknown cost.

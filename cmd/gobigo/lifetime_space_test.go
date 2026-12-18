@@ -260,8 +260,8 @@ func Copied(rounds, values []int) int {
 // spaces. Everything the renderer decides — the reason, the size line, the three
 // measures and the conditions — is compared exactly.
 func TestLifetimeExampleIsTheRealOutput(t *testing.T) {
-	source := analysisGuideBlock(t, "Working space for an allocation lifetime.", "go")
-	report := analysisGuideBlock(t, "Working space for an allocation lifetime.", "text")
+	source := analysisGuideBlock(t, "## Working space for an allocation lifetime", "go")
+	report := analysisGuideBlock(t, "## Working space for an allocation lifetime", "text")
 
 	workspace(t, map[string]string{"lifetime.go": strings.ReplaceAll(source, "    ", "\t")})
 	stdout, stderr, code := execute(t, "analyze", "lifetime.go")
@@ -276,21 +276,40 @@ func TestLifetimeExampleIsTheRealOutput(t *testing.T) {
 	}
 }
 
-// analysisGuideBlock returns the first fenced code block of the named language at or after
-// a heading in the analysis guide, where the documented command examples live,
-// failing the test when either is missing.
+// Find a unique topic before looking for code so a missing example
+// cannot silently pick up a block from the next section.
+func analysisGuideSection(t *testing.T, heading string) string {
+	t.Helper()
+	files, err := filepath.Glob("../../docs/analysis/*.md")
+	if err != nil {
+		t.Fatalf("glob docs: %v", err)
+	}
+	var section, matched string
+	for _, file := range files {
+		data, err := os.ReadFile(file) // #nosec G304 -- fixed documentation glob under test
+		if err != nil {
+			t.Fatalf("read %s: %v", file, err)
+		}
+		_, rest, ok := strings.Cut(string(data), heading)
+		if !ok {
+			continue
+		}
+		if matched != "" {
+			t.Fatalf("heading %q matched in both %s and %s", heading, matched, file)
+		}
+		matched = file
+		section, _, _ = strings.Cut(rest, "\n##")
+	}
+	if matched == "" {
+		t.Fatalf("heading %q not found in any analysis doc", heading)
+	}
+	return section
+}
+
+// Extract the first matching fence within the requested topic.
 func analysisGuideBlock(t *testing.T, heading, language string) string {
 	t.Helper()
-	guide, err := os.ReadFile("../../docs/analysis.md") // #nosec G304 -- the document under test.
-	if err != nil {
-		t.Fatalf("read docs/analysis.md: %v", err)
-	}
-	doc := string(guide)
-	index := strings.Index(doc, heading)
-	if index < 0 {
-		t.Fatalf("docs/analysis.md has no %q paragraph", heading)
-	}
-	rest := doc[index:]
+	rest := analysisGuideSection(t, heading)
 	fence := "```" + language + "\n"
 	open := strings.Index(rest, fence)
 	if open < 0 {

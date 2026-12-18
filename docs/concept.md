@@ -84,7 +84,7 @@ be evaluated on every iteration while one of its bodies is executed only for som
 costs and child costs are never summed twice.
 
 An exact count alone cannot establish total time. The analyzer also needs a cost per
-execution. In a [halving loop](analysis.md#halving-an-integer), the update runs
+execution. In a [halving loop](analysis/recursion.md#halving-an-integer), the update runs
 `⌊log₂ N⌋` times. The guard runs once more, even when the loop body never runs.
 The report keeps each operation's cumulative cost separate from its individual cost.
 Budget checks use the bound for the assessed unit.
@@ -220,17 +220,17 @@ The reference examples through M6 are implemented.
   [logarithmic iteration](annotations.md#74-logarithmic-iteration) and
   [nested loops](annotations.md#75-nested-loops-over-independent-input-collections).
 - M3 — logical storage for scalar functions, slice sums, clones, temporary buffers and frequency maps.
-  See [logical storage](analysis.md#logical-storage) and
+  See [logical storage](analysis/storage.md#logical-storage) and
   [slice allocation and copying](annotations.md#76-slice-allocation-and-copying).
 - M4 — calls and composition for slice descriptor reads, same-file scalar leaves and the two
-  documented standard operations. See [slice capacity](analysis.md#slice-capacity),
-  [one call, one leaf](analysis.md#one-call-one-leaf) and
-  [two modeled standard operations](analysis.md#two-modeled-standard-operations).
+  documented standard operations. See [slice capacity](analysis/values.md#slice-capacity),
+  [one call, one leaf](analysis/functions.md#one-call-one-leaf) and
+  [two modeled standard operations](analysis/functions.md#two-modeled-standard-operations).
 - M5 — recursion and richer bounds, including halving recursion, equal-pair scans, first-match
-  cases and binary carries. See [one halving recursion](analysis.md#one-halving-recursion),
+  cases and binary carries. See [one halving recursion](analysis/recursion.md#one-halving-recursion),
   [equal-pair scan](analysis.md#equal-pair-scan),
   [first-match scan](annotations.md#73-linear-traversal-with-early-return-and-input-dependent-paths)
-  and [amortized time for binary carries](analysis.md#amortized-time-for-binary-carries).
+  and [amortized time for binary carries](analysis/recursion.md#amortized-time-for-binary-carries).
 - M6 — educational guidance and runnable exercises. See the
   [example catalog](../examples/README.md), the
   [map-based trade-off](annotations.md#77-map-based-optimization-and-time-space-trade-off) and
@@ -244,16 +244,16 @@ the assumptions and limits of each rule.
 These milestones are implemented.
 
 - **M6.5** adds [read-only package analysis](cli.md#package-analysis). Sibling files
-  can resolve aliases and [scalar calls](analysis.md#one-call-one-leaf). Imported
+  can resolve aliases and [scalar calls](analysis/functions.md#one-call-one-leaf). Imported
   dependencies and test packages remain outside this mode.
-- **M6.6** covers [scalar conversions](analysis.md#fixed-width-scalar-conversions),
-  [direct returns](analysis.md#direct-returns-of-existing-values),
-  [nil comparisons](analysis.md#comparisons-with-nil) and
-  [rune counts](analysis.md#counting-runes-in-a-string).
-- **M6.7** covers [sequential traversals](analysis.md#two-sequential-traversals),
-  [fixed work per element](analysis.md#fixed-work-per-slice-element),
-  [iterative binary search](analysis.md#iterative-binary-search) and
-  [a direct call to a slice scan](analysis.md#returning-the-result-of-a-slice-scan).
+- **M6.6** covers [scalar conversions](analysis/values.md#fixed-width-scalar-conversions),
+  [direct returns](analysis/functions.md#direct-returns-of-existing-values),
+  [nil comparisons](analysis/branches.md#comparisons-with-nil) and
+  [rune counts](analysis/values.md#counting-runes-in-a-string).
+- **M6.7** covers [sequential traversals](analysis/loops.md#two-sequential-traversals),
+  [fixed work per element](analysis/loops.md#fixed-work-per-slice-element),
+  [iterative binary search](analysis/search.md#iterative-binary-search) and
+  [a direct call to a slice scan](analysis/functions.md#returning-the-result-of-a-slice-scan).
 - **M7** adds [JSON budget reports](check.md#json-reports),
   [comparison across revisions](check.md#compare-two-revisions) and an optional
   [Make target for local and CI reports](development.md#save-a-complexity-report).
@@ -262,20 +262,14 @@ These milestones are implemented.
   Validation includes the Go standard library, command-line tools and third-party packages.
 - **M9** simplifies the [quickstart](../README.md#quickstart) and makes the CLI report
   an error when it cannot write a complete report. The analyzer now recognizes
-  [decreasing recursion](analysis.md#decreasing-by-one),
-  [fixed-base digit loops](analysis.md#fixed-base-digit-loops),
-  [direct `return nil`](analysis.md#direct-returns-of-existing-values) and
-  [a fixed number of calls to a slice scan](analysis.md#a-fixed-number-of-scans).
+  [decreasing recursion](analysis/recursion.md#decreasing-by-one),
+  [fixed-base digit loops](analysis/recursion.md#fixed-base-digit-loops),
+  [direct `return nil`](analysis/functions.md#direct-returns-of-existing-values) and
+  [a fixed number of calls to a slice scan](analysis/functions.md#a-fixed-number-of-scans).
 
-Since M9, GoBigO also recognizes [half-open binary search](analysis.md#half-open-binary-search),
-[peak search](analysis.md#finding-a-peak), [map entry counts](analysis.md#counting-map-entries),
-[fields of slice elements](analysis.md#fields-of-slice-elements),
-[exponentiation by squaring](analysis.md#exponentiation-by-squaring),
-[string byte length](analysis.md#reading-a-string-length) and [byte access](analysis.md#reading-one-byte),
-[string conversions](analysis.md#converting-a-string-backed-value),
-[range searches](analysis.md#first-match-with-range),
-[byte palindromes](analysis.md#checking-a-byte-palindrome) and
-[returning an address](analysis.md#returning-an-address).
+Later work expanded [search analysis](analysis/search.md), [guarded returns](analysis/branches.md)
+and [access to strings, slices and maps](analysis/values.md). See the
+[analysis topics](analysis.md#the-supported-rules) for the current rules and examples.
 
 The [self-check](development.md#the-advisory-self-check-trial) stays advisory while we
 measure proof coverage and stability.
@@ -293,15 +287,15 @@ rule. A test expectation for a proposed rule does not imply that the analyzer pr
 | --- | --- |
 | Fixed-width arithmetic | Constant local time and additional storage. |
 | Short-circuit boolean predicate | Θ(1) when both operands have constant cost, retaining any assumptions from either side. |
-| [Integer switch](analysis.md#one-flat-integer-switch) | Θ(1) per invocation when a single switch selects a literal label from fixed integer cases. |
-| [Scalar guards](analysis.md#one-scalar-guard-return) and [early returns](analysis.md#several-early-returns) | Θ(1) when the source fixes the number of guards and every condition and return takes constant time. |
-| [Fixed-count loop](analysis.md#fixed-count-loops) | Θ(1) per entry with a literal limit and a protected counter. [One fixed loop per slice element](analysis.md#fixed-work-per-slice-element) takes Θ(1 + n) overall. |
-| Slice length and [indexing](analysis.md#indexing-slices-and-arrays) | Constant local cost for ordinary supported operations. |
+| [Integer switch](analysis/branches.md#one-flat-integer-switch) | Θ(1) per invocation when a single switch selects a literal label from fixed integer cases. |
+| [Scalar guards](analysis/branches.md#one-scalar-guard-return) and [early returns](analysis/branches.md#several-early-returns) | Θ(1) when the source fixes the number of guards and every condition and return takes constant time. |
+| [Fixed-count loop](analysis/loops.md#fixed-count-loops) | Θ(1) per entry with a literal limit and a protected counter. [One fixed loop per slice element](analysis/loops.md#fixed-work-per-slice-element) takes Θ(1 + n) overall. |
+| Slice length and [indexing](analysis/values.md#indexing-slices-and-arrays) | Constant local cost for ordinary supported operations. |
 | Linear traversal | `Θ(1 + n)` including setup for a constant-cost body. |
 | Independent nested traversals | `Θ(1 + n·(m + 1))` with setup and a constant-cost inner body. |
 | Indexed first match | Best Θ(1), worst Θ(1 + n), conditional on built-in len. |
-| [Range membership](analysis.md#testing-membership) | Both cases established. Best Θ(1), worst Θ(1 + n) in elements or string bytes. |
-| [Iterative binary search](analysis.md#iterative-binary-search) | Best Θ(1), worst Θ(1 + log₂(1 + n)), conditional on built-in len. |
+| [Range membership](analysis/search.md#testing-membership) | Both cases established. Best Θ(1), worst Θ(1 + n) in elements or string bytes. |
+| [Iterative binary search](analysis/search.md#iterative-binary-search) | Best Θ(1), worst Θ(1 + log₂(1 + n)), conditional on built-in len. |
 | Binary carries | For n > 0, fewer than n successful inner iterations across n operations. Θ(1) amortized per operation. |
 | Triangular traversal | Θ(1 + n²) assuming built-in len. Exactly n(n-1)/2 comparisons and at most as many increments. |
 | Doubling loop (proposed) | Θ(log n) under a documented termination/no-overflow assumption. |

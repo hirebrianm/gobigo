@@ -1,0 +1,225 @@
+# Values and containers
+
+[Analysis guide](../analysis.md) · [All documentation](../README.md)
+
+Use these examples to distinguish the cost of accessing a value from the work of computing it.
+
+## Scalar and container operations
+
+### Fixed-width scalar conversions
+
+In the following example, both input values fit a fixed amount of storage.
+Converting them takes constant time, even if the destination has fewer bits.
+The time bound says nothing about precision or overflow.
+
+```go
+package demo
+
+type Count int32
+
+func Narrow(x int64) Count { return Count(x) }
+func AsByte(x int64) byte { return byte(x) }
+```
+
+Save the code as `convert.go` and run `gobigo explain convert.go`. The checker
+resolves `Count` to the type declared here. `Narrow` takes Θ(1). The bound for
+`AsByte` is conditional because an unchecked file could declare a function named
+`byte`. A conditional result cannot pass a constant-time budget on its own.
+
+The operand has to qualify too. For example, `Count(fetch())` has unknown cost
+when the cost of `fetch` is unknown. This rule covers numeric and boolean scalar
+types, including named types and aliases. It excludes strings, slices, interfaces,
+pointers and type parameters. It gives no storage bound.
+
+### Slice capacity
+
+**A capacity read is one descriptor load.** Save this example as `capacity.go`.
+
+```go
+package demo
+
+// Capacity reports the longest slice xs can be resliced to without allocating.
+func Capacity(xs []int) int {
+    capacity := cap(xs)
+    return capacity
+}
+```
+
+The built-in `cap` reads one field of the slice descriptor in `Θ(1)` time. For a slice of length 3
+and capacity 8, `cap` returns 8. Five more elements fit before the backing array must grow.
+A sibling file could shadow `cap`, so the bound remains conditional and `check` reports an
+inconclusive result. This excerpt comes from `gobigo analyze capacity.go`.
+
+```text
+capacity.go
+  func Capacity, line 4: Θ(1) (conditional)
+    conditional on: the predeclared cap is not shadowed by a declaration in another file
+                    of the same package, which this analysis cannot read
+```
+
+### Indexing slices and arrays
+
+Reading or writing one fixed-width scalar takes `Θ(1)` time when the container
+and index also take constant time to evaluate. The rule follows named types
+and aliases. For example, this sort method exchanges two integers per call.
+
+```go
+package demo
+
+type Scores []int
+
+func (s Scores) Swap(i, j int) {
+    s[i], s[j] = s[j], s[i]
+}
+```
+
+The rule includes bounds checks. It does not guarantee valid indexes.
+An index such as `len(s)-1` carries the assumption about the built-in `len`.
+Map lookups and copying entire records fall outside this rule.
+
+### Fields of slice elements
+
+A sort comparison can read a key without scanning the data in each record.
+
+```go
+package demo
+
+type Row struct {
+    Key     int
+    Payload []byte
+}
+
+type Rows []Row
+
+func (rows Rows) Less(i, j int) bool {
+    return rows[i].Key < rows[j].Key
+}
+```
+
+`Less` takes `Θ(1)` time per call. Each index locates a row, and the field offset
+locates its key. The payload length never enters the comparison. This bound
+covers one comparison. It says nothing about the number of comparisons in a sort.
+
+The same rule covers writing a scalar field, as in `rows[i].Key = value`.
+Computing the index and the value still counts. For example, `rows[next()].Key`
+stays unknown when GoBigO cannot bound `next()`. The rule requires a direct
+fixed-width scalar field on a struct in a slice. It does not prove that the
+index is in range or assign a cost to copying the whole struct.
+
+### Counting map entries
+
+`len` counts keys. Updating an existing key leaves the count unchanged,
+and a nil map has length zero.
+
+```go
+package demo
+
+func Entries(counts map[string]int) int {
+    return len(counts)
+}
+```
+
+Save this as `entries.go` and run `gobigo explain entries.go`. The **Θ(1)** bound
+assumes the built-in `len` and a map implementation that keeps an entry count
+readable in constant time. A constant budget stays inconclusive.
+
+Reading a stored count requires no hashing. The rule covers a map variable
+or field and leaves lookups, calls such as `len(load())` and map construction
+to separate analysis.
+
+## Strings and bytes
+
+### Reading a string length
+
+Go stores a string's length in bytes. Reading it takes **Θ(1)** time even when the
+string contains multibyte characters. For example, `ByteCount("a界")` returns 4.
+The [rune count](#counting-runes-in-a-string) for the same string is 2.
+
+```go
+package demo
+
+func ByteCount(s string) int {
+    return len(s)
+}
+```
+
+Save this as `bytes.go` and run `gobigo explain bytes.go`. GoBigO recognizes a string
+variable or a string field, including named string types and aliases. The bound
+assumes that no unchecked file shadows the built-in `len`, so a constant-time
+[budget](../check.md) stays inconclusive. A call such as `len(a + b)` also has to
+evaluate its argument. The rule leaves that cost open.
+
+### Reading one byte
+
+```go
+package demo
+
+func ByteAt(s string, i int) byte {
+    return s[i]
+}
+```
+
+`ByteAt("a界", 1)` returns `0xe7`, the first byte of the UTF-8 encoding of `界`.
+The index counts bytes. Reading one takes `Θ(1)` time, including the bounds check.
+An out-of-range index can still panic.
+
+The string must already be available through a variable or field. An index
+such as `len(s)-1` carries the [assumption on len](#reading-a-string-length).
+When GoBigO cannot bound `next()`, it also leaves `s[next()]` unknown.
+Finding a particular rune can require a [scan](search.md#finding-a-rune).
+
+A [guard](branches.md#one-scalar-guard-return) can handle empty strings before the read.
+For example, `if len(s) == 0 { return 0 }` followed by `return s[0]`
+takes conditional `Θ(1)` time. The assumption comes from `len`.
+Comparing entire strings can take more work, so this rule leaves
+a guard such as `if s == other` unknown.
+
+### Comparing a string with a constant
+
+```go
+package demo
+
+func IsReady(state string) bool {
+    return state == "ready"
+}
+```
+
+`IsReady` takes `Θ(1)` time as the length of `state` varies. A length mismatch
+decides the result immediately. If the lengths match, there are at most five
+bytes to compare. A longer literal raises that limit, but the source still
+fixes it. The number of bytes actually examined can vary.
+
+GoBigO recognizes `==` and `!=` in either order between an existing string
+variable or field and a literal or named string constant. For example,
+`const Ready = "ready"` gives `state == Ready` the same bound. With
+`var Ready = "ready"`, the value can change. Two variable strings can
+share an arbitrarily long prefix, so their comparison stays unknown.
+The rule also leaves ordering and computed operands such as `read()` open.
+
+### Counting runes in a string
+
+The following loop counts runes. Its running time is linear in the number of **bytes**
+in `s`. Save it as `runes.go` and try `gobigo explain runes.go`.
+
+```go
+package demo
+
+func RuneCount(s string) int {
+    count := 0
+    for range s {
+        count++
+    }
+    return count
+}
+```
+
+For `"a界"`, the loop increments twice while `len(s)` is four. Each step consumes
+one to four bytes. An invalid UTF-8 encoding advances by one byte. For `n` bytes,
+the body runs at least `ceil(n / 4)` times and at most `n` times. The step cost
+is bounded and the setup still runs for an empty string. The loop and the function
+therefore take Θ(1 + n). The report leaves the exact count open.
+
+The counter may also be a zero-valued local declared with `var count int` or the
+named `int` result. The range must use the original `string` parameter directly,
+without iteration variables. The only work in the loop is the counter increment.
+A [constant-time budget](../check.md) flags this declaration and exits 2.

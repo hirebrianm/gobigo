@@ -22,7 +22,7 @@ func Width(xs []int) int {
 ```
 
 `gobigo analyze width.go` reports an unknown declaration cost. The assignment
-before the `if` puts this function outside the [guard rule](analysis.md#one-scalar-guard-return).
+before the `if` puts this function outside the [guard rule](analysis/branches.md#one-scalar-guard-return).
 
 ```text
 Note: Bounds are inclusive: per invocation of a function or closure, and per execution

@@ -125,8 +125,8 @@ checks whether an error falls within a node's half-open byte range. Unrelated
 declarations keep their results, and diagnostics retain their original order.
 If the checker cannot locate an error, GoBigO withholds bounds across the checked set.
 
-Before classifying callers, each file contributes [scalar leaves](analysis.md#one-call-one-leaf)
-and [proven slice scans](analysis.md#returning-the-result-of-a-slice-scan) to separate
+Before classifying callers, each file contributes [scalar leaves](analysis/functions.md#one-call-one-leaf)
+and [proven slice scans](analysis/functions.md#returning-the-result-of-a-slice-scan) to separate
 indexes. Both use the function object the checker resolved, and each helper is checked in
 its own file. A caller can use a sibling definition, but a local variable with the same
 name cannot inherit its proof. Neither index follows a chain of calls.
@@ -148,7 +148,7 @@ logical storage separately. A closure has its own invocation scope.
 
 A supported bound records its growth, expression, dimensions, certainty,
 evidence and assumptions. Missing evidence leaves the bound unknown. A
-[range search](analysis.md#first-match-with-range) can have two established
+[range search](analysis/search.md#first-match-with-range) can have two established
 cases even when its single invocation bound is unknown. The
 [budget policy](check.md) requires one established time bound for the
 work it assesses.

@@ -57,9 +57,9 @@ and `definition` in expression order.
 
 Read `verdict` directly. For example, both searches below are inconclusive under a constant budget.
 
-- [Half-open binary search](analysis.md#half-open-binary-search) has a logarithmic bound
+- [Half-open binary search](analysis/search.md#half-open-binary-search) has a logarithmic bound
   conditional on the built-in `len`.
-- [Range membership](analysis.md#testing-membership) has established best and worst cases.
+- [Range membership](analysis/search.md#testing-membership) has established best and worst cases.
   JSON reports `unknown` for the single time bound. Use `explain` to see both cases.
 
 Paths under the working directory are relative and others are absolute. JSON preserves filename characters, including
@@ -127,16 +127,16 @@ There is no implicit budget, project policy file or saved baseline.
 - **Within budget.** The bound must be an established `Θ(1)` with evidence and no assumptions.
 - **Over budget.** Examples include a full traversal taking `Θ(1 + n)`, a halving loop or direct halving recursion
   taking `Θ(1 + log₂ N)`, and nested ranges taking `Θ(1 + n·(m + 1))`.
-  [Two sequential traversals](analysis.md#two-sequential-traversals) take `Θ(1 + n + m)`.
+  [Two sequential traversals](analysis/loops.md#two-sequential-traversals) take `Θ(1 + n + m)`.
   Both size variables matter even if one slice is empty. A
-  [rune count](analysis.md#counting-runes-in-a-string) uses the byte length of its input.
+  [rune count](analysis/values.md#counting-runes-in-a-string) uses the byte length of its input.
   A supported
-  [integer loop](analysis.md#loops-over-an-integer-parameter) takes `Θ(1 + N)` for `N = max(0, n)`, which exceeds
+  [integer loop](analysis/loops.md#loops-over-an-integer-parameter) takes `Θ(1 + N)` for `N = max(0, n)`, which exceeds
   the constant budget even though the loop skips its body for nonpositive inputs.
-  [Recursion decreasing by one](analysis.md#decreasing-by-one) has the same linear bound.
+  [Recursion decreasing by one](analysis/recursion.md#decreasing-by-one) has the same linear bound.
 - **Inconclusive.** An opaque call, an unproved cost, a conditional indexed traversal or incomplete evidence leaves
   the unit unclassified against the budget. A
-  [binary search](analysis.md#iterative-binary-search) with separate best and worst cases also lacks a single time
+  [binary search](analysis/search.md#iterative-binary-search) with separate best and worst cases also lacks a single time
   bound for the budget. An exclusion can document why expensive work is necessary and supplies no evidence of a
   cheaper cost.
 

@@ -1,0 +1,223 @@
+# Searching slices and strings
+
+[Analysis guide](../analysis.md) · [All documentation](../README.md)
+
+An early match can change the cost of a search. Check whether the report gives a single bound or
+separate best and worst cases.
+
+## Sequential comparisons
+
+### First match with range
+
+Save this as `find.go` and run `gobigo analyze find.go`.
+
+```go
+package demo
+
+func Find(values []int, target int) int {
+    for i, value := range values {
+        if value == target {
+            return i
+        }
+    }
+    return -1
+}
+```
+
+For `[]int{4, 7, 7}`, finding `4` takes one comparison, finding `7` takes two,
+and looking for `8` takes three. With `n` elements, GoBigO establishes two cases.
+
+- **Best Θ(1).** The first element matches or the slice is empty.
+- **Worst Θ(1 + n).** Only the last element matches or the target is absent.
+
+The size `n = len(values)` describes the number of elements at entry. Go's `range`
+reads the slice directly. A function named `len` cannot change this traversal.
+The [indexed equivalent](../annotations.md#73-linear-traversal-with-early-return-and-input-dependent-paths)
+calls `len` explicitly, so its two bounds depend on that name.
+
+`gobigo check --max-time=constant find.go` exits 3. A budget requires one
+established bound for the whole declaration. Neither case alone covers every input.
+
+### Finding a rune
+
+A string range yields a byte offset and a decoded rune. Save this as
+`locate.go` and run `gobigo explain locate.go`.
+
+```go
+package demo
+
+func Locate(text string, key rune) int {
+    for pos, current := range text {
+        if current == key {
+            return pos
+        }
+    }
+    return -1
+}
+```
+
+`Locate("a界b", 'b')` returns **4**. The two preceding runes occupy four bytes.
+For `n` bytes, each step consumes one to four bytes. Invalid UTF-8 consumes one
+byte and yields the replacement rune.
+
+A first match at the start takes **Θ(1)** time. A miss or a first match at the
+last rune requires a full scan of between `ceil(n/4)` and `n` steps, taking
+**Θ(1 + n)** time. Empty input still pays the setup cost. As with the
+[slice search](#first-match-with-range), the constant-time budget stays
+inconclusive because the declaration has two cases.
+
+### Testing membership
+
+When you only need to know whether a value occurs, discard the position with
+`_`. Save this as `contains.go` and run `gobigo explain contains.go`.
+
+```go
+package demo
+
+func Contains(values []int, key int) bool {
+    for _, value := range values {
+        if value == key {
+            return true
+        }
+    }
+    return false
+}
+```
+
+The first element can settle the question in **Θ(1)** time. A miss or a first
+match at the end takes **Θ(1 + n)** time. The same loop works with
+`values string, key rune`. Then `n` counts [bytes](#finding-a-rune) instead of
+slice elements. Both forms use the built-in `bool`, `true` and `false`.
+Use `--package` to check for names shadowed in sibling files.
+
+### Checking a byte palindrome
+
+A string index reads one byte. This loop compares pairs from the outside in.
+Save it as `mirror.go` and run `gobigo explain mirror.go`.
+
+```go
+package demo
+
+func Symmetric(text string) bool {
+    for left, right := 0, len(text)-1; left < right; left, right = left+1, right-1 {
+        if text[left] != text[right] {
+            return false
+        }
+    }
+    return true
+}
+```
+
+For `"level"` both pairs match. For `"go"` the first pair differs. The single
+character `"é"` occupies two different UTF-8 bytes, so this function returns
+false. Use the [rune search](#finding-a-rune) to see how decoding differs.
+
+For `n = len(text)` bytes, an empty or one-byte input skips the loop. An
+immediate mismatch takes **Θ(1)** time. A palindrome uses `⌊n/2⌋` comparisons
+and takes **Θ(1 + n)** time. Both bounds assume the built-in `len`.
+The constant-time budget remains inconclusive.
+
+## Halving the search interval
+
+### Iterative binary search
+
+Save the following as `locate.go` and run `gobigo explain locate.go`.
+
+```go
+package demo
+
+func Locate(a []int, key int) int {
+    low, high := 0, len(a)-1
+    for low <= high {
+        center := low + (high-low)/2
+        switch {
+        case a[center] == key:
+            return center
+        case a[center] < key:
+            low = center + 1
+        default:
+            high = center - 1
+        }
+    }
+    return -1
+}
+```
+
+With `n = len(a)`, an empty slice or a match at the first midpoint takes **Θ(1)**.
+A longest miss takes **Θ(1 + log₂(1 + n))**. For example, if all four elements
+are smaller than the key, the remaining lengths are 4, 2, 1 and 0. That takes
+three passes through the loop.
+
+Both cases assume the built-in `len`. The midpoint calculation avoids adding
+the endpoints, and either update discards at least half of the remaining
+candidates. GoBigO checks this specific loop and switch. It leaves the
+[constant budget](../check.md) inconclusive. Sorted input matters for finding
+the key, but the interval shrinks even on unsorted input.
+
+### Half-open binary search
+
+A lower-bound search continues on equality. It narrows the half-open interval `[lo, hi)`
+until it is empty. Save this example as `lower.go` and run `gobigo explain lower.go`.
+
+```go
+package demo
+
+func LowerBound(values []int, key int) int {
+    lo, hi := 0, len(values)
+    for lo < hi {
+        mid := lo + (hi-lo)/2
+        if values[mid] < key {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    return lo
+}
+```
+
+For `[]int{1, 4, 4, 9}` and key `4`, the search visits indices 2, 1 and 0.
+It returns 1, the first position with a value at least 4.
+
+With `n = len(values)`, GoBigO reports **Θ(1 + log₂(1 + n))** for the declaration
+and the loop, conditional on the built-in `len`. A width `w > 0` leaves either
+`⌊w/2⌋` or `⌊(w−1)/2⌋` elements. Even the shorter path grows logarithmically.
+An empty input pays for the initial guard. The midpoint stays inside the slice
+without adding the endpoints.
+
+Sorted input matters for the returned position. The cost bound holds regardless of order.
+The [constant-time check](../check.md) stays inconclusive because of the `len` assumption.
+
+### Finding a peak
+
+A peak is at least as large as its neighbors. For a nonempty slice, compare
+the middle element with the one to its right to decide which half to keep.
+Save this as `peak.go` and run `gobigo explain peak.go`.
+
+```go
+package demo
+
+func Peak(samples []int) int {
+    left, right := 0, len(samples)-1
+    for left < right {
+        center := left + (right-left)/2
+        if samples[center] < samples[center+1] {
+            left = center + 1
+        } else {
+            right = center
+        }
+    }
+    return left
+}
+```
+
+For `[]int{2, 8, 5, 7, 1}` the candidate indices narrow from `[0, 4]` to
+`[3, 4]` to `[3, 3]`. The function returns index 3. A peak can be smaller
+than the maximum. Empty input returns 0 without reading the slice, so
+check the length before using the result as an index.
+
+Here both endpoints are candidates. Each comparison leaves `⌊w/2⌋` or
+`⌈w/2⌉` of the previous `w` candidates. The loop and the whole function
+take **Θ(1 + log₂(1 + n))** time for `n = len(samples)`, conditional on the
+built-in `len`. Input order can change the path. Every path has the same
+growth rate.

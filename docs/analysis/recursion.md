@@ -1,0 +1,252 @@
+# Shrinking inputs and amortized work
+
+[Analysis guide](../analysis.md) · [All documentation](../README.md)
+
+Track what changes from one step to the next. A shrinking integer, a recursive call and a
+sequence of increments need different arguments.
+
+## Integer loops
+
+### Halving an integer
+
+For `for n > 1 { n /= 2 }`, GoBigO counts body entries and guard evaluations separately.
+Writing `n = n / 2` gives the same result. Both references must resolve to the same fixed-width
+integer parameter. The loop must appear directly inside a non-generic function or method, with no
+initializer or post statement. A shift, a different divisor, a local copy or a different guard
+falls outside this rule.
+
+The size uses the value at loop entry. Earlier work might have changed the parameter.
+`N = max(1, n)` keeps the logarithm defined even for nonpositive inputs. GoBigO uses `M` if the
+parameter is named `N`. The formula describes the source program without running it.
+
+For the single-statement loop, the function inherits the loop's time when the loop comes first
+and the only following work is an optional return of that parameter or an integer literal.
+See the [worked report](../analysis-report.md#halving-an-integer).
+
+A second form counts the steps. Save this example as `halves.go` and run `gobigo explain halves.go`.
+
+```go
+package demo
+
+func Halves(n int) int {
+    steps := 0
+    for n > 1 {
+        n /= 2
+        steps++
+    }
+    return steps
+}
+```
+
+For `Halves(9)`, the successive values are 9, 4, 2 and 1. The division and increment each run
+three times. The guard runs four times. At `n <= 1` only the initial guard runs inside the loop.
+
+The counter form requires a non-generic function with one `int` parameter and one unnamed `int`
+result. A fresh counter starts at zero, advances once after each halving and is returned directly.
+Other work or a different order of operations prevents this proof.
+
+| Operation | Exact count per loop entry | Cumulative time |
+| --- | --- | --- |
+| Halving assignment | `⌊log₂ N⌋` | `Θ(log₂ N)` |
+| Counter increment, when present | `⌊log₂ N⌋` | `Θ(log₂ N)` |
+| Guard comparison | `⌊log₂ N⌋ + 1` | `Θ(1 + log₂ N)` |
+
+`Result.Halving` holds the counts. Each operation must also have established constant cost.
+With that evidence the loop takes `Θ(1 + log₂ N)` per entry. A matching function takes the same
+time per call and exceeds a constant budget. Growth is in the numeric value of the input under
+the fixed-width integer cost model.
+
+`Result.Cumulative` reports work over one loop entry, excluding setup. Statement annotations show
+`Cumulative time` and `Executions` for each body statement. The guard's cumulative time appears
+only in `explain`. These figures explain the loop's inclusive cost and are never added to it again.
+
+### Fixed-base digit loops
+
+A loop that divides a positive integer by a fixed base removes one digit per pass.
+For example, `105` becomes `10`, then `1`, then `0`. The loop below takes three passes and returns `6`.
+
+```go
+package demo
+
+func DigitTotal(value int) int {
+    total := 0
+    for value > 0 {
+        total += value % 10
+        value /= 10
+    }
+    return total
+}
+```
+
+Save the example as `digits.go` and run `gobigo analyze digits.go`.
+
+```text
+digits.go
+  func DigitTotal, line 3: Θ(1 + log₂ N)
+    size: N = max(1, value), measured over one invocation of the declaration
+```
+
+The same bound holds per loop entry. The base changes the logarithm by a constant factor.
+Zero and negative inputs still pay for one guard check.
+
+Replace the addition with `total++` to count passes. The divisor must be a decimal literal
+from 2 through 36 without separators or leading zeros. For a sum, the remainder must use
+that same base. The guard, both updates and the return must refer to the original parameter
+and local accumulator as shown. This rule makes no exact halving count or storage claim.
+
+### Exponentiation by squaring
+
+Each pass removes the lowest bit of a positive exponent. For example, an exponent of
+13 goes through 6, 3, 1 and 0. The loop runs four times and multiplies the result three times.
+
+```go
+package demo
+
+func Power(base, exponent int) int {
+    result := 1
+    for exponent > 0 {
+        if exponent&1 == 1 {
+            result *= base
+        }
+        base *= base
+        exponent >>= 1
+    }
+    return result
+}
+```
+
+Save this as `power.go` and run `gobigo explain power.go`. Both the function and the loop
+take **Θ(1 + log₂ N)** time for `N = max(1, exponent)`. A nonpositive exponent still costs
+one guard check. With a constant-time budget, `gobigo check --max-time=constant power.go`
+reports a violation and exits 2.
+
+This rule covers the fixed-width `int` operations shown above. Overflow can change the
+product but cannot affect the shift or the next loop test. The bound describes the work
+even when the mathematical result does not fit in an `int`. GoBigO uses `M` when the exponent
+is named `N`. If the base or result already uses the chosen symbol, the bound stays unknown.
+
+## Recursive calls
+
+### One halving recursion
+
+**One direct halving recursion costs logarithmic time.** Save this example as `recursion.go`.
+
+```go
+package demo
+
+// Depth counts the halvings of n down to one.
+func Depth(n int) int {
+    if n <= 1 {
+        return 0
+    }
+    return 1 + Depth(n/2)
+}
+```
+
+For `n <= 1`, including negative inputs, `Depth` returns zero immediately. Otherwise it calls
+itself once with `⌊n/2⌋` and adds one. The comparison, division, addition and return take constant
+work around that call. This gives `T(n) = T(⌊n/2⌋) + Θ(1)`.
+
+Let `N = max(1, n)`. There are `1 + ⌊log₂ N⌋` invocations, including the base case. For example,
+`Depth(9)` visits 9, 4, 2 and 1, then returns 3. The declaration exceeds the constant-time budget.
+
+GoBigO checks that the recursive call refers to this function and halves the same parameter.
+The proof applies to the whole declaration. The call itself, the return containing it and
+calls from other functions still have unknown cost.
+
+Each call to `Depth` keeps one fixed-size logical frame. At the deepest point, `Depth(9)` has
+four active frames, including the base case. In general the peak is `1 + ⌊log₂ N⌋` frames.
+`Additional space` already includes `Stack space`. The returned `int` takes constant output space.
+These are logical estimates and make no prediction about runtime stack bytes.
+
+This excerpt comes from `gobigo analyze recursion.go`.
+
+```text
+recursion.go
+  func Depth, line 4: Θ(1 + log₂ N)
+    size: N = max(1, n), measured over one invocation of the declaration
+    additional space: Θ(1 + log₂ N) per invocation
+    output space: Θ(1) per invocation
+    stack space: Θ(1 + log₂ N) per invocation
+```
+
+### Decreasing by one
+
+A single recursive call can still take linear time. Save this example as `sum.go`.
+
+```go
+package demo
+
+func SumTo(n int) int {
+    if n <= 1 {
+        return 1
+    }
+    return n + SumTo(n-1)
+}
+```
+
+`SumTo(4)` visits 4, 3, 2 and 1. Each call does constant work around one smaller call.
+With `N = max(0, n)` the peak is exactly `max(1, N)` active frames, including the base case.
+Even a negative input uses one frame. Overflow in the sum on the way back cannot change
+the number of calls.
+
+`gobigo analyze sum.go` reports the stack once as part of additional space.
+
+```text
+sum.go
+  func SumTo, line 3: Θ(1 + N)
+    size: N = max(0, n), measured over one invocation of the declaration
+    additional space: Θ(1 + N) per invocation
+    output space: Θ(1) per invocation
+    stack space: Θ(1 + N) per invocation
+```
+
+The same rule covers a base of `0` or `1` and a final step of `n + F(n-1)`, `1 + F(n-1)`
+or `n * F(n-1)`. The guard must be `n <= 1` and `F` must resolve to this function.
+As with halving, the bound applies to the declaration alone. Two recursive calls,
+mutual recursion and arbitrary helpers need separate proofs.
+
+## Cost across a sequence
+
+### Amortized time for binary carries
+
+When a binary number increases by one, each trailing one produces a carry.
+Save this example as `carries.go` and run `gobigo explain carries.go`.
+
+```go
+package demo
+
+func CountCarries(n int) int {
+    total := 0
+    for i := 0; i < n; i++ {
+        for x := i; x % 2 == 1; x /= 2 {
+            total++
+        }
+    }
+    return total
+}
+```
+
+One operation is a complete traversal of the inner loop, including initialization and the
+final failed guard. For `n = 8` the operation costs vary even though the code is the same.
+
+| Outer index `i` | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Binary | 000 | 001 | 010 | 011 | 100 | 101 | 110 | 111 |
+| Inner body executions | 0 | 1 | 0 | 2 | 0 | 1 | 0 | 3 |
+
+Those eight operations execute the body seven times. In general, an index has at least
+`k` trailing ones exactly when `i + 1` is divisible by `2^k`. For `n > 0`, summing over all
+positions gives fewer than `n` inner body executions.
+
+```text
+⌊n/2⌋ + ⌊n/4⌋ + ⌊n/8⌋ + ... < n
+```
+
+Each operation also pays for setup and one failed guard. With constant work per step,
+the full sequence takes `Θ(n)` time. Dividing by `n` gives **`Θ(1)` amortized per operation**.
+For `n ≤ 0` there are no operations and no average.
+
+`annotate --detail=blocks` puts `Time (amortized): Θ(1)` on the inner loop and names the
+sequence in `Assumptions`. Its single-execution time and the function's own time remain
+unknown. The constant-time budget remains inconclusive.

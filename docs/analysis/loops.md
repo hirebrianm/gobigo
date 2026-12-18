@@ -1,0 +1,261 @@
+# Loops and traversals
+
+[Analysis guide](../analysis.md) · [All documentation](../README.md)
+
+Compare how many times a loop runs with how much work one iteration does.
+
+## Accounting for a traversal
+
+### Slice traversal counts
+
+The `body entries` line in `explain` counts iterations per entry into the loop.
+This frequency can be known even when the total time is unknown.
+`Result.Trips` records the scope, dimension, certainty and evidence on the range
+statement. See [loop cost accounting](../annotations.md#37-loop-cost-accounting).
+
+### Cumulative work per body statement
+
+For supported loops, `explain` shows `cumulative work` beside the cost of one
+execution. `Result.Cumulative` records the loop kind and physical line, scope,
+dimensions, execution count, growth, relation and evidence. Budget checks never
+compare this total against a per-invocation budget.
+
+For a guarded increment, the `if` records `n` evaluations and `Θ(n)` cumulative work. The increment
+records a count of `0 to n` and an upper bound of `O(n)`. The range body must be a single `if` without
+an initializer or `else`. Compare the fresh signed integer range value with literal `0` using
+`==`, `!=`, `<`, `<=`, `>` or `>=`. The only guarded statement must increment a local integer
+counter declared before the loop.
+
+### Straight-line range eligibility
+
+This rule proves `Θ(1 + n)` per traversal when every direct statement in the
+body has an unconditional, evidenced `Θ(1)` bound. The enclosing function
+needs its own proof. Other rules cover [nested ranges](#nested-slice-ranges)
+and [two sequential traversals](#two-sequential-traversals).
+
+- **Location.** The loop must appear directly in a non-generic function or
+  method. A plain pointer receiver is allowed. A generic receiver such as
+  `*Box[T]`, a closure, a conditional or a nested block falls outside the rule.
+- **Input.** Range over the declaration's own slice parameter with fixed-width
+  scalar elements. GoBigO checks object and type identity with `go/types`.
+  A shadowed name, local, field, package variable or call result cannot stand
+  in for that parameter. Arrays, pointers, maps, strings, channels, integers,
+  functions, type parameters, `[]string` and `[]any` are outside this rule.
+- **Variables.** Omit iteration variables or declare fresh ones. The body
+  cannot assign to them or write to storage outside the declaration.
+- **Completion.** The body must finish with straight-line scalar operations.
+  This excludes early exits, branches, calls, blocking operations, `defer`,
+  `go`, indexing, dereferencing, division, remainder and shifts.
+- **Type evidence.** A type error anywhere in the declaration prevents this
+  proof. Independent declarations can still qualify.
+
+The size is the length at range entry, zero for nil or empty slices. This
+uses the range semantics even when the source contains no call to `len`.
+If the parameter is named `n`, the count and evidence use `m = len(n)`.
+
+## Fixed and input-dependent counts
+
+### Fixed-count loops
+
+The loop below runs 12 times for every call. Save the example as `fixed.go`.
+
+```go
+package demo
+
+// Sum adds the integers from 0 through 11.
+func Sum() int {
+    total := 0
+    for i := 0; i < 12; i++ {
+        total += i
+    }
+    return total
+}
+```
+
+Run `gobigo analyze fixed.go`. GoBigO reports `Θ(1)` for `Sum`. Run `gobigo explain fixed.go` to see the
+loop's cost. Each of the 12 additions takes constant time, and the loop tests its condition 13 times.
+
+This rule covers a loop directly inside a non-generic function or method. A fresh index starts at zero,
+stays below a nonnegative integer literal that fits in an `int`, and advances with `i++`. The body may be
+empty or perform supported local scalar operations. It cannot write to the index. Replacing `i` in
+`total += i` with a call to an unknown function leaves the time unknown even though the bound is still 12.
+The rule supplies no separate iteration count or space estimate.
+
+The shorter `for i := range 12 { total += i }` gives the same result. A loop that needs no index,
+such as `for range 5 { x += 2 }`, also qualifies. Both forms require an integer literal and the
+same restrictions on the body.
+
+### Fixed work per slice element
+
+A loop inside another loop can still take linear time overall. Save this example
+as `weighted.go` and run `gobigo explain weighted.go`.
+
+```go
+package demo
+
+func Weighted(xs []int) int {
+    total := 0
+    for _, x := range xs {
+        for j := 0; j < 4; j++ {
+            total += j * x
+        }
+    }
+    return total
+}
+```
+
+For a slice of length `n`, the inner loop runs `n` times and performs four
+additions each time. Its cost is Θ(1) per entry and Θ(n) across the scan.
+The function takes **Θ(1 + n)** including setup for an empty slice.
+
+This proof requires the counted loop to be the only statement in the range
+body. Its limit must be a literal. The body may read the iteration variables
+but cannot assign to them. An input-dependent limit needs a separate proof.
+
+### Loops over an integer parameter
+
+Save this example as `count.go` and run `gobigo explain count.go`.
+
+```go
+package demo
+
+func Count(n int) int {
+    c := 0
+    for range n {
+        c++
+    }
+    return c
+}
+```
+
+The loop and the function each take `Θ(1 + N)` in their own scope, where `N = max(0, n)`.
+For `Count(5)` the increment runs five times. For `Count(0)` and `Count(-5)` the body never runs,
+but the function still initializes and returns the counter. The size measures the value of the
+integer. A parameter named `N` uses `M` for its size. Here `max` is mathematical notation.
+
+GoBigO recognizes these forms in a non-generic function with one `int` parameter and one
+unnamed `int` result. It reports time for the loop and the function. There is no separate
+iteration count or space estimate. With a constant budget, `gobigo check --max-time=constant count.go`
+exits 2 because work grows with `N`.
+
+- **One counter or sum.** Start at zero and return that variable directly. The loop can use
+  `for range n` or `for i := 0; i < n; i++`. Its only statement increments the counter or adds
+  a fresh index with `c += i`. The latter also works with `for i := range n`.
+- **A counter that controls the loop.** Replacing `for range n { c++ }` with
+  `for c < n { c++ }` gives the same bound. With `c <= n`, incrementing the largest possible
+  `int` could wrap the counter and prevent termination.
+- **Two running values.** Start two fresh locals with integer literals. Update both in one
+  assignment, in declaration order, then return either one after the loop. Each right-hand
+  expression can read one of the locals or combine two such reads with `+`, `-` or `*`.
+
+For example, the following loop computes successive terms using the previous two values.
+Both expressions read the old values before either variable changes. Even if the sum overflows,
+the loop still takes `Θ(1 + N)` time because neither value controls the number of passes.
+
+```go
+package demo
+
+func Term(n int) int {
+    prev, curr := 2, 3
+    for range n {
+        prev, curr = curr, prev+curr
+    }
+    return prev
+}
+```
+
+## Combining traversals
+
+### Two sequential traversals
+
+Save this example as `totals.go` and run `gobigo explain totals.go`.
+
+```go
+package demo
+
+func Total(left, right []int) int {
+    sum := 0
+    for _, x := range left {
+        sum += x
+    }
+    for _, y := range right {
+        sum += y
+    }
+    return sum
+}
+```
+
+With `n = len(left)` and `m = len(right)`, the time per call is **Θ(1 + n + m)**.
+For lengths 3 and 5, the two loops perform eight additions. Nesting the second
+loop inside the first would instead perform fifteen. The leading 1 covers fixed
+work even when both slices are empty.
+
+Each loop needs its own proof of a complete traversal with constant work per element.
+The statement results keep their own size definitions, so read the symbol in the
+scope where it appears. Sharing a backing array does not change how many elements
+each loop visits. An early exit, a change to either slice length or an unknown call
+prevents this proof. The rule covers two distinct parameters.
+
+### Indexed slice sums
+
+This sum reads each element of `xs` once. Save the example as `sum.go`.
+
+```go
+package demo
+
+// Sum adds every element of xs by index.
+func Sum(xs []int) int {
+    total := 0
+    for i := 0; i < len(xs); i++ {
+        total += xs[i]
+    }
+    return total
+}
+```
+
+Run `gobigo analyze sum.go` to see the time per call.
+
+```text
+sum.go
+  func Sum, line 4: Θ(1 + n) (conditional)
+    size: n = len(xs), measured over one invocation of the declaration
+    conditional on: the predeclared name is not shadowed by a declaration in another
+                    file of the same package, which this analysis cannot read
+```
+
+Run `gobigo explain sum.go` for the loop's cost. With the built-in `len`, each access is in bounds.
+The loop checks the guard once even for a nil or empty slice. That accounts for the `1` in `Θ(1 + n)`.
+If the parameter is named `n`, GoBigO uses `m` for its length.
+
+The default analysis checks one file at a time. Another file could redefine `len`, so the loop and function bounds
+are conditional. `gobigo check --max-time=constant sum.go` reports an inconclusive result and exits 3.
+
+This rule requires a non-generic function with one `[]int` parameter and one unnamed `int` result.
+The zeroed accumulator, loop and return must match the example apart from names. Changing the index,
+writing to the slice or adding work to the body leaves the sum unproved. The rule supplies no separate
+count or space estimate.
+
+### Nested slice ranges
+
+For an outer slice of length `n` and an inner slice of length `m`, the inner loop is entered `n` times. Its body
+runs `m` times per entry and `n·m` times in total. The outer statement carries `Result.NestedRanges` with both
+dimensions measured at outer entry. The first two symbols in `n, m, p, q` that differ from both parameter names
+identify these dimensions.
+
+When every direct statement of the inner body has an unconditional `Θ(1)` bound, each inner traversal
+costs `Θ(1 + m)`. Even an empty body still incurs range control for all `m` iterations. Including outer
+setup and the `n` traversals gives `Θ(1 + n·(m + 1))`. The two sizes may differ.
+
+The inner range reports `Θ(1 + m)` and `Iterations: m (per outer iteration)`.
+Each direct statement in the inner body contributes `Θ(n·m)` over one outer
+traversal. If the pair fails this proof, the inner range stays unknown and
+those cumulative results are absent.
+
+The outer range must appear directly in a non-generic function or method. Its only body statement must be a
+range over a different slice parameter. Both slices must have fixed-width scalar elements. Iteration variables
+must be fresh or omitted. The inner body must complete without changing either slice or writing to iteration
+variables. Calls, indexing, division, early exits and branches fall outside this rule. The function
+inherits the bound only if surrounding statements are straight-line, constant-time scalar operations
+that touch neither slice. Reassigning either slice before the loop prevents a function-wide proof.
+The loop still has a local bound based on the lengths at outer entry.
+See [the annotation specification](../annotations.md) for details.
