@@ -181,7 +181,9 @@ A guard can return one unnamed result of the built-in string type. Every
 path must return a literal, a known string constant, an existing string
 variable, a field reached from a variable, one element of a slice of the
 built-in `string` (see [guarded string slice reads](#guarded-string-slice-reads)),
-or a substring view of an existing built-in string.
+or a substring view of an existing built-in string. A result declared as one
+locally defined string type follows the same rule; see
+[guarded defined string returns](#guarded-defined-string-returns).
 
 ```go
 package demo
@@ -206,6 +208,49 @@ The proof applies to the whole function. Returning a concatenation, a call
 result or an explicit dereference keeps the cost unknown. The condition can
 still use a supported call such as `len(s)` or read a field through a pointer.
 Comparing two variable strings stays unknown.
+
+### Guarded defined string returns
+
+A result can be declared as one locally defined string type instead of the
+built-in `string`. The spelling must be a plain identifier that the checker
+resolves to one non-generic named type of the same package whose underlying
+type is the built-in `string`.
+
+```go
+package demo
+
+// Level is how much detail a report carries.
+type Level string
+
+// Basic is the level an empty value asks for.
+const Basic Level = "basic"
+
+// Default returns the level itself, or Basic when it is empty.
+func (l Level) Default() Level {
+    if l == "" {
+        return Basic
+    }
+    return l
+}
+```
+
+`Default` takes `Θ(1)` time per call. The condition tests the receiver against
+a fixed constant, and passing the receiver and each return copy one fixed-size
+string descriptor. A value receiver of that type qualifies beside the receiver
+shapes a [guarded method](#guarded-methods) already accepts.
+
+Every path must supply the declared type: a literal, a constant, a variable, a
+field or a substring view of a value of that same type. A concatenation, a call
+or an explicit conversion keeps the bound unknown. Chained guards, `else` arms,
+initializers and results beside scalars or slices follow the same
+[guarded string returns](#guarded-string-returns) rule.
+
+An alias declared as the result stays unknown, while a parameter spelled as an
+alias of the type qualifies, because parameters are checked by their underlying
+type. A type parameter, an instantiated generic type, a generic receiver, a
+qualified name, a composite spelling and a shadowed predeclared name also stay
+unknown. An indexed read stays restricted to a slice of the built-in `string`,
+so one element of a `[]Level` is outside the rule.
 
 ### Guarded substring returns
 
@@ -255,9 +300,10 @@ arm, a short declaration or initializer, and a [guarded method](#guarded-methods
 Assumptions from a built-in such as `len` carry through from every position.
 
 The proof establishes only the function's time bound. Each string result must
-be declared as the built-in `string`. A named string type or alias, a string
-concatenation, a call of unknown cost or a comparison of two variable strings
-keeps the bound unknown.
+be declared as the built-in `string` or as one locally defined string type
+(see [guarded defined string returns](#guarded-defined-string-returns)). An
+alias, a string concatenation, a call of unknown cost or a comparison of two
+variable strings keeps the bound unknown.
 
 ### Guarded string slice reads
 
@@ -345,8 +391,9 @@ func (q *Queue) Size() int {
 `Size` takes `Θ(1)` time per invocation. Passing the pointer and reading either
 field take constant time. Every return must qualify, even if one is rarely used.
 This rule accepts the same [receiver types](functions.md#constant-string-returns) as the
-constant string return rule. Calls through a method selector still have unknown
-cost at the call site.
+constant string return rule, plus a value receiver of one locally defined string
+type (see [guarded defined string returns](#guarded-defined-string-returns)).
+Calls through a method selector still have unknown cost at the call site.
 
 ### Comparisons with nil
 

@@ -10,8 +10,9 @@ import (
 // The body may start with short declarations and each guard may declare
 // its own variables. A sequence of early returns may end with an
 // else-if chain. Once an else appears, no statements may follow the chain.
-// Each unnamed result must be a fixed-width scalar, the built-in string, or
-// a slice, alone or beside the other kinds.
+// Each unnamed result must be a fixed-width scalar, a string, or a slice, alone
+// or beside the other kinds. A string result is the built-in string or one
+// locally defined type whose underlying type it is.
 func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool) {
 	if declaration == nil || declaration.Body == nil {
 		return classification{}, false
@@ -61,7 +62,7 @@ func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool
 					}
 					indexed = true
 				case *ast.SliceExpr:
-					if !isBuiltInString(a.evidence.typeOf(node)) {
+					if !a.matchesStringSlot(slot, node) {
 						return false
 					}
 					bounds, ok := a.sliceViewLayers(node)
@@ -71,7 +72,7 @@ func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool
 					assumptions = appendAssumptions(assumptions, bounds...)
 					views = true
 				default:
-					if !a.stringReturnQualifies(node) {
+					if !a.stringReturnQualifies(slot, node) {
 						return false
 					}
 				}
@@ -194,8 +195,9 @@ const (
 	slotSlice
 )
 
-// A validated guard result position. A slice slot retains the declared type
-// so every path can be checked against the exact type after unaliasing.
+// A validated guard result position. A string and a slice slot retain the
+// declared type so every path can be checked against the exact type after
+// unaliasing.
 type guardSlot struct {
 	kind guardSlotKind
 	typ  types.Type
@@ -204,7 +206,8 @@ type guardSlot struct {
 // guardSlots validates every result position and reports the kind each one
 // accepts. An unsupported signature returns nil. Check both syntax and type
 // identity because a string alias has the same type but a different spelling,
-// and a slice position keeps the declared type every expression must match.
+// and a string or slice position keeps the declared type every expression must
+// match.
 func (a *analyzer) guardSlots(declaration *ast.FuncDecl, condition ast.Expr) []guardSlot {
 	function, ok := a.evidence.defs[declaration.Name].(*types.Func)
 	if !ok {
@@ -234,8 +237,10 @@ func (a *analyzer) guardSlots(declaration *ast.FuncDecl, condition ast.Expr) []g
 		if result.Name() != "" {
 			return nil
 		}
-		if a.isPredeclared(field.Type, types.Typ[types.String]) {
-			slots[index] = guardSlot{kind: slotString}
+		// A defined string result keeps its own identity, so both string kinds
+		// retain the declared type every expression has to match.
+		if a.isPredeclared(field.Type, types.Typ[types.String]) || a.definedString(field.Type, function) != nil {
+			slots[index] = guardSlot{kind: slotString, typ: types.Unalias(result.Type())}
 			continue
 		}
 		// The assertion is on the checked type, so a named or aliased slice
@@ -277,12 +282,25 @@ func (a *analyzer) guardSliceResult(slot guardSlot, returned ast.Expr) (bounds [
 }
 
 // guardReceiverEligible checks that the declaration and the signature agree on
-// the receiver and that passing the receiver takes fixed cost.
+// the receiver and that passing the receiver takes fixed cost. A value receiver
+// of one locally defined string type is a single descriptor, so it joins the
+// shapes the fixed-cost rule already covers.
 func (a *analyzer) guardReceiverEligible(declaration *ast.FuncDecl, function *types.Func) bool {
-	if function.Signature().Recv() != nil {
-		return declaration.Recv != nil && a.fixedCostReceiver(declaration, function)
+	if function.Signature().Recv() == nil {
+		return declaration.Recv == nil
 	}
-	return declaration.Recv == nil
+	return a.fixedCostReceiver(declaration, function) || a.definedStringReceiver(declaration, function)
+}
+
+// A defined string receiver must be spelled as that type and agree with the
+// receiver the signature reports, so both halves name one non-generic type of
+// the declaration's own package.
+func (a *analyzer) definedStringReceiver(declaration *ast.FuncDecl, function *types.Func) bool {
+	if declaration.Recv == nil || len(declaration.Recv.List) != 1 {
+		return false
+	}
+	declared := a.definedString(declaration.Recv.List[0].Type, function)
+	return declared != nil && types.Identical(declared, function.Signature().Recv().Type())
 }
 
 // guardParametersEligible applies the guard's parameter rules: scalars, slices
@@ -324,12 +342,52 @@ const substringViewClause = "each substring result does constant work per explic
 const sliceViewClause = "each slice view result does constant work per explicit bound and copies " +
 	"one fixed-size descriptor sharing the backing data of an existing slice"
 
-// A constant, variable or field can supply a string descriptor directly.
-func (a *analyzer) stringReturnQualifies(node ast.Expr) bool {
+// A constant, variable or field can supply a string descriptor directly. A
+// variable or a field must carry the exact declared result type; a well-typed
+// constant needs no identity check, because the declaration would not compile
+// without one.
+func (a *analyzer) stringReturnQualifies(slot guardSlot, node ast.Expr) bool {
 	if a.fixedStringOperand(node) {
 		return true
 	}
-	return a.rootedVariable(node) != nil && isBuiltInString(a.evidence.typeOf(node))
+	return a.rootedVariable(node) != nil && a.matchesStringSlot(slot, node)
+}
+
+// matchesStringSlot reports whether one string expression carries the declared
+// type of its result slot. A defined string result keeps its own identity, so a
+// variable, a field or a view of any other string type does not supply it.
+func (a *analyzer) matchesStringSlot(slot guardSlot, node ast.Expr) bool {
+	return a.evidence.resolved(node) &&
+		types.Identical(types.Unalias(a.evidence.typeOf(node)), slot.typ)
+}
+
+// definedString reports the locally defined string type one declared type
+// expression spells, or nil when it spells none.
+//
+// The spelling must be a plain identifier that is not a predeclared name, and
+// the checker's own object must denote a non-generic named type of the
+// declaration's package whose underlying type is the built-in string. The
+// IsAlias test refuses an alias whatever representation go/types uses for it;
+// a type parameter, an instantiated generic type, a qualified name and a
+// composite spelling are refused as well.
+func (a *analyzer) definedString(expr ast.Expr, owner *types.Func) types.Type {
+	ident, ok := expr.(*ast.Ident)
+	if !ok || types.Universe.Lookup(ident.Name) != nil {
+		return nil
+	}
+	typeName, ok := a.evidence.object(ident).(*types.TypeName)
+	if !ok || typeName.IsAlias() {
+		return nil
+	}
+	named, ok := typeName.Type().(*types.Named)
+	if !ok || named.Obj() == nil || named.Obj().Pkg() != owner.Pkg() ||
+		named.TypeParams().Len() != 0 || named.TypeArgs().Len() != 0 {
+		return nil
+	}
+	if underlyingOf(named) != types.Typ[types.String] {
+		return nil
+	}
+	return named
 }
 
 // indexedStringRead reports whether a subscript reads one element of a slice
