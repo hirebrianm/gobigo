@@ -1,14 +1,19 @@
 package analysis_test
 
-import "testing"
+import (
+	"slices"
+	"testing"
 
-// TestGuardedNilChain covers the nil-test rule across a complete early-return
-// chain: every pointer, map, channel or interface parameter may be compared
-// directly with nil in any validated guard condition, not only in the first,
-// and the declaration is accepted once no required parameter remains. One
-// condition may carry several tests, nested in a boolean expression, in any
-// order beside len, and the assumptions the tests leave reach the declaration
-// once however many guards or returns carry them.
+	"github.com/hirebrianm/gobigo/internal/analysis"
+)
+
+// The length-and-nil guard fixtures the table and the wording test share.
+const (
+	lenBeforeNilGuard = "func Pick(xs []int, p *Node) *Node { if len(xs) == 0 || p == nil { return nil }; return p }"
+	nilBeforeLenGuard = "func Pick(xs []int, p *Node) *Node { if p == nil || len(xs) == 0 { return nil }; return p }"
+)
+
+// Different conditions may account for different reference parameters.
 func TestGuardedNilChain(t *testing.T) {
 	for _, tc := range []struct {
 		name, function, src, want string
@@ -39,10 +44,10 @@ func TestGuardedNilChain(t *testing.T) {
 			`func Pick(p *Node, q *Node, x int) *Node { if x < 0 || p == nil || q == nil { return nil }; return p }`,
 		), conditionalBound, 1},
 		{"a length test before the nil test", "Pick", decl(nodeType,
-			`func Pick(xs []int, p *Node) *Node { if len(xs) == 0 || p == nil { return nil }; return p }`,
+			lenBeforeNilGuard,
 		), conditionalBound, 2},
 		{"the nil test before the length test", "Pick", decl(nodeType,
-			`func Pick(xs []int, p *Node) *Node { if p == nil || len(xs) == 0 { return nil }; return p }`,
+			nilBeforeLenGuard,
 		), conditionalBound, 2},
 		{"a parameter tested twice leaves one assumption", "Pick", decl(nodeType,
 			`func Pick(p *Node, ok bool) *Node { if p == nil || !ok { return nil }; if p == nil { return nil }; return p }`,
@@ -57,13 +62,61 @@ func TestGuardedNilChain(t *testing.T) {
 	}
 }
 
-// TestGuardedNilChainRefusals covers what a chain of nil tests turns away. The
-// parameter rule matches by variable identity: a test on a field of the
-// parameter, on a local or a short declaration that reuses the name, in a guard
-// initializer or inside a returned expression does not test the parameter, a
-// package variable takes the place of the predeclared nil, and a declaration
-// keeps its unknown bound while any admitted parameter remains untested after
-// every path is checked.
+// Mixed assumptions name each operation once, in first-use order.
+func TestGuardedNilChainStatesPreconditionsByName(t *testing.T) {
+	const nilAssumption = "the predeclared nil is not shadowed by a declaration in another file of the " +
+		"same package, which this analysis cannot read"
+	const (
+		packageNil        = packageShadow + "nil"
+		packageLenUnnamed = "no unchecked source shadows the built-in slice length operation"
+	)
+	check := func(mode, src string, report analysis.Report, anchor string, want []string) {
+		t.Helper()
+		result := resultAt(t, report, src, anchor)
+		if describeBound(result) != conditionalBound ||
+			result.Time.Certainty != analysis.CertaintyConditional ||
+			!slices.Equal(result.Time.Assumptions, want) {
+			t.Errorf("%s scope: %s, certainty %s, assumptions %q, want %q",
+				mode, describeBound(result), result.Time.Certainty, result.Time.Assumptions, want)
+		}
+	}
+	for _, tc := range []struct {
+		name, function, src string
+		file, pkg           []string
+	}{
+		{"len before nil", "Pick", decl(nodeType, lenBeforeNilGuard),
+			[]string{lenNamedAssumption, nilAssumption}, []string{packageLength, packageNil}},
+		{"nil before len", "Pick", decl(nodeType, nilBeforeLenGuard),
+			[]string{nilAssumption, lenNamedAssumption}, []string{packageNil, packageLength}},
+		{"a returned nil beside a view bound", "Pick", decl(nodeType,
+			`func Pick(xs []int, p *Node) ([]int, *Node) { if len(xs) == 0 || p == nil { return nil, nil }; return xs[:len(xs)], p }`,
+		), []string{lenNamedAssumption, nilAssumption}, []string{packageLength, packageNil}},
+		{"cap, len and nil once each however often they repeat", "Pick", decl(nodeType,
+			`func Pick(xs []int, p *Node) *Node { if cap(xs) == 0 || len(xs) == 0 || len(xs) == 0 || p == nil { return nil }; if len(xs) == 0 { return nil }; return p }`,
+		), []string{capAssumption, lenNamedAssumption, nilAssumption},
+			[]string{packageCapacity, packageLength, packageNil}},
+		{"a length guard alone keeps the unnamed wording", "Pick",
+			decl(`func Pick(xs []int) bool { if len(xs) == 0 { return false }; return true }`),
+			[]string{lenAssumption}, []string{packageLenUnnamed}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file, _ := analyzeSource(t, tc.src)
+			check("file", tc.src, file, "func "+tc.function, tc.file)
+			check("package", tc.src, withSibling(t, tc.src), "func "+tc.function, tc.pkg)
+		})
+	}
+
+	// A standalone slice-length read keeps its wording even in a file that also
+	// holds a nil guard: the nil precondition renames only the list that
+	// carries it.
+	standalone := decl(nodeType, "func Size(xs []int) int { return len(xs) }", lenBeforeNilGuard)
+	file, _ := analyzeSource(t, standalone)
+	check("file", standalone, file, "len(xs)", []string{lenAssumption})
+	check("package", standalone, withSibling(t, standalone), "len(xs)", []string{packageLenUnnamed})
+}
+
+// Only a comparison of the parameter itself with predeclared nil in
+// a validated guard condition counts.
 func TestGuardedNilChainRefusals(t *testing.T) {
 	for _, tc := range []struct{ name, function, src string }{
 		{"only a field of a parameter tested", "Choose", decl(nodeType,

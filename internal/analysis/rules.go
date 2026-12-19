@@ -296,11 +296,13 @@ func conditionalConstant(evidence []string, assumptions []string, reason string)
 	}
 }
 
-// Keep the original slice-only wording. Mixed reads name each built-in
-// once, in first-use order, without changing the keys used for composition.
+// Preserve the original wording for slice length alone. Name len when
+// cap or nil also appears. Keep first-use order and leave the assumption
+// keys used for composition unchanged.
 func statedAssumptions(assumptions []string) []string {
 	if !slices.Contains(assumptions, lenNamedShadowAssumption) &&
-		!slices.Contains(assumptions, capShadowAssumption) {
+		!slices.Contains(assumptions, capShadowAssumption) &&
+		!slices.Contains(assumptions, nilShadowAssumption) {
 		return assumptions
 	}
 	stated := []string(nil)
