@@ -469,7 +469,8 @@ const (
 	// SearchBisect is the bounded iterative binary search, whose worst case is the
 	// longest halving path.
 	SearchBisect
-	// SearchRange compares each range value with the key until the first match.
+	// SearchRange compares each range value with a fixed operand until the first
+	// match. The operand is a key parameter of the scan or a string literal.
 	SearchRange
 	// SearchRuneRange compares each rune from a string range with the key until the
 	// first match. The index gives the byte offset of that rune.

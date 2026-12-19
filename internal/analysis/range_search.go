@@ -10,13 +10,20 @@ const rangeSearchCause = "a range scan has separate best and worst cases"
 
 const rangeSearchReason = "a first match can stop the scan early, so no single tight bound covers every input"
 
+// searchDeclarationReady reports the declaration restrictions the range-based
+// search rules share: one declaration with a body, without a receiver and
+// without type parameters, which the checker reported no problems inside.
+func (a *analyzer) searchDeclarationReady(declaration *ast.FuncDecl) bool {
+	return declaration != nil && declaration.Recv == nil && declaration.Body != nil &&
+		declaration.Type.TypeParams == nil && !a.declarationHasProblems(declaration)
+}
+
 // A range search returns the first matching index or a membership flag.
 // The loop either pairs a fresh index with an element or names a fresh
 // index alone and reads the slice at it. Neither form calls len, so a
 // sibling cannot shadow the length operation.
 func (a *analyzer) rangeSearchFacts(declaration *ast.FuncDecl) (SearchCases, bool) {
-	if declaration == nil || declaration.Recv != nil || declaration.Body == nil ||
-		declaration.Type.TypeParams != nil || a.declarationHasProblems(declaration) {
+	if !a.searchDeclarationReady(declaration) {
 		return SearchCases{}, false
 	}
 	values, key, strategy, ok := a.rangeSearchShape(declaration)

@@ -118,6 +118,9 @@ func (a *analyzer) searchCase(declaration *ast.FuncDecl) (classification, bool) 
 	if fact, ok := a.rangeSearchFacts(declaration); ok {
 		return searchClassification(fact, rangeSearchReason, rangeSearchCause), true
 	}
+	if fact, ok := a.stringSelectionFacts(declaration); ok {
+		return searchClassification(fact, stringSelectionReason, stringSelectionCause), true
+	}
 	if fact, ok := a.palindromeSearchFacts(declaration); ok {
 		return searchClassification(fact, palindromeSearchReason,
 			"a byte palindrome scan can stop before reaching the middle"), true
@@ -346,6 +349,7 @@ func isMinusOne(expr ast.Expr) bool {
 
 // A match returns the loop index, the predeclared true or the predeclared
 // false, checked against the supplied operator. Callers identify the operands.
+// No skip form is admitted.
 func (a *analyzer) firstMatchGuard(body *ast.BlockStmt, want types.Object, op token.Token) (*ast.BinaryExpr, bool) {
 	return a.firstMatchShape(body, want, op, false)
 }
@@ -356,6 +360,11 @@ func (a *analyzer) firstMatchOrSkip(body *ast.BlockStmt, want types.Object) (*as
 }
 
 // Both forms require a plain if with one statement and no initializer or else.
+//
+// The one-statement body returns want when the condition tests op. The
+// two-statement body admits the skip form only when allowSkip is set: its
+// condition then tests the opposite of op, its body holds the bare continue,
+// and the return of want follows the if.
 func (a *analyzer) firstMatchShape(body *ast.BlockStmt, want types.Object, op token.Token, allowSkip bool) (*ast.BinaryExpr, bool) {
 	if body == nil || len(body.List) < 1 || len(body.List) > 2 {
 		return nil, false
@@ -370,7 +379,12 @@ func (a *analyzer) firstMatchShape(body *ast.BlockStmt, want types.Object, op to
 		if !allowSkip || !isUnlabeledContinue(match) {
 			return nil, false
 		}
-		match, op = body.List[1], token.NEQ
+		match = body.List[1]
+		if op == token.EQL {
+			op = token.NEQ
+		} else {
+			op = token.EQL
+		}
 	}
 	returnStatement, ok := match.(*ast.ReturnStmt)
 	if !ok || len(returnStatement.Results) != 1 || !a.objectIs(returnStatement.Results[0], want) {
