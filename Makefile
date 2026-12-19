@@ -1,7 +1,7 @@
 # GoBigO Makefile
 # Common interface for local development and CI.
 
-.DEFAULT_GOAL := help
+.DEFAULT_GOAL := build
 
 BIN_DIR := bin
 BIN     := $(BIN_DIR)/gobigo
