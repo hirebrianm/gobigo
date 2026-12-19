@@ -83,8 +83,10 @@ func TestValueReturnEstablished(t *testing.T) {
 	}
 }
 
-// Each fixture below is a near miss the rule must leave unknown. The one supported
-// declaration in the file is the sibling that shows the refusals are specific.
+// Each fixture below is a near miss of the single-value return rule, so that
+// rule must leave it unknown, except TwoResults: the direct result rule now
+// proves that two-string pair. The proved sibling method shows the refusals
+// are specific.
 const valueReturnRefusals = `package demo
 
 type Box struct{ Name string }
@@ -122,13 +124,30 @@ func TestValueReturnRefusals(t *testing.T) {
 	}
 	for _, anchor := range []string{"func Deref", "func Subscript", "func Sliced", "func Built",
 		"func Addressed", "func MethodValue", "func Boxing", "func Unboxing", "func Mismatch", "func Aggregate", "func CopyArray",
-		"func Variadic", "func TwoResults", "func NamedResult", "func Second", "func Extra"} {
+		"func Variadic", "func NamedResult", "func Second", "func Extra"} {
 		result := findResult(t, report, valueReturnRefusals, analysis.TargetFunction, anchor)
 		if result == nil {
 			t.Fatalf("no function result for %q", anchor)
 		}
 		if got := describeBound(*result); got != boundUnknown {
 			t.Errorf("%s: bound = %s, want %s\n  reason: %s", anchor, got, boundUnknown, result.Reason)
+		}
+	}
+}
+
+// The two-string pair was a refusal of the single-result rule. The direct
+// result rule now proves it as a fixed list of fixed-size values.
+func TestValueReturnTwoResultsProved(t *testing.T) {
+	report, _ := analyzeSource(t, valueReturnRefusals)
+	declaration := wantResult(t, report, valueReturnRefusals, analysis.TargetFunction, "func TwoResults")
+	closing := wantResult(t, report, valueReturnRefusals, analysis.TargetStatement, "return v, v")
+	for _, result := range []analysis.Result{declaration, closing} {
+		if got := describeBound(result); got != establishedBound {
+			t.Errorf("bound = %s, want %s\n  reason: %s", got, establishedBound, result.Reason)
+			continue
+		}
+		if len(result.Time.Assumptions) != 0 || result.Space != nil || carriesAForeignFact(result) {
+			t.Errorf("carried assumptions, storage or foreign facts: %+v", result)
 		}
 	}
 }
@@ -185,7 +204,6 @@ func TestValueReturnNil(t *testing.T) {
 		"func Nil() map[[]int]int { return nil }",
 		"func Handler() func() string { return nil }",
 		"func Generic[T any]() T { return nil }",
-		"func PairNil() ([]int, error) { return nil, nil }",
 		"func Named() (out []int) { return nil }",
 		"func Guarded(b *Box) []int { if b == nil { return nil }; return []int{} }",
 	} {
@@ -202,6 +220,20 @@ func TestValueReturnNil(t *testing.T) {
 	if result := wantResult(t, report, src, analysis.TargetFunction, "func "); describeBound(result) != establishedBound ||
 		len(result.Time.Assumptions) != 0 {
 		t.Errorf("a variable named nil was read as the predeclared nil: %s, %v", describeBound(result), result.Time)
+	}
+
+	// The nil pair was a refusal of the single-result rule. The direct result
+	// rule now proves it as a fixed list, conditional on the predeclared nil.
+	src = decl(header, "func PairNil() ([]int, error) { return nil, nil }")
+	report, _ = analyzeSource(t, src)
+	result := wantResult(t, report, src, analysis.TargetFunction, "func ")
+	if describeBound(result) != conditionalBound || len(result.Time.Assumptions) != 1 ||
+		!strings.Contains(result.Time.Assumptions[0], "predeclared nil") {
+		t.Errorf("PairNil: %s, %v", describeBound(result), result.Time)
+	}
+	if closing := wantResult(t, report, src, analysis.TargetStatement, "return nil, nil"); describeBound(closing) != conditionalBound ||
+		len(closing.Time.Assumptions) != 1 {
+		t.Errorf("the PairNil return reports %s, %v", describeBound(closing), closing.Time)
 	}
 }
 

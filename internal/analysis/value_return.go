@@ -6,18 +6,28 @@ import (
 	"go/types"
 )
 
-// A direct return copies a fixed-size reference or descriptor. Record
-// the proof only on the declaration and its one return statement.
+// A direct return copies a fixed-size reference or descriptor, or a fixed list
+// of them. Record the proof only on the declaration and its one return
+// statement.
 func (a *analyzer) composeValueReturn(declaration *ast.FuncDecl) (classification, bool) {
 	if declaration.Body == nil || len(declaration.Body.List) != 1 {
 		return classification{}, false
 	}
 	closing, ok := declaration.Body.List[0].(*ast.ReturnStmt)
-	if !ok || len(closing.Results) != 1 {
+	if !ok {
 		return classification{}, false
 	}
 	function, ok := a.evidence.defs[declaration.Name].(*types.Func)
-	if !ok || !a.valueReturnInputs(declaration, function) || a.declarationHasProblems(declaration) {
+	if !ok || a.declarationHasProblems(declaration) {
+		return classification{}, false
+	}
+	if len(closing.Results) >= 2 {
+		return a.directResults(declaration, function, closing)
+	}
+	if len(closing.Results) != 1 {
+		return classification{}, false
+	}
+	if !a.valueReturnInputs(declaration, function) {
 		return classification{}, false
 	}
 	if address, isAddress := closing.Results[0].(*ast.UnaryExpr); isAddress && address.Op == token.AND {
@@ -37,6 +47,69 @@ func (a *analyzer) composeValueReturn(declaration *ast.FuncDecl) (classification
 	}
 	a.statements[closing] = proof
 	return proof, true
+}
+
+// directResults proves one return of a fixed list of two or more fixed-size
+// values. The list must hold at least one non-scalar: a list of scalars alone
+// already has the general return rule, and this rule adds the descriptor
+// shapes beside them. Every position is checked like a guard return, and the
+// proof lands on the declaration and the sole return only after every position
+// succeeds.
+func (a *analyzer) directResults(declaration *ast.FuncDecl, function *types.Func, closing *ast.ReturnStmt) (classification, bool) {
+	signature := function.Signature()
+	if signature.Results().Len() < 2 || !a.directReturnInputs(declaration, function) {
+		return classification{}, false
+	}
+	nonScalar := false
+	for index := 0; index < signature.Results().Len(); index++ {
+		if !isFixedWidthScalar(signature.Results().At(index).Type()) {
+			nonScalar = true
+			break
+		}
+	}
+	if !nonScalar {
+		return classification{}, false
+	}
+	var proved guardProof
+	slots := a.resultSlots(declaration, function)
+	if len(slots) == 0 || !a.guardReturnResults(&proved, slots, closing) {
+		return classification{}, false
+	}
+	evidence := []string{
+		"the entire body is one return and performs no other work",
+		"the returned list is fixed: the return supplies exactly one expression for every declared result",
+		"each expression supplies one fixed-size value without traversing its contents: " +
+			"a scalar, a string, a slice or a reference",
+	}
+	if signature.Recv() != nil {
+		evidence = append(evidence, "passing this verified receiver takes constant time")
+	}
+	class := proved.conclude(evidence, "return of a fixed list of fixed-size values")
+	a.statements[closing] = class
+	return class, true
+}
+
+// directReturnInputs checks the input restrictions the single-result and the
+// fixed-list rules share, kept separate from the guard's: no variadic
+// signature and no type parameter, every parameter, named or not, must carry
+// fixed scalar or descriptor cost, and a method must pass its receiver at
+// fixed cost. No parameter owes a nil test in either rule, because nothing
+// either rule returns requires one. Each rule keeps its own result checks
+// around this one.
+func (a *analyzer) directReturnInputs(declaration *ast.FuncDecl, function *types.Func) bool {
+	signature := function.Signature()
+	if signature.Variadic() || signature.TypeParams().Len() != 0 {
+		return false
+	}
+	for index := 0; index < signature.Params().Len(); index++ {
+		if !validDescriptorValue(signature.Params().At(index).Type()) {
+			return false
+		}
+	}
+	if signature.Recv() != nil && !a.fixedCostReceiver(declaration, function) {
+		return false
+	}
+	return true
 }
 
 // Taking an address requires existing storage. Reject the address of a
@@ -71,23 +144,17 @@ func addressReturnCost(reason string) classification {
 	}, reason)
 }
 
+// valueReturnInputs keeps the single-result rule's own result checks: exactly
+// one unnamed result of a fixed descriptor type. The input restrictions the
+// rule shares with the fixed-list rule live in directReturnInputs.
 func (a *analyzer) valueReturnInputs(declaration *ast.FuncDecl, function *types.Func) bool {
 	signature := function.Signature()
 	results := declaration.Type.Results
-	if signature.Variadic() || signature.TypeParams().Len() != 0 || signature.Results().Len() != 1 ||
-		!validDescriptorType(signature.Results().At(0).Type()) || results == nil ||
-		len(results.List) != 1 || len(results.List[0].Names) != 0 {
+	if signature.Results().Len() != 1 || !validDescriptorType(signature.Results().At(0).Type()) ||
+		results == nil || len(results.List) != 1 || len(results.List[0].Names) != 0 {
 		return false
 	}
-	if signature.Recv() != nil && !a.fixedCostReceiver(declaration, function) {
-		return false
-	}
-	for index := 0; index < signature.Params().Len(); index++ {
-		if !validDescriptorValue(signature.Params().At(index).Type()) {
-			return false
-		}
-	}
-	return true
+	return a.directReturnInputs(declaration, function)
 }
 
 func (a *analyzer) valueReturnProof(signature *types.Signature, returned ast.Expr) (classification, bool) {

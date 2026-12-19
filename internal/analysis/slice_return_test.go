@@ -136,7 +136,8 @@ func TestSliceReturnConditionalBounds(t *testing.T) {
 
 // Each declaration below is a well-typed near miss: a bound this file cannot charge a
 // constant to, a base that is not existing storage, a type that does not match, or a
-// signature the direct return rule never accepted.
+// signature the direct return rule never accepted. The pair of views is the exception:
+// the direct result rule now proves it as a fixed list.
 const sliceReturnRefusals = `package demo
 
 type Names []int
@@ -173,7 +174,7 @@ func TestSliceReturnRefusals(t *testing.T) {
 	}
 	for _, anchor := range []string{"func UnknownLow", "func UnknownHigh", "func UnknownMax", "func UnknownInner",
 		"func ArrayView", "func Fresh", "func LiteralBase", "func IndexedBase", "func MismatchedType",
-		"func MismatchedBase", "func VariadicView", "func TwoViews", "func NamedView", "func GenericView"} {
+		"func MismatchedBase", "func VariadicView", "func NamedView", "func GenericView"} {
 		result := wantResult(t, report, sliceReturnRefusals, analysis.TargetFunction, anchor)
 		if got := describeBound(result); got != boundUnknown {
 			t.Errorf("%s: bound = %s, want %s\n  reason: %s", anchor, got, boundUnknown, result.Reason)
@@ -183,6 +184,33 @@ func TestSliceReturnRefusals(t *testing.T) {
 	for _, anchor := range []string{"return values[limit(values):]", "return (*v)[:]"} {
 		if result := wantResult(t, report, sliceReturnRefusals, analysis.TargetStatement, anchor); result.Time.Supported() {
 			t.Errorf("%s: unexpected proof: %+v", anchor, result)
+		}
+	}
+}
+
+// The pair of views was a refusal of the single-result rule. The direct result
+// rule now proves both positions as one fixed list, states the shared view work
+// once, and carries no assumption: an omitted bound is not a precondition.
+func TestSliceReturnTwoViewsProved(t *testing.T) {
+	report, _ := analyzeSource(t, sliceReturnRefusals)
+	if report.IllTyped {
+		t.Fatalf("fixture is ill typed: %v", report.TypeErrors)
+	}
+	declaration := wantResult(t, report, sliceReturnRefusals, analysis.TargetFunction, "func TwoViews")
+	closing := wantResult(t, report, sliceReturnRefusals, analysis.TargetStatement, "return values[:], values[:]")
+	for _, result := range []analysis.Result{declaration, closing} {
+		if got := describeBound(result); got != establishedBound {
+			t.Errorf("bound = %s, want %s\n  reason: %s", got, establishedBound, result.Reason)
+			continue
+		}
+		joined := strings.Join(result.Time.Evidence, " ")
+		for _, want := range []string{"list is fixed", "fixed-size", "backing data of an existing slice"} {
+			if !strings.Contains(joined, want) {
+				t.Errorf("evidence omits %q: %s", want, joined)
+			}
+		}
+		if len(result.Time.Assumptions) != 0 || result.Space != nil || carriesAForeignFact(result) {
+			t.Errorf("carried assumptions, storage or foreign facts: %+v", result)
 		}
 	}
 }

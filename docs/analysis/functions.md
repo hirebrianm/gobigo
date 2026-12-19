@@ -230,6 +230,40 @@ under the input and receiver restrictions above. Both the declaration and the re
 **conditional Θ(1)** because an unchecked file could shadow [`nil`](branches.md#comparisons-with-nil).
 The constant-time budget stays inconclusive. A function calling `Close` needs its own proof.
 
+### Returning a fixed list of values
+
+A function can hand back several fixed-size values at once, as long as the whole body is one
+return with one expression per declared result. Save this as `read.go` and run
+`gobigo explain read.go`.
+
+```go
+package demo
+
+// Read passes data through with no error.
+func Read(data []byte) ([]byte, error) { return data, nil }
+```
+
+`Read` copies a slice descriptor and returns a nil error. It never traverses the
+bytes in `data`. Both the function and its return statement take **Θ(1)** time
+if `nil` keeps its predeclared meaning. The constant-time budget stays inconclusive.
+
+The [direct return restrictions](#direct-returns-of-existing-values) on parameters
+and receivers still apply. Each result must be unnamed. The signature fixes how
+many values the function returns, and GoBigO checks every expression separately.
+A single call supplying several results falls outside this rule.
+
+A returned view does the constant work per explicit bound described by
+[the subslice rule](#returning-a-subslice-or-substring), and a read of one element of an
+existing `[]string` includes the cost of computing its index and a bounds check. A `len` or
+`cap` read, or a returned `nil`, adds its assumption, and the assumptions keep first-use
+order.
+
+The proof makes no claim about valid indices or how much memory a view keeps alive.
+A scalar position accepts supported scalar operations, including a call to a
+[scalar leaf](#one-call-one-leaf). An unknown call, an allocation, a conversion
+in a descriptor position or a struct or array result leaves the bound unknown.
+For functions with several return paths, see [guarded mixed results](branches.md#guarded-mixed-results).
+
 ### Returning a subslice or substring
 
 Save this as `window.go` and run `gobigo check --max-time=constant window.go`.

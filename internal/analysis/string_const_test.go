@@ -73,7 +73,6 @@ func TestStringConstConstantTime(t *testing.T) {
 		{"func Defined", boundUnknown, false},
 		{"func Aliased", boundUnknown, false},
 		{"func Iface", boundUnknown, false},
-		{"func Two", boundUnknown, false},
 		{"func Param", boundUnknown, false},
 		{"func Vargs", boundUnknown, false},
 		{"func Generic", boundUnknown, false},
@@ -110,6 +109,31 @@ func TestStringConstConstantTime(t *testing.T) {
 		}
 		if !strings.Contains(result.Reason, want) {
 			t.Errorf("%s: reason %q does not name %q", expectation.anchor, result.Reason, want)
+		}
+	}
+}
+
+// The pair of string literals was a refusal of the single-result string rule.
+// The direct result rule now proves it as a fixed list of fixed-size values,
+// and neither literal may surface in the record.
+func TestStringConstTwoResultsProved(t *testing.T) {
+	report, _ := analyzeSource(t, stringConstFile)
+	declaration := wantResult(t, report, stringConstFile, analysis.TargetFunction, "func Two")
+	closing := wantResult(t, report, stringConstFile, analysis.TargetStatement, `return "alpha", "beta"`)
+	for _, result := range []analysis.Result{declaration, closing} {
+		if got := describeBound(result); got != establishedBound {
+			t.Errorf("bound = %s, want %s\n  reason: %s", got, establishedBound, result.Reason)
+			continue
+		}
+		if len(result.Time.Assumptions) != 0 || result.Space != nil || carriesAForeignFact(result) {
+			t.Errorf("carried assumptions, storage or foreign facts: %+v", result)
+		}
+		text := result.Reason + " " + strings.Join(result.Time.Evidence, " ")
+		if strings.Contains(text, "alpha") || strings.Contains(text, "beta") {
+			t.Errorf("leaked literal text: %s", text)
+		}
+		if !strings.Contains(text, "list is fixed") || !strings.Contains(text, "fixed-size") {
+			t.Errorf("the proof does not explain the fixed list of fixed-size values: %s", text)
 		}
 	}
 }

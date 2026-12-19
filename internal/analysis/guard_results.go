@@ -23,13 +23,12 @@ type guardSlot struct {
 	typ  types.Type
 }
 
-// guardSlots validates every result position and reports the kind each one
-// accepts, and collects into the proof the reference parameters that still
-// require a direct nil comparison in a validated guard condition. An
-// unsupported signature returns nil. Check both syntax and type identity
-// because a string alias has the same type but a different spelling, and a
-// string, slice or reference position keeps the declared type every expression
-// must match.
+// guardSlots validates the signature the guard rule accepts and reports the
+// kind every result position accepts. It collects into the proof the reference
+// parameters that still require a direct nil comparison in a validated guard
+// condition. The guard's own input restrictions stay here; the result position
+// loop is shared with the direct result rule and lives in resultSlots. An
+// unsupported signature or position returns nil.
 func (a *analyzer) guardSlots(declaration *ast.FuncDecl, proof *guardProof) []guardSlot {
 	function, ok := a.evidence.defs[declaration.Name].(*types.Func)
 	if !ok {
@@ -45,6 +44,17 @@ func (a *analyzer) guardSlots(declaration *ast.FuncDecl, proof *guardProof) []gu
 	if !a.guardParametersEligible(function, proof) {
 		return nil
 	}
+	return a.resultSlots(declaration, function)
+}
+
+// resultSlots validates every declared result position and reports the kind
+// each one accepts. The guard rule and the direct result rule share this loop;
+// their input restrictions stay separate. Check both syntax and type identity
+// because a string alias has the same type but a different spelling, and a
+// string, slice or reference position keeps the declared type every expression
+// must match.
+func (a *analyzer) resultSlots(declaration *ast.FuncDecl, function *types.Func) []guardSlot {
+	signature := function.Signature()
 	results := signature.Results()
 	declared := declaration.Type.Results
 	if results.Len() == 0 || declared == nil || len(declared.List) != results.Len() {
@@ -139,6 +149,14 @@ const sliceViewClause = "each slice view result does constant work per explicit 
 // assumptions the returns left.
 func (p guardProof) classify(name string, guards int, declared bool, slots []guardSlot) classification {
 	evidence, reason := guardExplanation(name, guards, declared, slots)
+	return p.conclude(evidence, reason)
+}
+
+// conclude finishes one proof: the clauses for the indexed reads and the views
+// the proof recorded, in that order, then the bound qualified by the
+// assumptions the returns left. The guard proof and the direct result proof
+// end here, so the shared clauses and the assumption handling are stated once.
+func (p guardProof) conclude(evidence []string, reason string) classification {
 	if p.indexed {
 		evidence = append(evidence, indexedReadClause)
 	}
@@ -154,9 +172,11 @@ func (p guardProof) classify(name string, guards int, declared bool, slots []gua
 	return constant(evidence, reason)
 }
 
-// guardReturnResults checks one return against every result position. Require
-// one expression per result, even when a single call could supply a tuple. The
-// descriptor-copy proof applies only to the declaration.
+// guardReturnResults checks one return against every result position; both the
+// guard rule and the direct result rule run it. Require one expression per
+// result, even when a single call could supply a tuple. The guard rule records
+// its proof on the declaration alone, while the direct rule records the same
+// proof on the declaration and its sole return.
 func (a *analyzer) guardReturnResults(proof *guardProof, slots []guardSlot, statement *ast.ReturnStmt) bool {
 	if len(statement.Results) != len(slots) {
 		return false
