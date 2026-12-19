@@ -108,8 +108,10 @@ Assumptions about built-ins such as `len` or `cap` carry through to the function
 
 The rule requires one return per path in a non-generic, non-variadic function
 or [method](#guarded-methods) with named parameters and a fixed number of
-unnamed, fixed-width scalar results. The bound applies to the function. The
-standalone `if` stays unknown.
+unnamed, fixed-width scalar results. Named numeric types and scalar aliases
+qualify. An instantiated generic type such as `Count[byte]` for
+`type Count[T any] int` stays unknown. The bound applies to the function.
+The standalone `if` stays unknown.
 
 For example, `First` reports whether it found an element along with its value.
 
@@ -123,9 +125,9 @@ func First(xs []int) (int, bool) {
 ```
 
 Each return must supply one expression per result. The proof for `First`
-is conditional on `len` referring to the built-in function. Named results,
-mixed scalar and string results, and a single call returning the whole pair
-fall outside this rule.
+is conditional on `len` referring to the built-in function. Named results
+and a single call returning the whole pair fall outside this rule.
+See [guarded mixed results](#guarded-mixed-results) for returns that include strings.
 
 Short declarations can appear before the first guard or in the initializer
 of any guard. Here both `n` and `k` take constant time to compute under the
@@ -200,6 +202,35 @@ The proof applies to the whole function. Returning a concatenation, a call
 result, an indexed value or an explicit dereference keeps the cost unknown.
 The condition can still use a supported call such as `len(s)` or read a
 field through a pointer. Comparing two variable strings stays unknown.
+
+### Guarded mixed results
+
+A function can return built-in strings and fixed-width scalars in any order.
+GoBigO checks each expression on every return path. Each path must supply one
+expression per unnamed result.
+
+```go
+package demo
+
+// Present returns s and true, or "none" and false when s is empty.
+func Present(s string) (string, bool) {
+    if s == "" {
+        return "none", false
+    }
+    return s, true
+}
+```
+
+`Present` takes `Θ(1)` time per call. The condition compares against a fixed
+constant, the string result copies one fixed-size descriptor, and the Boolean
+result is a scalar. The same rule covers two strings, chained guards, an `else`
+arm, a short declaration or initializer, and a [guarded method](#guarded-methods).
+Assumptions from a built-in such as `len` carry through from every position.
+
+The proof establishes only the function's time bound. Each string result must
+be declared as the built-in `string`. A named string type or alias, a string
+concatenation, a call of unknown cost or a comparison of two variable strings
+keeps the bound unknown.
 
 ## Receivers and references
 
