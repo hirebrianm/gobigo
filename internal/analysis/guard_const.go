@@ -28,6 +28,7 @@ func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool
 	// Collect assumptions and evidence across all paths.
 	var assumptions []string
 	indexed := false
+	views := false
 	accept := func(part classification) bool {
 		if !constantPerEvaluation(part) {
 			return false
@@ -49,16 +50,26 @@ func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool
 				}
 				continue
 			}
-			node := ast.Unparen(returned)
-			if index, ok := node.(*ast.IndexExpr); ok {
-				if !a.indexedStringRead(index) || !accept(a.classifyExpr(index.Index)) {
+			switch node := ast.Unparen(returned).(type) {
+			case *ast.IndexExpr:
+				if !a.indexedStringRead(node) || !accept(a.classifyExpr(node.Index)) {
 					return false
 				}
 				indexed = true
-				continue
-			}
-			if !a.stringReturnQualifies(node) {
-				return false
+			case *ast.SliceExpr:
+				if !isBuiltInString(a.evidence.typeOf(node)) {
+					return false
+				}
+				bounds, ok := a.sliceViewLayers(node)
+				if !ok {
+					return false
+				}
+				assumptions = appendAssumptions(assumptions, bounds...)
+				views = true
+			default:
+				if !a.stringReturnQualifies(node) {
+					return false
+				}
 			}
 		}
 		return true
@@ -120,6 +131,9 @@ func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool
 	evidence, reason := guardExplanation(declaration.Name.Name, guards, declared, slots)
 	if indexed {
 		evidence = append(evidence, indexedReadClause)
+	}
+	if views {
+		evidence = append(evidence, substringViewClause)
 	}
 	if len(assumptions) > 0 {
 		return conditionalConstant(evidence, assumptions, reason), true
@@ -243,6 +257,10 @@ func (a *analyzer) guardParametersEligible(function *types.Func, condition ast.E
 // slice element. It claims no safety for the index.
 const indexedReadClause = "each indexed string result includes the cost of computing " +
 	"its index and a bounds check"
+
+// Describe the work of forming a view without promising bounds safety.
+const substringViewClause = "each substring result does constant work per explicit bound and copies " +
+	"one fixed-size descriptor sharing the bytes of an existing string"
 
 // A constant, variable or field can supply a string descriptor directly.
 func (a *analyzer) stringReturnQualifies(node ast.Expr) bool {

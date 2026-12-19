@@ -177,8 +177,9 @@ must appear in the first condition.
 
 A guard can return one unnamed result of the built-in string type. Every
 path must return a literal, a known string constant, an existing string
-variable, a field reached from a variable, or one element of a slice of the
-built-in `string` (see [guarded string slice reads](#guarded-string-slice-reads)).
+variable, a field reached from a variable, one element of a slice of the
+built-in `string` (see [guarded string slice reads](#guarded-string-slice-reads)),
+or a substring view of an existing built-in string.
 
 ```go
 package demo
@@ -203,6 +204,29 @@ The proof applies to the whole function. Returning a concatenation, a call
 result or an explicit dereference keeps the cost unknown. The condition can
 still use a supported call such as `len(s)` or read a field through a pointer.
 Comparing two variable strings stays unknown.
+
+### Guarded substring returns
+
+GoBigO checks [each layer of a substring](functions.md#returning-a-subslice-or-substring).
+Every explicit bound must have constant cost. Assumptions about `len` or `cap`
+in a bound apply to the whole function.
+
+```go
+package demo
+
+// Split divides s at a byte offset. On failure it returns s, "" and false.
+func Split(s string, at int) (string, string, bool) {
+    if at < 0 || at > len(s) {
+        return s, "", false
+    }
+    return s[:at], s[at:], true
+}
+```
+
+`Split` takes `Θ(1)` time per call if `len` is the built-in function. The two
+substrings share the original bytes. Returning them copies two fixed-size
+descriptors. The time proof makes no guarantee about index safety or how much
+memory the substrings retain.
 
 ### Guarded mixed results
 
