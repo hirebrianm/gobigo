@@ -3,12 +3,14 @@ package analysis
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
 	"go/types"
 )
 
 // indexScalarLeaves records eligibility by checker object before the
-// ordinary traversal so file order cannot affect resolution. The body
-// check excludes calls before any expression classification.
+// ordinary traversal so file order cannot affect resolution. Free functions are
+// checked by the leaf rule and methods by the value-receiver method leaf rule.
+// The body check excludes calls before any expression classification.
 func (a *analyzer) indexScalarLeaves(parsed *ast.File) {
 	for _, declaration := range parsed.Decls {
 		funcDecl, ok := declaration.(*ast.FuncDecl)
@@ -17,6 +19,10 @@ func (a *analyzer) indexScalarLeaves(parsed *ast.File) {
 		}
 		function, ok := a.evidence.defs[funcDecl.Name].(*types.Func)
 		if !ok {
+			continue
+		}
+		if function.Signature().Recv() != nil {
+			a.scalarLeaves[function] = a.methodLeaf(function, funcDecl)
 			continue
 		}
 		a.scalarLeaves[function] = a.scalarLeaf(function, funcDecl)
@@ -28,15 +34,8 @@ func (a *analyzer) scalarLeaf(function *types.Func, declaration *ast.FuncDecl) b
 	if !scalarResult(function) {
 		return false
 	}
-	parameters := function.Signature().Params()
-	for i := 0; i < parameters.Len(); i++ {
-		name := parameters.At(i).Name()
-		if name == "" || name == "_" {
-			return false
-		}
-		if !isFixedWidthScalar(parameters.At(i).Type()) {
-			return false
-		}
+	if !scalarParameters(function.Signature().Params()) {
+		return false
 	}
 	if a.declarationHasProblems(declaration) {
 		return false
@@ -44,8 +43,26 @@ func (a *analyzer) scalarLeaf(function *types.Func, declaration *ast.FuncDecl) b
 	return a.leafBody(declaration)
 }
 
-// leafBody checks the straight-line operand rules before asking for a
-// time bound. This order prevents following calls, including cycles.
+// scalarParameters reports whether every parameter of one signature is a named,
+// nonblank fixed-width scalar. A leaf takes exactly these parameters: an unnamed
+// or blank one names no storage the rules read, and a parameter outside the
+// scalar subset is not a leaf's. Free leaves and method leaves share it.
+func scalarParameters(parameters *types.Tuple) bool {
+	for i := 0; i < parameters.Len(); i++ {
+		param := parameters.At(i)
+		if param.Name() == "" || param.Name() == "_" {
+			return false
+		}
+		if !isFixedWidthScalar(param.Type()) {
+			return false
+		}
+	}
+	return true
+}
+
+// leafBody checks the one-return body of a scalar leaf, free or method: exactly
+// one statement, a return of exactly one expression. The operand walk runs
+// before the classification, so no call is followed, including a cycle.
 func (a *analyzer) leafBody(declaration *ast.FuncDecl) bool {
 	body := declaration.Body
 	if len(body.List) != 1 {
@@ -55,10 +72,33 @@ func (a *analyzer) leafBody(declaration *ast.FuncDecl) bool {
 	if !ok {
 		return false
 	}
-	if !a.returnedOperandsComplete(closing, &traversal{declaration: declaration}) {
+	if len(closing.Results) != 1 {
+		return false
+	}
+	state := &traversal{declaration: declaration}
+	if !a.leafOperandIsScalar(closing.Results[0], state) {
 		return false
 	}
 	return constantPerExecution(a.classifyStatement(closing))
+}
+
+// leafOperandIsScalar reports whether one returned operand is straight-line
+// scalar work. The short-circuit operators are transparent over pure operands:
+// both sides of a && or || are checked even when one may be skipped, so every
+// operand meets the leaf purity rules before the classification bounds the
+// whole return.
+func (a *analyzer) leafOperandIsScalar(expr ast.Expr, state *traversal) bool {
+	switch node := ast.Unparen(expr).(type) {
+	case *ast.BinaryExpr:
+		if node.Op == token.LAND || node.Op == token.LOR {
+			return a.leafOperandIsScalar(node.X, state) && a.leafOperandIsScalar(node.Y, state)
+		}
+	case *ast.UnaryExpr:
+		if node.Op == token.NOT {
+			return a.leafOperandIsScalar(node.X, state)
+		}
+	}
+	return a.operandIsScalar(expr, state)
 }
 
 // Direct calls, recursion and storage proofs require a free function.
@@ -96,15 +136,35 @@ func (a *analyzer) classifyLeafCall(ident *ast.Ident, call *ast.CallExpr) (class
 	}
 	name := callee.Name()
 	if !leaf {
-		return unknown(fmt.Sprintf("the call to %s is not a supported operation; %s declares it, but "+
-			"its declaration is not a scalar leaf, so no constant cost is established for it", name,
-			a.calleeScope())), true
+		return a.notAScalarLeafCallee(name), true
 	}
+	if refused, ok := a.leafCallRefusals(name, callee.Signature().Params().Len(), call); ok {
+		return refused, true
+	}
+	return constant(a.leafCallEvidence(name, call.Args), leafCallReason(name)), true
+}
+
+// notAScalarLeafCallee states the refusal of a call of a callee the index holds
+// but whose declaration is not a scalar leaf. Free-leaf and method-leaf calls
+// share it.
+func (a *analyzer) notAScalarLeafCallee(name string) classification {
+	return unknown(fmt.Sprintf("the call to %s is not a supported operation; %s declares it, but "+
+		"its declaration is not a scalar leaf, so no constant cost is established for it", name,
+		a.calleeScope()))
+}
+
+// leafCallRefusals states the refusals every scalar-leaf call shares, whether the
+// callee is a free function or a method: the malformed forms, the arguments that
+// are not resolved fixed-width scalars, a subtree the checker reported a problem
+// for, and arguments without an established constant cost. It reports the first
+// refusal in the order the rules check them, and reports false, doing no further
+// work, for a call it does not refuse.
+func (a *analyzer) leafCallRefusals(name string, params int, call *ast.CallExpr) (classification, bool) {
 	if call.Ellipsis.IsValid() {
 		return unknown(fmt.Sprintf("%s is called with an ellipsis, so the invocation is not the supported "+
 			"call form", name)), true
 	}
-	if len(call.Args) != callee.Signature().Params().Len() {
+	if len(call.Args) != params {
 		if len(call.Args) == 1 {
 			if _, ok := a.evidence.typeOf(call.Args[0]).(*types.Tuple); ok {
 				return unknown("a multi-value argument is outside the scalar leaf rule"), true
@@ -135,7 +195,7 @@ func (a *analyzer) classifyLeafCall(ident *ast.Ident, call *ast.CallExpr) (class
 				"established constant time", name, i+1), leafArgumentCause(child)), true
 		}
 	}
-	return constant(a.leafCallEvidence(name, call.Args), leafCallReason(name)), true
+	return classification{}, false
 }
 
 // calleeScope words a statement about where a callee's declaration is. An
@@ -167,20 +227,30 @@ func (a *analyzer) leafCallEvidence(name string, arguments []ast.Expr) []string 
 	if !a.packageMode {
 		resolved = "the function object this file declares as "
 	}
-	var argumentCost string
-	switch len(arguments) {
-	case 0:
-		argumentCost = "the call passes no arguments"
-	case 1:
-		argumentCost = "the argument " + describe(arguments[0]) + " is an established unconditional Θ(1) operation with real " +
-			"evidence, so evaluating it adds a constant"
-	default:
-		argumentCost = fmt.Sprintf("the source fixes the argument count at %d and each argument has established Θ(1) cost", len(arguments))
-	}
 	return []string{
 		"the checker resolved the callee to " + resolved + name,
-		"that declaration is a scalar leaf with one return and no call, index, dereference, division, shift or external read",
-		argumentCost,
+		leafDeclarationClause,
+		leafArgumentCost(arguments),
+	}
+}
+
+// leafDeclarationClause states the body restriction one scalar-leaf declaration
+// is held to. Free leaves and method leaves share it: neither body holds a call,
+// index, dereference, division, shift or external read.
+const leafDeclarationClause = "that declaration is a scalar leaf with one return and no call, index, " +
+	"dereference, division, shift or external read"
+
+// leafArgumentCost states what one call's argument list contributes to the call's
+// cost. Free-leaf and method-leaf calls share it.
+func leafArgumentCost(arguments []ast.Expr) string {
+	switch len(arguments) {
+	case 0:
+		return "the call passes no arguments"
+	case 1:
+		return "the argument " + describe(arguments[0]) + " is an established unconditional Θ(1) operation with real " +
+			"evidence, so evaluating it adds a constant"
+	default:
+		return fmt.Sprintf("the source fixes the argument count at %d and each argument has established Θ(1) cost", len(arguments))
 	}
 }
 

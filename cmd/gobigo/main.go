@@ -105,9 +105,11 @@ Analysis limits
   name their assumptions. See docs/analysis.md for supported patterns.
 
   A direct call to a scalar leaf takes Θ(1) when evaluating
-  each argument has established constant cost. Calls to wrappers, methods
-  and closures remain unknown. A function that passes its own []int to
-  a proven scan and returns its int result can inherit the scan's cost.
+  each argument has established constant cost. The same holds for a direct
+  call to a scalar value-receiver method leaf on a plain scalar receiver.
+  Calls to wrappers, other methods and closures remain unknown. A function
+  that passes its own []int to a proven scan and returns its int result can
+  inherit the scan's cost.
   The math/bits models cover direct wrappers of OnesCount64 and Reverse64
   under stated assumptions. Calls to these wrappers stay unknown.
 

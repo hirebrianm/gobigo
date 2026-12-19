@@ -120,6 +120,26 @@ func TestGuideLeafCallExampleIsTheRealOutput(t *testing.T) {
 	}
 }
 
+// Check the guide's example and its output together.
+func TestGuideMethodLeafCallExampleIsTheRealOutput(t *testing.T) {
+	const heading = "**A direct call to a scalar value-receiver method leaf carries its cost.**"
+	source := analysisGuideBlock(t, heading, "go")
+	report := analysisGuideBlock(t, heading, "text")
+
+	workspace(t, map[string]string{"call.go": strings.ReplaceAll(source, "    ", "\t")})
+	stdout, stderr, code := execute(t, "analyze", "call.go")
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	start := strings.Index(stdout, "call.go")
+	if start < 0 {
+		t.Fatalf("missing call.go in analyze output: %q", stdout)
+	}
+	if got, want := stdout[start:], report; got != want {
+		t.Errorf("the analysis guide excerpt is not what analyze produces.\nproduced:\n%s\ndocumented:\n%s", got, want)
+	}
+}
+
 // TestAnnotateCarriesTheLeafCallAndStripRemovesIt covers the annotation of the pair
 // and that stripping the file restores the source byte for byte.
 //
@@ -154,12 +174,15 @@ func TestAnnotateCarriesTheLeafCallAndStripRemovesIt(t *testing.T) {
 
 // TestHelpDescribesTheLeafCall covers what the help claims about calls.
 //
-// The help must distinguish direct scalar leaves from arbitrary calls.
+// The help must distinguish direct scalar leaves and scalar value-receiver
+// method leaves from arbitrary calls, without claiming a general propagation
+// the rule does not perform or that every method call stays unknown.
 func TestHelpDescribesTheLeafCall(t *testing.T) {
 	for _, want := range []string{
 		"A direct call to a scalar leaf takes Θ(1)",
 		"evaluating each argument has established constant cost",
-		"Calls to wrappers, methods and closures remain unknown",
+		"a direct call to a scalar value-receiver method leaf on a plain scalar receiver",
+		"Calls to wrappers, other methods and closures remain unknown",
 	} {
 		if !strings.Contains(flatten(usage), want) {
 			t.Errorf("usage does not contain %q", want)
@@ -167,6 +190,9 @@ func TestHelpDescribesTheLeafCall(t *testing.T) {
 	}
 	if strings.Contains(flatten(usage), "propagates supported function costs") {
 		t.Error("usage claims a general propagation the rule does not perform")
+	}
+	if strings.Contains(flatten(usage), "Calls to wrappers, methods and closures remain unknown") {
+		t.Error("usage still claims every method call stays unknown")
 	}
 }
 
