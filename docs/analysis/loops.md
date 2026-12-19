@@ -207,6 +207,68 @@ func Term(n int) int {
 }
 ```
 
+### Byte validators under a fixed cap
+
+This rule proves constant time per call for a byte validator that refuses
+inputs over a fixed size before it scans them, even though the scan alone can
+run once per byte of an arbitrarily long input. Save this example as
+`bounded.go`.
+
+```go
+package demo
+
+// IsHex reports whether text contains exactly 16 lowercase hexadecimal digits.
+func IsHex(text string) bool {
+    if len(text) != 16 {
+        return false
+    }
+    for i := 0; i < len(text); i++ {
+        c := text[i]
+        if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+            return false
+        }
+    }
+    return true
+}
+```
+
+Run `gobigo analyze bounded.go`. GoBigO reports **Θ(1)** per invocation,
+conditional on the predeclared `len` not being shadowed by a declaration in
+another file of the same package, which this analysis cannot read.
+
+The bound covers the whole declaration. The length check takes constant time
+even for empty input. Only a 16-byte string reaches the loop. Each pass checks
+the index against the length, reads the current byte and tests it against
+literal values. The index advances by one, so there are at most 16 passes.
+An invalid byte ends the scan early.
+
+With a constant budget,
+`gobigo check --max-time=constant bounded.go` reports an inconclusive result
+and exits 3, because a conditional bound cannot certify a budget pass.
+
+The rule requires a non-generic free function with one named non-blank `string`
+or `[]byte` parameter and one unnamed `bool` result. The statement before the
+scan is a plain `if` with no initializer or `else`, whose only statement returns
+the predeclared `false`, and whose condition compares the length of the input
+with a fixed cap `K`. The supported forms are `len(s) != K`, `K != len(s)`,
+`len(s) > K` and `K < len(s)`. `K` is a
+nonnegative integer literal or an identifier the checker resolves to an integer
+constant. Rejecting only lengths below or equal to `K` still admits
+arbitrarily long inputs.
+
+The scan is the canonical indexed loop over the same input, `for i := 0;
+i < len(s); i++`, with a body of one fresh byte read and one rejection `if`, or
+only that rejection with its reads inline. The fresh read declares its own byte
+local, and its name differs from the parameter's and the index's, so it cannot
+shadow them. The rejection returns the predeclared `false`, and its condition
+tests exactly the byte of that pass against integer or rune literals, combined
+with `&&`, `||`, `!` and parentheses. The declaration ends by returning the
+predeclared `true`. The rule excludes variable limits, computed cap expressions,
+`cap`, a shadowed `len`, extra calls, mutation and ill-typed declarations.
+
+Without the guard, a string of valid digits forces the scan to visit every
+byte. Its worst-case cost then grows with the input length.
+
 ## Combining traversals
 
 ### Two sequential traversals
