@@ -122,11 +122,12 @@ func TestGuardedStringMethods(t *testing.T) {
 
 // TestGuardedStringReturnsNearMisses covers the arms and signatures the rule
 // must turn away: work instead of a descriptor copy, a comparison of two
-// variable strings, and every shape the scalar guard eligibility already
-// refuses. Every fixture must type-check, so a refusal never comes from a
-// malformed source; the intentional type errors live in the ill-typed test
-// below. A fixture may carry a helper the ordinary rules prove, which is not
-// what this test is about.
+// variable strings, a converted element of a slice whose element is a defined
+// string type, and every shape the scalar guard eligibility already refuses.
+// Every fixture must type-check, so a refusal never comes from a malformed
+// source; the intentional type errors live in the ill-typed test below. A
+// fixture may carry a helper the ordinary rules prove, which is not what this
+// test is about.
 func TestGuardedStringReturnsNearMisses(t *testing.T) {
 	for _, tc := range []struct{ name, function, src string }{
 		{"concatenation arm", "Joined",
@@ -141,8 +142,10 @@ func TestGuardedStringReturnsNearMisses(t *testing.T) {
 				`func Cb(s string) string { if s == "" { return apply(func() string { return s }) }; return s }`)},
 		{"two variable strings", "Both",
 			decl(`func Both(a, b string) string { if a == b { return a }; return b }`)},
-		{"slice element arm", "First",
-			decl(`func First(xs []string) string { if len(xs) == 0 { return "none" }; return xs[0] }`)},
+		{"defined string element arm", "First", decl(
+			"type Label string",
+			`func First(xs []Label) string { if len(xs) == 0 { return "none" }; return string(xs[0]) }`,
+		)},
 		{"dereference arm", "Deref",
 			decl(`func Deref(p *string) string { if p == nil { return "none" }; return *p }`)},
 		{"named result", "Named",
@@ -296,5 +299,232 @@ func TestStringGuardLeavesLeafCallsUnknown(t *testing.T) {
 	report, _ := analyzeSource(t, src)
 	if got := describeBound(declarationOf(t, report, "Use")); got != boundUnknown {
 		t.Errorf("Use reports %s, want %s: a string guard is not a scalar leaf", got, boundUnknown)
+	}
+}
+
+// TestGuardedStringSliceReads covers the one subscript a guarded string result
+// may take: one element of a slice of the built-in string, alone or beside
+// scalars, in any position. The proof is the cost of the read — the index, one
+// bounds check and the descriptor copy — and never a claim that the index is in
+// range. An assumption a subscript carries reaches the declaration even when no
+// guard mentions a built-in, and the same one from several reads is listed once.
+func TestGuardedStringSliceReads(t *testing.T) {
+	for _, tc := range []struct {
+		name, function, src, want string
+		assumptions               int
+	}{
+		{"first element", "First", decl(
+			`func First(xs []string) string { if len(xs) == 0 { return "none" }; return xs[0] }`,
+		), conditionalBound, 1},
+		{"last element", "Last", decl(
+			`func Last(xs []string) string { if len(xs) == 0 { return "none" }; return xs[len(xs)-1] }`,
+		), conditionalBound, 1},
+		{"a pair over the first element", "First", decl(
+			`func First(xs []string) (string, bool) { if len(xs) == 0 { return "", false }; return xs[0], true }`,
+		), conditionalBound, 1},
+		{"a pair over the last element", "Last", decl(
+			`func Last(xs []string) (string, bool) { if len(xs) == 0 { return "", false }; return xs[len(xs)-1], true }`,
+		), conditionalBound, 1},
+		{"a read between two scalars", "Pick", decl(
+			`func Pick(xs []string, n int) (int, string, bool) { if len(xs) == 0 { return 0, "", false }; return n, xs[0], true }`,
+		), conditionalBound, 1},
+		{"variable index", "At", decl(
+			`func At(xs []string, i int) string { if len(xs) == 0 { return "none" }; return xs[i] }`,
+		), conditionalBound, 1},
+		{"variable index without a built-in", "At", decl(
+			`func At(xs []string, i int) string { if i < 0 { return "none" }; return xs[i] }`,
+		), establishedBound, 0},
+		{"parenthesized subscript", "First", decl(
+			`func First(xs []string) string { if len(xs) == 0 { return "none" }; return (xs[0]) }`,
+		), conditionalBound, 1},
+		{"named slice", "First", decl(
+			"type Names []string",
+			`func First(xs Names) string { if len(xs) == 0 { return "none" }; return xs[0] }`,
+		), conditionalBound, 1},
+		{"aliased element", "First", decl(
+			"type Text = string",
+			`func First(xs []Text) string { if len(xs) == 0 { return "none" }; return xs[0] }`,
+		), conditionalBound, 1},
+		{"field behind an eligible receiver", "Head", decl(
+			"type Box struct{ Names []string }",
+			`func (b *Box) Head() string { if len(b.Names) == 0 { return "none" }; return b.Names[0] }`,
+		), conditionalBound, 1},
+		{"length only in the index", "Tail", decl(
+			`func Tail(xs []string, ok bool) string { if !ok { return "none" }; return xs[len(xs)-1] }`,
+		), conditionalBound, 1},
+		{"capacity only in the index", "Tail", decl(
+			`func Tail(xs []string, ok bool) string { if !ok { return "none" }; return xs[cap(xs)-1] }`,
+		), conditionalBound, 1},
+		{"two reads merging one assumption", "Ends", decl(
+			`func Ends(xs, ys []string) (string, string) { if len(xs) == 0 { return "", "" }; return xs[len(xs)-1], ys[len(ys)-1] }`,
+		), conditionalBound, 1},
+		{"two reads merging two assumptions", "Ends", decl(
+			`func Ends(xs, ys []string) (string, string) { if len(xs) == 0 { return "", "" }; return xs[len(xs)-1], ys[cap(ys)-1] }`,
+		), conditionalBound, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, tc.src)
+			if report.IllTyped {
+				t.Fatalf("unexpected type errors: %v", report.TypeErrors)
+			}
+			result := checkGuardResult(t, report, tc.function, tc.want, tc.assumptions)
+			if len(result.Time.Evidence) == 0 {
+				t.Error("a supported bound carries no evidence")
+			}
+			if result.Space != nil {
+				t.Error("unexpected space measure")
+			}
+		})
+	}
+}
+
+// TestGuardedStringSliceReadsRefusals covers the reads the rule turns away.
+// Every fixture type-checks, so no refusal comes from a malformed source, and
+// each keeps the guard and the signature the rule admits, so the refused part is
+// the read itself: a base that is not a plain slice reference, an element that is
+// not the built-in string, an index the rules cannot cost, or an expression that
+// is not a read of anything.
+func TestGuardedStringSliceReadsRefusals(t *testing.T) {
+	for _, tc := range []struct{ name, function, src string }{
+		{"a map field", "Head", decl(
+			"type Box struct{ Words map[int]string }",
+			`func (b *Box) Head() string { if len(b.Words) == 0 { return "none" }; return b.Words[0] }`,
+		)},
+		{"an array element", "Head", decl(
+			"type Box struct{ Names [2]string }",
+			`func (b *Box) Head(ok bool) string { if !ok { return "none" }; return b.Names[1] }`,
+		)},
+		{"a call base", "First", decl(
+			"func rest(xs []string) []string { return xs }",
+			`func First(xs []string) string { if len(xs) == 0 { return "none" }; return rest(xs)[0] }`,
+		)},
+		{"a slice view", "First", decl(
+			`func First(xs []string) string { if len(xs) == 0 { return "none" }; return xs[1:][0] }`,
+		)},
+		{"a nested subscript", "First", decl(
+			`func First(rows [][]string) string { if len(rows) == 0 { return "none" }; return rows[0][1] }`,
+		)},
+		{"a conversion of an element", "First", decl(
+			`func First(rs []rune) string { if len(rs) == 0 { return "none" }; return string(rs[0]) }`,
+		)},
+		{"an uncosted index", "First", decl(
+			"var work func() int",
+			`func First(xs []string) string { if len(xs) == 0 { return "none" }; return xs[work()] }`,
+		)},
+		{"an uncosted scalar in a middle branch", "Mid", decl(
+			"var work func() int",
+			`func Mid(xs []string) (string, int, bool) { if len(xs) == 0 { return "", 0, false } else if len(xs) > 2 { return xs[0], work(), true } else { return "", 0, false } }`,
+		)},
+		{"an uncosted index in a middle branch", "Mid", decl(
+			"var work func() int",
+			`func Mid(xs []string) (int, string, bool) { if len(xs) == 0 { return 0, "", false } else if len(xs) > 2 { return 1, xs[work()], true } else { return 0, "", false } }`,
+		)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, tc.src)
+			if report.IllTyped {
+				t.Fatalf("fixture should be well typed, but is not: %v", report.TypeErrors)
+			}
+			result := declarationOf(t, report, tc.function)
+			if got := describeBound(result); got != boundUnknown {
+				t.Errorf("%s reports %s, want %s\n  reason: %s",
+					tc.function, got, boundUnknown, result.Reason)
+			}
+		})
+	}
+}
+
+// TestGuardedStringSliceReadsIllTyped covers the malformed reads. The type
+// error, not the rule, is the first thing found.
+func TestGuardedStringSliceReadsIllTyped(t *testing.T) {
+	for _, tc := range []struct{ name, src string }{
+		{"a string index into a slice",
+			decl(`func Bad(xs []string) string { if len(xs) == 0 { return "none" }; return xs["x"] }`)},
+		{"an element of another type",
+			decl(`func Bad(xs []int) (string, bool) { if len(xs) == 0 { return "", false }; return xs[0], true }`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, tc.src)
+			if !report.IllTyped || len(report.TypeErrors) == 0 {
+				t.Fatalf("the fixture should be ill typed, but is not: %v", report.TypeErrors)
+			}
+			result := declarationOf(t, report, "Bad")
+			if got := describeBound(result); got != boundUnknown {
+				t.Errorf("Bad reports %s, want %s", got, boundUnknown)
+			}
+		})
+	}
+}
+
+// TestGuardedStringSliceReadsEvidence checks what the proof of a string result
+// says. An indexed result names the index, the bounds check and the descriptor
+// copy and never claims the index is in range; a declaration with no indexed
+// result keeps the explanation it already had.
+func TestGuardedStringSliceReadsEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name, src, function string
+		required, forbidden []string
+	}{
+		{
+			"an indexed result",
+			decl(`func First(xs []string) (string, bool) { if len(xs) == 0 { return "", false }; return xs[0], true }`),
+			"First",
+			[]string{"index", "bounds check", "fixed-size descriptor"},
+			[]string{"in bounds", "in range"},
+		},
+		{
+			"no indexed result",
+			decl(`func Present(s string) (string, bool) { if s == "" { return "", false }; return s, true }`),
+			"Present",
+			[]string{"fixed-size descriptor"},
+			[]string{"subscript", "bounds check"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, tc.src)
+			result := declarationOf(t, report, tc.function)
+			if !result.Time.Supported() {
+				t.Fatalf("bound = %s, want a supported bound\n  reason: %s",
+					describeBound(result), result.Reason)
+			}
+			proof := result.Reason + " " + strings.Join(result.Time.Evidence, " ")
+			for _, want := range tc.required {
+				if !strings.Contains(proof, want) {
+					t.Errorf("the proof lacks %q:\n%s", want, proof)
+				}
+			}
+			for _, forbidden := range tc.forbidden {
+				if strings.Contains(proof, forbidden) {
+					t.Errorf("the proof carries %q:\n%s", forbidden, proof)
+				}
+			}
+		})
+	}
+}
+
+// TestGuardedStringSliceReadsKeepScope holds the line the declaration proof must
+// not move: the guard and the returns keep the standalone results the ordinary
+// rules give them, and only the declaration covers the element read.
+func TestGuardedStringSliceReadsKeepScope(t *testing.T) {
+	src := decl(`func First(xs []string) (string, bool) { if len(xs) == 0 { return "", false }; return xs[0], true }`)
+	report, _ := analyzeSource(t, src)
+	if got := describeBound(declarationOf(t, report, "First")); got != conditionalBound {
+		t.Fatalf("the declaration reports %s, want %s", got, conditionalBound)
+	}
+	branch := findResult(t, report, src, analysis.TargetStatement, "if len(xs)")
+	if branch == nil {
+		t.Fatal("no statement result for the guard of First")
+	}
+	if got := describeBound(*branch); got != boundUnknown {
+		t.Errorf("the if statement reports %s, want it to stay unknown", got)
+	}
+	for _, anchor := range []string{`return "", false`, "return xs[0], true"} {
+		stmt := findResult(t, report, src, analysis.TargetStatement, anchor)
+		if stmt == nil {
+			t.Fatalf("no statement result for %q", anchor)
+		}
+		if got := describeBound(*stmt); got != boundUnknown {
+			t.Errorf("the guarded return %q reports %s, want it to stay unknown", anchor, got)
+		}
 	}
 }

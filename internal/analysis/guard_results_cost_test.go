@@ -25,6 +25,25 @@ func pair(x int) (int, bool) { return x, true }
 	}
 }
 
+// Removing the subscript cost must invalidate the entire declaration proof.
+func TestGuardedStringElementReadRequiresIndexCost(t *testing.T) {
+	const src = `package p
+func Last(xs []string) (string, bool) {
+ if len(xs) == 0 { return "", false }
+ return xs[len(xs)-1], true
+}
+`
+	a, fn := costFixture(t, src)
+	if _, ok := a.composeGuard(fn); !ok {
+		t.Fatal("valid string element read rejected")
+	}
+	index := fn.Body.List[1].(*ast.ReturnStmt).Results[0].(*ast.IndexExpr).Index
+	a.expressions[index] = unknown("missing index cost")
+	if _, ok := a.composeGuard(fn); ok {
+		t.Fatal("accepted a string element read without the cost of its index")
+	}
+}
+
 func TestGuardResultSlotsRejectUnsupportedResults(t *testing.T) {
 	for _, src := range []string{
 		"func F[T any](x int) (int, bool) {if x<0{return 0,false};return x,true}",

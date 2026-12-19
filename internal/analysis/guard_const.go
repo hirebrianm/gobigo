@@ -25,8 +25,9 @@ func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool
 	if len(slots) == 0 {
 		return classification{}, false
 	}
-	// Keep only the assumptions. Each path can be checked as we reach it.
+	// Collect assumptions and evidence across all paths.
 	var assumptions []string
+	indexed := false
 	accept := func(part classification) bool {
 		if !constantPerEvaluation(part) {
 			return false
@@ -42,13 +43,21 @@ func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool
 		}
 		for position, isString := range slots {
 			returned := statement.Results[position]
-			if isString {
-				if !a.stringReturnQualifies(returned) {
+			if !isString {
+				if !accept(a.classifyExpr(returned)) {
 					return false
 				}
 				continue
 			}
-			if !accept(a.classifyExpr(returned)) {
+			node := ast.Unparen(returned)
+			if index, ok := node.(*ast.IndexExpr); ok {
+				if !a.indexedStringRead(index) || !accept(a.classifyExpr(index.Index)) {
+					return false
+				}
+				indexed = true
+				continue
+			}
+			if !a.stringReturnQualifies(node) {
 				return false
 			}
 		}
@@ -109,6 +118,9 @@ func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool
 	}
 
 	evidence, reason := guardExplanation(declaration.Name.Name, guards, declared, slots)
+	if indexed {
+		evidence = append(evidence, indexedReadClause)
+	}
 	if len(assumptions) > 0 {
 		return conditionalConstant(evidence, assumptions, reason), true
 	}
@@ -227,16 +239,33 @@ func (a *analyzer) guardParametersEligible(function *types.Func, condition ast.E
 	return true
 }
 
-// stringReturnQualifies accepts a literal, a known string constant or a
-// variable or field whose descriptor can be copied without reading the bytes.
-func (a *analyzer) stringReturnQualifies(returned ast.Expr) bool {
-	if a.fixedStringOperand(ast.Unparen(returned)) {
+// indexedReadClause names the extra cost of a string result that reads one
+// slice element. It claims no safety for the index.
+const indexedReadClause = "each indexed string result includes the cost of computing " +
+	"its index and a bounds check"
+
+// A constant, variable or field can supply a string descriptor directly.
+func (a *analyzer) stringReturnQualifies(node ast.Expr) bool {
+	if a.fixedStringOperand(node) {
 		return true
 	}
-	if a.rootedVariable(returned) == nil {
+	return a.rootedVariable(node) != nil && isBuiltInString(a.evidence.typeOf(node))
+}
+
+// indexedStringRead reports whether a subscript reads one element of a slice
+// whose element is the built-in string itself, reached through a plain variable
+// or a verified field path, with a checked integer index. Nothing here says the
+// index is in bounds; the caller still requires the cost of the index.
+func (a *analyzer) indexedStringRead(index *ast.IndexExpr) bool {
+	slice, ok := underlyingOf(a.evidence.typeOf(index.X)).(*types.Slice)
+	if !ok || !isBuiltInString(slice.Elem()) || a.rootedVariable(index.X) == nil {
 		return false
 	}
-	typ := a.evidence.typeOf(returned)
+	return isBuiltInString(a.evidence.typeOf(index)) && isInteger(a.evidence.typeOf(index.Index))
+}
+
+// Aliases preserve string identity. Defined types have their own identity.
+func isBuiltInString(typ types.Type) bool {
 	return typ != nil && types.Identical(types.Unalias(typ), types.Typ[types.String])
 }
 
@@ -260,13 +289,14 @@ func (a *analyzer) nilTestedParameters(condition ast.Expr) map[*types.Var]bool {
 
 // Preserve the existing explanations for scalar lists and single strings.
 func guardExplanation(name string, guards int, declared bool, slots []bool) ([]string, string) {
-	if len(slots) == 1 && slots[0] {
+	switch {
+	case len(slots) == 1 && slots[0]:
 		return guardStringExplanation(name, guards, declared)
-	}
-	if slices.Contains(slots, true) {
+	case slices.Contains(slots, true):
 		return guardMixedExplanation(name, guards, declared)
+	default:
+		return guardScalarExplanation(name, guards, declared)
 	}
-	return guardScalarExplanation(name, guards, declared)
 }
 
 func guardScalarExplanation(name string, guards int, declared bool) ([]string, string) {

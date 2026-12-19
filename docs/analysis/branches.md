@@ -177,7 +177,8 @@ must appear in the first condition.
 
 A guard can return one unnamed result of the built-in string type. Every
 path must return a literal, a known string constant, an existing string
-variable or a field reached from a variable.
+variable, a field reached from a variable, or one element of a slice of the
+built-in `string` (see [guarded string slice reads](#guarded-string-slice-reads)).
 
 ```go
 package demo
@@ -199,9 +200,9 @@ Assumptions from a built-in such as `len` carry through as they do for a scalar
 guard.
 
 The proof applies to the whole function. Returning a concatenation, a call
-result, an indexed value or an explicit dereference keeps the cost unknown.
-The condition can still use a supported call such as `len(s)` or read a
-field through a pointer. Comparing two variable strings stays unknown.
+result or an explicit dereference keeps the cost unknown. The condition can
+still use a supported call such as `len(s)` or read a field through a pointer.
+Comparing two variable strings stays unknown.
 
 ### Guarded mixed results
 
@@ -231,6 +232,34 @@ The proof establishes only the function's time bound. Each string result must
 be declared as the built-in `string`. A named string type or alias, a string
 concatenation, a call of unknown cost or a comparison of two variable strings
 keeps the bound unknown.
+
+### Guarded string slice reads
+
+A guarded return can read a string from a slice in any result position.
+
+```go
+package demo
+
+// First returns the first name, or "" and false when there is none.
+func First(names []string) (string, bool) {
+    if len(names) == 0 {
+        return "", false
+    }
+    return names[0], true
+}
+```
+
+`First` takes `Θ(1)` time per call if `len` is the built-in function.
+The proof includes computing the index, checking bounds and copying a
+fixed-size string descriptor. It applies to the whole function. The indexing
+expression in isolation stays unknown. A time bound does not guarantee that an
+index is safe.
+
+The slice must be a variable or a field reached from one. Named slices and
+aliases qualify if the element type is identical to the built-in `string`.
+Maps, arrays, call results, slice views and nested indexing fall outside the rule.
+The integer index must have constant cost. For example, `names[len(names)-1]`
+carries the assumption about `len` even if the guard never calls it.
 
 ## Receivers and references
 
