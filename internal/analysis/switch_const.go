@@ -9,6 +9,10 @@ import (
 
 // composeSwitch proves the cost of selecting a label for one integer or string
 // input. The fixed list of cases bounds the work, regardless of which label wins.
+//
+// Every clause returns a constant here. An integer switch whose result is the
+// predeclared string may instead format its one fallback, which switch_format.go
+// proves conditionally once the clauses below are verified.
 func (a *analyzer) composeSwitch(declaration *ast.FuncDecl) (classification, bool) {
 	// The cheap structural refusals come first, so a declaration that is not this
 	// shape never costs a scan of the checker's diagnostics.
@@ -56,6 +60,11 @@ func (a *analyzer) composeSwitch(declaration *ast.FuncDecl) (classification, boo
 	fallback, ok = a.switchClauses(switchStmt.Body.List, stringTag, kind, fallback)
 	if !ok || a.declarationHasProblems(declaration) {
 		return classification{}, false
+	}
+	if kind == gobconstant.String && !stringTag {
+		if formatted, ok := a.formattedSwitch(declaration.Name.Name, input, fallback); ok {
+			return formatted, true
+		}
 	}
 	if !a.switchReturn(fallback, kind) {
 		if !a.isTagReturn(fallback, input, signature) {

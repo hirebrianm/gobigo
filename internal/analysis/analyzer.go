@@ -42,7 +42,12 @@ type analyzer struct {
 	scanHelpers map[*types.Func]bool
 	// modelsMathBits indicates an eligible import binding.
 	modelsMathBits bool
-	// modeledOperation records whether any call matched the model.
+	// bindsFmtImport indicates that this file's import specifications bind one
+	// unambiguous qualifier to the path "fmt", which the formatted switch fallback
+	// needs.
+	bindsFmtImport bool
+	// modeledOperation records whether any call of an unloaded import earned a
+	// conditional bound, through the modeled operations or a formatted fallback.
 	modeledOperation bool
 	// cumulative records the per-entry work each direct statement of a proved loop
 	// body performs, and the operations of a proved halving loop, keyed by the
@@ -125,6 +130,13 @@ func newAnalyzer(file syntax.File, ev evidence, scalarLeaves, scanHelpers map[*t
 		cumulative:   map[ast.Node]*Cumulative{},
 	}
 	a.problems = indexProblems(ev)
+	// Both single-file and package analysis build their analyzer here, so the one
+	// per-file import binding the formatted fallback rule reads is taken from this
+	// file's own tree and never from another file of the selection. A result holding
+	// no tree binds nothing.
+	if parsed, err := fileTree(file); err == nil {
+		a.bindsFmtImport = bindsFmtImportSpec(parsed)
+	}
 	if candidates := a.index(file.Nodes); candidates > 0 {
 		a.results = make([]Result, 0, candidates)
 	}
@@ -285,8 +297,8 @@ func (a *analyzer) limitations() []string {
 	limitations := []string{a.evidenceScope()}
 	if len(a.evidence.unresolvedImports) > 0 {
 		imports := strings.Join(a.evidence.unresolvedImports, ", ")
-		// A call the rules model by name is the one operation of an unloaded import
-		// this analysis does bound, and it stays conditional on the assumption it carries.
+		// A modeled operation can contribute a conditional bound even
+		// though the package was never loaded.
 		dependents := "no imported dependency is loaded, so the operations that depend on one are unknown"
 		if !a.packageMode {
 			dependents = "every import is outside this isolated analysis, so the operations that depend on one are unknown"
