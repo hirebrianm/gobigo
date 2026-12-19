@@ -24,11 +24,13 @@ type guardSlot struct {
 }
 
 // guardSlots validates every result position and reports the kind each one
-// accepts. An unsupported signature returns nil. Check both syntax and type
-// identity because a string alias has the same type but a different spelling,
-// and a string, slice or reference position keeps the declared type every
-// expression must match.
-func (a *analyzer) guardSlots(declaration *ast.FuncDecl, condition ast.Expr) []guardSlot {
+// accepts, and collects into the proof the reference parameters that still
+// require a direct nil comparison in a validated guard condition. An
+// unsupported signature returns nil. Check both syntax and type identity
+// because a string alias has the same type but a different spelling, and a
+// string, slice or reference position keeps the declared type every expression
+// must match.
+func (a *analyzer) guardSlots(declaration *ast.FuncDecl, proof *guardProof) []guardSlot {
 	function, ok := a.evidence.defs[declaration.Name].(*types.Func)
 	if !ok {
 		return nil
@@ -40,7 +42,7 @@ func (a *analyzer) guardSlots(declaration *ast.FuncDecl, condition ast.Expr) []g
 	if !a.guardReceiverEligible(declaration, function) {
 		return nil
 	}
-	if !a.guardParametersEligible(function, condition) {
+	if !a.guardParametersEligible(function, proof) {
 		return nil
 	}
 	results := signature.Results()
@@ -89,14 +91,19 @@ func (a *analyzer) guardSlots(declaration *ast.FuncDecl, condition ast.Expr) []g
 }
 
 // What one declaration's accepted paths proved: the assumptions they left,
-// deduplicated, and which results cost more than a plain descriptor copy. A
-// refused path leaves its half-recorded state behind, but the whole declaration
-// is refused along with it.
+// deduplicated, the reference parameters that still await a nil test, and
+// which results cost more than a plain descriptor copy. A refused path leaves
+// its half-recorded state behind, but the whole declaration is refused along
+// with it.
 type guardProof struct {
 	assumptions []string
 	indexed     bool
 	views       bool
 	sliceViews  bool
+	// required holds the reference parameters that still await one direct nil
+	// comparison in a validated guard condition, matched by checker identity.
+	// It stays nil for a signature without such a parameter.
+	required map[*types.Var]bool
 }
 
 // accept takes one expression that is a constant per evaluation, carrying the

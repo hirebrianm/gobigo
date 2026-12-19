@@ -13,6 +13,8 @@ import (
 // Each unnamed result must be a fixed-width scalar, a string, a slice, or an
 // existing reference, alone or beside the other kinds. A string result is the
 // built-in string or one locally defined type whose underlying type it is.
+// Every pointer, map, channel or interface parameter must be compared
+// directly with nil in one validated condition of the chain.
 func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool) {
 	if declaration == nil || declaration.Body == nil {
 		return classification{}, false
@@ -22,11 +24,11 @@ func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool
 	if first == nil || a.declarationHasProblems(declaration) {
 		return classification{}, false
 	}
-	slots := a.guardSlots(declaration, first.Cond)
+	var proof guardProof
+	slots := a.guardSlots(declaration, &proof)
 	if len(slots) == 0 {
 		return classification{}, false
 	}
-	var proof guardProof
 	for _, decl := range list[:prefix] {
 		if !proof.accept(a.classifyStatement(decl)) {
 			return classification{}, false
@@ -60,8 +62,11 @@ func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool
 			declared = true
 		}
 		guarded := guardReturn(branch.Body)
-		if guarded == nil || !proof.accept(a.classifyExpr(branch.Cond)) ||
-			!a.guardReturnResults(&proof, slots, guarded) {
+		if guarded == nil || !proof.accept(a.classifyExpr(branch.Cond)) {
+			return classification{}, false
+		}
+		a.dischargeNilTests(&proof, branch.Cond)
+		if !a.guardReturnResults(&proof, slots, guarded) {
 			return classification{}, false
 		}
 		guards++
@@ -80,6 +85,9 @@ func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool
 			return classification{}, false
 		}
 		break
+	}
+	if len(proof.required) != 0 {
+		return classification{}, false
 	}
 	return proof.classify(declaration.Name.Name, guards, declared, slots), true
 }
@@ -138,12 +146,11 @@ func (a *analyzer) definedStringReceiver(declaration *ast.FuncDecl, function *ty
 	return declared != nil && types.Identical(declared, function.Signature().Recv().Type())
 }
 
-// guardParametersEligible applies the guard's parameter rules: scalars, slices
-// and strings pass in constant time, and any other reference needs a direct nil
-// test in the condition.
-func (a *analyzer) guardParametersEligible(function *types.Func, condition ast.Expr) bool {
+// Record which reference parameters need a direct nil comparison.
+// Scalars, strings and slices need no test. Function values fall outside
+// the supported comparisons even though Go allows testing them against nil.
+func (a *analyzer) guardParametersEligible(function *types.Func, proof *guardProof) bool {
 	parameters := function.Signature().Params()
-	var tested map[*types.Var]bool
 	for index := 0; index < parameters.Len(); index++ {
 		parameter := parameters.At(index)
 		if name := parameter.Name(); name == "" || name == "_" {
@@ -153,19 +160,25 @@ func (a *analyzer) guardParametersEligible(function *types.Func, condition ast.E
 			underlyingOf(parameter.Type()) == types.Typ[types.String] {
 			continue
 		}
-		if tested == nil {
-			tested = a.nilTestedParameters(condition)
-		}
-		if !nilComparable(parameter.Type()) || !tested[parameter] {
+		if !nilComparable(parameter.Type()) {
 			return false
 		}
+		if proof.required == nil {
+			proof.required = map[*types.Var]bool{}
+		}
+		proof.required[parameter] = true
 	}
 	return true
 }
 
-// Match by variable identity. A test of p.next says nothing about p itself.
-func (a *analyzer) nilTestedParameters(condition ast.Expr) map[*types.Var]bool {
-	tests := map[*types.Var]bool{}
+// dischargeNilTests removes from the required set every parameter one validated
+// condition nil-tests directly. Match by variable identity: a test of p.next
+// says nothing about p itself, and a local or a short declaration that reuses
+// a parameter's spelling resolves to another object.
+func (a *analyzer) dischargeNilTests(proof *guardProof, condition ast.Expr) {
+	if proof.required == nil {
+		return
+	}
 	ast.Inspect(condition, func(node ast.Node) bool {
 		binary, ok := node.(*ast.BinaryExpr)
 		if !ok {
@@ -173,12 +186,11 @@ func (a *analyzer) nilTestedParameters(condition ast.Expr) map[*types.Var]bool {
 		}
 		if operand, isTest := a.nilTestOperand(binary); isTest {
 			if variable := a.objectOf(ast.Unparen(operand)); variable != nil {
-				tests[variable] = true
+				delete(proof.required, variable)
 			}
 		}
 		return true
 	})
-	return tests
 }
 
 // Preserve the existing explanations for scalar lists and single strings.

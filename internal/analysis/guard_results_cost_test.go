@@ -66,7 +66,8 @@ func TestGuardResultSlotsRejectUnsupportedResults(t *testing.T) {
 		"func F(x int) (string, Count[byte]) {if x<1{return \"\",0};return \"a\",1}\ntype Count[T any] int",
 	} {
 		a, fn := costFixture(t, "package p\n"+src)
-		if slots := a.guardSlots(fn, fn.Body.List[0].(*ast.IfStmt).Cond); len(slots) != 0 {
+		var proof guardProof
+		if slots := a.guardSlots(fn, &proof); len(slots) != 0 {
 			t.Errorf("accepted unsupported signature in %s", src)
 		}
 	}
@@ -78,7 +79,8 @@ func TestGuardResultSlotsRejectUnsupportedResults(t *testing.T) {
 func checkSlotKinds(t *testing.T, src string, want ...guardSlotKind) {
 	t.Helper()
 	a, fn := costFixture(t, "package p\n"+src)
-	slots := a.guardSlots(fn, fn.Body.List[0].(*ast.IfStmt).Cond)
+	var proof guardProof
+	slots := a.guardSlots(fn, &proof)
 	if len(slots) != len(want) {
 		t.Fatalf("%s reports %d positions, want %d: %+v", src, len(slots), len(want), slots)
 	}

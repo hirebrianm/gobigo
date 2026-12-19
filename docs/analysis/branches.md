@@ -173,8 +173,7 @@ The source fixes the maximum number of tests. Each guard must return the
 declared results immediately. No other statements can come between guards. The last return can stand
 alone or end an `else if` chain in a final `else` block. Every test and return
 must have constant cost. Assumptions from any path apply to the declaration.
-For parameters admitted by a [nil test](#comparisons-with-nil), that test
-must appear in the first condition.
+A required [nil test](#comparisons-with-nil) may appear in any guard condition.
 
 ### Guarded string returns
 
@@ -444,8 +443,8 @@ Calls through a method selector still have unknown cost at the call site.
 
 ### Comparisons with nil
 
-In addition to scalars, slices and strings, a guard may take pointer, map, channel or interface
-parameters when the condition tests each of them directly against `nil`.
+A guarded function can also take pointer, map, channel and interface parameters.
+Each such parameter needs a direct comparison with `nil` in a guard condition.
 
 ```go
 package demo
@@ -463,6 +462,34 @@ func Size(p *Node) int {
 The test and both returns take constant time. The bound for `Size` is conditional
 because an unchecked file could shadow `nil`. A test on a field such as `p.next == nil`
 does not count as a test on `p`.
+
+The tests may sit in different guards of a chain, including an `else if`, and one
+condition may combine several of them.
+
+```go
+// Node is one link of a chain.
+type Node struct{ next *Node }
+
+// Choose returns a when it is set, nil when b is nil, and b's next link
+// otherwise.
+func Choose(a, b *Node) *Node {
+    if a != nil {
+        return a
+    }
+    if b == nil {
+        return nil
+    }
+    return b.next
+}
+```
+
+`Choose` takes `Θ(1)` time if `nil` keeps its predeclared meaning. It makes
+at most two comparisons and reads at most one field.
+
+GoBigO checks which parameter each name denotes. A test on a local variable
+with the same name does not count. Neither does a comparison in an initializer
+or a return expression. The proof bounds the work per call. It does not
+establish that every path runs every test or that a field access is safe.
 
 GoBigO recognizes `==` and `!=` in either order for a variable or a resolved field.
 It does not follow calls or indexes to obtain the value. For an interface, the test
