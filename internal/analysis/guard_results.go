@@ -1,0 +1,279 @@
+package analysis
+
+import (
+	"go/ast"
+	"go/types"
+)
+
+// guardSlotKind names what one result position accepts on every path.
+type guardSlotKind uint8
+
+const (
+	slotScalar guardSlotKind = iota
+	slotString
+	slotSlice
+)
+
+// A validated guard result position. A string and a slice slot retain the
+// declared type so every path can be checked against the exact type after
+// unaliasing.
+type guardSlot struct {
+	kind guardSlotKind
+	typ  types.Type
+}
+
+// guardSlots validates every result position and reports the kind each one
+// accepts. An unsupported signature returns nil. Check both syntax and type
+// identity because a string alias has the same type but a different spelling,
+// and a string or slice position keeps the declared type every expression must
+// match.
+func (a *analyzer) guardSlots(declaration *ast.FuncDecl, condition ast.Expr) []guardSlot {
+	function, ok := a.evidence.defs[declaration.Name].(*types.Func)
+	if !ok {
+		return nil
+	}
+	signature := function.Signature()
+	if signature.Variadic() || signature.TypeParams().Len() != 0 {
+		return nil
+	}
+	if !a.guardReceiverEligible(declaration, function) {
+		return nil
+	}
+	if !a.guardParametersEligible(function, condition) {
+		return nil
+	}
+	results := signature.Results()
+	declared := declaration.Type.Results
+	if results.Len() == 0 || declared == nil || len(declared.List) != results.Len() {
+		return nil
+	}
+	slots := make([]guardSlot, results.Len())
+	for index, field := range declared.List {
+		if len(field.Names) != 0 {
+			return nil
+		}
+		result := results.At(index)
+		if result.Name() != "" {
+			return nil
+		}
+		// A defined string result keeps its own identity, so both string kinds
+		// retain the declared type every expression has to match.
+		if a.isPredeclared(field.Type, types.Typ[types.String]) || a.definedString(field.Type, function) != nil {
+			slots[index] = guardSlot{kind: slotString, typ: types.Unalias(result.Type())}
+			continue
+		}
+		// The assertion is on the checked type, so a named or aliased slice
+		// qualifies and a slice with an invalid component does not.
+		if isSliceType(result.Type()) && validDescriptorType(result.Type()) {
+			slots[index] = guardSlot{kind: slotSlice, typ: types.Unalias(result.Type())}
+			continue
+		}
+		if a.resultTypeCause(field.Type) != "" {
+			return nil
+		}
+		if !isFixedWidthScalar(result.Type()) {
+			return nil
+		}
+		slots[index] = guardSlot{kind: slotScalar}
+	}
+	return slots
+}
+
+// What one declaration's accepted paths proved: the assumptions they left,
+// deduplicated, and which results cost more than a plain descriptor copy. A
+// refused path leaves its half-recorded state behind, but the whole declaration
+// is refused along with it.
+type guardProof struct {
+	assumptions []string
+	indexed     bool
+	views       bool
+	sliceViews  bool
+}
+
+// accept takes one expression that is a constant per evaluation, carrying the
+// preconditions it depends on into the declaration proof.
+func (p *guardProof) accept(part classification) bool {
+	if !constantPerEvaluation(part) {
+		return false
+	}
+	p.assume(part.assumptions...)
+	return true
+}
+
+func (p *guardProof) assume(more ...string) {
+	p.assumptions = appendAssumptions(p.assumptions, more...)
+}
+
+// indexedReadClause names the extra cost of a string result that reads one
+// slice element. It claims no safety for the index.
+const indexedReadClause = "each indexed string result includes the cost of computing " +
+	"its index and a bounds check"
+
+// Describe the work of forming a view without promising bounds safety.
+const substringViewClause = "each substring result does constant work per explicit bound and copies " +
+	"one fixed-size descriptor sharing the bytes of an existing string"
+
+// Describe the work of forming a slice view without promising bounds safety
+// or anything about what retains the shared storage afterwards.
+const sliceViewClause = "each slice view result does constant work per explicit bound and copies " +
+	"one fixed-size descriptor sharing the backing data of an existing slice"
+
+// classify states the declaration's bound: the explanation of its shape, the
+// cost of the views and indexed reads it proved, in that order, and the
+// assumptions the returns left.
+func (p guardProof) classify(name string, guards int, declared bool, slots []guardSlot) classification {
+	evidence, reason := guardExplanation(name, guards, declared, slots)
+	if p.indexed {
+		evidence = append(evidence, indexedReadClause)
+	}
+	if p.views {
+		evidence = append(evidence, substringViewClause)
+	}
+	if p.sliceViews {
+		evidence = append(evidence, sliceViewClause)
+	}
+	if len(p.assumptions) > 0 {
+		return conditionalConstant(evidence, p.assumptions, reason)
+	}
+	return constant(evidence, reason)
+}
+
+// guardReturnResults checks one return against every result position. Require
+// one expression per result, even when a single call could supply a tuple. The
+// descriptor-copy proof applies only to the declaration.
+func (a *analyzer) guardReturnResults(proof *guardProof, slots []guardSlot, statement *ast.ReturnStmt) bool {
+	if len(statement.Results) != len(slots) {
+		return false
+	}
+	for position, slot := range slots {
+		if !a.guardSlotResult(proof, slot, statement.Results[position]) {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *analyzer) guardSlotResult(proof *guardProof, slot guardSlot, returned ast.Expr) bool {
+	switch slot.kind {
+	case slotString:
+		return a.guardStringResult(proof, slot, returned)
+	case slotSlice:
+		return a.guardSliceResult(proof, slot, returned)
+	default:
+		return proof.accept(a.classifyExpr(returned))
+	}
+}
+
+// guardSliceResult checks one slice expression against its declared type and
+// records the assumptions of nil or explicit bounds.
+func (a *analyzer) guardSliceResult(proof *guardProof, slot guardSlot, returned ast.Expr) bool {
+	node := ast.Unparen(returned)
+	if a.isNilLiteral(node) {
+		proof.assume(nilShadowAssumption)
+		return true
+	}
+	if !a.matchesSlotType(slot, node) {
+		return false
+	}
+	if slice, isView := node.(*ast.SliceExpr); isView {
+		layers, proved := a.sliceViewLayers(slice)
+		if !proved {
+			return false
+		}
+		proof.assume(layers...)
+		proof.sliceViews = true
+		return true
+	}
+	return a.rootedVariable(node) != nil
+}
+
+// guardStringResult checks one string expression: an element read, a substring
+// view, or something that supplies a descriptor of the declared type directly.
+func (a *analyzer) guardStringResult(proof *guardProof, slot guardSlot, returned ast.Expr) bool {
+	switch node := ast.Unparen(returned).(type) {
+	case *ast.IndexExpr:
+		if !a.indexedStringRead(node) || !proof.accept(a.classifyExpr(node.Index)) {
+			return false
+		}
+		proof.indexed = true
+		return true
+	case *ast.SliceExpr:
+		if !a.matchesSlotType(slot, node) {
+			return false
+		}
+		layers, proved := a.sliceViewLayers(node)
+		if !proved {
+			return false
+		}
+		proof.assume(layers...)
+		proof.views = true
+		return true
+	default:
+		return a.stringReturnQualifies(slot, node)
+	}
+}
+
+// A constant, variable or field can supply a string descriptor directly. A
+// variable or a field must carry the exact declared result type; a well-typed
+// constant needs no identity check, because the declaration would not compile
+// without one.
+func (a *analyzer) stringReturnQualifies(slot guardSlot, node ast.Expr) bool {
+	if a.fixedStringOperand(node) {
+		return true
+	}
+	return a.rootedVariable(node) != nil && a.matchesSlotType(slot, node)
+}
+
+// matchesSlotType reports whether one expression carries the declared type of
+// its result slot. A defined string or a named slice result keeps its own
+// identity, so a variable, a field or a view of another type does not supply it.
+func (a *analyzer) matchesSlotType(slot guardSlot, node ast.Expr) bool {
+	return a.evidence.resolved(node) &&
+		types.Identical(types.Unalias(a.evidence.typeOf(node)), slot.typ)
+}
+
+// definedString reports the locally defined string type one declared type
+// expression spells, or nil when it spells none.
+//
+// The spelling must be a plain identifier that is not a predeclared name, and
+// the checker's own object must denote a non-generic named type of the
+// declaration's package whose underlying type is the built-in string. The
+// IsAlias test refuses an alias whatever representation go/types uses for it;
+// a type parameter, an instantiated generic type, a qualified name and a
+// composite spelling are refused as well.
+func (a *analyzer) definedString(expr ast.Expr, owner *types.Func) types.Type {
+	ident, ok := expr.(*ast.Ident)
+	if !ok || types.Universe.Lookup(ident.Name) != nil {
+		return nil
+	}
+	typeName, ok := a.evidence.object(ident).(*types.TypeName)
+	if !ok || typeName.IsAlias() {
+		return nil
+	}
+	named, ok := typeName.Type().(*types.Named)
+	if !ok || named.Obj() == nil || named.Obj().Pkg() != owner.Pkg() ||
+		named.TypeParams().Len() != 0 || named.TypeArgs().Len() != 0 {
+		return nil
+	}
+	if underlyingOf(named) != types.Typ[types.String] {
+		return nil
+	}
+	return named
+}
+
+// indexedStringRead reports whether a subscript reads one element of a slice
+// whose element is the built-in string itself, reached through a plain variable
+// or a verified field path, with a checked integer index. Nothing here says the
+// index is in bounds; the caller still requires the cost of the index.
+func (a *analyzer) indexedStringRead(index *ast.IndexExpr) bool {
+	slice, ok := underlyingOf(a.evidence.typeOf(index.X)).(*types.Slice)
+	if !ok || !isBuiltInString(slice.Elem()) || a.rootedVariable(index.X) == nil {
+		return false
+	}
+	return isBuiltInString(a.evidence.typeOf(index)) && isInteger(a.evidence.typeOf(index.Index))
+}
+
+// Aliases preserve string identity. Defined types have their own identity.
+func isBuiltInString(typ types.Type) bool {
+	return typ != nil && types.Identical(types.Unalias(typ), types.Typ[types.String])
+}
