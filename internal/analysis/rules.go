@@ -984,6 +984,11 @@ func (a *analyzer) classifyCall(call *ast.CallExpr) classification {
 	}
 	ident, ok := call.Fun.(*ast.Ident)
 	if !ok {
+		// A selector call the checker bound to a method is the method leaf rule's
+		// target; every other selector call keeps the unknown below.
+		if class, handled := a.classifyMethodCall(call); handled {
+			return class
+		}
 		return unknown(fmt.Sprintf("call through %s is not resolved to a supported operation",
 			describe(call.Fun)))
 	}

@@ -56,6 +56,57 @@ call.go
     output space: Θ(1) per invocation
 ```
 
+### One call, one method leaf
+
+**A direct call to a scalar value-receiver method leaf carries its cost.** Save this example as `call.go`.
+
+```go
+package demo
+
+// Phase is a small state value.
+type Phase uint8
+
+const (
+    Started Phase = iota
+    Done
+    Failed
+)
+
+// Finished reports whether p is Done or Failed.
+func (p Phase) Finished() bool { return p == Done || p == Failed }
+
+// Stable calls the leaf, so it is not itself a leaf.
+func (p Phase) Stable() bool { return p.Finished() }
+
+// Ready reports whether p is Finished.
+func Ready(p Phase) bool { return p.Finished() }
+```
+
+`Finished` compares a fixed-width value with up to two constants. Each comparison
+takes constant time. The second runs only when the first is false.
+The checker resolves `p.Finished()` in both callers, regardless of declaration
+order. All three declarations meet the constant-time budget. A call to
+`Stable` stays unknown because its body contains a call.
+
+A method leaf has a named scalar value receiver, named scalar parameters
+if any, and one unnamed scalar result. Its single return can use the receiver,
+parameters and known constants. It cannot depend on a call, an index, a
+dereference, division, a remainder, a shift or a read of mutable global data.
+
+At the call site, use a variable or a direct field path such as `item.Phase`
+of the exact receiver type. The receiver and each argument must have
+established constant cost. Pointer steps, promotion, interface dispatch,
+method values, method expressions and generic receivers stay outside this
+rule. The proof covers time only. Run `gobigo explain call.go` for the evidence.
+This excerpt comes from `gobigo analyze call.go`.
+
+```text
+call.go
+  func (Phase) Finished, line 13: Θ(1)
+  func (Phase) Stable, line 16: Θ(1)
+  func Ready, line 19: Θ(1)
+```
+
 ### Returning the result of a slice scan
 
 Save both functions in `total.go` and run `gobigo explain total.go`.

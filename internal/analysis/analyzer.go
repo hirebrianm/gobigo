@@ -28,10 +28,11 @@ type analyzer struct {
 	// expressions memoizes the classification of each expression, for the same
 	// reason.
 	expressions map[ast.Expr]classification
-	// scalarLeaves maps each function declared with a body to its eligibility for
-	// direct calls. Missing keys have no known body. Analyze holds one index of the
-	// file it was given; AnalyzePackage shares one index of the whole selection,
-	// filled before any traversal begins.
+	// scalarLeaves maps each function or method declared with a body to its
+	// eligibility for direct calls: free functions by the leaf rule, methods by
+	// the value-receiver method leaf rule. Missing keys have no known body.
+	// Analyze holds one index of the file it was given; AnalyzePackage shares one
+	// index of the whole selection, filled before any traversal begins.
 	scalarLeaves map[*types.Func]bool
 	// scanHelpers marks the functions declared with a body whose complete scalar
 	// slice traversal the rules proved, kept separate from scalar leaf eligibility.
