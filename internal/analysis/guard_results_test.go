@@ -73,9 +73,6 @@ func TestGuardedScalarResultGroupsRefusals(t *testing.T) {
 		{"named results", "Named", decl(
 			`func Named(x int) (v int, ok bool) { if x < 0 { return 0, false }; return x, true }`,
 		)},
-		{"a map among scalars", "Late", decl(
-			`func Late(x int) (int, map[int]int) { if x < 0 { return 0, nil }; return x, nil }`,
-		)},
 		{"unknown call in a return", "Opaq", decl(
 			"var work func(int) bool",
 			`func Opaq(x int) (int, bool) { if x < 0 { return 0, false }; return x, work(x) }`,
@@ -205,10 +202,6 @@ func TestGuardedMixedResultsRefusals(t *testing.T) {
 		)},
 		{"named results", "Present", decl(
 			`func Present(s string) (out string, ok bool) { if s == "" { return "", false }; return s, true }`,
-		)},
-		{"a pointer result", "Pick", decl(
-			"type Row struct{ Name string }",
-			`func Pick(r *Row) (string, *Row) { if r == nil { return "", nil }; return r.Name, r }`,
 		)},
 		{"a concatenated string", "Joined", decl(
 			`func Joined(s string) (string, bool) { if s == "" { return "", false }; return s + "!", true }`,

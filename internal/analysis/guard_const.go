@@ -10,9 +10,9 @@ import (
 // The body may start with short declarations and each guard may declare
 // its own variables. A sequence of early returns may end with an
 // else-if chain. Once an else appears, no statements may follow the chain.
-// Each unnamed result must be a fixed-width scalar, a string, or a slice, alone
-// or beside the other kinds. A string result is the built-in string or one
-// locally defined type whose underlying type it is.
+// Each unnamed result must be a fixed-width scalar, a string, a slice, or an
+// existing reference, alone or beside the other kinds. A string result is the
+// built-in string or one locally defined type whose underlying type it is.
 func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool) {
 	if declaration == nil || declaration.Body == nil {
 		return classification{}, false
@@ -187,6 +187,8 @@ func guardExplanation(name string, guards int, declared bool, slots []guardSlot)
 	switch {
 	case len(slots) == 1 && slots[0].kind == slotString:
 		return guardStringExplanation(name, guards, declared)
+	case hasSlotKind(slots, slotReference):
+		return guardMixedExplanation(name, guards, declared, referenceReturnClause)
 	case hasSlotKind(slots, slotSlice):
 		return guardMixedExplanation(name, guards, declared, sliceReturnClause)
 	case hasSlotKind(slots, slotString):
@@ -255,6 +257,15 @@ const mixedReturnClause = "every returned value is a fixed-width scalar or a str
 // through its own clause, and no clause promises safety or retention.
 const sliceReturnClause = "every returned value is a fixed-width scalar, a string, or a slice copied " +
 	"as a fixed-size descriptor without traversing its contents"
+
+// A result list can hold an existing reference — a pointer, a map, a channel or
+// an interface — alone or beside the other kinds. The clause names every kind the
+// rule accepts, so it stays accurate for a list holding references only and for
+// one mixing them with scalars, strings and slices. The copy covers the reference
+// itself or the predeclared nil; nothing is claimed about the value a reference
+// refers to or what retains it.
+const referenceReturnClause = "every returned value is a fixed-width scalar, a string, a slice, or an " +
+	"existing reference or nil copied as a fixed-size descriptor without traversing its contents"
 
 func guardMixedExplanation(name string, guards int, declared bool, returnClause string) ([]string, string) {
 	switch {

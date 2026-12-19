@@ -12,11 +12,12 @@ const (
 	slotScalar guardSlotKind = iota
 	slotString
 	slotSlice
+	slotReference
 )
 
-// A validated guard result position. A string and a slice slot retain the
-// declared type so every path can be checked against the exact type after
-// unaliasing.
+// A validated guard result position. A string, a slice and a reference slot
+// retain the declared type so every path can be checked against the exact type
+// after unaliasing.
 type guardSlot struct {
 	kind guardSlotKind
 	typ  types.Type
@@ -25,8 +26,8 @@ type guardSlot struct {
 // guardSlots validates every result position and reports the kind each one
 // accepts. An unsupported signature returns nil. Check both syntax and type
 // identity because a string alias has the same type but a different spelling,
-// and a string or slice position keeps the declared type every expression must
-// match.
+// and a string, slice or reference position keeps the declared type every
+// expression must match.
 func (a *analyzer) guardSlots(declaration *ast.FuncDecl, condition ast.Expr) []guardSlot {
 	function, ok := a.evidence.defs[declaration.Name].(*types.Func)
 	if !ok {
@@ -66,6 +67,14 @@ func (a *analyzer) guardSlots(declaration *ast.FuncDecl, condition ast.Expr) []g
 		// qualifies and a slice with an invalid component does not.
 		if isSliceType(result.Type()) && validDescriptorType(result.Type()) {
 			slots[index] = guardSlot{kind: slotSlice, typ: types.Unalias(result.Type())}
+			continue
+		}
+		// A pointer, a map, a channel and an interface are all fixed-size
+		// references, so one proof covers every one of them. nilComparable is
+		// the test the guard's own parameter rule applies, and the spelling
+		// must not reuse a predeclared type name for another type.
+		if nilComparable(result.Type()) && a.unshadowedType(field.Type) {
+			slots[index] = guardSlot{kind: slotReference, typ: types.Unalias(result.Type())}
 			continue
 		}
 		if a.resultTypeCause(field.Type) != "" {
@@ -159,9 +168,50 @@ func (a *analyzer) guardSlotResult(proof *guardProof, slot guardSlot, returned a
 		return a.guardStringResult(proof, slot, returned)
 	case slotSlice:
 		return a.guardSliceResult(proof, slot, returned)
+	case slotReference:
+		return a.guardReferenceResult(proof, slot, returned)
 	default:
 		return proof.accept(a.classifyExpr(returned))
 	}
+}
+
+// unshadowedType reports whether one declared type expression spells a predeclared
+// name only where the checker resolved that name to the universe object.
+//
+// A local type declaration reusing a predeclared name denotes a different type,
+// and the spelling would then name one thing while denoting another. Genuine uses
+// of error, any and the other predeclared names pass, because the checker resolves
+// them to the universe objects of those names. Only identifiers denoting type
+// names take part, so a struct field or an interface parameter that happens to
+// carry a predeclared name does not shadow anything.
+func (a *analyzer) unshadowedType(declared ast.Expr) bool {
+	shadowed := false
+	ast.Inspect(declared, func(node ast.Node) bool {
+		ident, ok := node.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		typeName, isType := a.evidence.object(ident).(*types.TypeName)
+		reserved := types.Universe.Lookup(ident.Name)
+		if !isType || reserved == nil || typeName == reserved {
+			return true
+		}
+		shadowed = true
+		return false
+	})
+	return !shadowed
+}
+
+// guardReferenceResult checks one reference expression: the predeclared nil, or a
+// variable or a field that already holds the exact declared type. Nothing here
+// forms, converts or reaches a new value, so the return copies one descriptor.
+func (a *analyzer) guardReferenceResult(proof *guardProof, slot guardSlot, returned ast.Expr) bool {
+	node := ast.Unparen(returned)
+	if a.isNilLiteral(node) {
+		proof.assume(nilShadowAssumption)
+		return true
+	}
+	return a.rootedVariable(node) != nil && a.matchesSlotType(slot, node)
 }
 
 // guardSliceResult checks one slice expression against its declared type and

@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"go/ast"
+	"go/types"
 	"testing"
 )
 
@@ -48,11 +49,17 @@ func TestGuardResultSlotsRejectUnsupportedResults(t *testing.T) {
 	for _, src := range []string{
 		"func F[T any](x int) (int, bool) {if x<0{return 0,false};return x,true}",
 		"func F(x int) (out int, ok bool) {if x<0{return 0,false};return x,true}",
-		"func F(x int) (int, *int) {if x<0{return 0,nil};return x,nil}",
-		"func F(x int) (int, map[int]int) {if x<0{return 0,nil};return x,nil}",
 		"func F(x int) (int, [4]int) {if x<0{return 0,[4]int{}};return x,[4]int{}}",
-		// A map is not a descriptor the rule reads, alone or beside scalars.
-		"func F(x int) map[int]int {if x<0{return nil};return nil}",
+		// Neither an array nor a function value is a reference the rule reads.
+		"func F(x int) func() string {if x<0{return nil};return nil}",
+		// A non-comparable key invalidates the map type itself, so the
+		// position never qualifies.
+		"func F(x int) map[[]int]int {if x<0{return nil};return nil}",
+		// A struct is an aggregate, not a fixed-size reference.
+		"func F(x int) Pair {if x<0{return Pair{}};return Pair{}}\ntype Pair struct{ Name string }",
+		// A result spelled with a reserved name the file redeclares denotes
+		// another type, so the spelling never qualifies.
+		"func F(x int) (int, string) {if x<0{return 0,nil};return x,nil}\ntype string interface{}",
 		// An instantiated generic scalar passes the fixed-width test on the
 		// checker's type, so only the declared spelling rejects it.
 		"func F(x int) Count[byte] {if x<1{return 0};return 1}\ntype Count[T any] int",
@@ -65,25 +72,87 @@ func TestGuardResultSlotsRejectUnsupportedResults(t *testing.T) {
 	}
 }
 
-// The plain (int, []int) pair is now supported: both positions validate and
-// the slice position retains the declared slice type.
-func TestGuardResultSlotsAcceptSliceBesideScalar(t *testing.T) {
-	const src = "func F(x int) (int, []int) {if x<0{return 0,nil};return x,nil}"
+// checkSlotKinds asserts one declaration's positions in order, and that every
+// type-retaining position keeps the exact declared type the checker reports after
+// unaliasing while a scalar position keeps none.
+func checkSlotKinds(t *testing.T, src string, want ...guardSlotKind) {
+	t.Helper()
 	a, fn := costFixture(t, "package p\n"+src)
 	slots := a.guardSlots(fn, fn.Body.List[0].(*ast.IfStmt).Cond)
-	if len(slots) != 2 || slots[0].kind != slotScalar || slots[1].kind != slotSlice ||
-		!isSliceType(slots[1].typ) {
-		t.Errorf("rejected a supported (int, []int) signature: %+v", slots)
+	if len(slots) != len(want) {
+		t.Fatalf("%s reports %d positions, want %d: %+v", src, len(slots), len(want), slots)
 	}
+	function, ok := a.evidence.defs[fn.Name].(*types.Func)
+	if !ok {
+		t.Fatalf("the checker resolved no function for %s", src)
+	}
+	results := function.Signature().Results()
+	for position, slot := range slots {
+		if slot.kind != want[position] {
+			t.Fatalf("%s position %d is %d, want %d: %+v", src, position, slot.kind, want[position], slots)
+		}
+		declared := types.Unalias(results.At(position).Type())
+		if slot.kind == slotScalar {
+			if slot.typ != nil {
+				t.Errorf("the scalar position at %d retains %s, want no type", position, slot.typ)
+			}
+			continue
+		}
+		if _, aliased := slot.typ.(*types.Alias); aliased {
+			t.Errorf("position %d retains the alias %s, want the type it denotes", position, slot.typ)
+		}
+		if !types.Identical(slot.typ, declared) {
+			t.Errorf("position %d retains %s, want the declared %s", position, slot.typ, declared)
+		}
+	}
+}
+
+// The plain (int, []int) pair is supported: both positions validate, the slice
+// position retains the declared slice type, and the scalar position keeps none.
+func TestGuardResultSlotsAcceptSliceBesideScalar(t *testing.T) {
+	checkSlotKinds(t, "func F(x int) (int, []int) {if x<0{return 0,nil};return x,nil}", slotScalar, slotSlice)
 }
 
 // A lone slice result also qualifies: the guard rule no longer requires a
 // second position to share the result list with.
 func TestGuardResultSlotsAcceptLoneSlice(t *testing.T) {
-	const src = "func F(x int) []int {if x<0{return nil};return nil}"
-	a, fn := costFixture(t, "package p\n"+src)
-	slots := a.guardSlots(fn, fn.Body.List[0].(*ast.IfStmt).Cond)
-	if len(slots) != 1 || slots[0].kind != slotSlice || !isSliceType(slots[0].typ) {
-		t.Errorf("rejected a supported lone []int signature: %+v", slots)
+	checkSlotKinds(t, "func F(x int) []int {if x<0{return nil};return nil}", slotSlice)
+}
+
+// One shared proof covers every reference shape, so a pointer, a map, a channel
+// and an interface each validate alone and beside a scalar, and each retains the
+// exact declared type after unaliasing.
+func TestGuardResultSlotsAcceptReferences(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		src  string
+		want []guardSlotKind
+	}{
+		{"a pointer", "func F(x int) (int, *int) {if x<0{return 0,nil};return x,nil}",
+			[]guardSlotKind{slotScalar, slotReference}},
+		{"a map", "func F(x int) (int, map[int]int) {if x<0{return 0,nil};return x,nil}",
+			[]guardSlotKind{slotScalar, slotReference}},
+		{"a channel", "func F(x int) (int, chan int) {if x<0{return 0,nil};return x,nil}",
+			[]guardSlotKind{slotScalar, slotReference}},
+		{"an error", "func F(x int) (int, error) {if x<0{return 0,nil};return x,nil}",
+			[]guardSlotKind{slotScalar, slotReference}},
+		{"any", "func F(x int) (int, any) {if x<0{return 0,nil};return x,nil}",
+			[]guardSlotKind{slotScalar, slotReference}},
+		{"a lone pointer", "func F(x int) *int {if x<0{return nil};return nil}",
+			[]guardSlotKind{slotReference}},
+		{"a lone map", "func F(x int) map[int]int {if x<0{return nil};return nil}",
+			[]guardSlotKind{slotReference}},
+		{"a named pointer", "func F(x int) Ref {if x<0{return nil};return nil}\ntype Ref *int",
+			[]guardSlotKind{slotReference}},
+		{"an alias of an interface", "func F(x int) Source {if x<0{return nil};return nil}\ntype Source = error",
+			[]guardSlotKind{slotReference}},
+		{"a named interface", "func F(x int) Reader {if x<0{return nil};return nil}\ntype Reader interface{ Read() int }",
+			[]guardSlotKind{slotReference}},
+		{"a slice beside a reference", "func F(x int) ([]int, error) {if x<0{return nil,nil};return nil,nil}",
+			[]guardSlotKind{slotSlice, slotReference}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkSlotKinds(t, tc.src, tc.want...)
+		})
 	}
 }

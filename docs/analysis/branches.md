@@ -127,9 +127,10 @@ func First(xs []int) (int, bool) {
 Each return must supply one expression per result. The proof for `First`
 is conditional on `len` referring to the built-in function. Named results
 and a single call returning the whole pair fall outside this rule.
-See [guarded mixed results](#guarded-mixed-results) and
-[guarded slice returns](#guarded-slice-returns) for returns that include
-strings or slices.
+See [guarded mixed results](#guarded-mixed-results),
+[guarded slice returns](#guarded-slice-returns) and
+[guarded reference returns](#guarded-reference-returns) for returns that
+include strings, slices or references.
 
 Short declarations can appear before the first guard or in the initializer
 of any guard. Here both `n` and `k` take constant time to compute under the
@@ -363,6 +364,52 @@ The proof leaves index safety and retained memory unassessed.
 
 Slice literals, `make`, `append`, calls that produce a slice, conversions,
 array or indexed bases, and bounds of unknown cost fall outside the rule.
+
+### Guarded reference returns
+
+A guard can return an existing reference — a pointer, a map, a channel or an
+interface, including `error` — alone or alongside other results. On each path
+the reference must be the predeclared `nil`, or a variable or a field that
+already holds the exact declared type.
+
+```go
+package demo
+
+// Node is one link of a chain.
+type Node struct{ next *Node }
+
+// List is a chain with a head and a count.
+type List struct {
+    n    int
+    root Node
+}
+
+// Front returns the first link, or nil when the list is empty.
+func (l *List) Front() *Node {
+    if l.n == 0 {
+        return nil
+    }
+    return l.root.next
+}
+```
+
+`Front` takes `Θ(1)` time per call, conditional on `nil` keeping its
+predeclared meaning. The method compares the count with zero and returns one
+pointer without following the chain. The bound covers the whole method.
+The `if` and each return stay `unknown` in isolation.
+
+Named and aliased references qualify when the returned value has the exact
+declared type after resolving aliases, so a named pointer type and an alias of
+`error` both work. A result spelled with a predeclared name the file
+redeclares, such as `type string interface{}`, stays unknown, while a genuine
+`error` or `any` qualifies.
+
+GoBigO requires exact type identity even when Go permits an implicit
+conversion. For example, returning a concrete value as an interface or a
+bidirectional channel as a receive-only channel leaves the time unknown.
+The rule also excludes explicit dereferences, `&`, `new`, `make`, indexed
+reads, channel receives and calls in a reference position. The time bound
+does not establish memory retention or safe use of a reference.
 
 ## Receivers and references
 

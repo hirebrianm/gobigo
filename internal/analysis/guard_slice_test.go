@@ -71,8 +71,7 @@ func TestGuardedSliceReturns(t *testing.T) {
 // away. Every fixture keeps the guard the rule admits, so the refused part is
 // the expression itself: a value the rule does not read, a base that is not
 // existing storage, a bound it cannot cost, or a type that is not the exact
-// declared one. A lone map result is refused by its signature before any
-// expression is read.
+// declared one.
 func TestGuardedSliceReturnsRefusals(t *testing.T) {
 	for _, tc := range []struct{ name, function, src string }{
 		{"a slice literal", "Late", decl(
@@ -111,9 +110,6 @@ func TestGuardedSliceReturnsRefusals(t *testing.T) {
 		{"a named type where []int is declared", "First", decl(
 			"type Names []int",
 			`func First(names Names, x int) ([]int, bool) { if x < 0 { return nil, false }; return names, true }`,
-		)},
-		{"a lone map result", "Solo", decl(
-			`func Solo(xs map[int]int, x int) map[int]int { if xs == nil || x < 0 { return nil }; return nil }`,
 		)},
 		{"a lone slice with a computed bound", "Solo", decl("var work func() int",
 			`func Solo(xs []int, x int) []int { if x < 0 { return nil }; return xs[work():] }`,
