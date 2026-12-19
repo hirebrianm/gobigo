@@ -79,6 +79,42 @@ inside a rune. To search every byte of a string, use an
 `gobigo check --max-time=constant find.go` exits 3. A budget requires one
 established bound for the whole declaration. Neither case alone covers every input.
 
+### Selecting an existing string
+
+Save this as `choose.go` and run `gobigo analyze choose.go`.
+
+```go
+package demo
+
+func Choose(parts []string) string {
+    for _, part := range parts {
+        if part != "" {
+            return part
+        }
+    }
+    return ""
+}
+```
+
+`Choose([]string{"", "a", "b"})` returns `"a"`. Let `n` count the strings at entry.
+
+- **Best Θ(1).** The first element matches, or the slice is empty or nil.
+- **Worst Θ(1 + n).** Only the last element matches, or no element matches.
+
+A length mismatch settles the comparison immediately. When lengths match,
+the comparison examines at most as many bytes as the literal contains.
+Returning a string copies its descriptor. Two runtime strings could share
+an arbitrarily long prefix, so the same reasoning would fail.
+
+The guard may use `==` or `!=` with the literal on either side. It can
+also skip unwanted elements with a bare `continue` followed immediately
+after the `if` by `return part`. The fallback must be a string literal.
+For `parts ...string` the bounds cover the callee only. They exclude the
+caller's work to assemble the arguments.
+
+`gobigo check --max-time=constant choose.go` exits 3. Neither case alone
+provides a tight bound for every input.
+
 ### Scanning by index
 
 Indexing a string reads one byte, and the explicit loop calls `len` directly.
