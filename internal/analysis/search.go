@@ -379,7 +379,20 @@ func (a *analyzer) searchGuard(body *ast.BlockStmt, values, target, index *types
 	if !ok {
 		return false
 	}
-	return a.indexedTerm(condition.X, values, index) && a.objectOf(condition.Y) == target
+	operand, ok := a.nonKeyOperand(condition, target)
+	return ok && a.indexedTerm(operand, values, index)
+}
+
+// nonKeyOperand requires exactly one use of the key parameter as an operand.
+// The caller checks the other expression against the range variable or indexed read.
+func (a *analyzer) nonKeyOperand(condition *ast.BinaryExpr, key *types.Var) (ast.Expr, bool) {
+	switch {
+	case a.objectOf(condition.X) == key && a.objectOf(condition.Y) != key:
+		return condition.Y, true
+	case a.objectOf(condition.Y) == key && a.objectOf(condition.X) != key:
+		return condition.X, true
+	}
+	return nil, false
 }
 
 // searchScanCases builds the pair of one indexed scan. The size counts the

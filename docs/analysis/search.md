@@ -41,6 +41,12 @@ or report membership with `true` or `false`. The proof requires a fresh
 index and an exact access to the slice being searched. It excludes
 `values[i+1]`, another slice and an index assigned with `=`.
 
+In these sequential searches, the target can appear on either side of `==`.
+Both `target == value` and `target == values[i]` preserve the same bounds.
+The second form follows the comparison order in Go's `slices.Index`.
+The proof still requires a direct comparison with the current element.
+It excludes conversions, computed values, `target == target` and `!=`.
+
 With `data []byte` and `key byte`, both range loops compare one byte per
 step. GoBigO establishes the same best and worst cases with `n` measured
 in bytes. A range over a string visits rune starts and can skip bytes
