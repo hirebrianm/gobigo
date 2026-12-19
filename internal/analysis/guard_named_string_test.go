@@ -48,6 +48,9 @@ func TestGuardedDefinedStringReturns(t *testing.T) {
 		{"a length assumption", "Trimmed", decl(definedLevel,
 			`func Trimmed(l Level) Level { if len(l) == 0 { return "" }; return l }`,
 		), conditionalBound, 1},
+		{"an indexed read of a defined element", "First", decl(definedLevel,
+			`func First(ls []Level) Level { if len(ls) == 0 { return "" }; return ls[0] }`,
+		), conditionalBound, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			checkGuardReturn(t, tc.src, tc.function, tc.want, tc.assumptions)
@@ -84,9 +87,6 @@ func TestGuardedDefinedStringReturnsRefusals(t *testing.T) {
 		{"an alias of the defined type", "Label", decl(definedLevel, "type Text = Level",
 			`func Label(l Level) Text { if l == "" { return "" }; return l }`,
 		)},
-		{"an indexed read of a defined element", "First", decl(definedLevel,
-			`func First(ls []Level) Level { if len(ls) == 0 { return "" }; return ls[0] }`,
-		)},
 		{"a shadowed predeclared spelling", "Pick", decl("type int string",
 			`func Pick(l int) int { if l == "" { return "" }; return l }`,
 		)},
@@ -95,6 +95,14 @@ func TestGuardedDefinedStringReturnsRefusals(t *testing.T) {
 			checkGuardRefusal(t, tc.src, tc.function)
 		})
 	}
+}
+
+// TestGuardedDefinedStringIllTypedElement keeps the ill-typed element read: a
+// built-in string element does not supply the defined Level, so the declaration
+// is malformed, the type error is found first, and the bound stays unknown.
+func TestGuardedDefinedStringIllTypedElement(t *testing.T) {
+	checkGuardIllTyped(t, decl(definedLevel,
+		`func First(ss []string, ok bool) Level { if !ok { return "" }; return ss[0] }`), "First")
 }
 
 // TestGuardedDefinedStringReturnsIllTyped covers malformed declarations: the

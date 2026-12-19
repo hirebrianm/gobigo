@@ -104,14 +104,18 @@ func Load(xs []int, p *Point) {
 }
 
 // TestReturnResultsMustBeScalars covers the returns whose value or declared
-// result is outside the scalar subset.
+// result is outside the scalar subset, and the one slice element return the
+// element rule now proves.
 //
 // Reasoning: a return copies what it hands back into the caller, so both the
 // returned expression and the enclosing signature decide the cost. Returning an
 // array element copies the array, an address is a pointer, an interface value
 // describes storage this file cannot bound, and a bare return from a function
 // whose named result is an array still hands the array back. An implicit
-// conversion does not make any of them constant.
+// conversion does not make any of them constant. A slice element is the
+// exception: it is one fixed-size descriptor of storage the parameter already
+// names, so its declaration and its sole return are established with no
+// assumptions.
 func TestReturnResultsMustBeScalars(t *testing.T) {
 	const src = `package demo
 
@@ -122,12 +126,10 @@ func B(xs []int) *int { return &xs[0] }
 func C(x int) any { return x }
 
 func D() (n [4]int) { return }
-
-func E(xs [][]int) []int { return xs[0] }
 `
 	report, _ := analyzeSource(t, src)
 	for _, anchor := range []string{
-		"func A", "func B", "func C", "func D", "func E",
+		"func A", "func B", "func C", "func D",
 		"return xs[0] }", "return &xs[0]", "return x }", "return }",
 	} {
 		result := findByAnchor(t, report, src, anchor)
@@ -140,6 +142,43 @@ func E(xs [][]int) []int { return xs[0] }
 		}
 		if result.Reason == "" {
 			t.Errorf("%q has no reason", anchor)
+		}
+	}
+
+	// The slice element return is proved rather than refused: xs[0] copies one
+	// fixed-size descriptor of storage the parameter already names. It gets its
+	// own fixture so its return cannot be confused with A's array element, and
+	// its declaration and its sole return are each established with no
+	// assumptions and no space.
+	const sliceElement = `package demo
+
+func E(xs [][]int) []int { return xs[0] }
+`
+	proved, _ := analyzeSource(t, sliceElement)
+	if proved.IllTyped {
+		t.Fatalf("the fixture is ill typed: %v", proved.TypeErrors)
+	}
+	for _, target := range []struct {
+		kind   analysis.TargetKind
+		anchor string
+	}{
+		{analysis.TargetFunction, "func E"},
+		{analysis.TargetStatement, "return xs[0]"},
+	} {
+		result := findResult(t, proved, sliceElement, target.kind, target.anchor)
+		if result == nil {
+			t.Errorf("no %v result for %q", target.kind, target.anchor)
+			continue
+		}
+		if !result.Supported() || result.Time.Certainty != analysis.CertaintyEstablished {
+			t.Errorf("%q is %s, want %s: %s", target.anchor, describeBound(*result),
+				establishedBound, result.Reason)
+		}
+		if len(result.Time.Assumptions) != 0 {
+			t.Errorf("%q lists assumptions: %v", target.anchor, result.Time.Assumptions)
+		}
+		if result.Space != nil {
+			t.Errorf("%q carries a space measure: %+v", target.anchor, result.Space)
 		}
 	}
 

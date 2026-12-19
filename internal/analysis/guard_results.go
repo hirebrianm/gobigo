@@ -110,6 +110,10 @@ type guardProof struct {
 	indexed     bool
 	views       bool
 	sliceViews  bool
+	// indexedElement records that one indexed read supplied an element that is
+	// not a string, so the shared clause names the element copy rather than the
+	// string read alone.
+	indexedElement bool
 	// required holds the reference parameters that still await one direct nil
 	// comparison in a validated guard condition, matched by checker identity.
 	// It stays nil for a signature without such a parameter.
@@ -135,6 +139,11 @@ func (p *guardProof) assume(more ...string) {
 const indexedReadClause = "each indexed string result includes the cost of computing " +
 	"its index and a bounds check"
 
+// indexedElementReadClause names the extra cost of a result that reads one
+// element which is not a string. It claims no safety for the index.
+const indexedElementReadClause = "each indexed result includes the cost of computing " +
+	"its index, a bounds check and copying one fixed-size element"
+
 // Describe the work of forming a view without promising bounds safety.
 const substringViewClause = "each substring result does constant work per explicit bound and copies " +
 	"one fixed-size descriptor sharing the bytes of an existing string"
@@ -156,9 +165,16 @@ func (p guardProof) classify(name string, guards int, declared bool, slots []gua
 // the proof recorded, in that order, then the bound qualified by the
 // assumptions the returns left. The guard proof and the direct result proof
 // end here, so the shared clauses and the assumption handling are stated once.
+// The indexed clause names the element copy whenever one indexed read supplied
+// an element that is not a string, so a mixed list stays accurate; a proof of
+// string reads alone keeps the clause it always had.
 func (p guardProof) conclude(evidence []string, reason string) classification {
 	if p.indexed {
-		evidence = append(evidence, indexedReadClause)
+		if p.indexedElement {
+			evidence = append(evidence, indexedElementReadClause)
+		} else {
+			evidence = append(evidence, indexedReadClause)
+		}
 	}
 	if p.views {
 		evidence = append(evidence, substringViewClause)
@@ -189,7 +205,16 @@ func (a *analyzer) guardReturnResults(proof *guardProof, slots []guardSlot, stat
 	return true
 }
 
+// guardSlotResult checks one returned expression against one result slot. A
+// subscript read of a non-scalar slot takes the shared element proof before the
+// per-kind dispatch, so an element that is itself a slice reads like the other
+// element kinds; a slice slot keeps the nil, variable and view shapes of its
+// own rule for every other expression, and a scalar slot keeps the general
+// expression classification.
 func (a *analyzer) guardSlotResult(proof *guardProof, slot guardSlot, returned ast.Expr) bool {
+	if node, isIndex := ast.Unparen(returned).(*ast.IndexExpr); isIndex && slot.kind != slotScalar {
+		return a.guardIndexedResult(proof, slot, node)
+	}
 	switch slot.kind {
 	case slotString:
 		return a.guardStringResult(proof, slot, returned)
@@ -264,16 +289,12 @@ func (a *analyzer) guardSliceResult(proof *guardProof, slot guardSlot, returned 
 	return a.rootedVariable(node) != nil
 }
 
-// guardStringResult checks one string expression: an element read, a substring
-// view, or something that supplies a descriptor of the declared type directly.
+// guardStringResult checks one string expression: a substring view, or
+// something that supplies a descriptor of the declared type directly. An
+// element read never reaches here; guardSlotResult gives it the shared
+// element proof.
 func (a *analyzer) guardStringResult(proof *guardProof, slot guardSlot, returned ast.Expr) bool {
 	switch node := ast.Unparen(returned).(type) {
-	case *ast.IndexExpr:
-		if !a.indexedStringRead(node) || !proof.accept(a.classifyExpr(node.Index)) {
-			return false
-		}
-		proof.indexed = true
-		return true
 	case *ast.SliceExpr:
 		if !a.matchesSlotType(slot, node) {
 			return false
@@ -338,19 +359,31 @@ func (a *analyzer) definedString(expr ast.Expr, owner *types.Func) types.Type {
 	return named
 }
 
-// indexedStringRead reports whether a subscript reads one element of a slice
-// whose element is the built-in string itself, reached through a plain variable
-// or a verified field path, with a checked integer index. Nothing here says the
-// index is in bounds; the caller still requires the cost of the index.
-func (a *analyzer) indexedStringRead(index *ast.IndexExpr) bool {
-	slice, ok := underlyingOf(a.evidence.typeOf(index.X)).(*types.Slice)
-	if !ok || !isBuiltInString(slice.Elem()) || a.rootedVariable(index.X) == nil {
+// guardIndexedResult checks one subscript against a string, a slice or a
+// reference slot: one element of a slice whose element is exactly the declared
+// type, reached through a plain variable or a verified field path, with a
+// checked integer index. The slice element, the subscript and the slot must agree on one type
+// after unaliasing, so a conversion, a boxing and a mismatched element do not
+// qualify. Nothing here says the index is in bounds; the proof charges the cost
+// of the index and requires one bounds check.
+func (a *analyzer) guardIndexedResult(proof *guardProof, slot guardSlot, index *ast.IndexExpr) bool {
+	if !a.evidence.resolved(index) || !a.evidence.resolved(index.X) {
 		return false
 	}
-	return isBuiltInString(a.evidence.typeOf(index)) && isInteger(a.evidence.typeOf(index.Index))
-}
-
-// Aliases preserve string identity. Defined types have their own identity.
-func isBuiltInString(typ types.Type) bool {
-	return typ != nil && types.Identical(types.Unalias(typ), types.Typ[types.String])
+	slice, ok := underlyingOf(a.evidence.typeOf(index.X)).(*types.Slice)
+	if !ok || a.rootedVariable(index.X) == nil {
+		return false
+	}
+	if !types.Identical(types.Unalias(slice.Elem()), slot.typ) ||
+		!types.Identical(types.Unalias(a.evidence.typeOf(index)), slot.typ) {
+		return false
+	}
+	if !isInteger(a.evidence.typeOf(index.Index)) || !proof.accept(a.classifyExpr(index.Index)) {
+		return false
+	}
+	proof.indexed = true
+	if slot.kind != slotString {
+		proof.indexedElement = true
+	}
+	return true
 }

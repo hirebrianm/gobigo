@@ -219,10 +219,36 @@ must match the single unnamed result exactly. The function must be non-generic a
 non-variadic. Each parameter must have fixed scalar or descriptor cost. Methods follow
 the [same receiver restrictions](#constant-string-returns) as constant-string returns.
 
-This rule excludes calls, indexing and conversions to an interface. A returned slice
+This rule excludes calls and conversions to an interface. A returned slice
 expression is a separate case, covered by
 [the subslice rule](#returning-a-subslice-or-substring). It establishes no storage
 bound and makes no allocation guarantee.
+
+For a method that returns a slice element, save this example as `set.go` and
+run `gobigo explain set.go`.
+
+```go
+package demo
+
+// Item is one entry of a set.
+type Item struct{ Name string }
+
+// Set holds a group of items.
+type Set struct{ items []*Item }
+
+// At returns the item stored at i.
+func (s *Set) At(i int) *Item { return s.items[i] }
+```
+
+`At` takes **Θ(1)** time. It evaluates the index, checks the bounds and copies
+one pointer without traversing the item. The same reasoning covers a string,
+slice, map, channel or interface stored in a slice. The element type must
+match the declared result exactly.
+
+GoBigO requires a slice variable or field and an integer index of known
+constant cost. Map and array lookups, call results, slice views, nested
+indexing and conversions fall outside this rule. The time bound does not
+guarantee a valid index.
 
 A direct `return nil` is a separate case. For example, `func Close() error { return nil }`
 returns a fixed-size interface value. The same rule covers pointers, slices, maps and channels
@@ -254,9 +280,9 @@ A single call supplying several results falls outside this rule.
 
 A returned view does the constant work per explicit bound described by
 [the subslice rule](#returning-a-subslice-or-substring), and a read of one element of an
-existing `[]string` includes the cost of computing its index and a bounds check. A `len` or
-`cap` read, or a returned `nil`, adds its assumption, and the assumptions keep first-use
-order.
+existing slice includes the cost of computing its index, a bounds check and copying
+one fixed-size element. A `len` or `cap` read, or a returned `nil`, adds its
+assumption, and the assumptions keep first-use order.
 
 The proof makes no claim about valid indices or how much memory a view keeps alive.
 A scalar position accepts supported scalar operations, including a call to a

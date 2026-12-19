@@ -6,9 +6,9 @@ import (
 	"go/types"
 )
 
-// A direct return copies a fixed-size reference or descriptor, or a fixed list
-// of them. Record the proof only on the declaration and its one return
-// statement.
+// A direct return copies a fixed-size reference or descriptor, returns one
+// element of an existing slice, or returns a fixed list of them. Record the
+// proof only on the declaration and its one return statement.
 func (a *analyzer) composeValueReturn(declaration *ast.FuncDecl) (classification, bool) {
 	if declaration.Body == nil || len(declaration.Body.List) != 1 {
 		return classification{}, false
@@ -41,12 +41,51 @@ func (a *analyzer) composeValueReturn(declaration *ast.FuncDecl) (classification
 		a.statements[closing] = proof
 		return proof, true
 	}
+	if proof, ok := a.elementReturnProof(declaration, function, closing); ok {
+		a.statements[closing] = proof
+		return proof, true
+	}
 	proof, ok := a.valueReturnProof(function.Signature(), closing.Results[0])
 	if !ok {
 		return classification{}, false
 	}
 	a.statements[closing] = proof
 	return proof, true
+}
+
+// elementReturnProof proves one single return of an element of an existing
+// slice. The slot validation the guard rule and the fixed-list rule share runs
+// here through resultSlots and guardSlotResult, so the direct single return,
+// the direct list and the guard admit the same reads; the input and receiver
+// restrictions stay the single-result rule's own. The proof records its own
+// evidence about the index, the bounds check and the fixed-size copy of the
+// element, and it lands on the declaration and its one return only after it
+// succeeds.
+func (a *analyzer) elementReturnProof(declaration *ast.FuncDecl, function *types.Func, closing *ast.ReturnStmt) (classification, bool) {
+	if _, ok := ast.Unparen(closing.Results[0]).(*ast.IndexExpr); !ok {
+		return classification{}, false
+	}
+	slots := a.resultSlots(declaration, function)
+	if len(slots) != 1 || slots[0].kind == slotScalar {
+		return classification{}, false
+	}
+	var proved guardProof
+	if !a.guardSlotResult(&proved, slots[0], closing.Results[0]) {
+		return classification{}, false
+	}
+	evidence := []string{
+		"the entire body is one return and performs no other work",
+		"the subscript evaluates its integer index once and performs one bounds check",
+		"the result is one fixed-size element copied without traversing its contents",
+	}
+	if function.Signature().Recv() != nil {
+		evidence = append(evidence, "passing this verified receiver takes constant time")
+	}
+	reason := "return of one element of an existing slice"
+	if len(proved.assumptions) > 0 {
+		return conditionalConstant(evidence, proved.assumptions, reason), true
+	}
+	return constant(evidence, reason), true
 }
 
 // directResults proves one return of a fixed list of two or more fixed-size

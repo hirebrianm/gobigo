@@ -240,17 +240,19 @@ string descriptor. A value receiver of that type qualifies beside the receiver
 shapes a [guarded method](#guarded-methods) already accepts.
 
 Every path must supply the declared type: a literal, a constant, a variable, a
-field or a substring view of a value of that same type. A concatenation, a call
-or an explicit conversion keeps the bound unknown. Chained guards, `else` arms,
-initializers and results beside scalars or slices follow the same
-[guarded string returns](#guarded-string-returns) rule.
+field, one element of a slice of that same type or a substring view of a value
+of that same type. A concatenation, a call or an explicit conversion keeps the
+bound unknown. Chained guards, `else` arms, initializers and results beside
+scalars or slices follow the same [guarded string returns](#guarded-string-returns)
+rule.
 
 An alias declared as the result stays unknown, while a parameter spelled as an
 alias of the type qualifies, because parameters are checked by their underlying
 type. A type parameter, an instantiated generic type, a generic receiver, a
 qualified name, a composite spelling and a shadowed predeclared name also stay
-unknown. An indexed read stays restricted to a slice of the built-in `string`,
-so one element of a `[]Level` is outside the rule.
+unknown. An indexed read qualifies when the slice element, the subscript and the
+declared result agree on one type, so one element of a `[]Level` qualifies while
+an element of a `[]string` does not.
 
 ### Guarded substring returns
 
@@ -307,7 +309,7 @@ variable strings keeps the bound unknown.
 
 ### Guarded string slice reads
 
-A guarded return can read a string from a slice in any result position.
+A guarded return can read one element of a slice in any result position.
 
 ```go
 package demo
@@ -322,22 +324,28 @@ func First(names []string) (string, bool) {
 ```
 
 `First` takes `Θ(1)` time per call if `len` is the built-in function.
-The proof includes computing the index, checking bounds and copying a
-fixed-size string descriptor. It applies to the whole function. The indexing
+The proof includes computing the index, checking bounds and copying one
+fixed-size descriptor. It applies to the whole function. The indexing
 expression in isolation stays unknown. A time bound does not guarantee that an
 index is safe.
 
-The slice must be a variable or a field reached from one. Named slices and
-aliases qualify if the element type is identical to the built-in `string`.
-Maps, arrays, call results, slice views and nested indexing fall outside the rule.
+The slice must be a variable or a field reached from one. Its element type
+must match the result type exactly after resolving aliases. The same rule
+applies to defined strings, slices and references, including `error`.
+Map and array lookups, call results, slice views, nested indexing and
+conversions fall outside the rule.
+
 The integer index must have constant cost. For example, `names[len(names)-1]`
 carries the assumption about `len` even if the guard never calls it.
 
 ### Guarded slice returns
 
 A guard can return a slice alone or alongside other results. On each path,
-the slice must be the predeclared `nil`, a variable, a field or a
-[view of an existing slice](functions.md#returning-a-subslice-or-substring).
+the slice must be the predeclared `nil`, a variable, a field, one element of a
+slice of the exact declared type, or a [view of an existing
+slice](functions.md#returning-a-subslice-or-substring). A checked element can
+itself be a slice, so one `[]int` element of a `[][]int` qualifies for a
+`[]int` result.
 
 ```go
 package demo
@@ -406,9 +414,11 @@ redeclares, such as `type string interface{}`, stays unknown, while a genuine
 GoBigO requires exact type identity even when Go permits an implicit
 conversion. For example, returning a concrete value as an interface or a
 bidirectional channel as a receive-only channel leaves the time unknown.
-The rule also excludes explicit dereferences, `&`, `new`, `make`, indexed
-reads, channel receives and calls in a reference position. The time bound
-does not establish memory retention or safe use of a reference.
+One element of a slice of the exact declared type reads like a
+[guarded string slice read](#guarded-string-slice-reads). Explicit
+dereferences, `&`, `new`, `make`, channel receives and calls in a reference
+position stay outside the rule. The time bound does not establish memory
+retention or safe use of a reference.
 
 ## Receivers and references
 

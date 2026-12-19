@@ -86,7 +86,8 @@ func TestValueReturnEstablished(t *testing.T) {
 // Each fixture below is a near miss of the single-value return rule, so that
 // rule must leave it unknown, except TwoResults: the direct result rule now
 // proves that two-string pair. The proved sibling method shows the refusals
-// are specific.
+// are specific. The former Subscript refusal moved to element_return_test.go,
+// where the element-return rule now proves it.
 const valueReturnRefusals = `package demo
 
 type Box struct{ Name string }
@@ -98,7 +99,6 @@ var plain = "alpha"
 
 func (h *Handle) Title() string   { return h.Name }
 func Deref(v **Box) *Box          { return *v }
-func Subscript(v []string) string { return v[0] }
 func Sliced(v *[4]string) []string { return (*v)[:] }
 func Built() []int                { return make([]int, 0) }
 func Addressed(v *Box) *Box       { return &Box{} }
@@ -122,7 +122,7 @@ func TestValueReturnRefusals(t *testing.T) {
 		describeBound(*result) != establishedBound {
 		t.Errorf("the well-typed sibling was not proved: %+v", result)
 	}
-	for _, anchor := range []string{"func Deref", "func Subscript", "func Sliced", "func Built",
+	for _, anchor := range []string{"func Deref", "func Sliced", "func Built",
 		"func Addressed", "func MethodValue", "func Boxing", "func Unboxing", "func Mismatch", "func Aggregate", "func CopyArray",
 		"func Variadic", "func NamedResult", "func Second", "func Extra"} {
 		result := findResult(t, report, valueReturnRefusals, analysis.TargetFunction, anchor)
