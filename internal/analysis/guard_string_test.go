@@ -81,9 +81,8 @@ func TestGuardedStringReturns(t *testing.T) {
 	}
 }
 
-// TestGuardedStringMethods covers the receiver shapes: a pointer receiver over
-// a string field, a nil guard, a fixed-width scalar receiver, and the value
-// receiver the fixed-cost rule already turns away for scalars.
+// TestGuardedStringMethods checks the bound and assumptions for each
+// receiver shape and for a pointer parameter compared with nil.
 func TestGuardedStringMethods(t *testing.T) {
 	for _, tc := range []struct {
 		name, method, src, want string
@@ -108,7 +107,7 @@ func TestGuardedStringMethods(t *testing.T) {
 		{"value receiver struct", "Text", decl(
 			"type Box struct{ text string }",
 			`func (b Box) Text() string { if b.text == "" { return "x" }; return b.text }`,
-		), boundUnknown, 0},
+		), establishedBound, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			report, _ := analyzeSource(t, tc.src)

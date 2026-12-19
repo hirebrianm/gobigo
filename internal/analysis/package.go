@@ -46,7 +46,7 @@ func AnalyzePackage(files []syntax.File, fset *token.FileSet) ([]Report, error) 
 	leaves := map[*types.Func]bool{}
 	helpers := map[*types.Func]bool{}
 	for _, index := range order {
-		a := preparePackageFile(&selected[index], shared, leaves, helpers)
+		a := preparePackageFile(fset, &selected[index], shared, leaves, helpers)
 		a.indexScalarLeaves(selected[index].parsed)
 		prepared[index] = a
 	}
@@ -247,15 +247,21 @@ func mark(evidence *evidence, position syntax.Position) {
 // Each file has its own classification state, discovery nodes and import
 // modeling, backed by the shared checker maps and the one leaf and scan helper
 // index of the selection.
-func preparePackageFile(selected *packageFile, shared evidence, scalarLeaves, scanHelpers map[*types.Func]bool,
+func preparePackageFile(fset *token.FileSet, selected *packageFile, shared evidence,
+	scalarLeaves, scanHelpers map[*types.Func]bool,
 ) *analyzer {
 	selected.evidence.types = shared.types
 	selected.evidence.defs = shared.defs
 	selected.evidence.uses = shared.uses
 	selected.evidence.selections = shared.selections
+	selected.evidence.brokenStructs = shared.brokenStructs
 	selected.evidence.collectImports(selected.parsed)
 	a := newAnalyzer(selected.file, selected.evidence, scalarLeaves, scanHelpers)
 	a.packageMode = true
 	a.modelsMathBits = modelsMathBitsImport(selected.parsed)
+	// Index this file's spec diagnostics into the shared map before any method is
+	// classified: a method file must see the spec diagnostics of the file that
+	// declares its receiver type.
+	indexBrokenStructs(fset, selected.parsed, selected.evidence, a.problems)
 	return a
 }

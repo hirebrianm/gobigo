@@ -227,7 +227,8 @@ func TestValueReturnUnresolved(t *testing.T) {
 }
 
 // The receiver is part of the invocation, so it is held to the same restriction the
-// constant-string proof uses, while a pointer to a struct passes.
+// constant-string proof uses: a pointer, a scalar, or a struct whose every field is
+// itself a fixed-size scalar or descriptor.
 func TestValueReturnReceivers(t *testing.T) {
 	const header = `package demo
 
@@ -246,8 +247,8 @@ var tags = []string{}
 		{"Scalar", "c Count", `Title() string { return plain }`, establishedBound},
 		{"Empty", "e Empty", `Tags() []string { return tags }`, establishedBound},
 		{"Parameter", "b *Box", `Title(v string) string { return v }`, establishedBound},
-		{"Nonempty", "p Pair", `Title() string { return plain }`, boundUnknown},
-		{"Value", "b Box", `Title() string { return b.Name }`, boundUnknown},
+		{"Nonempty", "p Pair", `Title() string { return plain }`, establishedBound},
+		{"Value", "b Box", `Title() string { return b.Name }`, establishedBound},
 		{"GenericPointer", "b *Slot[T]", `Title() string { return plain }`, boundUnknown},
 		{"AggregateParam", "b *Box", `Title(p Pair) string { return plain }`, boundUnknown},
 	} {

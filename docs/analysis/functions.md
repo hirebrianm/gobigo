@@ -168,10 +168,26 @@ The compiler can determine both messages before the program runs. GoBigO reports
 invocation for both declarations. Both declarations are non-generic and take no parameters.
 Each has one unnamed `string` result and a single return statement. A quoted or raw literal also qualifies.
 
-For methods, GoBigO also checks the cost of passing the receiver. It accepts a pointer to
-an ordinary non-generic named type, or a value whose underlying type is a fixed-width
-number, a boolean or a struct with no fields. For example, `Timeout` has no fields to copy.
-A value receiver with a slice field falls outside this rule even if the method ignores it.
+For methods, GoBigO also checks the cost of passing the receiver. It accepts a
+pointer to a local, non-generic named type. A value receiver can be a fixed-width
+number, a boolean or a struct with a fixed cost per field. Each field must be a
+number, boolean, string, slice, map, channel, pointer or interface.
+
+```go
+type Failure struct{ msg string }
+
+func (e Failure) Error() string { return e.msg }
+```
+
+The type fixes the number of fields to copy. Passing `Timeout` copies no fields.
+Passing `Failure` copies one string descriptor, regardless of the message length.
+The [direct return rule](#direct-returns-of-existing-values) also accounts for
+returning `e.msg`, so `Error` takes Θ(1) time.
+
+GoBigO checks even unused fields. A nested struct, array, function or unresolved
+field type falls outside this rule. A type error in the struct declaration also
+prevents the proof, even if the checker recovered some fields. The rule excludes
+generic receivers and value receivers whose underlying type is a slice, map or string.
 
 Concatenating text at runtime falls outside the constant-string rule. It also excludes
 calls and conversions, even when the checker can fold them in isolation. For example,

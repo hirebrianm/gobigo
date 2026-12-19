@@ -112,8 +112,7 @@ func (a *analyzer) valueReturnProof(signature *types.Signature, returned ast.Exp
 		"copying the fixed-size reference or descriptor does not traverse its contents",
 	}
 	if signature.Recv() != nil {
-		evidence = append(evidence,
-			"passing a pointer, a scalar or an empty struct takes constant time for this receiver")
+		evidence = append(evidence, receiverCopyEvidence(signature.Recv().Type()))
 	}
 	return constant(evidence, "return of an existing reference or descriptor"), true
 }
@@ -143,8 +142,7 @@ func (a *analyzer) sliceReturnProof(signature *types.Signature, closing *ast.Ret
 			"so forming the view copies or traverses no element, though an explicit bound may read the container",
 	}
 	if signature.Recv() != nil {
-		evidence = append(evidence,
-			"passing a pointer, a scalar or an empty struct takes constant time for this receiver")
+		evidence = append(evidence, receiverCopyEvidence(signature.Recv().Type()))
 	}
 	reason := "return of a subslice or substring view into existing storage"
 	if len(assumptions) > 0 {

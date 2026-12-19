@@ -223,7 +223,7 @@ func TestGuardedMethods(t *testing.T) {
 		{"value receiver", decl(
 			"type Row struct{ Count int; Active bool }",
 			"func (a Row) Choose() int { if a.Active {return a.Count};return 0 }",
-		), boundUnknown},
+		), establishedBound},
 		{"generic receiver", decl(
 			"type Row[T any] struct{ Count int; Active bool }",
 			"func (a *Row[T]) Choose() int { if a.Active {return a.Count};return 0 }",
