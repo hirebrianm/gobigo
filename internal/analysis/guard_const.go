@@ -4,14 +4,14 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
-	"slices"
 )
 
 // Check every condition and return, including paths skipped on some inputs.
 // The body may start with short declarations and each guard may declare
 // its own variables. A sequence of early returns may end with an
 // else-if chain. Once an else appears, no statements may follow the chain.
-// Each unnamed result must be a fixed-width scalar or the built-in string.
+// Each unnamed result must be a fixed-width scalar, the built-in string, or
+// a slice, alone or beside the other kinds.
 func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool) {
 	if declaration == nil || declaration.Body == nil {
 		return classification{}, false
@@ -29,6 +29,7 @@ func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool
 	var assumptions []string
 	indexed := false
 	views := false
+	sliceViews := false
 	accept := func(part classification) bool {
 		if !constantPerEvaluation(part) {
 			return false
@@ -42,32 +43,40 @@ func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool
 		if len(statement.Results) != len(slots) {
 			return false
 		}
-		for position, isString := range slots {
+		for position, slot := range slots {
 			returned := statement.Results[position]
-			if !isString {
-				if !accept(a.classifyExpr(returned)) {
-					return false
-				}
-				continue
-			}
-			switch node := ast.Unparen(returned).(type) {
-			case *ast.IndexExpr:
-				if !a.indexedStringRead(node) || !accept(a.classifyExpr(node.Index)) {
-					return false
-				}
-				indexed = true
-			case *ast.SliceExpr:
-				if !isBuiltInString(a.evidence.typeOf(node)) {
-					return false
-				}
-				bounds, ok := a.sliceViewLayers(node)
+			switch slot.kind {
+			case slotSlice:
+				bounds, view, ok := a.guardSliceResult(slot, returned)
 				if !ok {
 					return false
 				}
 				assumptions = appendAssumptions(assumptions, bounds...)
-				views = true
-			default:
-				if !a.stringReturnQualifies(node) {
+				sliceViews = sliceViews || view
+			case slotString:
+				switch node := ast.Unparen(returned).(type) {
+				case *ast.IndexExpr:
+					if !a.indexedStringRead(node) || !accept(a.classifyExpr(node.Index)) {
+						return false
+					}
+					indexed = true
+				case *ast.SliceExpr:
+					if !isBuiltInString(a.evidence.typeOf(node)) {
+						return false
+					}
+					bounds, ok := a.sliceViewLayers(node)
+					if !ok {
+						return false
+					}
+					assumptions = appendAssumptions(assumptions, bounds...)
+					views = true
+				default:
+					if !a.stringReturnQualifies(node) {
+						return false
+					}
+				}
+			case slotScalar:
+				if !accept(a.classifyExpr(returned)) {
 					return false
 				}
 			}
@@ -135,6 +144,9 @@ func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool
 	if views {
 		evidence = append(evidence, substringViewClause)
 	}
+	if sliceViews {
+		evidence = append(evidence, sliceViewClause)
+	}
 	if len(assumptions) > 0 {
 		return conditionalConstant(evidence, assumptions, reason), true
 	}
@@ -173,10 +185,27 @@ func guardReturn(statement ast.Stmt) *ast.ReturnStmt {
 	return closing
 }
 
-// guardSlots marks each built-in string result true and each scalar false.
-// An unsupported signature returns nil. Check both syntax and type identity
-// because a string alias has the same type but a different spelling.
-func (a *analyzer) guardSlots(declaration *ast.FuncDecl, condition ast.Expr) []bool {
+// guardSlotKind names what one result position accepts on every path.
+type guardSlotKind uint8
+
+const (
+	slotScalar guardSlotKind = iota
+	slotString
+	slotSlice
+)
+
+// A validated guard result position. A slice slot retains the declared type
+// so every path can be checked against the exact type after unaliasing.
+type guardSlot struct {
+	kind guardSlotKind
+	typ  types.Type
+}
+
+// guardSlots validates every result position and reports the kind each one
+// accepts. An unsupported signature returns nil. Check both syntax and type
+// identity because a string alias has the same type but a different spelling,
+// and a slice position keeps the declared type every expression must match.
+func (a *analyzer) guardSlots(declaration *ast.FuncDecl, condition ast.Expr) []guardSlot {
 	function, ok := a.evidence.defs[declaration.Name].(*types.Func)
 	if !ok {
 		return nil
@@ -196,7 +225,7 @@ func (a *analyzer) guardSlots(declaration *ast.FuncDecl, condition ast.Expr) []b
 	if results.Len() == 0 || declared == nil || len(declared.List) != results.Len() {
 		return nil
 	}
-	slots := make([]bool, results.Len())
+	slots := make([]guardSlot, results.Len())
 	for index, field := range declared.List {
 		if len(field.Names) != 0 {
 			return nil
@@ -206,7 +235,13 @@ func (a *analyzer) guardSlots(declaration *ast.FuncDecl, condition ast.Expr) []b
 			return nil
 		}
 		if a.isPredeclared(field.Type, types.Typ[types.String]) {
-			slots[index] = true
+			slots[index] = guardSlot{kind: slotString}
+			continue
+		}
+		// The assertion is on the checked type, so a named or aliased slice
+		// qualifies and a slice with an invalid component does not.
+		if isSliceType(result.Type()) && validDescriptorType(result.Type()) {
+			slots[index] = guardSlot{kind: slotSlice, typ: types.Unalias(result.Type())}
 			continue
 		}
 		if a.resultTypeCause(field.Type) != "" {
@@ -215,8 +250,30 @@ func (a *analyzer) guardSlots(declaration *ast.FuncDecl, condition ast.Expr) []b
 		if !isFixedWidthScalar(result.Type()) {
 			return nil
 		}
+		slots[index] = guardSlot{kind: slotScalar}
 	}
 	return slots
+}
+
+// guardSliceResult checks one slice expression against its declared type.
+// Return the assumptions for nil or explicit bounds and flag views for the report.
+func (a *analyzer) guardSliceResult(slot guardSlot, returned ast.Expr) (bounds []string, view bool, ok bool) {
+	node := ast.Unparen(returned)
+	if a.isNilLiteral(node) {
+		return []string{nilShadowAssumption}, false, true
+	}
+	if !a.evidence.resolved(node) ||
+		!types.Identical(types.Unalias(a.evidence.typeOf(node)), slot.typ) {
+		return nil, false, false
+	}
+	if slice, isView := node.(*ast.SliceExpr); isView {
+		layers, proved := a.sliceViewLayers(slice)
+		if !proved {
+			return nil, false, false
+		}
+		return layers, true, true
+	}
+	return nil, false, a.rootedVariable(node) != nil
 }
 
 // guardReceiverEligible checks that the declaration and the signature agree on
@@ -262,6 +319,11 @@ const indexedReadClause = "each indexed string result includes the cost of compu
 const substringViewClause = "each substring result does constant work per explicit bound and copies " +
 	"one fixed-size descriptor sharing the bytes of an existing string"
 
+// Describe the work of forming a slice view without promising bounds safety
+// or anything about what retains the shared storage afterwards.
+const sliceViewClause = "each slice view result does constant work per explicit bound and copies " +
+	"one fixed-size descriptor sharing the backing data of an existing slice"
+
 // A constant, variable or field can supply a string descriptor directly.
 func (a *analyzer) stringReturnQualifies(node ast.Expr) bool {
 	if a.fixedStringOperand(node) {
@@ -306,15 +368,27 @@ func (a *analyzer) nilTestedParameters(condition ast.Expr) map[*types.Var]bool {
 }
 
 // Preserve the existing explanations for scalar lists and single strings.
-func guardExplanation(name string, guards int, declared bool, slots []bool) ([]string, string) {
+// A list holding a slice shares the mixed shape with its own clause.
+func guardExplanation(name string, guards int, declared bool, slots []guardSlot) ([]string, string) {
 	switch {
-	case len(slots) == 1 && slots[0]:
+	case len(slots) == 1 && slots[0].kind == slotString:
 		return guardStringExplanation(name, guards, declared)
-	case slices.Contains(slots, true):
-		return guardMixedExplanation(name, guards, declared)
+	case hasSlotKind(slots, slotSlice):
+		return guardMixedExplanation(name, guards, declared, sliceReturnClause)
+	case hasSlotKind(slots, slotString):
+		return guardMixedExplanation(name, guards, declared, mixedReturnClause)
 	default:
 		return guardScalarExplanation(name, guards, declared)
 	}
+}
+
+func hasSlotKind(slots []guardSlot, kind guardSlotKind) bool {
+	for _, slot := range slots {
+		if slot.kind == kind {
+			return true
+		}
+	}
+	return false
 }
 
 func guardScalarExplanation(name string, guards int, declared bool) ([]string, string) {
@@ -362,23 +436,29 @@ func guardStringExplanation(name string, guards int, declared bool) ([]string, s
 const mixedReturnClause = "every returned value is a fixed-width scalar or a string copied as a " +
 	"fixed-size descriptor without traversing its contents"
 
-func guardMixedExplanation(name string, guards int, declared bool) ([]string, string) {
+// A result list can hold a slice, alone or beside scalars and strings. The
+// copy covers the descriptor only; a view result adds its checked bounds
+// through its own clause, and no clause promises safety or retention.
+const sliceReturnClause = "every returned value is a fixed-width scalar, a string, or a slice copied " +
+	"as a fixed-size descriptor without traversing its contents"
+
+func guardMixedExplanation(name string, guards int, declared bool, returnClause string) ([]string, string) {
 	switch {
 	case declared:
 		return []string{
 			"the source bounds how many short declarations and conditions can run",
-			"each short declaration and condition takes constant time, and " + mixedReturnClause,
+			"each short declaration and condition takes constant time, and " + returnClause,
 		}, name + " takes Θ(1) time because the short declarations and tests have bounded cost and every returned value has constant cost"
 	case guards == 1:
 		return []string{
 			"the function tests one boolean condition without an initializer",
 			"the second return follows the if or appears in its else block",
-			"the condition has constant cost and " + mixedReturnClause,
+			"the condition has constant cost and " + returnClause,
 		}, name + " tests one condition and takes one of two paths. Each returned value costs Θ(1), so the call takes Θ(1)"
 	default:
 		return []string{
 			"the source fixes the maximum number of conditions tested",
-			mixedReturnClause,
+			returnClause,
 		}, name + " tests a bounded number of conditions and returns values of fixed cost, so the call takes Θ(1)"
 	}
 }

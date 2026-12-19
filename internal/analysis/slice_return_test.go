@@ -201,10 +201,13 @@ func TestSliceReturnIllTyped(t *testing.T) {
 }
 
 // The slice rule adds one returned shape and loosens nothing around it. The
-// signature refusals it shares with the direct return rule are already pinned by
-// the near misses above; a multi-statement body is refused as well.
+// direct return rule still refuses a multi-statement body, so a write before the
+// return keeps the declaration unknown. A guarded body of the same shape now
+// qualifies through guard composition instead, but its view return has no
+// standalone proof: the declaration carries the conditional bound and the
+// return stays unknown in isolation.
 func TestSliceReturnKeepsTheInputChecks(t *testing.T) {
-	src := decl("func Guarded(values []int, lo, hi int) []int { if lo > hi { return nil }; return values[lo:hi] }")
+	src := decl("func Guarded(values []int, lo, hi int) []int { values[0] = lo; return values[lo:hi] }")
 	report, _ := analyzeSource(t, src)
 	if report.IllTyped {
 		t.Fatalf("fixture is ill typed: %v", report.TypeErrors)
@@ -212,5 +215,18 @@ func TestSliceReturnKeepsTheInputChecks(t *testing.T) {
 	result := wantResult(t, report, src, analysis.TargetFunction, "func ")
 	if got := describeBound(result); got != boundUnknown {
 		t.Errorf("bound = %s, want %s\n  reason: %s", got, boundUnknown, result.Reason)
+	}
+
+	src = decl("func Guarded(values []int, lo, hi int) []int { if lo > hi { return nil }; return values[lo:hi] }")
+	report, _ = analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("fixture is ill typed: %v", report.TypeErrors)
+	}
+	result = wantResult(t, report, src, analysis.TargetFunction, "func ")
+	if got := describeBound(result); got != conditionalBound {
+		t.Errorf("bound = %s, want %s\n  reason: %s", got, conditionalBound, result.Reason)
+	}
+	if got := describeBound(wantResult(t, report, src, analysis.TargetStatement, "return values[lo:hi]")); got != boundUnknown {
+		t.Errorf("the standalone view return reports %s, want it to stay unknown", got)
 	}
 }

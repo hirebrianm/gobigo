@@ -7,11 +7,8 @@ import (
 	"github.com/hirebrianm/gobigo/internal/analysis"
 )
 
-// TestGuardedScalarResultGroups covers the guard rule over a fixed number of
-// explicit unnamed fixed-width scalar results, applied uniformly to guards,
-// else and else-if arms, short declarations and initializers, and the receivers
-// the rule already admits. The single string result keeps its own exception, and
-// a list holding a string beside scalars is TestGuardedMixedResults.
+// Check scalar returns across guard forms and the assumptions carried by
+// built-in operations and nil results.
 func TestGuardedScalarResultGroups(t *testing.T) {
 	for _, tc := range []struct {
 		name, function, src, want string
@@ -46,6 +43,9 @@ func TestGuardedScalarResultGroups(t *testing.T) {
 		{"prefix and initializer", "Sized", decl(
 			`func Sized(xs []int) (int, bool) { n := len(xs); if k := cap(xs); k > n { return k, true }; return 0, false }`,
 		), conditionalBound, 2},
+		{"a nil slice beside a scalar", "Late", decl(
+			`func Late(x int) (int, []int) { if x < 0 { return 0, nil }; return x, nil }`,
+		), conditionalBound, 1},
 		{"string exception", "OrDefault", decl(
 			`func OrDefault(s string) string { if s == "" { return "none" }; return s }`,
 		), establishedBound, 0},
@@ -68,8 +68,9 @@ func TestGuardedScalarResultGroups(t *testing.T) {
 
 // TestGuardedScalarResultGroupsRefusals covers the well-typed shapes the rule
 // turns away: a return handing back one expression that stands for the whole
-// pair, a named result, an unsupported result type in any position, a call of
-// unknown cost in a return, and a declaration with no results at all.
+// pair, a named result, an unsupported result type or expression in any
+// position, a call of unknown cost in a return, and a declaration with no
+// results at all.
 func TestGuardedScalarResultGroupsRefusals(t *testing.T) {
 	for _, tc := range []struct{ name, function, src string }{
 		{"implicit tuple at the final return", "Fold", decl(
@@ -87,8 +88,8 @@ func TestGuardedScalarResultGroupsRefusals(t *testing.T) {
 		{"named results", "Named", decl(
 			`func Named(x int) (v int, ok bool) { if x < 0 { return 0, false }; return x, true }`,
 		)},
-		{"slice among scalars", "Late", decl(
-			`func Late(x int) (int, []int) { if x < 0 { return 0, nil }; return x, nil }`,
+		{"a map among scalars", "Late", decl(
+			`func Late(x int) (int, map[int]int) { if x < 0 { return 0, nil }; return x, nil }`,
 		)},
 		{"unknown call in a return", "Opaq", decl(
 			"var work func(int) bool",

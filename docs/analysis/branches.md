@@ -127,7 +127,9 @@ func First(xs []int) (int, bool) {
 Each return must supply one expression per result. The proof for `First`
 is conditional on `len` referring to the built-in function. Named results
 and a single call returning the whole pair fall outside this rule.
-See [guarded mixed results](#guarded-mixed-results) for returns that include strings.
+See [guarded mixed results](#guarded-mixed-results) and
+[guarded slice returns](#guarded-slice-returns) for returns that include
+strings or slices.
 
 Short declarations can appear before the first guard or in the initializer
 of any guard. Here both `n` and `k` take constant time to compute under the
@@ -284,6 +286,37 @@ aliases qualify if the element type is identical to the built-in `string`.
 Maps, arrays, call results, slice views and nested indexing fall outside the rule.
 The integer index must have constant cost. For example, `names[len(names)-1]`
 carries the assumption about `len` even if the guard never calls it.
+
+### Guarded slice returns
+
+A guard can return a slice alone or alongside other results. On each path,
+the slice must be the predeclared `nil`, a variable, a field or a
+[view of an existing slice](functions.md#returning-a-subslice-or-substring).
+
+```go
+package demo
+
+// Take returns the first n bytes of data, or nil and false.
+func Take(data []byte, n int) ([]byte, bool) {
+    if n < 0 || n > len(data) {
+        return nil, false
+    }
+    return data[:n:n], true
+}
+```
+
+The `Θ(1)` bound for `Take` depends on both `len` and `nil` retaining their
+predeclared meanings. The full slice expression `data[:n:n]` sets the length
+and capacity to `n`. The result shares the backing array, so returning the
+slice copies a fixed-size descriptor without traversing the bytes.
+
+Named and aliased slices qualify when the returned slice has the exact
+declared type after resolving aliases. GoBigO checks every explicit bound
+and carries assumptions about `len` and `cap` into the function's result.
+The proof leaves index safety and retained memory unassessed.
+
+Slice literals, `make`, `append`, calls that produce a slice, conversions,
+array or indexed bases, and bounds of unknown cost fall outside the rule.
 
 ## Receivers and references
 

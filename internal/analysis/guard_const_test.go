@@ -32,6 +32,10 @@ func leafy(a, b int) int { if a > b { return twice(a) }; return twice(b) }
 func head(xs []int, fallback int) int { if len(xs) == 0 { return fallback }; return xs[0] }
 func mixed(xs []int, ys []int) int { if len(xs) == cap(ys) { return 1 }; return 0 }
 
+// A lone slice result qualifies through the guard rule; the nil arm makes the
+// bound conditional on the predeclared nil.
+func listy(lo, hi int) []int { if lo > hi { return nil }; return nil }
+
 // Refused bodies and signatures: no if to guard, a condition that is not a
 // boolean, an arm handing back anything but one value, and every shape the
 // scalar signature rules already turn away.
@@ -53,7 +57,6 @@ func blanked(_ int, c int) int { if c > 0 { return 1 }; return 0 }
 func indexed(idx map[int]int) int { if len(idx) == 0 { return 0 }; return 1 }
 func pointed(g Grid) int { if g.X > 0 { return 1 }; return 0 }
 func named(lo, hi int) (out int) { if lo > hi { return lo }; return hi }
-func listy(lo, hi int) []int { if lo > hi { return nil }; return nil }
 
 // Refused arms and conditions: a type error, a string comparison, an arm that
 // does only something else, an else holding two statements and an
@@ -106,7 +109,7 @@ func TestGuardReturnConstantTime(t *testing.T) {
 		{"func indexed", boundUnknown},
 		{"func pointed", boundUnknown},
 		{"func named", boundUnknown},
-		{"func listy", boundUnknown},
+		{"func listy", conditionalBound},
 		{"func broken", boundUnknown},
 		{"func widened", boundUnknown},
 		{"func guarded", boundUnknown},
