@@ -43,7 +43,7 @@ Use `make help` to list all targets.
 | `make docs-lint` | Lint Markdown documents. |
 | `make docs-fix-preview` | Preview suggested Markdown corrections without editing files. |
 | `make whitespace-check` | Validate whitespace in staged, unstaged, and new nonignored files. |
-| `make build` | Build the executable into `./bin`. |
+| `make build` | Build the executable into `./bin`. Plain `make` runs this target. |
 | `make clean` | Remove generated build artifacts. |
 | `make complexity-check` | Inventory this revision's declarations in a separate advisory check. |
 | `make complexity-report` | Print a JSON budget report for non-test Go files to standard output. |

@@ -57,7 +57,7 @@ gobigo --help
 
 If your shell cannot find `gobigo`, add the directory from `go env GOBIN` to `PATH`. If empty,
 use the `bin` directory under the first `GOPATH` entry (usually `$HOME/go/bin`).
-For a local build, run `make build` and use `./bin/gobigo`.
+For a local build, plain `make` or `make build` writes `./bin/gobigo`.
 
 ## Try the commands
 
