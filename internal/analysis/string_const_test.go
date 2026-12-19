@@ -193,7 +193,7 @@ const fixed = "alpha"
 		{"BuiltinName", "", "len *Box", literal, establishedBound},
 		{"LocalType", "", "e error", literal, establishedBound},
 		{"Folded", "", "*Pair", `Label() string { return fixed + "!" }`, establishedBound},
-		{"Nonempty", "", "p Pair", literal, boundUnknown},
+		{"Nonempty", "", "p Pair", literal, establishedBound},
 		{"Slice", "", "l List", literal, boundUnknown},
 		{"Array", "", "g Grid", literal, boundUnknown},
 		{"String", "", "Name", literal, boundUnknown},

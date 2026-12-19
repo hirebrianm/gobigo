@@ -60,12 +60,15 @@ func (a *analyzer) composeStringConst(declaration *ast.FuncDecl) (classification
 	}
 	if method {
 		subject = "method"
-		evidence = append(evidence, "passing a pointer, a scalar or an empty struct takes constant time for this receiver")
+		evidence = append(evidence, receiverCopyEvidence(signature.Recv().Type()))
 	}
 	return constant(evidence, "the "+subject+" returns "+outcome+" with no other work, so each invocation takes Θ(1)"), true
 }
 
-// Check the receiver against both the declared type and the method signature.
+// fixedCostReceiver checks the receiver against the declared type and the method
+// signature: an ordinary non-generic named type this package declares, passed as
+// a pointer, a fixed-width scalar, or a struct value with a spec the checker
+// accepted.
 func (a *analyzer) fixedCostReceiver(declaration *ast.FuncDecl, function *types.Func) bool {
 	if declaration.Recv == nil || len(declaration.Recv.List) != 1 {
 		return false
@@ -81,7 +84,21 @@ func (a *analyzer) fixedCostReceiver(declaration *ast.FuncDecl, function *types.
 	if _, ok := resolved.(*types.Pointer); ok {
 		return true
 	}
-	return isFixedWidthScalar(resolved) || isEmptyStruct(resolved)
+	return isFixedWidthScalar(resolved) || a.isFixedCostStruct(resolved)
+}
+
+// receiverCopyEvidence states what passing one receiver costs, worded for the shape
+// that admitted it. A pointer, a fixed-width scalar and a struct with no fields each
+// copy one fixed-size value. A struct with fields copies one value per declared
+// field: the type fixes how many there are, each field is itself a fixed-size scalar
+// or descriptor, and no field is followed, so the data a field refers to is not
+// traversed by the copy.
+func receiverCopyEvidence(receiver types.Type) string {
+	if structure, ok := underlyingOf(receiver).(*types.Struct); ok && structure.NumFields() > 0 {
+		return "passing this receiver copies one value for each declared field, a bounded number of " +
+			"fixed-size copies, and traverses none of the data those fields refer to"
+	}
+	return "passing a pointer, a scalar or an empty struct takes constant time for this receiver"
 }
 
 // A failed type declaration can leave a name with an invalid underlying
@@ -107,8 +124,20 @@ func receiverNamedType(receiver types.Type) *types.Named {
 	return named
 }
 
-// The value receiver rule covers only structs with no fields.
-func isEmptyStruct(typ types.Type) bool {
+// isFixedCostStruct reports whether a struct value receiver is fixed cost: the
+// checker accepted the type spec, and every declared field is a fixed-width
+// scalar or a fixed-size descriptor. The test never follows a field to the data
+// it names; a nested struct, an array, a function and an unresolved field are
+// outside the supported set. An empty struct passes.
+func (a *analyzer) isFixedCostStruct(typ types.Type) bool {
 	structure, ok := underlyingOf(typ).(*types.Struct)
-	return ok && structure.NumFields() == 0
+	if !ok || a.evidence.brokenStructs[structure] {
+		return false
+	}
+	for index := 0; index < structure.NumFields(); index++ {
+		if !validDescriptorValue(structure.Field(index).Type()) {
+			return false
+		}
+	}
+	return true
 }

@@ -82,7 +82,7 @@ func TestGuardedStringMethods(t *testing.T) {
 		{"value receiver struct", "Text", decl(
 			"type Box struct{ text string }",
 			`func (b Box) Text() string { if b.text == "" { return "x" }; return b.text }`,
-		), boundUnknown, 0},
+		), establishedBound, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			report, _ := analyzeSource(t, tc.src)

@@ -29,6 +29,12 @@ type evidence struct {
 	// illTyped reports that the file is syntactically valid but not well typed,
 	// apart from anything an unloaded import could explain.
 	illTyped bool
+	// brokenStructs marks the underlying structs the checker reported a problem
+	// inside. A malformed struct spec can still yield recovered fields, so the
+	// recovered field types alone cannot show the spec was sound. One map is
+	// shared across a package selection: a method file must see the spec
+	// diagnostics of the file that declares its receiver type.
+	brokenStructs map[*types.Struct]bool
 }
 
 // problem is one type error the checker reported, with the physical position it
@@ -70,16 +76,62 @@ func collectEvidence(parsed *ast.File, fset *token.FileSet) evidence {
 	return ev
 }
 
-// newEvidence creates the maps one go/types run fills. A caller that checks a
-// selection of files together shares one set of them across the whole batch,
-// because each is keyed by the syntax node it records and no node belongs to two
+// indexBrokenStructs marks the underlying struct of every top-level type spec the
+// checker reported a problem inside, keyed by the checked struct's identity.
+// Recovered fields alone cannot show a malformed spec was sound; an unlocated
+// diagnostic marks every top-level struct spec. Parentheses around the struct
+// are transparent.
+func indexBrokenStructs(fset *token.FileSet, parsed *ast.File, ev evidence, index problemIndex) {
+	if !index.invalid && len(index.offsets) == 0 {
+		return
+	}
+	for _, declaration := range parsed.Decls {
+		general, ok := declaration.(*ast.GenDecl)
+		if !ok || general.Tok != token.TYPE {
+			continue
+		}
+		for _, spec := range general.Specs {
+			typeSpec, ok := spec.(*ast.TypeSpec)
+			if !ok {
+				continue
+			}
+			if _, isStruct := ast.Unparen(typeSpec.Type).(*ast.StructType); !isStruct {
+				continue
+			}
+			if !index.invalid && !specHoldsProblem(fset, typeSpec, index) {
+				continue
+			}
+			typeName, ok := ev.defs[typeSpec.Name].(*types.TypeName)
+			if !ok {
+				continue
+			}
+			if structure, ok := underlyingOf(typeName.Type()).(*types.Struct); ok {
+				ev.brokenStructs[structure] = true
+			}
+		}
+	}
+}
+
+// specHoldsProblem reports whether the checker reported a problem inside the
+// spec's own physical range.
+func specHoldsProblem(fset *token.FileSet, spec *ast.TypeSpec, index problemIndex) bool {
+	start := physical(fset, spec.Pos())
+	end := physical(fset, spec.End())
+	return start.Valid() && end.Valid() && index.contains(start.Offset, end.Offset)
+}
+
+// newEvidence creates the maps one go/types run fills, plus the broken-struct
+// index the diagnostic pass fills. A caller that checks a selection of files
+// together shares one set of them across the whole batch, because each is keyed
+// by the syntax node or the checked type it records and no node belongs to two
 // trees.
 func newEvidence() evidence {
 	return evidence{
-		types:      map[ast.Expr]types.TypeAndValue{},
-		defs:       map[*ast.Ident]types.Object{},
-		uses:       map[*ast.Ident]types.Object{},
-		selections: map[*ast.SelectorExpr]*types.Selection{},
+		types:         map[ast.Expr]types.TypeAndValue{},
+		defs:          map[*ast.Ident]types.Object{},
+		uses:          map[*ast.Ident]types.Object{},
+		selections:    map[*ast.SelectorExpr]*types.Selection{},
+		brokenStructs: map[*types.Struct]bool{},
 	}
 }
 
