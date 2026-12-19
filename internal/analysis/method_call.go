@@ -3,7 +3,6 @@ package analysis
 import (
 	"fmt"
 	"go/ast"
-	"go/token"
 	"go/types"
 )
 
@@ -106,7 +105,7 @@ func methodName(method *types.Func) string {
 	return method.Name()
 }
 
-// A method leaf needs a named receiver and the same parameter and result
+// A method leaf needs a named receiver and the same parameter, result and body
 // restrictions as a free function.
 func (a *analyzer) methodLeaf(function *types.Func, declaration *ast.FuncDecl) bool {
 	signature := function.Signature()
@@ -122,43 +121,7 @@ func (a *analyzer) methodLeaf(function *types.Func, declaration *ast.FuncDecl) b
 	if a.declarationHasProblems(declaration) {
 		return false
 	}
-	return a.methodLeafBody(declaration)
-}
-
-// methodLeafBody checks the one-return body of a method leaf. The operand walk
-// runs before the classification, so no call is followed, including a cycle.
-func (a *analyzer) methodLeafBody(declaration *ast.FuncDecl) bool {
-	body := declaration.Body
-	if len(body.List) != 1 {
-		return false
-	}
-	closing, ok := body.List[0].(*ast.ReturnStmt)
-	if !ok {
-		return false
-	}
-	state := &traversal{declaration: declaration}
-	for _, result := range closing.Results {
-		if !a.methodOperandIsScalar(result, state) {
-			return false
-		}
-	}
-	return constantPerExecution(a.classifyStatement(closing))
-}
-
-// Check both sides of a short-circuit operation even when one may be
-// skipped. Keep this extension local to method leaves.
-func (a *analyzer) methodOperandIsScalar(expr ast.Expr, state *traversal) bool {
-	switch node := ast.Unparen(expr).(type) {
-	case *ast.BinaryExpr:
-		if node.Op == token.LAND || node.Op == token.LOR {
-			return a.methodOperandIsScalar(node.X, state) && a.methodOperandIsScalar(node.Y, state)
-		}
-	case *ast.UnaryExpr:
-		if node.Op == token.NOT {
-			return a.methodOperandIsScalar(node.X, state)
-		}
-	}
-	return a.operandIsScalar(expr, state)
+	return a.leafBody(declaration)
 }
 
 // methodCallEvidence identifies the method the checker resolved, the receiver the

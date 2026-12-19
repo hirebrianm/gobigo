@@ -42,6 +42,12 @@ Changing the declaration to `var limit = 10` makes the helper read mutable
 package storage and leaves the call unknown. GoBigO checks what each name
 refers to, including `true` and `false`.
 
+A leaf can combine scalar comparisons with `&&`, `||` and `!`. For example,
+`return r < 32 || (r >= 127 && r <= 159)` qualifies for a rune parameter.
+GoBigO checks both sides even when one may be skipped. A call, an index,
+a dereference, division, a remainder, a shift or a read of mutable global
+storage on either side prevents the caller from inheriting the bound.
+
 A third function calling `Next` would still see an unknown call cost because
 `Next` calls another function. With [package analysis](../cli.md#package-analysis), moving `Twice` into
 an active sibling file preserves the call bound. Only `Twice` meets the storage rule.

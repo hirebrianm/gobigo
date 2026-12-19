@@ -155,8 +155,8 @@ func Use(p Phase) bool { return p.Stable() }
 // method leaf: && and || qualify when both sides are pure scalar operands,
 // redundant parentheses and the ordinary ! are transparent, and a side the leaf
 // rules refuse — a package read, an index, a division, a call — refuses the whole
-// leaf. The free-leaf walk is not widened, so only the method rule admits these
-// operators.
+// leaf. Free leaves and method leaves share one body path, so the same operators
+// qualify there as well.
 func TestMethodLeafShortCircuitOperands(t *testing.T) {
 	t.Run("both sides scalar", func(t *testing.T) {
 		const src = `package demo

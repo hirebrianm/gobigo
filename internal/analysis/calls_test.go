@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/hirebrianm/gobigo/internal/analysis"
+	"github.com/hirebrianm/gobigo/internal/source"
+	"github.com/hirebrianm/gobigo/internal/syntax"
 )
 
 // The expectations below are reasoned by hand from the cost model documented on the
@@ -214,6 +216,93 @@ func TestScalarLeafCallRefusesUnsupportedCallee(t *testing.T) {
 			}
 			if got := len(result.Reason); got > 220 {
 				t.Errorf("the reason is %d bytes, want it bounded", got)
+			}
+		})
+	}
+}
+
+// All of these helpers have constant time in isolation. Only pure scalar
+// leaves propagate that cost to the caller, even when short-circuiting
+// would skip the unsupported operand.
+func TestScalarLeafShortCircuitOperands(t *testing.T) {
+	const caller = "func use(c rune) bool { return control(c) }"
+	for _, tc := range []struct{ name, callee, want string }{
+		{"nested short circuits",
+			"func control(r rune) bool { return r < 32 || (r >= 127 && r <= 159) }",
+			establishedBound},
+		{"negation and parentheses",
+			"func control(r rune) bool { return !(r < 32) && (r == 10 || r == 13) }",
+			establishedBound},
+		{"a hidden call on one side",
+			"func hidden(r rune) bool { return true }\n\nfunc control(r rune) bool { return r < 32 || hidden(r) }",
+			boundUnknown},
+		{"a mutable package read",
+			"var base = true\n\nfunc control(r rune) bool { return r < 32 || base }",
+			boundUnknown},
+		{"a division on one side",
+			"func control(r rune) bool { return r < 32 || r/2 == 0 }",
+			boundUnknown},
+		{"a shift on one side",
+			"func control(r rune) bool { return r < 32 || r<<1 > 0 }",
+			boundUnknown},
+		{"a refused side a short circuit skips",
+			"func hidden(r rune) bool { return true }\n\nfunc control(r rune) bool { return false && hidden(r) }",
+			boundUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := decl(tc.callee, caller)
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped {
+				t.Fatalf("fixture is ill typed: %v", report.TypeErrors)
+			}
+			call := onlyResultAt(t, report, src, "control(c)", analysis.TargetExpression, "")
+			if got := describeBound(call); got != tc.want {
+				t.Errorf("the call is %s, want %s\n  reason: %s", got, tc.want, call.Reason)
+			}
+			if tc.want == boundUnknown && !strings.Contains(call.Reason, "not a scalar leaf") {
+				t.Errorf("reason %q does not refuse the callee", call.Reason)
+			}
+			if got := describeBound(declarationOf(t, report, "use")); got != tc.want {
+				t.Errorf("the caller declaration is %s, want %s", got, tc.want)
+			}
+			// The callee's own declaration is classified from its body directly, so it
+			// stays an established Θ(1) even where a refused side keeps the call of it
+			// unknown: the stricter scalar-leaf test is what decides what propagates.
+			if got := describeBound(declarationOf(t, report, "control")); got != establishedBound {
+				t.Errorf("the callee declaration is %s, want %s", got, establishedBound)
+			}
+		})
+	}
+	const leaf = "func control(r rune) bool { return r < 32 || (r >= 127 && r <= 159) }"
+	for _, layout := range []struct {
+		name      string
+		selection []source.Snapshot
+	}{
+		{"two files, leaf first", []source.Snapshot{
+			packageInput("leaf.go", leaf), packageInput("caller.go", caller)}},
+		{"two files, caller first", []source.Snapshot{
+			packageInput("caller.go", caller), packageInput("leaf.go", leaf)}},
+	} {
+		t.Run(layout.name, func(t *testing.T) {
+			files, set := syntax.DiscoverTogether(layout.selection)
+			var call analysis.Result
+			found := false
+			for _, report := range packageReports(t, files, set) {
+				for _, result := range report.Results {
+					if result.Kind == analysis.TargetExpression &&
+						strings.Contains(result.Reason, "call of the scalar leaf control") {
+						call, found = result, true
+					}
+				}
+			}
+			if !found {
+				t.Fatal("no report holds the leaf call")
+			}
+			if got := describeBound(call); got != establishedBound {
+				t.Errorf("the call is %s, want %s\n  reason: %s", got, establishedBound, call.Reason)
+			}
+			if !containsEvidence(call.Time.Evidence, "a function object the package declares as control") {
+				t.Errorf("the call evidence lacks the package scope: %v", call.Time.Evidence)
 			}
 		})
 	}

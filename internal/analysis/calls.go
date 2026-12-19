@@ -3,6 +3,7 @@ package analysis
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
 	"go/types"
 )
 
@@ -59,8 +60,9 @@ func scalarParameters(parameters *types.Tuple) bool {
 	return true
 }
 
-// leafBody checks the straight-line operand rules before asking for a
-// time bound. This order prevents following calls, including cycles.
+// leafBody checks the one-return body of a scalar leaf, free or method: exactly
+// one statement, a return of exactly one expression. The operand walk runs
+// before the classification, so no call is followed, including a cycle.
 func (a *analyzer) leafBody(declaration *ast.FuncDecl) bool {
 	body := declaration.Body
 	if len(body.List) != 1 {
@@ -70,10 +72,33 @@ func (a *analyzer) leafBody(declaration *ast.FuncDecl) bool {
 	if !ok {
 		return false
 	}
-	if !a.returnedOperandsComplete(closing, &traversal{declaration: declaration}) {
+	if len(closing.Results) != 1 {
+		return false
+	}
+	state := &traversal{declaration: declaration}
+	if !a.leafOperandIsScalar(closing.Results[0], state) {
 		return false
 	}
 	return constantPerExecution(a.classifyStatement(closing))
+}
+
+// leafOperandIsScalar reports whether one returned operand is straight-line
+// scalar work. The short-circuit operators are transparent over pure operands:
+// both sides of a && or || are checked even when one may be skipped, so every
+// operand meets the leaf purity rules before the classification bounds the
+// whole return.
+func (a *analyzer) leafOperandIsScalar(expr ast.Expr, state *traversal) bool {
+	switch node := ast.Unparen(expr).(type) {
+	case *ast.BinaryExpr:
+		if node.Op == token.LAND || node.Op == token.LOR {
+			return a.leafOperandIsScalar(node.X, state) && a.leafOperandIsScalar(node.Y, state)
+		}
+	case *ast.UnaryExpr:
+		if node.Op == token.NOT {
+			return a.leafOperandIsScalar(node.X, state)
+		}
+	}
+	return a.operandIsScalar(expr, state)
 }
 
 // Direct calls, recursion and storage proofs require a free function.
