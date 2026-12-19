@@ -88,6 +88,49 @@ func Label(status string) string {
 Here the comparison examines at most seven bytes. Replacing the last return
 with `return status + "!"` makes the total time unknown.
 
+### Formatted fallback labels
+
+A label switch can build its fallback with `fmt.Sprintf` instead of returning a literal.
+Save this as `label.go`.
+
+```go
+package demo
+
+import "fmt"
+
+// Phase is one stage of a run.
+type Phase int
+
+const On Phase = 1
+
+// String labels one phase.
+func (p Phase) String() string {
+    switch p {
+    case On:
+        return "on"
+    default:
+        return fmt.Sprintf("phase(%d)", int(p))
+    }
+}
+```
+
+Run `./bin/gobigo explain label.go`. The ordinary cases return string literals.
+The fallback, either a `default` clause or a trailing return, formats the integer
+tag. Converting the tag to `int` prevents user-defined formatting methods from
+running. The fixed text, decimal digits of one machine integer and optional
+minus sign bound the output length.
+
+GoBigO accepts one literal format containing exactly one `%d` and no other
+percent character after decoding escapes. The only value argument must be
+`int` applied directly to the tag. The file must import `fmt` once under an
+unambiguous name. An explicit alias works.
+
+The method takes **Θ(1) time conditionally**. GoBigO assumes standard
+`fmt.Sprintf` behavior with bounded work for this input and that no unseen
+declaration shadows `int`. The proof covers the whole method. The switch,
+fallback return and call stay unknown individually. No storage bound follows,
+and `check --max-time=constant` remains inconclusive.
+
 ### One scalar guard return
 
 Consider a function that returns the larger of two integers.

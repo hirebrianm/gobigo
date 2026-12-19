@@ -64,7 +64,9 @@
 //
 // [Report.Limitations] describes the type context and unloaded imports.
 // Recognized wrappers for math/bits.OnesCount64 and math/bits.Reverse64 can
-// carry conditional bounds. Other import-dependent work stays unknown.
+// carry conditional bounds, as can one integer label switch whose fallback
+// formats the tag through fmt.Sprintf of one fixed format literal and one
+// converted integer. Other import-dependent work stays unknown.
 //
 // [Report.IllTyped] and [Report.TypeErrors] concern problems reported in the
 // file's own code. Missing import context alone does not set the flag. A type
@@ -560,6 +562,7 @@ type Report struct {
 	// TypeErrors lists diagnostics in source order with physical positions
 	// where available. Unloaded imports appear in Limitations instead.
 	TypeErrors []string
-	// ModeledOperation signals a conditional bound for an imported call.
+	// ModeledOperation signals a conditional bound for a call of an unloaded import,
+	// which is what narrows this report's statement about import-dependent work.
 	ModeledOperation bool
 }
