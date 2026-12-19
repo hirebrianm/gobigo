@@ -41,6 +41,35 @@ or report membership with `true` or `false`. The proof requires a fresh
 index and an exact access to the slice being searched. It excludes
 `values[i+1]`, another slice and an index assigned with `=`.
 
+In these sequential searches, the target can appear on either side of `==`.
+Both `target == value` and `target == values[i]` preserve the same bounds.
+The second form follows the comparison order in Go's `slices.Index`.
+The proof still requires a direct comparison with the current element.
+It excludes conversions, computed values and `target == target`.
+
+You can also skip each mismatch with `continue` and return the first match.
+Save this as `skip.go` and run `gobigo explain skip.go`.
+
+```go
+package demo
+
+func Find(values []int, target int) int {
+    for i := range values {
+        if values[i] != target {
+            continue
+        }
+        return i
+    }
+    return -1
+}
+```
+
+This loop has the same best and worst cases as the direct equality test.
+In first-match and membership scans, the target can appear on either side
+of `!=`. The `if` must contain only an unlabeled `continue`, followed immediately
+outside the `if` by `return i` or `return true`. An initializer, an `else`,
+extra work or a `continue` on equality falls outside this proof.
+
 With `data []byte` and `key byte`, both range loops compare one byte per
 step. GoBigO establishes the same best and worst cases with `n` measured
 in bytes. A range over a string visits rune starts and can skip bytes

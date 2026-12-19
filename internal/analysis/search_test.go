@@ -1,6 +1,7 @@
 package analysis_test
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -267,11 +268,11 @@ func FirstIndex(values []int, target int) int {
 // Reasoning: each case differs from the accepted shape in exactly the construct it names
 // and is otherwise legal Go, so a refusal cannot rest on an unrelated guard. A second
 // comparison operator, a different guard bound, a different stride, a descending index,
-// a reversed comparison, a comparison against something other than the target parameter,
-// a return of something other than the index, an extra branch, an extra statement, a
-// different signature, a receiver, a generic parameter, a closure, and a type the source
-// does not spell plainly are each a different shape, and none of them is the scan whose
-// two cases this rule states.
+// an equality that no longer tests the element the index reads, a comparison against
+// something other than the target parameter, a return of something other than the index,
+// an extra branch, an extra statement, a different signature, a receiver, a generic
+// parameter, a closure, and a type the source does not spell plainly are each a
+// different shape, and none of them is the scan whose two cases this rule states.
 func TestFirstIndexScanRefusesNeighbouringShapes(t *testing.T) {
 	testCases := []struct {
 		name    string
@@ -283,7 +284,22 @@ func TestFirstIndexScanRefusesNeighbouringShapes(t *testing.T) {
 		{"a descending index", []nestedFixtureOption{
 			replace("i := 0; i < len(values); i++", "i := len(values) - 1; i >= 0; i--"),
 		}},
-		{"reversed comparison", []nestedFixtureOption{replace("values[i] == target", "target == values[i]")}},
+		{"a reversed not equal", []nestedFixtureOption{
+			replace("values[i] == target", "target != values[i]"),
+		}},
+		{"a reversed key compared with itself", []nestedFixtureOption{
+			replace("values[i] == target", "target == target"),
+		}},
+		{"a reversed comparison at another index", []nestedFixtureOption{
+			replace("values[i] == target", "target == values[0]"),
+		}},
+		{"a reversed comparison against a call", []nestedFixtureOption{
+			replace("values[i] == target", "target == len(values)"),
+		}},
+		{"a reversed comparison over another slice", []nestedFixtureOption{
+			replace("package demo", "package demo\nvar others []int"),
+			replace("values[i] == target", "target == others[i]"),
+		}},
 		{"another value compared", []nestedFixtureOption{replace("== target {", "== len(values) {")}},
 		{"another index compared", []nestedFixtureOption{replace("values[i] ==", "values[0] ==")}},
 		{"returning the target", []nestedFixtureOption{replace("\t\t\treturn i", "\t\t\treturn target")}},
@@ -669,6 +685,78 @@ func TestIndexedScanByteAndBoolForms(t *testing.T) {
 	}
 }
 
+// checkKeyFirst verifies that swapping the operands preserves the entire search
+// record, including its evidence. Return the new source and report for further checks.
+func checkKeyFirst(t *testing.T, canonical, operand, key string) (string, analysis.Report) {
+	t.Helper()
+	reversed := strings.Replace(canonical, operand+" == "+key, key+" == "+operand, 1)
+	if reversed == canonical {
+		t.Fatalf("the fixture makes no %s == %s comparison", operand, key)
+	}
+	wantReport, _ := analyzeSource(t, canonical)
+	want := resultAt(t, wantReport, canonical, "func ").Search
+	if want == nil {
+		t.Fatalf("the canonical fixture states no cases:\n%s", dumpResults(wantReport))
+	}
+	gotReport, _ := analyzeSource(t, reversed)
+	if gotReport.IllTyped {
+		t.Fatalf("the reversed fixture does not type check:\n%v", gotReport.TypeErrors)
+	}
+	if got := resultAt(t, gotReport, reversed, "func ").Search; !reflect.DeepEqual(got, want) {
+		t.Errorf("the key on the left states\n%+v\nwant the record the key on the right states\n%+v",
+			got, want)
+	}
+	return reversed, gotReport
+}
+
+// Explicit indexed scans still depend on the built-in len in either operand order.
+func TestSearchAcceptsTheKeyOnEitherSide(t *testing.T) {
+	for _, testCase := range []struct {
+		name     string
+		src      string
+		operand  string
+		key      string
+		strategy analysis.SearchStrategy
+		size     analysis.Dimension
+	}{
+		{"int slice, index", scanFixture(), "values[i]", "target", analysis.SearchScan,
+			analysis.Dimension{Name: "values", Symbol: "n", Definition: "n = len(values)"}},
+		{"int slice, flag", intFlagFixture(), "values[i]", "target", analysis.SearchScan,
+			analysis.Dimension{Name: "values", Symbol: "n", Definition: "n = len(values)"}},
+		{"byte slice, index", indexedByteSource("int", "i", "-1"), "data[i]", "key", analysis.SearchByteScan,
+			analysis.Dimension{Name: "data", Symbol: "n", Definition: "n = len(data) in bytes"}},
+		{"byte slice, flag", indexedByteSource("bool", "true", "false"), "data[i]", "key", analysis.SearchByteScan,
+			analysis.Dimension{Name: "data", Symbol: "n", Definition: "n = len(data) in bytes"}},
+		{"string, index", indexedStringSource("int", "i", "-1"), "text[i]", "key", analysis.SearchByteScan,
+			analysis.Dimension{Name: "text", Symbol: "n", Definition: "n = len(text) in bytes"}},
+		{"string, flag", indexedStringSource("bool", "true", "false"), "text[i]", "key", analysis.SearchByteScan,
+			analysis.Dimension{Name: "text", Symbol: "n", Definition: "n = len(text) in bytes"}},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			src, report := checkKeyFirst(t, testCase.src, testCase.operand, testCase.key)
+			result := resultAt(t, report, src, "func ")
+			if result.Time.Supported() {
+				t.Errorf("the declaration claims a single time of %s", result.Time.Expression)
+			}
+			cases := result.Cases()
+			if cases == nil || !cases.Valid() {
+				t.Fatalf("no valid cases:\n%s", dumpResults(report))
+			}
+			if cases.Strategy != testCase.strategy || cases.Size != testCase.size {
+				t.Errorf("strategy = %v, size = %+v, want %v and %+v",
+					cases.Strategy, cases.Size, testCase.strategy, testCase.size)
+			}
+			if cases.Certainty != analysis.CertaintyConditional || len(cases.Assumptions) != 1 ||
+				cases.Assumptions[0] != scanLenPrecondition {
+				t.Errorf("certainty = %v, assumptions = %v", cases.Certainty, cases.Assumptions)
+			}
+			if cases.Best.Expression != "1" || cases.Worst.Expression != "1 + n" {
+				t.Errorf("cases = %+v and %+v", cases.Best, cases.Worst)
+			}
+		})
+	}
+}
+
 // TestIndexedScanByteRenamesAndCollisions covers the names the new forms may
 // use.
 //
@@ -772,7 +860,15 @@ func TestIndexedScanRefusesNearMisses(t *testing.T) {
 		{"another stride", strings.Replace(byteSrc, "i++ {", "i += 2 {", 1)},
 		{"another index compared", strings.Replace(byteSrc, "data[i] ==", "data[0] ==", 1)},
 		{"a shifted index", strings.Replace(byteSrc, "data[i] ==", "data[i+1] ==", 1)},
-		{"reversed comparison", strings.Replace(byteSrc, "data[i] == key", "key == data[i]", 1)},
+		{"a reversed not equal", strings.Replace(byteSrc, "data[i] == key", "key != data[i]", 1)},
+		{"a reversed key compared with itself", strings.Replace(byteSrc, "data[i] == key", "key == key", 1)},
+		{"a reversed comparison at another index", strings.Replace(byteSrc, "data[i] == key", "key == data[0]", 1)},
+		{"a reversed comparison over another slice", strings.NewReplacer(
+			"package demo", "package demo\n\nvar others []byte",
+			"data[i] == key", "key == others[i]",
+		).Replace(byteSrc)},
+		{"a reversed transformed operand",
+			strings.Replace(stringSrc, "text[i] == key", "key == byte(text[i])", 1)},
 		{"another value compared", strings.NewReplacer(
 			"package demo", "package demo\n\nvar other byte",
 			"== key {", "== other {",

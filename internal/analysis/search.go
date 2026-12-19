@@ -347,7 +347,17 @@ func isMinusOne(expr ast.Expr) bool {
 // A match returns the loop index, the predeclared true or the predeclared
 // false, checked against the supplied operator. Callers identify the operands.
 func (a *analyzer) firstMatchGuard(body *ast.BlockStmt, want types.Object, op token.Token) (*ast.BinaryExpr, bool) {
-	if body == nil || len(body.List) != 1 {
+	return a.firstMatchShape(body, want, op, false)
+}
+
+// Sequential searches may return on equality or skip a mismatch with continue.
+func (a *analyzer) firstMatchOrSkip(body *ast.BlockStmt, want types.Object) (*ast.BinaryExpr, bool) {
+	return a.firstMatchShape(body, want, token.EQL, true)
+}
+
+// Both forms require a plain if with one statement and no initializer or else.
+func (a *analyzer) firstMatchShape(body *ast.BlockStmt, want types.Object, op token.Token, allowSkip bool) (*ast.BinaryExpr, bool) {
+	if body == nil || len(body.List) < 1 || len(body.List) > 2 {
 		return nil, false
 	}
 	statement, ok := body.List[0].(*ast.IfStmt)
@@ -355,7 +365,14 @@ func (a *analyzer) firstMatchGuard(body *ast.BlockStmt, want types.Object, op to
 		len(statement.Body.List) != 1 {
 		return nil, false
 	}
-	returnStatement, ok := statement.Body.List[0].(*ast.ReturnStmt)
+	match := statement.Body.List[0]
+	if len(body.List) == 2 {
+		if !allowSkip || !isUnlabeledContinue(match) {
+			return nil, false
+		}
+		match, op = body.List[1], token.NEQ
+	}
+	returnStatement, ok := match.(*ast.ReturnStmt)
 	if !ok || len(returnStatement.Results) != 1 || !a.objectIs(returnStatement.Results[0], want) {
 		return nil, false
 	}
@@ -364,6 +381,12 @@ func (a *analyzer) firstMatchGuard(body *ast.BlockStmt, want types.Object, op to
 		return nil, false
 	}
 	return condition, true
+}
+
+// Restrict the proof to a continue that implicitly targets the current loop.
+func isUnlabeledContinue(statement ast.Stmt) bool {
+	branch, ok := statement.(*ast.BranchStmt)
+	return ok && branch.Tok == token.CONTINUE && branch.Label == nil
 }
 
 // Compare objects because a declaration can shadow true or false.
@@ -375,11 +398,24 @@ func (a *analyzer) objectIs(expr ast.Expr, want types.Object) bool {
 // The indexed scan must read the same index the match compares against the
 // target, and the match must hand back the object the caller settled on.
 func (a *analyzer) searchGuard(body *ast.BlockStmt, values, target, index *types.Var, match types.Object) bool {
-	condition, ok := a.firstMatchGuard(body, match, token.EQL)
+	condition, ok := a.firstMatchOrSkip(body, match)
 	if !ok {
 		return false
 	}
-	return a.indexedTerm(condition.X, values, index) && a.objectOf(condition.Y) == target
+	operand, ok := a.nonKeyOperand(condition, target)
+	return ok && a.indexedTerm(operand, values, index)
+}
+
+// nonKeyOperand requires exactly one use of the key parameter as an operand.
+// The caller checks the other expression against the range variable or indexed read.
+func (a *analyzer) nonKeyOperand(condition *ast.BinaryExpr, key *types.Var) (ast.Expr, bool) {
+	switch {
+	case a.objectOf(condition.X) == key && a.objectOf(condition.Y) != key:
+		return condition.Y, true
+	case a.objectOf(condition.Y) == key && a.objectOf(condition.X) != key:
+		return condition.X, true
+	}
+	return nil, false
 }
 
 // searchScanCases builds the pair of one indexed scan. The size counts the

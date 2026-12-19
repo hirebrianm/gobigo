@@ -39,6 +39,11 @@ func TestRuneSearchCases(t *testing.T) {
 			checkRangeSearch(t, tc.src, analysis.SearchRuneRange, size)
 		})
 	}
+	t.Run("key on the left", func(t *testing.T) {
+		size := analysis.Dimension{Name: "text", Symbol: "n", Definition: "n = len(text) in bytes"}
+		swapped, _ := checkKeyFirst(t, runeFixture(), "current", "key")
+		checkRangeSearch(t, swapped, analysis.SearchRuneRange, size)
+	})
 	// The shared explanation must still identify a string as the input.
 	t.Run("best reason", func(t *testing.T) {
 		src := runeFixture()
@@ -85,7 +90,8 @@ func TestRuneSearchRefusesNeighbouringShapes(t *testing.T) {
 			replace("pos, current :=", "pos, current ="),
 		}},
 		{"another operator", []nestedFixtureOption{replace("current == key", "current != key")}},
-		{"reversed comparison", []nestedFixtureOption{replace("current == key", "key == current")}},
+		{"a reversed not equal", []nestedFixtureOption{replace("current == key", "key != current")}},
+		{"a reversed transformed operand", []nestedFixtureOption{replace("current == key", "key == rune(current)")}},
 		{"an if initializer", []nestedFixtureOption{
 			replace("if current == key {", "if v := current; v == key {"),
 		}},

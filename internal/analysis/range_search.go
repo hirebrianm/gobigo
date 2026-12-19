@@ -39,16 +39,20 @@ func (a *analyzer) rangeSearchFacts(declaration *ast.FuncDecl) (SearchCases, boo
 	if want == nil {
 		return SearchCases{}, false
 	}
-	condition, ok := a.firstMatchGuard(loop.Body, want, token.EQL)
-	if !ok || a.objectOf(condition.Y) != key {
+	condition, ok := a.firstMatchOrSkip(loop.Body, want)
+	if !ok {
+		return SearchCases{}, false
+	}
+	operand, ok := a.nonKeyOperand(condition, key)
+	if !ok {
 		return SearchCases{}, false
 	}
 	if element != nil {
-		if a.objectOf(condition.X) != element {
+		if a.objectOf(operand) != element {
 			return SearchCases{}, false
 		}
-	} else if !a.indexedTerm(condition.X, values, index) ||
-		!constantPerExecution(a.classifyExpr(condition.X)) {
+	} else if !a.indexedTerm(operand, values, index) ||
+		!constantPerExecution(a.classifyExpr(operand)) {
 		return SearchCases{}, false
 	}
 	taken := []string{values.Name(), key.Name(), index.Name()}

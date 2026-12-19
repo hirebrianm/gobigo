@@ -65,17 +65,22 @@ func checkRangeSearch(t *testing.T, src string, strategy analysis.SearchStrategy
 }
 
 func TestRangeSearchCases(t *testing.T) {
-	for _, tc := range []struct{ src, param, symbol string }{
-		{rangeFixture(), "values", "n"},
-		{strings.ReplaceAll(rangeFixture(), "values", "n"), "n", "m"},
-		{strings.NewReplacer("value :=", "n :=", "value ==", "n ==").Replace(rangeFixture()), "values", "m"},
-		{strings.NewReplacer("values", "n", "key", "m", "value", "N", "for i,", "for M,", "return i", "return M").Replace(rangeFixture()), "n", "k"},
+	for _, tc := range []struct{ name, src, param, symbol string }{
+		{"n", rangeFixture(), "values", "n"},
+		{"m", strings.ReplaceAll(rangeFixture(), "values", "n"), "n", "m"},
+		{"m, renamed value", strings.NewReplacer("value :=", "n :=", "value ==", "n ==").Replace(rangeFixture()), "values", "m"},
+		{"k", strings.NewReplacer("values", "n", "key", "m", "value", "N", "for i,", "for M,", "return i", "return M").Replace(rangeFixture()), "n", "k"},
 	} {
-		t.Run(tc.symbol, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			size := analysis.Dimension{Name: tc.param, Symbol: tc.symbol, Definition: tc.symbol + " = len(" + tc.param + ")"}
 			checkRangeSearch(t, tc.src, analysis.SearchRange, size)
 		})
 	}
+	t.Run("key on the left", func(t *testing.T) {
+		size := analysis.Dimension{Name: "values", Symbol: "n", Definition: "n = len(values)"}
+		swapped, _ := checkKeyFirst(t, rangeFixture(), "value", "key")
+		checkRangeSearch(t, swapped, analysis.SearchRange, size)
+	})
 }
 
 func TestRangeSearchGate(t *testing.T) {
@@ -132,7 +137,8 @@ func TestRangeSearchRefusesNeighbouringShapes(t *testing.T) {
 		{"another sentinel", []nestedFixtureOption{replace("return -1", "return 0")}},
 		{"assignment", []nestedFixtureOption{replace("package demo", "package demo\nvar i,value int"), replace("i, value :=", "i, value =")}},
 		{"another operator", []nestedFixtureOption{replace("value == key", "value != key")}},
-		{"reversed comparison", []nestedFixtureOption{replace("value == key", "key == value")}},
+		{"a reversed not equal", []nestedFixtureOption{replace("value == key", "key != value")}},
+		{"a reversed transformed operand", []nestedFixtureOption{replace("value == key", "key == value+1")}},
 		{"an if initializer", []nestedFixtureOption{
 			replace("if value == key {", "if v := value; v == key {"),
 		}},
@@ -215,7 +221,10 @@ func TestRangeMembership(t *testing.T) {
 		{"string", runes, analysis.SearchRuneRange, " in bytes"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			checkRangeSearch(t, tc.src, tc.strategy, analysis.Dimension{Name: "values", Symbol: "n", Definition: "n = len(values)" + tc.unit})
+			size := analysis.Dimension{Name: "values", Symbol: "n", Definition: "n = len(values)" + tc.unit}
+			checkRangeSearch(t, tc.src, tc.strategy, size)
+			swapped, _ := checkKeyFirst(t, tc.src, "value", "key")
+			checkRangeSearch(t, swapped, tc.strategy, size)
 			short := strings.ReplaceAll(tc.src, "values", "n")
 			checkRangeSearch(t, short, tc.strategy, analysis.Dimension{Name: "n", Symbol: "m", Definition: "m = len(n)" + tc.unit})
 			collisions := strings.NewReplacer("values", "n", "key", "m", "value", "N").Replace(tc.src)
@@ -286,6 +295,10 @@ func TestIndexedRangeSearch(t *testing.T) {
 	size := analysis.Dimension{Name: "values", Symbol: "n", Definition: "n = len(values)"}
 	checkRangeSearch(t, indexedRangeSource, analysis.SearchRange, size)
 	checkRangeSearch(t, indexedMembershipSource, analysis.SearchRange, size)
+	swapped, _ := checkKeyFirst(t, indexedRangeSource, "values[i]", "key")
+	checkRangeSearch(t, swapped, analysis.SearchRange, size)
+	swapped, _ = checkKeyFirst(t, indexedMembershipSource, "values[i]", "key")
+	checkRangeSearch(t, swapped, analysis.SearchRange, size)
 
 	rename := strings.NewReplacer(
 		"values []int", "n []int",
@@ -312,6 +325,14 @@ func TestIndexedRangeSearchRefusals(t *testing.T) {
 			"values[i]", "xs[i]",
 		).Replace(indexedRangeSource)},
 		{"a changed key", strings.Replace(indexedRangeSource, "values[i] == key", "values[i] == i", 1)},
+		{"a reversed wrong binding", strings.NewReplacer(
+			"package demo", "package demo\nvar xs []int",
+			"values[i] == key", "key == xs[i]",
+		).Replace(indexedRangeSource)},
+		{"a reversed key compared with itself", strings.Replace(indexedRangeSource, "values[i] == key", "key == key", 1)},
+		{"a reversed comparison at another index", strings.Replace(indexedRangeSource, "values[i] == key", "key == values[0]", 1)},
+		{"a reversed comparison against a call", strings.Replace(indexedRangeSource, "values[i] == key", "key == len(values)", 1)},
+		{"a reversed not equal", strings.Replace(indexedRangeSource, "values[i] == key", "key != values[i]", 1)},
 		{"another sentinel", strings.Replace(indexedRangeSource, "return -1", "return 0", 1)},
 		{"a shadowed index", strings.NewReplacer(
 			"for i := range values {", "for key := range values {",
@@ -371,18 +392,22 @@ var (
 	)
 )
 
-// TestByteRangeSearch covers the four well-typed byte range forms, the names
-// they may use and the len shadowing that cannot reach them.
+// TestByteRangeSearch covers the four well-typed byte range forms with the key on either
+// side of the equality, the names they may use and the len shadowing that cannot reach
+// them.
 func TestByteRangeSearch(t *testing.T) {
 	size := analysis.Dimension{Name: "data", Symbol: "n", Definition: "n = len(data) in bytes"}
-	for _, tc := range []struct{ name, src string }{
-		{"pair index", bytePairSource},
-		{"pair flag", byteFlagReplacement.Replace(bytePairSource)},
-		{"single index", byteIndexedReplacement.Replace(bytePairSource)},
-		{"single index flag", byteFlagReplacement.Replace(byteIndexedReplacement.Replace(bytePairSource))},
+	indexed := byteIndexedReplacement.Replace(bytePairSource)
+	for _, tc := range []struct{ name, src, operand string }{
+		{"pair index", bytePairSource, "b"},
+		{"pair flag", byteFlagReplacement.Replace(bytePairSource), "b"},
+		{"single index", indexed, "data[i]"},
+		{"single index flag", byteFlagReplacement.Replace(indexed), "data[i]"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			checkRangeSearch(t, tc.src, analysis.SearchByteRange, size)
+			swapped, _ := checkKeyFirst(t, tc.src, tc.operand, "key")
+			checkRangeSearch(t, swapped, analysis.SearchByteRange, size)
 		})
 	}
 	t.Run("collision names", func(t *testing.T) {
@@ -457,7 +482,16 @@ func Find(text string, key byte) int {
 			"package demo", "package demo\n\nvar i int\nvar b byte",
 			"i, b := range", "i, b = range",
 		).Replace(bytePairSource)},
-		{"a reversed comparison", strings.Replace(bytePairSource, "b == key", "key == b", 1)},
+		{"a reversed not equal", strings.Replace(bytePairSource, "b == key", "key != b", 1)},
+		{"a reversed transformed operand", strings.Replace(bytePairSource, "b == key", "key == b+1", 1)},
+		{"a reversed comparison over another slice", strings.NewReplacer(
+			"package demo", "package demo\n\nvar others []byte",
+			"data[i] == key", "key == others[i]",
+		).Replace(byteIndexedReplacement.Replace(bytePairSource))},
+		{"a reversed key compared with itself", strings.Replace(
+			byteIndexedReplacement.Replace(bytePairSource), "data[i] == key", "key == key", 1)},
+		{"a reversed string range with a byte key",
+			strings.Replace(stringByteRange, "text[i] == key", "key == text[i]", 1)},
 		{"a wrong returned index", strings.Replace(bytePairSource, "return i", "return i + 1", 1)},
 		{"another sentinel", strings.Replace(bytePairSource, "return -1", "return 0", 1)},
 		{"a swapped flag", strings.NewReplacer(
