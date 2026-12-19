@@ -39,7 +39,7 @@ func (a *analyzer) rangeSearchFacts(declaration *ast.FuncDecl) (SearchCases, boo
 	if want == nil {
 		return SearchCases{}, false
 	}
-	condition, ok := a.firstMatchGuard(loop.Body, want, token.EQL)
+	condition, ok := a.firstMatchOrSkip(loop.Body, want)
 	if !ok {
 		return SearchCases{}, false
 	}
