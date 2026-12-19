@@ -1,11 +1,6 @@
 package analysis_test
 
-import (
-	"strings"
-	"testing"
-
-	"github.com/hirebrianm/gobigo/internal/analysis"
-)
+import "testing"
 
 // TestGuardedSliceReturns covers the guard rule over slice descriptor results
 // alone and beside scalars, strings and other slices: a nil arm, an existing
@@ -67,27 +62,17 @@ func TestGuardedSliceReturns(t *testing.T) {
 		), conditionalBound, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			report, _ := analyzeSource(t, tc.src)
-			if report.IllTyped {
-				t.Fatalf("unexpected type errors: %v", report.TypeErrors)
-			}
-			result := checkGuardResult(t, report, tc.function, tc.want, tc.assumptions)
-			if len(result.Time.Evidence) == 0 {
-				t.Error("a supported bound carries no evidence")
-			}
-			if result.Space != nil {
-				t.Error("unexpected space measure")
-			}
+			checkGuardReturn(t, tc.src, tc.function, tc.want, tc.assumptions)
 		})
 	}
 }
 
 // TestGuardedSliceReturnsRefusals covers the slice positions the rule turns
-// away. Every fixture type-checks and keeps the guard the rule admits, so the
-// refused part is the expression itself: a value the rule does not read, a
-// base that is not existing storage, a bound it cannot cost, or a type that
-// is not the exact declared one. A lone map result is refused by its
-// signature before any expression is read.
+// away. Every fixture keeps the guard the rule admits, so the refused part is
+// the expression itself: a value the rule does not read, a base that is not
+// existing storage, a bound it cannot cost, or a type that is not the exact
+// declared one. A lone map result is refused by its signature before any
+// expression is read.
 func TestGuardedSliceReturnsRefusals(t *testing.T) {
 	for _, tc := range []struct{ name, function, src string }{
 		{"a slice literal", "Late", decl(
@@ -135,23 +120,14 @@ func TestGuardedSliceReturnsRefusals(t *testing.T) {
 		)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			report, _ := analyzeSource(t, tc.src)
-			if report.IllTyped {
-				t.Fatalf("fixture should be well typed, but is not: %v", report.TypeErrors)
-			}
-			result := declarationOf(t, report, tc.function)
-			if got := describeBound(result); got != boundUnknown {
-				t.Errorf("%s reports %s, want %s\n  reason: %s",
-					tc.function, got, boundUnknown, result.Reason)
-			}
+			checkGuardRefusal(t, tc.src, tc.function)
 		})
 	}
 }
 
 // TestGuardedSliceReturnsIllTyped isolates the malformed inputs: a slice
 // position holding a value of another type and a return whose count does not
-// match the declaration. The type error, not the rule, is the first thing
-// found.
+// match the declaration.
 func TestGuardedSliceReturnsIllTyped(t *testing.T) {
 	for _, tc := range []struct{ name, function, src string }{
 		{"a string where a slice is declared", "Bad", decl(
@@ -162,14 +138,7 @@ func TestGuardedSliceReturnsIllTyped(t *testing.T) {
 			`func Bad(nil string, x int) (int, []int) { if x < 0 { return 0, nil }; return x, nil }`)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			report, _ := analyzeSource(t, tc.src)
-			if !report.IllTyped || len(report.TypeErrors) == 0 {
-				t.Fatalf("the fixture should be ill typed, but is not: %v", report.TypeErrors)
-			}
-			result := declarationOf(t, report, tc.function)
-			if got := describeBound(result); got != boundUnknown {
-				t.Errorf("%s reports %s, want %s", tc.function, got, boundUnknown)
-			}
+			checkGuardIllTyped(t, tc.src, tc.function)
 		})
 	}
 }
@@ -214,23 +183,7 @@ func TestGuardedSliceReturnsEvidence(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			report, _ := analyzeSource(t, tc.src)
-			result := declarationOf(t, report, tc.function)
-			if !result.Time.Supported() {
-				t.Fatalf("bound = %s, want a supported bound\n  reason: %s",
-					describeBound(result), result.Reason)
-			}
-			proof := result.Reason + " " + strings.Join(result.Time.Evidence, " ")
-			for _, want := range tc.required {
-				if !strings.Contains(proof, want) {
-					t.Errorf("the proof lacks %q:\n%s", want, proof)
-				}
-			}
-			for _, forbidden := range tc.forbidden {
-				if strings.Contains(proof, forbidden) {
-					t.Errorf("the proof carries %q:\n%s", forbidden, proof)
-				}
-			}
+			checkGuardProof(t, tc.src, tc.function, tc.required, tc.forbidden)
 		})
 	}
 }
@@ -240,24 +193,5 @@ func TestGuardedSliceReturnsEvidence(t *testing.T) {
 // the returns keep the standalone results the ordinary rules give them.
 func TestGuardedSliceReturnsKeepScope(t *testing.T) {
 	src := decl(`func Take(data []byte, n int) ([]byte, bool) { if n < 0 || n > len(data) { return nil, false }; return data[:n:n], true }`)
-	report, _ := analyzeSource(t, src)
-	if got := describeBound(declarationOf(t, report, "Take")); got != conditionalBound {
-		t.Fatalf("the declaration reports %s, want %s", got, conditionalBound)
-	}
-	branch := findResult(t, report, src, analysis.TargetStatement, "if n < 0")
-	if branch == nil {
-		t.Fatal("no statement result for the guard of Take")
-	}
-	if got := describeBound(*branch); got != boundUnknown {
-		t.Errorf("the if statement reports %s, want it to stay unknown", got)
-	}
-	for _, anchor := range []string{`return nil, false`, "return data[:n:n], true"} {
-		stmt := findResult(t, report, src, analysis.TargetStatement, anchor)
-		if stmt == nil {
-			t.Fatalf("no statement result for %q", anchor)
-		}
-		if got := describeBound(*stmt); got != boundUnknown {
-			t.Errorf("the guarded return %q reports %s, want it to stay unknown", anchor, got)
-		}
-	}
+	checkGuardScope(t, src, "Take", conditionalBound, "if n < 0", `return nil, false`, "return data[:n:n], true")
 }

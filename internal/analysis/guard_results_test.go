@@ -1,14 +1,9 @@
 package analysis_test
 
-import (
-	"strings"
-	"testing"
+import "testing"
 
-	"github.com/hirebrianm/gobigo/internal/analysis"
-)
-
-// Check scalar returns across guard forms and the assumptions carried by
-// built-in operations and nil results.
+// TestGuardedScalarResultGroups covers scalar returns across guard forms and
+// the assumptions carried by built-in operations and nil results.
 func TestGuardedScalarResultGroups(t *testing.T) {
 	for _, tc := range []struct {
 		name, function, src, want string
@@ -51,17 +46,7 @@ func TestGuardedScalarResultGroups(t *testing.T) {
 		), establishedBound, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			report, _ := analyzeSource(t, tc.src)
-			if report.IllTyped {
-				t.Fatalf("unexpected type errors: %v", report.TypeErrors)
-			}
-			result := checkGuardResult(t, report, tc.function, tc.want, tc.assumptions)
-			if len(result.Time.Evidence) == 0 {
-				t.Error("a supported bound carries no evidence")
-			}
-			if result.Space != nil {
-				t.Error("unexpected space measure")
-			}
+			checkGuardReturn(t, tc.src, tc.function, tc.want, tc.assumptions)
 		})
 	}
 }
@@ -118,22 +103,13 @@ func TestGuardedScalarResultGroupsRefusals(t *testing.T) {
 		)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			report, _ := analyzeSource(t, tc.src)
-			if report.IllTyped {
-				t.Fatalf("fixture should be well typed, but is not: %v", report.TypeErrors)
-			}
-			result := declarationOf(t, report, tc.function)
-			if got := describeBound(result); got != boundUnknown {
-				t.Errorf("%s reports %s, want %s\n  reason: %s",
-					tc.function, got, boundUnknown, result.Reason)
-			}
+			checkGuardRefusal(t, tc.src, tc.function)
 		})
 	}
 }
 
 // TestGuardedScalarResultsIllTyped isolates the malformed inputs: a return
-// whose results do not match the declared types or count. The type error, not
-// the rule, is the first thing found.
+// whose results do not match the declared types or count.
 func TestGuardedScalarResultsIllTyped(t *testing.T) {
 	for _, tc := range []struct{ name, function, src string }{
 		{"a result of the wrong kind", "Bad", decl(
@@ -144,14 +120,7 @@ func TestGuardedScalarResultsIllTyped(t *testing.T) {
 			`func Pair(x int) (int, string) { if x < 0 { return 0, 1 }; return x, "ok" }`)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			report, _ := analyzeSource(t, tc.src)
-			if !report.IllTyped || len(report.TypeErrors) == 0 {
-				t.Fatalf("the fixture should be ill typed, but is not: %v", report.TypeErrors)
-			}
-			result := declarationOf(t, report, tc.function)
-			if got := describeBound(result); got != boundUnknown {
-				t.Errorf("%s reports %s, want %s", tc.function, got, boundUnknown)
-			}
+			checkGuardIllTyped(t, tc.src, tc.function)
 		})
 	}
 }
@@ -160,17 +129,7 @@ func TestGuardedScalarResultsIllTyped(t *testing.T) {
 // not move: the guard of a multi-result function stays unknown in isolation.
 func TestGuardedScalarResultGroupsKeepScope(t *testing.T) {
 	src := decl(`func First(xs []int) (int, bool) { if len(xs) == 0 { return 0, false }; return xs[0], true }`)
-	report, _ := analyzeSource(t, src)
-	if got := describeBound(declarationOf(t, report, "First")); got != conditionalBound {
-		t.Fatalf("the declaration reports %s, want %s", got, conditionalBound)
-	}
-	branch := findResult(t, report, src, analysis.TargetStatement, "if len(xs)")
-	if branch == nil {
-		t.Fatal("no statement result for the guard of First")
-	}
-	if got := describeBound(*branch); got != boundUnknown {
-		t.Errorf("the if statement reports %s, want it to stay unknown", got)
-	}
+	checkGuardScope(t, src, "First", conditionalBound, "if len(xs)")
 }
 
 // TestGuardedMixedResults covers the guard rule over a fixed list of unnamed
@@ -222,24 +181,13 @@ func TestGuardedMixedResults(t *testing.T) {
 		), establishedBound, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			report, _ := analyzeSource(t, tc.src)
-			if report.IllTyped {
-				t.Fatalf("unexpected type errors: %v", report.TypeErrors)
-			}
-			result := checkGuardResult(t, report, tc.function, tc.want, tc.assumptions)
-			if len(result.Time.Evidence) == 0 {
-				t.Error("a supported bound carries no evidence")
-			}
-			if result.Space != nil {
-				t.Error("unexpected space measure")
-			}
+			checkGuardReturn(t, tc.src, tc.function, tc.want, tc.assumptions)
 		})
 	}
 }
 
 // TestGuardedMixedResultsRefusals covers the mixed signatures and returns the
-// rule turns away. Every fixture type-checks, so no refusal comes from a
-// malformed source: the result list, an expression a string position cannot
+// rule turns away: the result list, an expression a string position cannot
 // take, or a cost the rules do not bound decides each one.
 func TestGuardedMixedResultsRefusals(t *testing.T) {
 	for _, tc := range []struct{ name, function, src string }{
@@ -290,15 +238,7 @@ func TestGuardedMixedResultsRefusals(t *testing.T) {
 		)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			report, _ := analyzeSource(t, tc.src)
-			if report.IllTyped {
-				t.Fatalf("fixture should be well typed, but is not: %v", report.TypeErrors)
-			}
-			result := declarationOf(t, report, tc.function)
-			if got := describeBound(result); got != boundUnknown {
-				t.Errorf("%s reports %s, want %s\n  reason: %s",
-					tc.function, got, boundUnknown, result.Reason)
-			}
+			checkGuardRefusal(t, tc.src, tc.function)
 		})
 	}
 }
@@ -329,23 +269,7 @@ func TestGuardedMixedResultsEvidence(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			report, _ := analyzeSource(t, tc.src)
-			result := declarationOf(t, report, tc.function)
-			if !result.Time.Supported() {
-				t.Fatalf("bound = %s, want a supported bound\n  reason: %s",
-					describeBound(result), result.Reason)
-			}
-			proof := result.Reason + " " + strings.Join(result.Time.Evidence, " ")
-			for _, want := range tc.required {
-				if !strings.Contains(proof, want) {
-					t.Errorf("the proof lacks %q:\n%s", want, proof)
-				}
-			}
-			for _, forbidden := range tc.forbidden {
-				if strings.Contains(proof, forbidden) {
-					t.Errorf("the proof carries %q:\n%s", forbidden, proof)
-				}
-			}
+			checkGuardProof(t, tc.src, tc.function, tc.required, tc.forbidden)
 		})
 	}
 }
@@ -355,24 +279,5 @@ func TestGuardedMixedResultsEvidence(t *testing.T) {
 // its returns keep the standalone cost the ordinary rules give them.
 func TestGuardedMixedResultsKeepScope(t *testing.T) {
 	src := decl(`func Present(s string) (string, bool) { if s == "" { return "", false }; return s, true }`)
-	report, _ := analyzeSource(t, src)
-	if got := describeBound(declarationOf(t, report, "Present")); got != establishedBound {
-		t.Fatalf("the declaration reports %s, want %s", got, establishedBound)
-	}
-	branch := findResult(t, report, src, analysis.TargetStatement, "if s ==")
-	if branch == nil {
-		t.Fatal("no statement result for the guard of Present")
-	}
-	if got := describeBound(*branch); got != boundUnknown {
-		t.Errorf("the if statement reports %s, want it to stay unknown", got)
-	}
-	for _, anchor := range []string{`return "", false`, "return s, true"} {
-		stmt := findResult(t, report, src, analysis.TargetStatement, anchor)
-		if stmt == nil {
-			t.Fatalf("no statement result for %q", anchor)
-		}
-		if got := describeBound(*stmt); got != boundUnknown {
-			t.Errorf("the mixed return %q reports %s, want it to stay unknown", anchor, got)
-		}
-	}
+	checkGuardScope(t, src, "Present", establishedBound, "if s ==", `return "", false`, "return s, true")
 }

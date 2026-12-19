@@ -1,11 +1,6 @@
 package analysis_test
 
-import (
-	"strings"
-	"testing"
-
-	"github.com/hirebrianm/gobigo/internal/analysis"
-)
+import "testing"
 
 // TestGuardedSubstringReturns covers the substring views a guarded string
 // result may take: one view beside other results, views on separate paths, an
@@ -61,26 +56,16 @@ func TestGuardedSubstringReturns(t *testing.T) {
 		), conditionalBound, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			report, _ := analyzeSource(t, tc.src)
-			if report.IllTyped {
-				t.Fatalf("unexpected type errors: %v", report.TypeErrors)
-			}
-			result := checkGuardResult(t, report, tc.function, tc.want, tc.assumptions)
-			if len(result.Time.Evidence) == 0 {
-				t.Error("a supported bound carries no evidence")
-			}
-			if result.Space != nil {
-				t.Error("unexpected space measure")
-			}
+			checkGuardReturn(t, tc.src, tc.function, tc.want, tc.assumptions)
 		})
 	}
 }
 
 // TestGuardedSubstringReturnsRefusals covers the views the rule turns away.
-// Every fixture type-checks, so each keeps the guard and the signature the rule
-// admits, and the refused part is the view itself: a base that is not existing
-// storage, a bound the rules cannot cost, an expression that is not a bare
-// view, or a result spelling the rule never admitted.
+// Each keeps the guard and the signature the rule admits, and the refused part
+// is the view itself: a base that is not existing storage, a bound the rules
+// cannot cost, an expression that is not a bare view, or a result spelling the
+// rule never admitted.
 func TestGuardedSubstringReturnsRefusals(t *testing.T) {
 	for _, tc := range []struct{ name, function, src string }{
 		{"a call base", "View", decl(
@@ -107,30 +92,15 @@ func TestGuardedSubstringReturnsRefusals(t *testing.T) {
 		)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			report, _ := analyzeSource(t, tc.src)
-			if report.IllTyped {
-				t.Fatalf("fixture should be well typed, but is not: %v", report.TypeErrors)
-			}
-			result := declarationOf(t, report, tc.function)
-			if got := describeBound(result); got != boundUnknown {
-				t.Errorf("%s reports %s, want %s\n  reason: %s",
-					tc.function, got, boundUnknown, result.Reason)
-			}
+			checkGuardRefusal(t, tc.src, tc.function)
 		})
 	}
 }
 
-// TestGuardedSubstringReturnsIllTyped covers the malformed view. The type
-// error, not the rule, is the first thing found.
+// TestGuardedSubstringReturnsIllTyped covers the malformed view.
 func TestGuardedSubstringReturnsIllTyped(t *testing.T) {
 	src := decl(`func Bad(s string) (string, bool) { if s == "" { return "", false }; return s[0:1:1], true }`)
-	report, _ := analyzeSource(t, src)
-	if !report.IllTyped || len(report.TypeErrors) == 0 {
-		t.Fatalf("the fixture should be ill typed, but is not: %v", report.TypeErrors)
-	}
-	if got := describeBound(declarationOf(t, report, "Bad")); got != boundUnknown {
-		t.Errorf("Bad reports %s, want %s", got, boundUnknown)
-	}
+	checkGuardIllTyped(t, src, "Bad")
 }
 
 // TestGuardedSubstringMixedReadsAndViews checks a declaration whose string
@@ -142,18 +112,10 @@ func TestGuardedSubstringMixedReadsAndViews(t *testing.T) {
 	if report.IllTyped {
 		t.Fatalf("unexpected type errors: %v", report.TypeErrors)
 	}
-	result := checkGuardResult(t, report, "Mix", conditionalBound, 1)
-	proof := result.Reason + " " + strings.Join(result.Time.Evidence, " ")
-	for _, want := range []string{"index", "bounds check", "constant work per explicit bound", "sharing the bytes"} {
-		if !strings.Contains(proof, want) {
-			t.Errorf("the proof lacks %q:\n%s", want, proof)
-		}
-	}
-	for _, forbidden := range []string{"in range", "in bounds", "allocat"} {
-		if strings.Contains(proof, forbidden) {
-			t.Errorf("the proof carries %q:\n%s", forbidden, proof)
-		}
-	}
+	checkGuardResult(t, report, "Mix", conditionalBound, 1)
+	checkGuardProof(t, src, "Mix",
+		[]string{"index", "bounds check", "constant work per explicit bound", "sharing the bytes"},
+		[]string{"in range", "in bounds", "allocat"})
 }
 
 // TestGuardedSubstringEvidence checks what the proof says. A view names the
@@ -180,23 +142,7 @@ func TestGuardedSubstringEvidence(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			report, _ := analyzeSource(t, tc.src)
-			result := declarationOf(t, report, tc.function)
-			if !result.Time.Supported() {
-				t.Fatalf("bound = %s, want a supported bound\n  reason: %s",
-					describeBound(result), result.Reason)
-			}
-			proof := result.Reason + " " + strings.Join(result.Time.Evidence, " ")
-			for _, want := range tc.required {
-				if !strings.Contains(proof, want) {
-					t.Errorf("the proof lacks %q:\n%s", want, proof)
-				}
-			}
-			for _, forbidden := range tc.forbidden {
-				if strings.Contains(proof, forbidden) {
-					t.Errorf("the proof carries %q:\n%s", forbidden, proof)
-				}
-			}
+			checkGuardProof(t, tc.src, tc.function, tc.required, tc.forbidden)
 		})
 	}
 }
@@ -206,24 +152,5 @@ func TestGuardedSubstringEvidence(t *testing.T) {
 // rules give them, and only the declaration covers the views.
 func TestGuardedSubstringKeepsScope(t *testing.T) {
 	src := decl(`func Split(s string, at int) (string, string, bool) { if at < 0 || at > len(s) { return s, "", false }; return s[:at], s[at:], true }`)
-	report, _ := analyzeSource(t, src)
-	if got := describeBound(declarationOf(t, report, "Split")); got != conditionalBound {
-		t.Fatalf("the declaration reports %s, want %s", got, conditionalBound)
-	}
-	branch := findResult(t, report, src, analysis.TargetStatement, "if at < 0")
-	if branch == nil {
-		t.Fatal("no statement result for the guard of Split")
-	}
-	if got := describeBound(*branch); got != boundUnknown {
-		t.Errorf("the if statement reports %s, want it to stay unknown", got)
-	}
-	for _, anchor := range []string{`return s, "", false`, "return s[:at], s[at:], true"} {
-		stmt := findResult(t, report, src, analysis.TargetStatement, anchor)
-		if stmt == nil {
-			t.Fatalf("no statement result for %q", anchor)
-		}
-		if got := describeBound(*stmt); got != boundUnknown {
-			t.Errorf("the guarded return %q reports %s, want it to stay unknown", anchor, got)
-		}
-	}
+	checkGuardScope(t, src, "Split", conditionalBound, "if at < 0", `return s, "", false`, "return s[:at], s[at:], true")
 }
