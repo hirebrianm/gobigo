@@ -181,6 +181,45 @@ Promoted fields, nested selectors, conversions and extra work stay
 outside the rule. The proof gives no guarantee about pointer validity,
 concurrency or how long the referenced data remains live.
 
+A setter can also store a callback in a direct field of the same function
+type. Save this as `callback.go` and run `gobigo explain callback.go`.
+
+```go
+package demo
+
+type Hook func(int) bool
+
+type Worker struct{ hook Hook }
+
+func (w *Worker) Install(h Hook) { w.hook = h }
+```
+
+GoBigO reports **conditional Θ(1)** per call to `Install` and per execution
+of the assignment. Both bounds assume that copying an existing function
+value takes constant time regardless of the data it captures. They cover
+only the store. Creating a closure or running the callback may cost more.
+
+Add a guard to see how the assumptions change.
+
+```go
+func (w *Worker) Guard(h Hook) {
+    if h != nil {
+        w.hook = h
+    }
+}
+```
+
+The bound for `Guard` also assumes that another file does not shadow
+[`nil`](branches.md#comparisons-with-nil). The assignment still carries
+only the copy assumption.
+
+The same receiver and body restrictions apply. The callback can have a
+named or anonymous function type, including an alias resolving to either.
+Its signature must have no receiver, type parameters or variadic parameter.
+Each parameter and result must be a fixed-width scalar or a descriptor.
+Instantiations of defined generic function types, method value expressions,
+conversions and calls in the setter stay outside the rule.
+
 ### Counting map entries
 
 `len` counts keys. Updating an existing key leaves the count unchanged,
