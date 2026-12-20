@@ -549,3 +549,39 @@ It does not follow calls or indexes to obtain the value. For an interface, the t
 asks whether the dynamic type is absent. If `var p *Node` has its zero value, then
 `p == nil` is true, while `any(p) == nil` is false because the interface holds a
 typed pointer. This rule does not cover that conversion or general interface equality.
+
+### Fixed-cost struct parameters
+
+A guarded function or method can take one or more locally defined structs
+by value. Save this example as `identity.go`.
+
+```go
+package demo
+
+// Identity names one account by two labels.
+type Identity struct {
+    Primary  string
+    Fallback string
+}
+
+// Preferred returns the primary label, or the fallback when it is empty.
+func Preferred(id Identity) string {
+    if id.Primary != "" {
+        return id.Primary
+    }
+    return id.Fallback
+}
+```
+
+Run `./bin/gobigo explain identity.go`. `Preferred` takes `Θ(1)` time per
+invocation. Passing `id` copies two string descriptors. Comparing `Primary`
+with the empty string takes a length check, and either return copies one
+descriptor. None of these operations scans the string contents. Comparing
+`id.Primary` with `id.Fallback` instead would leave the cost unknown.
+
+The checker must resolve the parameter to a non-generic named struct in the
+same package. An alias of that type also qualifies. Each field must be a
+fixed-width scalar or a fixed-size descriptor, even if the function never
+reads it. Arrays, nested structs and function fields fall outside this rule.
+So do anonymous structs, generic instances and malformed struct declarations.
+Separate reference parameters still need a direct comparison with `nil`.

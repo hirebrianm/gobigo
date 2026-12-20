@@ -107,7 +107,9 @@ func TestGuardReturnConstantTime(t *testing.T) {
 		{"func anonymous", boundUnknown},
 		{"func blanked", boundUnknown},
 		{"func indexed", boundUnknown},
-		{"func pointed", boundUnknown},
+		// A fixed-cost struct value parameter is copied by value, so the
+		// extended guard rule bounds this signature too.
+		{"func pointed", establishedBound},
 		{"func named", boundUnknown},
 		{"func listy", conditionalBound},
 		{"func broken", boundUnknown},
