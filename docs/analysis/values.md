@@ -134,6 +134,53 @@ stays unknown when GoBigO cannot bound `next()`. The rule requires a direct
 fixed-width scalar field on a struct in a slice. It does not prove that the
 index is in range or assign a cost to copying the whole struct.
 
+### Storing a descriptor into a receiver field
+
+A setter can store one reference or descriptor into one direct field of its
+receiver. Save this example as `setter.go` and run `gobigo explain setter.go`.
+
+```go
+package demo
+
+type Config struct{ Level int }
+
+type Worker struct{ config *Config }
+
+func (w *Worker) Set(c *Config) { w.config = c }
+```
+
+`Set` takes **Θ(1)** time on a valid receiver. The assignment copies one
+pointer at a fixed offset. Its cost is independent of the size of `Config`.
+GoBigO also recognizes two ways to skip the copy when the argument is nil.
+Add these methods to the same file.
+
+```go
+func (w *Worker) Enable(c *Config) {
+    if c != nil {
+        w.config = c
+    }
+}
+
+func (w *Worker) Configure(c *Config) {
+    if c == nil {
+        return
+    }
+    w.config = c
+}
+```
+
+For each guarded method the time per call is **conditional Θ(1)** because
+an unchecked file could shadow [`nil`](branches.md#comparisons-with-nil).
+The assignment itself takes **Θ(1)** each time it executes.
+
+The method must take a pointer receiver to a local non-generic struct,
+one named parameter and no results. It must store the parameter directly
+into a field of the same type. Pointers, strings, slices, maps, channels
+and interfaces qualify. Only types comparable with `nil` can use the guard.
+Promoted fields, nested selectors, conversions and extra work stay
+outside the rule. The proof gives no guarantee about pointer validity,
+concurrency or how long the referenced data remains live.
+
 ### Counting map entries
 
 `len` counts keys. Updating an existing key leaves the count unchanged,
