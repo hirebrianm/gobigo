@@ -69,6 +69,8 @@ const (
 	packageLenNamedShadowAssumption = "no file outside the checked set shadows the predeclared len"
 	packageCapShadowAssumption      = "no file outside the checked set shadows the predeclared cap"
 	packageNilShadowAssumption      = "no file outside the checked set shadows the predeclared nil"
+	packageMinShadowAssumption      = "no file outside the checked set shadows the predeclared min"
+	packageMaxShadowAssumption      = "no file outside the checked set shadows the predeclared max"
 )
 
 // Adjust reports after classification so the same rules apply in both
@@ -108,6 +110,10 @@ func scopeAssumptions(list []string) []string {
 			restated = packageLenNamedShadowAssumption
 		case capShadowAssumption:
 			restated = packageCapShadowAssumption
+		case minShadowAssumption:
+			restated = packageMinShadowAssumption
+		case maxShadowAssumption:
+			restated = packageMaxShadowAssumption
 		case nilShadowAssumption:
 			restated = packageNilShadowAssumption
 		default:

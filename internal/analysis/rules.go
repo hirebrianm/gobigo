@@ -297,12 +297,14 @@ func conditionalConstant(evidence []string, assumptions []string, reason string)
 }
 
 // Preserve the original wording for slice length alone. Name len when
-// cap or nil also appears. Keep first-use order and leave the assumption
-// keys used for composition unchanged.
+// cap, nil, min or max also appears. Keep first-use order and leave the
+// assumption keys used for composition unchanged.
 func statedAssumptions(assumptions []string) []string {
 	if !slices.Contains(assumptions, lenNamedShadowAssumption) &&
 		!slices.Contains(assumptions, capShadowAssumption) &&
-		!slices.Contains(assumptions, nilShadowAssumption) {
+		!slices.Contains(assumptions, nilShadowAssumption) &&
+		!slices.Contains(assumptions, minShadowAssumption) &&
+		!slices.Contains(assumptions, maxShadowAssumption) {
 		return assumptions
 	}
 	stated := []string(nil)
@@ -975,8 +977,8 @@ func isScalarUnary(op token.Token) bool {
 	}
 }
 
-// Resolve len and cap by object identity. A type named len or cap
-// denotes a conversion. Calls outside the modeled operations and
+// Resolve len, cap, min and max by object identity. A type named len, cap,
+// min or max denotes a conversion. Calls outside the modeled operations and
 // recognized scalar leaves keep an unknown cost.
 func (a *analyzer) classifyCall(call *ast.CallExpr) classification {
 	if class, ok := a.classifyModeledCall(call); ok {
@@ -1000,6 +1002,11 @@ func (a *analyzer) classifyCall(call *ast.CallExpr) classification {
 			return unknown(fmt.Sprintf("%s is not the predeclared built-in at this position; the name is shadowed here",
 				name))
 		}
+	}
+	// Only the universe built-in earns the selection rule; a shadowed min or
+	// max keeps the ordinary conversion and leaf dispatch below.
+	if name := ident.Name; (name == "min" || name == "max") && a.evidence.isBuiltin(ident) {
+		return a.classifyMinMax(name, call)
 	}
 	if a.evidence.isConversion(ident) {
 		return a.classifyConversion(ident, call)
