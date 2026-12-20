@@ -185,6 +185,54 @@ func TestCheckTypeCheckingGapNeverPasses(t *testing.T) {
 	requireTreeUnchanged(t, root, before)
 }
 
+// This file compiles. Without an importer, go/types cannot resolve
+// http.MethodGet and skips the value that uses label. Its unused-variable
+// diagnostic must still prevent a pass and leave Inc's finding intact.
+func TestCheckPackageTypeGapWithUnloadedImport(t *testing.T) {
+	root := workspace(t, map[string]string{
+		"header.go": "package demo\n\nimport \"net/http\"\n\nfunc Header(s string) map[string]string {\n\tlabel := s\n\treturn map[string]string{http.MethodGet: label}\n}\n\nfunc Inc(x int) int { return x + 1 }\n",
+	})
+	before := snapshotTree(t, root)
+	stdout, stderr, code := execute(t, "check", "--package", "--max-time="+budgetToken, "header.go")
+
+	if code != checkInconclusive {
+		t.Errorf("exit code = %d, want %d (stderr %q)", code, checkInconclusive, stderr)
+	}
+	// The gap is named once, on the diagnostic stream, at the file it concerns: a
+	// file the limited check reported a problem in cannot be certified, valid Go
+	// or not.
+	want := "gobigo: check: header.go: GoBigO's limited check reported 1 type error," +
+		" so the run cannot pass\n"
+	if stderr != want {
+		t.Errorf("stderr = %q, want %q", stderr, want)
+	}
+	flat := flatten(stdout)
+	// The import is a stated limitation of the evidence, not a defect in the file.
+	if !strings.Contains(flat, "header.go: analyzed with limitations:") ||
+		!strings.Contains(flat, "imports were not loaded: 1 import") {
+		t.Errorf("the import limitation is not stated:\n%s", stdout)
+	}
+	// Package mode states that an import this analysis never loaded limits type
+	// checking even for valid Go, without claiming which import caused the gap.
+	if !strings.Contains(flat, "imports were not loaded, so type checking is "+
+		"limited even for valid Go") {
+		t.Errorf("the package-mode limitation is not stated:\n%s", stdout)
+	}
+	// The tally counts the gap the diagnostic names.
+	if !strings.Contains(flat, "1 with a type-checking gap") {
+		t.Errorf("the gap is not counted:\n%s", stdout)
+	}
+	// Inc is untouched by the unresolved key and keeps its finding; the gap keeps
+	// the run from passing.
+	if !strings.Contains(flat, "func Inc") || !strings.Contains(flat, "1 within") {
+		t.Errorf("the independent declaration lost its finding:\n%s", stdout)
+	}
+	if strings.Contains(flat, "outcome: pass") {
+		t.Errorf("a run with a type-checking gap passed:\n%s", stdout)
+	}
+	requireTreeUnchanged(t, root, before)
+}
+
 // TestCheckNamesTheFileEachLimitationBelongsTo covers the attribution of the
 // limitation block: a run over several files states it once per file, so a block
 // that does not name its file cannot be told apart from another file's.

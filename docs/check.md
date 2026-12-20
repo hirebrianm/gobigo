@@ -283,10 +283,13 @@ outcome: inconclusive
 A separate stderr diagnostic explains the effect of the gap.
 
 ```text
-gobigo: check: illtyped.go: 1 type error in this file's own code, so no declaration in it is certified and the run cannot pass
+gobigo: check: illtyped.go: GoBigO's limited check reported 1 type error, so the run cannot pass
 ```
 
-The gap describes the evidence available in isolation. The package may still build.
+A type-checking gap can occur even when the package builds. For example,
+if a map literal uses an imported constant as a key, the checker may miss
+a variable use in the corresponding value. Neither mode loads imports.
+Independent findings still count, but the gap prevents a pass.
 
 ## Excluding expensive but necessary work
 
