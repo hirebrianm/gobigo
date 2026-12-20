@@ -264,9 +264,10 @@ const Close = "]"
 
 func Quote(s string) string { return Open + s + Close }
 func Mark(s string) string { return s + "!" }
+func Repeat(s string) string { return s + s }
 ```
 
-Both the function and the return statement take **conditional Θ(1 + n)**
+Each function and its return statement take **conditional Θ(1 + n)**
 time for `n = len(s)` in bytes. The model assumes that the result fits in
 a string, construction succeeds and materializing the result takes work
 proportional to the bytes copied.
@@ -282,12 +283,20 @@ and can be copied at most a fixed number of times under this model.
 | `"ab"` | 2 | `"[ab]"` | 4 |
 | `"a界"` | 4 | `"[a界]"` | 6 |
 
+`Repeat` returns `2n` bytes. In a nested expression like `(s + s) + "!"`,
+the outer join may copy the intermediate result again. The source fixes
+both the number of occurrences of `s` and the depth of the joins, so the
+time bound stays **conditional Θ(1 + n)**. An empty input still incurs
+constant overhead. This reasoning does not cover joins inside a loop
+whose iteration count depends on the input.
+
 The rule covers a non-generic free function with one named `string`
 parameter, one unnamed `string` result and a single return. The expression
-must use the parameter exactly once. Other operands must be string
-literals or named string constants, and at least one must be nonempty.
-Parentheses can group joins on either side. The rule excludes `s + ""`,
-`s + s`, mutable variables, calls and conversions.
+must use the parameter at least once. All other operands must be string
+literals or named string constants. If the parameter appears only once,
+at least one constant part must be nonempty. Parentheses can group joins
+on either side. The rule excludes `s + ""`, mutable variables, calls and
+conversions.
 
 GoBigO makes no prediction about allocation or storage reuse. A
 [constant-time budget](../check.md) stays inconclusive because the time

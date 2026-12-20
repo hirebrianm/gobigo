@@ -12,8 +12,9 @@ import (
 // stringConcatFile holds one positive fixture per supported shape, each on one
 // line so the shape it pins is readable at a glance. The parameter names n and
 // m pin the symbol the byte-length dimension picks when the parameter owns the
-// first choice, and the literals pin the unicode, empty, escaped and constant
-// parts the rule admits.
+// first choice, the literals pin the unicode, empty, escaped and constant
+// parts the rule admits, and the two repeated functions pin the source-fixed
+// repeats the rule admits, with and without a fixed part.
 const stringConcatFile = `package demo
 
 const open = "["
@@ -33,6 +34,8 @@ func AliasPart(s string) string { return aliasPart + s }
 func ParenLeft(s string) string { return ("[" + (s)) + "]" }
 func ParenRight(s string) string { return "[" + ((s + "!")) }
 func Deep(s string) string { return "[" + s + "]" + "?" + "!" }
+func Repeated(s string) string { return s + s + "!" }
+func RepeatOnly(s string) string { return s + s }
 `
 
 // TestStringConcatIsLinearInBothScopes checks the supported shapes in both
@@ -40,7 +43,9 @@ func Deep(s string) string { return "[" + s + "]" + "?" + "!" }
 // inclusive conditional Θ(1 + symbol) bound over the parameter's byte length,
 // with the dimension the QA byte-length check admits. Every fixture is
 // type-checked before its bound is asserted, and no result claims space, cases,
-// trip counts or any other foreign fact.
+// trip counts or any other foreign fact. The two repeated returns anchor on
+// source text no other fixture line contains, so each anchor resolves to its
+// own return even where one return is a prefix of another.
 func TestStringConcatIsLinearInBothScopes(t *testing.T) {
 	report, _ := analyzeSource(t, stringConcatFile)
 	if report.IllTyped {
@@ -59,6 +64,8 @@ func TestStringConcatIsLinearInBothScopes(t *testing.T) {
 		{"ParenLeft", "s", "n", `return ("[" + (s)) + "]"`},
 		{"ParenRight", "s", "n", `return "[" + ((s + "!"))`},
 		{"Deep", "s", "n", `return "[" + s + "]" + "?" + "!"`},
+		{"Repeated", "s", "n", `return s + s + "!"`},
+		{"RepeatOnly", "s", "n", "return s + s }"},
 	} {
 		want := "Θ(1 + " + tc.symbol + ")/conditional"
 		dim := analysis.Dimension{Name: tc.parameter, Symbol: tc.symbol,
@@ -115,14 +122,15 @@ func TestStringConcatLeavesExpressionsUnknown(t *testing.T) {
 		t.Fatalf("unexpected type errors: %v", report.TypeErrors)
 	}
 	// The supported targets are exactly the fixture's declarations and its
-	// twelve sole returns. Each fixture function owns one line, so a supported
-	// statement must sit on a supported declaration's line. An expression
-	// inside a proved tree, when the report carries one, keeps the ordinary
-	// rules' unknown outcome and is never a supported target here.
+	// fourteen sole returns. Each fixture function owns one line, so a
+	// supported statement must sit on a supported declaration's line. An
+	// expression inside a proved tree, when the report carries one, keeps the
+	// ordinary rules' unknown outcome and is never a supported target here.
 	fixtures := map[string]bool{
 		"Quote": true, "Mark": true, "OwnsN": true, "OwnsM": true, "Unicode": true,
 		"Escaped": true, "EmptyPart": true, "ConstPart": true, "AliasPart": true,
 		"ParenLeft": true, "ParenRight": true, "Deep": true,
+		"Repeated": true, "RepeatOnly": true,
 	}
 	declared := map[int]string{}
 	returns := 0
@@ -153,13 +161,75 @@ func TestStringConcatLeavesExpressionsUnknown(t *testing.T) {
 	}
 }
 
+// Group repeats n across nested joins with an empty constant. Both targets
+// must use m for the byte length and account for intermediate copies.
+// A mutable operand, a slice expression or a second input prevents the proof.
+func TestStringConcatRepeatedBoundaries(t *testing.T) {
+	const repeatedFile = `package demo
+
+const empty = ""
+
+var dynamic string
+
+func Group(n string) string { return (n + empty) + (n + n) }
+func Extra(s string) string { return s + s + dynamic }
+func Slice(s string) string { return s + s[:] + s }
+func Dynamic(s, t string) string { return s+t+s }
+`
+	report, _ := analyzeSource(t, repeatedFile)
+	if report.IllTyped {
+		t.Fatalf("unexpected type errors: %v", report.TypeErrors)
+	}
+	dim := analysis.Dimension{Name: "n", Symbol: "m", Definition: "m = len(n) in bytes"}
+	declaration := declarationOf(t, report, "Group")
+	closing := wantResult(t, report, repeatedFile, analysis.TargetStatement,
+		"return (n + empty) + (n + n)")
+	for _, result := range []analysis.Result{declaration, closing} {
+		if got := describeBound(result); got != "Θ(1 + m)/conditional" {
+			t.Errorf("Group: bound = %s, want Θ(1 + m)/conditional\n  reason: %s",
+				got, result.Reason)
+			continue
+		}
+		if result.Time.Growth != analysis.GrowthLinear || result.Time.Dimension != dim {
+			t.Errorf("Group: growth or dimension = %v %+v, want linear %+v",
+				result.Time.Growth, result.Time.Dimension, dim)
+		}
+		assumptions := strings.Join(result.Time.Assumptions, " | ")
+		if len(result.Time.Assumptions) != 2 ||
+			!strings.Contains(assumptions, "completes successfully") ||
+			!strings.Contains(assumptions, "byte-copy cost model") {
+			t.Errorf("Group: assumptions do not pair the build with the cost model: %v",
+				result.Time.Assumptions)
+		}
+		if result.Space != nil || carriesAForeignFact(result) {
+			t.Errorf("Group: unexpected space or foreign facts")
+		}
+		proof := result.Reason + " " + strings.Join(result.Time.Evidence, " ")
+		for _, phrase := range []string{"source-fixed", "byte-copy", "matched from below",
+			"empty input still pays", "at least two", "zero or more fixed bytes",
+			"enclosing join"} {
+			if !strings.Contains(proof, phrase) {
+				t.Errorf("Group: the proof lacks %q:\n%s", phrase, proof)
+			}
+		}
+		if strings.Contains(proof, "positive source-fixed number of bytes") {
+			t.Errorf("Group: the proof claims a positive constant part for a repeat:\n%s", proof)
+		}
+	}
+	for _, name := range []string{"Extra", "Slice", "Dynamic"} {
+		result := declarationOf(t, report, name)
+		if got := describeBound(result); got != boundUnknown {
+			t.Errorf("%s: declaration reports %s, want it to stay unknown\n  reason: %s",
+				name, got, result.Reason)
+		}
+	}
+}
+
 // stringConcatRefusals holds the well-typed shapes the rule turns away. Where
 // the refusal is about the tree, the fixture keeps the signature the rule
 // admits, so the refused part is a leaf, the body or a spelling. The package
 // level var is the sibling of the constants the positive file uses: a var's
-// value can change, so it is runtime storage and not a fixed part. Repeated
-// keeps one fixed part beside the two occurrences, so the refusal isolates
-// the repeated parameter.
+// value can change, so it is runtime storage and not a fixed part.
 const stringConcatRefusals = `package demo
 
 type Rank int
@@ -171,8 +241,6 @@ func Wrap(x string) string { return x }
 
 func NoOp(s string) string { return s + "" }
 func NoOpLeft(s string) string { return "" + s }
-func Repeated(s string) string { return s + s + "!" }
-func RepeatOnly(s string) string { return s + s }
 func Global(s string) string { return held + s }
 func Called(s string) string { return Wrap(s) + "!" }
 func Converted(s string) string { return string(rune(len("A"))) + s }
@@ -198,7 +266,7 @@ func TestStringConcatRefusalsStayUnknown(t *testing.T) {
 		t.Fatalf("unexpected type errors: %v", report.TypeErrors)
 	}
 	for _, name := range []string{
-		"NoOp", "NoOpLeft", "Repeated", "RepeatOnly", "Global", "Called", "Converted", "Hidden",
+		"NoOp", "NoOpLeft", "Global", "Called", "Converted", "Hidden",
 		"Quote", "Generic", "Blank", "NamedResult", "Second", "TwoParams", "Vargs",
 		"AliasedResult", "AliasedParam",
 	} {

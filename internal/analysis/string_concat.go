@@ -8,20 +8,31 @@ import (
 )
 
 // composeStringConcat proves a conditional Θ(1 + n) for a declaration that
-// joins one string parameter with source-fixed string parts.
+// joins one string parameter with source-fixed string parts, or repeats that
+// parameter a source-fixed number of times.
 //
 //	func Quote(s string) string { return "[" + s + "]" }
 //	func Mark(s string) string { return s + "!" }
+//	func Repeat(s string) string { return s + s }
 //
 // The + tree is fixed by the source: it holds the parameter exactly once, by
-// the checker's own variable identity, plus one or more string literals or
-// checked string constants, at least one of them non-empty. The source
+// the checker's own variable identity, beside one or more string literals or
+// checked string constants of which at least one is non-empty, or it holds the
+// parameter two or more times, with or without fixed parts. The source
 // therefore fixes the number of joins, and the byte-copy cost model
-// materializes the result with at most one copy of each operand per join. The
-// result runs n bytes of the input plus a positive source-fixed number of
-// bytes, and materializing the non-empty dynamic part is required, so the
-// linear work is matched from below. An empty input still pays the constant
-// overhead of the joins, the copies and the return.
+// materializes the result with at most one copy of each operand per join. A
+// single occurrence beside a positive fixed part runs n bytes of the input
+// plus a positive source-fixed number of bytes, and materializing the
+// non-empty dynamic part is required, so the linear work is matched from
+// below. Two or more occurrences run a fixed number k >= 2 of copies of the
+// input in the result plus zero or more fixed bytes: a nonempty input
+// materializes at least its n bytes, and an empty input still pays the
+// constant overhead of the joins, the copies and the return. The result holds
+// k copies of the input, but each enclosing join copies its operands, so an
+// occurrence's bytes are copied at most once per enclosing join and an input
+// byte is copied at most k times the maximum join depth; the source fixes both
+// k and the depth. The linear work is matched from below in every admitted
+// shape.
 //
 // The bound is conditional on both a successful construction whose result the
 // string representation can hold and the explicit byte-copy cost model. It
@@ -38,10 +49,15 @@ func (a *analyzer) composeStringConcat(declaration *ast.FuncDecl) (classificatio
 		return classification{}, false
 	}
 	facts, ok := a.concatLeaves(closing.Results[0], parameter)
-	// The parameter appears exactly once and the fixed parts hold at least one
-	// non-empty byte: an empty-only addition is a no-op, and a second parameter
-	// occurrence is a different work shape this rule does not model.
-	if !ok || facts.parameter != 1 || facts.parts < 1 || !facts.nonempty {
+	if !ok {
+		return classification{}, false
+	}
+	// The tree must hold the parameter once beside a positive fixed part, or
+	// two or more times with or without fixed parts. A single occurrence whose
+	// fixed parts are all empty is a no-op, and a tree that never holds the
+	// parameter proves nothing about it.
+	repeated := facts.parameter >= 2
+	if !repeated && (facts.parameter != 1 || facts.parts < 1 || !facts.nonempty) {
 		return classification{}, false
 	}
 	dimension := concatDimension(parameter)
@@ -49,9 +65,11 @@ func (a *analyzer) composeStringConcat(declaration *ast.FuncDecl) (classificatio
 	// slice or reason is shared between the declaration and the return. The walk
 	// visits the return after the declaration, so the memo is written here.
 	a.statements[closing] = conditionalLinear(
-		concatEvidence(dimension), concatAssumptions(), dimension, concatReturnReason(dimension))
+		concatEvidence(dimension, repeated), concatAssumptions(), dimension,
+		concatReturnReason(dimension, repeated))
 	return conditionalLinear(
-		concatEvidence(dimension), concatAssumptions(), dimension, concatDeclarationReason(dimension)), true
+		concatEvidence(dimension, repeated), concatAssumptions(), dimension,
+		concatDeclarationReason(dimension, repeated)), true
 }
 
 // concatShape returns the parameter object and the sole return statement of a
@@ -107,8 +125,9 @@ type concatFacts struct {
 // of untyped string or of the identical predeclared string type, an alias of
 // it included. A rune, a call, a conversion, an index, a variable, a constant
 // of another type and every other form is refused, which is what keeps hidden
-// work out of the tree. The joins are source-fixed operations; the count never
-// treats the tree as a repeated data-dependent concatenation.
+// work out of the tree. The joins are source-fixed operations; the count
+// records every occurrence of the parameter, so a repeated tree is counted as
+// fixed joins and never as a loop over the data.
 func (a *analyzer) concatLeaves(expr ast.Expr, parameter *types.Var) (concatFacts, bool) {
 	node := ast.Unparen(expr)
 	if binary, ok := node.(*ast.BinaryExpr); ok {
@@ -204,11 +223,28 @@ func concatAssumptions() []string {
 // concatEvidence names what either target's bound rests on: the source-fixed
 // tree and its joins, the copies the model makes of each operand at each join,
 // the result's length over the input, the lower bound the dynamic part
-// supplies, and the overhead an empty input still pays. It builds a fresh
-// slice per call, so the declaration and its return never share one.
-func concatEvidence(dimension Dimension) []string {
+// supplies, and the overhead an empty input still pays. A repeated tree states
+// the fixed copies the source holds instead of the single occurrence's
+// positive fixed part, and claims no positive constant byte of its own. It
+// builds a fresh slice per call, so the declaration and its return never share
+// one.
+func concatEvidence(dimension Dimension, repeated bool) []string {
+	if repeated {
+		return []string{
+			"the source fixes the + tree and its joins, so the number of joins is source-fixed",
+			"the byte-copy model makes at most one copy of each operand at each individual join",
+			"the result holds a fixed number of copies of the input, at least two, " +
+				"plus zero or more fixed bytes",
+			"for nonempty input the model materializes at least " + dimension.Symbol +
+				" input bytes, so the linear work is matched from below",
+			"each occurrence's bytes are copied at most once per enclosing join, so the copies of " +
+				"each input byte are bounded by the number of occurrences times the maximum join " +
+				"depth, both source-fixed",
+			"an empty input still pays the constant overhead of the joins, the copies and the return",
+		}
+	}
 	return []string{
-		"the source fixes the + tree and its joins, so the number of copies is source-fixed",
+		"the source fixes the + tree and its joins, so the number of joins is source-fixed",
 		"the byte-copy model makes at most one copy of each operand at each individual join",
 		"the result is " + dimension.Symbol + " input bytes plus a positive source-fixed number of bytes",
 		"materializing those bytes is required, so the linear work is matched from below",
@@ -216,12 +252,21 @@ func concatEvidence(dimension Dimension) []string {
 	}
 }
 
-func concatDeclarationReason(dimension Dimension) string {
+func concatDeclarationReason(dimension Dimension, repeated bool) string {
+	if repeated {
+		return "the declaration repeats the string parameter a source-fixed number of times, at least twice, " +
+			"with or without fixed parts into one result, so each invocation takes Θ(1 + " +
+			dimension.Symbol + ") under the byte-copy model"
+	}
 	return "the declaration joins the string parameter with source-fixed parts into one result, " +
 		"so each invocation takes Θ(1 + " + dimension.Symbol + ") under the byte-copy model"
 }
 
-func concatReturnReason(dimension Dimension) string {
+func concatReturnReason(dimension Dimension, repeated bool) string {
+	if repeated {
+		return "the return hands back the concatenation the same source-fixed repeated + tree built, " +
+			"Θ(1 + " + dimension.Symbol + ") under the byte-copy model"
+	}
 	return "the return hands back the concatenation the same source-fixed + tree built, " +
 		"Θ(1 + " + dimension.Symbol + ") under the byte-copy model"
 }
