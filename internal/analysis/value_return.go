@@ -30,6 +30,13 @@ func (a *analyzer) composeValueReturn(declaration *ast.FuncDecl) (classification
 	if !a.valueReturnInputs(declaration, function) {
 		return classification{}, false
 	}
+	// A keyed struct literal constructs one value of fixed cost; the constructor
+	// rule charges its initialization and its one-pointer return. Everything the
+	// constructor rule refuses falls through to the address branch unchanged.
+	if a.structConstructorProof(function, closing) {
+		a.statements[closing] = structConstructorCost(structConstructorReturnReason)
+		return structConstructorCost(structConstructorDeclarationReason), true
+	}
 	if address, isAddress := closing.Results[0].(*ast.UnaryExpr); isAddress && address.Op == token.AND {
 		if !a.addressReturnProof(function.Signature().Results().At(0).Type(), address) {
 			return classification{}, false

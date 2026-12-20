@@ -1,0 +1,315 @@
+package analysis_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/hirebrianm/gobigo/internal/analysis"
+	"github.com/hirebrianm/gobigo/internal/source"
+	"github.com/hirebrianm/gobigo/internal/syntax"
+)
+
+// structConstructorHeader holds the types the positive fixtures build. Every field
+// of every type is a fixed-size scalar or descriptor, so all of them are within
+// the rule whether the literal names the field or omits it.
+const structConstructorHeader = `type Failure struct {
+	Who   string
+	Code  int
+	Cause error
+}
+type Flag struct{ On bool }
+type Box struct {
+	Name string
+	Tags []string
+	Next *Flag
+}
+type Wide struct{ Total int64 }
+type Rate struct{ Value float32 }
+type OnOff bool
+type Switch struct{ Active OnOff }
+type Payload struct{ Data any }
+`
+
+// TestStructConstructorConditional covers the constructors the rule proves, none
+// of them established: the full-key example over a string, an int and an error,
+// an any parameter kept as the field's own interface value, the predeclared
+// boolean example, partial literals that omit descriptor fields, and untyped
+// literals the checker takes as the field's own type. Each fixture is well typed
+// on its own, each proof is conditional on the storage precondition, carries
+// evidence for the fixed initialization, and claims no space, and each return
+// carries the same conditional bound.
+func TestStructConstructorConditional(t *testing.T) {
+	for _, tc := range []struct{ name, declaration string }{
+		{"NewFailure", "func NewFailure(who string, code int, cause error) *Failure { return &Failure{Who: who, Code: code, Cause: cause} }"},
+		{"Disabled", "func Disabled() *Flag { return &Flag{On: false} }"},
+		{"Enabled", "func Enabled() *Flag { return &Flag{On: true} }"},
+		{"Partial", "func Partial(who string) *Failure { return &Failure{Who: who} }"},
+		{"Tagged", "func Tagged(name string, tags []string) *Box { return &Box{Name: name, Tags: tags} }"},
+		{"Pinned", "func Pinned(flag *Flag) *Box { return &Box{Next: flag} }"},
+		{"Totalled", "func Totalled() *Wide { return &Wide{Total: 5} }"},
+		{"DefaultRate", "func DefaultRate() *Rate { return &Rate{Value: 0.5} }"},
+		{"Switched", "func Switched(on OnOff) *Switch { return &Switch{Active: on} }"},
+		{"Flipped", "func Flipped() *Switch { return &Switch{Active: true} }"},
+		{"Packed", "func Packed(v any) *Payload { return &Payload{Data: v} }"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := decl(structConstructorHeader, tc.declaration)
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped {
+				t.Fatalf("fixture is ill typed: %v", report.TypeErrors)
+			}
+			result := declarationOf(t, report, tc.name)
+			if got := describeBound(result); got != conditionalBound {
+				t.Fatalf("bound = %s, want %s\n  reason: %s", got, conditionalBound, result.Reason)
+			}
+			if result.Time.Certainty != analysis.CertaintyConditional {
+				t.Errorf("certainty = %v, want conditional", result.Time.Certainty)
+			}
+			if len(result.Time.Assumptions) != 1 || !strings.Contains(result.Time.Assumptions[0], "obtaining storage") ||
+				!strings.Contains(result.Time.Assumptions[0], "constant time") {
+				t.Errorf("assumptions = %v, want the one storage precondition", result.Time.Assumptions)
+			}
+			if result.Space != nil || carriesAForeignFact(result) || len(result.Time.Evidence) == 0 {
+				t.Errorf("carried facts or missing evidence: %+v", result)
+			}
+			joined := strings.Join(result.Time.Evidence, " ")
+			for _, part := range []string{"no other work", "explicit key", "zero value",
+				"fixed number of copies", "traverses none", "one pointer"} {
+				if !strings.Contains(joined, part) {
+					t.Errorf("evidence lacks %q: %s", part, joined)
+				}
+			}
+			for _, forbidden := range []string{"allocat", "heap", "escap", "safety", "budget"} {
+				if strings.Contains(joined+result.Reason, forbidden) {
+					t.Errorf("proof claims %q: %s %s", forbidden, result.Reason, joined)
+				}
+			}
+			statement := wantResult(t, report, src, analysis.TargetStatement, "return &")
+			if got := describeBound(statement); got != conditionalBound {
+				t.Errorf("return bound = %s, want %s\n  reason: %s", got, conditionalBound, statement.Reason)
+			}
+			if len(statement.Time.Assumptions) != 1 || carriesAForeignFact(statement) {
+				t.Errorf("the return carries %+v", statement)
+			}
+		})
+	}
+}
+
+// TestStructConstructorProofTargets pins where the proof lands and what each
+// target says: the declaration and its one return each carry the conditional
+// bound with their own wording and their own evidence storage, and no other
+// target earns a bound.
+func TestStructConstructorProofTargets(t *testing.T) {
+	src := decl(structConstructorHeader, "func Disabled() *Flag { return &Flag{On: false} }")
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("fixture is ill typed: %v", report.TypeErrors)
+	}
+	fn := resultAt(t, report, src, "func Disabled")
+	ret := resultAt(t, report, src, "return &Flag")
+	for _, result := range []analysis.Result{fn, ret} {
+		if got := describeBound(result); got != conditionalBound {
+			t.Errorf("bound = %s, want %s\n  reason: %s", got, conditionalBound, result.Reason)
+			continue
+		}
+		if result.Time.Certainty != analysis.CertaintyConditional || len(result.Time.Assumptions) != 1 ||
+			!strings.Contains(result.Time.Assumptions[0], "obtaining storage") {
+			t.Errorf("certainty or assumptions wrong: %+v", result.Time)
+		}
+		if len(result.Time.Evidence) == 0 || result.Space != nil || carriesAForeignFact(result) {
+			t.Errorf("carried facts or missing evidence: %+v", result)
+		}
+	}
+	if !strings.Contains(fn.Reason, "keyed struct literal") {
+		t.Errorf("declaration reason %q does not name the shape", fn.Reason)
+	}
+	if !strings.Contains(ret.Reason, "one pointer") {
+		t.Errorf("return reason %q does not name the one pointer", ret.Reason)
+	}
+	if len(fn.Time.Evidence) == 0 || len(ret.Time.Evidence) == 0 {
+		t.Error("a target carries no evidence")
+	} else if fn.Reason == ret.Reason || &fn.Time.Evidence[0] == &ret.Time.Evidence[0] {
+		t.Error("declaration and return share a reason or evidence storage")
+	}
+	supported := 0
+	for _, result := range report.Results {
+		if result.Supported() {
+			supported++
+		}
+	}
+	if supported != 2 {
+		t.Errorf("%d supported results, want the declaration and its return:\n%s", supported, dumpResults(report))
+	}
+}
+
+// TestStructConstructorDescriptorClaims pins what the proof says about the data a
+// descriptor field refers to. The literal copies the descriptors themselves and
+// hands back one pointer; it claims no measure of the storage, no escape and no
+// allocation, and it traverses none of the data behind a field.
+func TestStructConstructorDescriptorClaims(t *testing.T) {
+	src := decl(structConstructorHeader,
+		"func Tagged(name string, tags []string) *Box { return &Box{Name: name, Tags: tags} }")
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("fixture is ill typed: %v", report.TypeErrors)
+	}
+	for _, target := range []struct {
+		kind   analysis.TargetKind
+		anchor string
+	}{
+		{analysis.TargetFunction, "func Tagged"},
+		{analysis.TargetStatement, "return &Box"},
+	} {
+		result := wantResult(t, report, src, target.kind, target.anchor)
+		if got := describeBound(result); got != conditionalBound {
+			t.Fatalf("%s: bound = %s, want %s", target.anchor, got, conditionalBound)
+		}
+		if result.Space != nil || carriesAForeignFact(result) {
+			t.Errorf("%s: carried a storage or foreign fact: %+v", target.anchor, result)
+		}
+		joined := strings.Join(result.Time.Evidence, " ")
+		if !strings.Contains(joined, "traverses none of the data a field refers to") {
+			t.Errorf("%s: evidence omits the traversal claim: %s", target.anchor, joined)
+		}
+		for _, forbidden := range []string{"allocat", "heap", "escap", "safety", "measure"} {
+			if strings.Contains(joined+result.Reason, forbidden) {
+				t.Errorf("%s: proof carries %q", target.anchor, forbidden)
+			}
+		}
+	}
+}
+
+// TestStructConstructorRefusals covers the well-typed near misses: the empty and
+// positional literals the older rules already refused, values that are not the
+// function's own parameters of the field's exact type, a method, and the
+// signatures and result shapes the rule does not read. Each fixture is well typed
+// on its own, so the refusals are the rule's, not the checker's.
+func TestStructConstructorRefusals(t *testing.T) {
+	const header = "type Box struct{ Name string }"
+	for _, tc := range []struct{ name, src, anchor string }{
+		{"empty literal", decl(header, `func Empty() *Box { return &Box{} }`), "func Empty"},
+		{"positional element", decl(header, `func Unkeyed(name string) *Box { return &Box{name} }`), "func Unkeyed"},
+		{"package variable", decl(header, `var who = "alpha"`,
+			`func FromGlobal() *Box { return &Box{Name: who} }`), "func FromGlobal"},
+		{"shadowing constant", decl(header, `const Name = "alpha"`,
+			`func Shadowed() *Box { return &Box{Name: Name} }`), "func Shadowed"},
+		{"shadowed true", decl("type Flag struct{ On bool }",
+			`const true = false`, `func ShadowedTrue() *Flag { return &Flag{On: true} }`), "func ShadowedTrue"},
+		{"shadowed false", decl("type Flag struct{ On bool }",
+			`const false = true`, `func ShadowedFalse() *Flag { return &Flag{On: false} }`), "func ShadowedFalse"},
+		{"field selector", decl(header, `func FromField(b *Box) *Box { return &Box{Name: b.Name} }`), "func FromField"},
+		{"call result", decl(header, `func FromCall() *Box { return &Box{Name: label()} }`,
+			`func label() string { return "x" }`), "func FromCall"},
+		{"conversion", decl("type Counted struct{ Code int }",
+			`func Converted(n int) *Counted { return &Counted{Code: int(n)} }`), "func Converted"},
+		{"concatenated value", decl(header,
+			`func Joined() *Box { return &Box{Name: "a" + "b"} }`), "func Joined"},
+		{"predeclared nil", decl("type ErrBox struct{ Cause error }",
+			`func NoCause() *ErrBox { return &ErrBox{Cause: nil} }`), "func NoCause"},
+		{"widened interface", decl(
+			"type Reader interface{ Read() }", "type FullReader interface{ Read(); Close() }",
+			"type ReadBox struct{ R Reader }",
+			`func Widened(fr FullReader) *ReadBox { return &ReadBox{R: fr} }`), "func Widened"},
+		{"numeric literal into any", decl("type Payload struct{ Data any }",
+			`func Boxed() *Payload { return &Payload{Data: 42} }`), "func Boxed"},
+		{"boolean literal into any", decl("type Payload struct{ Data any }",
+			`func Flagged() *Payload { return &Payload{Data: true} }`), "func Flagged"},
+		{"string literal into any", decl("type Payload struct{ Data any }",
+			`func Quoted() *Payload { return &Payload{Data: "x"} }`), "func Quoted"},
+		{"int parameter into any", decl("type Payload struct{ Data any }",
+			`func Wrapped(v int) *Payload { return &Payload{Data: v} }`), "func Wrapped"},
+		{"method receiver", decl(header,
+			`func (b *Box) With(name string) *Box { return &Box{Name: name} }`), "func (b *Box) With"},
+		{"named result", decl("type Flag struct{ On bool }",
+			`func Named() (out *Flag) { return &Flag{On: false} }`), "func Named"},
+		{"two results", decl("type Flag struct{ On bool }",
+			`func Two() (*Flag, error) { return &Flag{On: false}, nil }`), "func Two"},
+		{"variadic parameter", decl(header,
+			`func Varied(names ...string) *Box { return &Box{Name: names[0]} }`), "func Varied"},
+		{"anonymous struct", `package demo
+
+func Anon() *struct{ Name string } { return &struct{ Name string }{Name: "x"} }
+`, "func Anon"},
+		{"generic instantiation", decl("type Slot[T any] struct{ V T }",
+			`func NewSlot(v int) *Slot[int] { return &Slot[int]{V: v} }`), "func NewSlot"},
+		{"non-struct named type", decl("type Names []string",
+			`func Made() *Names { return &Names{"a"} }`), "func Made"},
+		{"named pointer result", decl(header, "type PtrBox *Box",
+			`func Ptred() PtrBox { return &Box{Name: "x"} }`), "func Ptred"},
+		{"array field omitted", decl("type Padded struct{ Name string; Data [8]byte }",
+			`func Built(name string) *Padded { return &Padded{Name: name} }`), "func Built"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, tc.src)
+			if report.IllTyped {
+				t.Fatalf("fixture should be well typed: %v", report.TypeErrors)
+			}
+			wantNoCarriedFacts(t, wantAt(t, report, tc.src, analysis.TargetFunction, tc.anchor, boundUnknown))
+		})
+	}
+}
+
+// TestStructConstructorMalformedSpecs keeps the checker's diagnostics apart from
+// the rule's refusals: a spec the checker rejects still yields recovered fields,
+// and the indexed diagnostic is what turns the proof away, with the declaration
+// left unknown.
+func TestStructConstructorMalformedSpecs(t *testing.T) {
+	for _, tc := range []struct{ name, src string }{
+		{"duplicate field", decl("type R struct{ Name string; X int; X string }",
+			`func Build(name string) *R { return &R{Name: name} }`)},
+		{"unresolved field type", decl("type R struct{ Name string; Bad Missing }",
+			`func Build(name string) *R { return &R{Name: name} }`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkGuardIllTyped(t, tc.src, "Build")
+		})
+	}
+}
+
+// TestStructConstructorPackageOrder pins that the proof does not depend on
+// declaration or file order: the type may follow the function in one file, or sit
+// in a sibling that sorts before or after it. The checker sees the whole package
+// at once, and the storage assumption keeps its wording in package mode.
+func TestStructConstructorPackageOrder(t *testing.T) {
+	const types = "type Flag struct{ On bool }"
+	const use = "func Disabled() *Flag { return &Flag{On: false} }"
+	single := "package demo\n\n" + use + "\n\n" + types + "\n"
+	report, _ := analyzeSource(t, single)
+	if report.IllTyped {
+		t.Fatalf("fixture is ill typed: %v", report.TypeErrors)
+	}
+	result := declarationOf(t, report, "Disabled")
+	if got := describeBound(result); got != conditionalBound {
+		t.Errorf("function before type: bound = %s, want %s\n  reason: %s", got, conditionalBound, result.Reason)
+	} else if len(result.Time.Assumptions) != 1 || !strings.Contains(result.Time.Assumptions[0], "obtaining storage") {
+		t.Errorf("function before type: assumptions = %v", result.Time.Assumptions)
+	}
+	for _, order := range [][]source.Snapshot{
+		{packageInput("a_use.go", use), packageInput("z_types.go", types)},
+		{packageInput("z_types.go", types), packageInput("a_use.go", use)},
+	} {
+		files, set := syntax.DiscoverTogether(order)
+		reports := packageReports(t, files, set)
+		found := false
+		for _, report := range reports {
+			if report.IllTyped {
+				t.Errorf("split package report %s is ill typed: %v", report.Path, report.TypeErrors)
+			}
+			for _, result := range report.Results {
+				if result.Kind != analysis.TargetFunction || result.Name != "Disabled" {
+					continue
+				}
+				found = true
+				if got := describeBound(result); got != conditionalBound {
+					t.Errorf("split package: bound = %s, want %s\n  reason: %s", got, conditionalBound, result.Reason)
+				}
+				if len(result.Time.Assumptions) != 1 || !strings.Contains(result.Time.Assumptions[0], "obtaining storage") {
+					t.Errorf("split package: assumptions = %v", result.Time.Assumptions)
+				}
+			}
+		}
+		if !found {
+			t.Error("no Disabled result in the package reports")
+		}
+	}
+}

@@ -411,3 +411,47 @@ The [same signature restrictions](#direct-returns-of-existing-values) apply.
 GoBigO accepts a field path through a pointer receiver or pointer parameter,
 and the address of a package variable or one of its fields. A composite
 literal such as `&Block{}` constructs a new value and needs a separate proof.
+
+### Constructing one struct value
+
+Save this as `failure.go` and run `gobigo explain failure.go`.
+
+```go
+package demo
+
+// Failure reports what failed and why.
+type Failure struct {
+    Who   string
+    Code  int
+    Cause error
+}
+
+// NewFailure builds one failure from its parts.
+func NewFailure(who string, code int, cause error) *Failure {
+    return &Failure{Who: who, Code: code, Cause: cause}
+}
+```
+
+GoBigO reports **conditional Θ(1)** for both `NewFailure` and its return
+statement. The function copies a string descriptor, an integer and an error
+interface, then returns one pointer. The cost is independent of the length
+of `who` and the data behind `cause`.
+
+This assumes that obtaining storage for one fixed-size value succeeds and
+takes constant time. The budget check remains inconclusive. The rule leaves
+allocation and escape behavior unspecified.
+
+The [direct return restrictions](#direct-returns-of-existing-values) apply.
+A free function with named, non-blank parameters must return `&T{...}` as
+its only statement, with a single unnamed result of type `*T`. The literal
+needs at least one explicit field key. Every entry must name a direct field.
+
+- `T` must be a local, non-generic named struct. Every field must be a
+  fixed-width scalar or a fixed-size descriptor. This includes omitted
+  fields, which take their zero values.
+- A parameter must have the field's exact type. For an interface field such
+  as `Cause`, this permits copying an existing interface value and excludes
+  implicit boxing.
+- Other fields can also take basic literals or the predeclared `true` or
+  `false`. Calls, conversions, selectors and computed values stay outside
+  this rule.
