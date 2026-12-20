@@ -294,6 +294,11 @@ its one named `[]byte` parameter directly to an unnamed `string` result.
 Methods, subslices, aliases, defined slice types, `[]rune` and the spelling
 `[]uint8` stay outside this rule.
 
+The reverse conversion also preserves every byte, including invalid UTF-8.
+For `func Bytes(s string) []byte { return []byte(s) }`, GoBigO reports
+**conditional Θ(1 + n)** with `n = len(s)` in bytes. The same assumptions
+and restrictions apply, including the exact spellings `string` and `[]byte`.
+
 ### Direct returns of existing values
 
 Returning a slice passes its descriptor. The number of elements makes no difference to

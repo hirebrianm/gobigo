@@ -20,7 +20,10 @@ const bytesConversionMaterializeAssumption = "the conversion completes successfu
 // A direct conversion of an existing string copies its fixed-size descriptor.
 // The same single-return shape over one []byte parameter materializes the
 // bytes instead; composeBytesToStringConversion classifies that variant after
-// the shared walk matches the conversion to its exact input.
+// the shared walk matches the conversion to its exact input. The reverse shape
+// converts one string parameter to a plain []byte; there the conversion target
+// is the literal []byte syntax rather than a name, so the shared walk routes it
+// to composeStringToBytesConversion.
 func (a *analyzer) composeStringConversion(declaration *ast.FuncDecl) (classification, bool) {
 	if declaration.Body == nil || len(declaration.Body.List) != 1 {
 		return classification{}, false
@@ -30,11 +33,20 @@ func (a *analyzer) composeStringConversion(declaration *ast.FuncDecl) (classific
 		return classification{}, false
 	}
 	function, ok := a.evidence.defs[declaration.Name].(*types.Func)
-	if !ok || !a.stringConversionSignature(declaration, function) || a.declarationHasProblems(declaration) {
+	if !ok || a.declarationHasProblems(declaration) {
 		return classification{}, false
 	}
 	call, ok := closing.Results[0].(*ast.CallExpr)
 	if !ok {
+		return classification{}, false
+	}
+	// The reverse direction's conversion target is the literal []byte syntax, an
+	// ast.ArrayType, not a predeclared name, so it cannot be the string target the
+	// shared checks below resolve. Route it to its own check before those run.
+	if _, isArray := call.Fun.(*ast.ArrayType); isArray {
+		return a.composeStringToBytesConversion(declaration, closing, call, function)
+	}
+	if !a.stringConversionSignature(declaration, function) {
 		return classification{}, false
 	}
 	// Match the exact input first; its underlying type then distinguishes a
@@ -157,6 +169,77 @@ func (a *analyzer) composeBytesToStringConversion(declaration *ast.FuncDecl, clo
 	return class, true
 }
 
+// composeStringToBytesConversion classifies the reverse of the byte variant: a
+// non-generic free function whose one statement converts its single named
+// predeclared string parameter to an unnamed plain []byte result and returns it.
+// The conversion target is the literal []byte syntax, an ast.ArrayType with a nil
+// Len, so composeStringConversion routes it here once the shared walk has matched
+// the sole return to a conversion call. The declaration, the return and the
+// conversion each get their own classification, so no evidence slice, assumption
+// slice or reason is shared between them.
+//
+//	func Bytes(s string) []byte { return []byte(s) }
+//
+// Go preserves every input byte in the new slice, so the byte content survives
+// even invalid UTF-8 and no rune decoding runs; the byte-copy model charges the
+// copy only when the result materializes. The bound is conditional on that
+// successful materialization and the explicit cost model, and it states the
+// unchecked shadowing of both predeclared types. It claims no rune decoding, no
+// allocation guarantee, no space and no budget certification.
+func (a *analyzer) composeStringToBytesConversion(declaration *ast.FuncDecl, closing *ast.ReturnStmt,
+	call *ast.CallExpr, function *types.Func) (classification, bool) {
+	if declaration.Recv != nil || declaration.Name.Name == "_" {
+		return classification{}, false
+	}
+	signature := function.Signature()
+	results := declaration.Type.Results
+	params := declaration.Type.Params
+	if signature.TypeParams().Len() != 0 || signature.Variadic() || signature.Recv() != nil ||
+		signature.Params().Len() != 1 || signature.Results().Len() != 1 ||
+		results == nil || len(results.List) != 1 || len(results.List[0].Names) != 0 ||
+		!a.isPlainByteSlice(results.List[0].Type) {
+		return classification{}, false
+	}
+	if params == nil || len(params.List) != 1 {
+		return classification{}, false
+	}
+	field := params.List[0]
+	if len(field.Names) != 1 || field.Names[0].Name == "_" ||
+		!a.isPredeclared(field.Type, types.Typ[types.String]) {
+		return classification{}, false
+	}
+	// The conversion target is the literal []byte syntax, resolved by the checker
+	// to a plain slice of the predeclared byte.
+	target, ok := call.Fun.(*ast.ArrayType)
+	if !ok || target.Len != nil || !a.isPlainByteSlice(target) {
+		return classification{}, false
+	}
+	// One direct conversion of exactly that parameter.
+	if call.Ellipsis.IsValid() || len(call.Args) != 1 {
+		return classification{}, false
+	}
+	argument, ok := call.Args[0].(*ast.Ident)
+	if !ok {
+		return classification{}, false
+	}
+	parameter := signature.Params().At(0)
+	if a.objectOf(argument) != parameter {
+		return classification{}, false
+	}
+	dimension := bytesToStringDimension(parameter)
+	classify := func(reason string) classification {
+		return conditionalLinear(stringToBytesEvidence(dimension), bytesToStringAssumptions(), dimension, reason)
+	}
+	class := classify("the declaration converts its whole string parameter into one new byte slice and returns it, " +
+		"so each invocation takes Θ(1 + " + dimension.Symbol + ") under the byte-copy model")
+	// The walk visits the return and the call after the declaration.
+	a.statements[closing] = classify("the return hands back the materialized byte slice the conversion built, Θ(1 + " +
+		dimension.Symbol + ") under the byte-copy model")
+	a.expressions[call] = classify("materializing the result copies all " + dimension.Symbol +
+		" input bytes into the new slice, Θ(1 + " + dimension.Symbol + ") under the byte-copy model")
+	return class, true
+}
+
 // bytesToStringDimension states the parameter's byte length in the first
 // symbol the closed byte-length set offers for its name, the same choice the
 // string range and concatenation rules make and the QA byte-length check
@@ -187,6 +270,23 @@ func bytesToStringEvidence(dimension Dimension) []string {
 		"the source is one direct conversion of the byte slice parameter itself, returned whole",
 		"the checker resolved that conversion to the predeclared string type",
 		"Go preserves every input byte in the converted string, so the byte content survives even invalid UTF-8 and no rune decoding runs",
+		"the byte-copy model charges work linear in the bytes copied only when the result materializes, " +
+			"so the conversion costs Θ(1 + " + dimension.Symbol + ") where " + dimension.Definition,
+		"an empty input still pays the constant overhead of the conversion",
+	}
+}
+
+// stringToBytesEvidence names what the reverse direction's bound rests on: the
+// source-fixed shape, the checker's resolution of the conversion, the Go
+// property that the byte content survives without rune decoding, the linear
+// byte-copy charge the model makes when the result materializes, and the
+// conversion overhead that an empty input still pays. It builds a fresh slice
+// per call, so the declaration, its return and the conversion never share one.
+func stringToBytesEvidence(dimension Dimension) []string {
+	return []string{
+		"the source is one direct conversion of the string parameter itself, returned whole",
+		"the checker resolved that conversion to a slice of the predeclared byte",
+		"Go preserves every input byte in the converted slice, so the byte content survives even invalid UTF-8 and no rune decoding runs",
 		"the byte-copy model charges work linear in the bytes copied only when the result materializes, " +
 			"so the conversion costs Θ(1 + " + dimension.Symbol + ") where " + dimension.Definition,
 		"an empty input still pays the constant overhead of the conversion",
