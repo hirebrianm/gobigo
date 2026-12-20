@@ -411,3 +411,118 @@ The [same signature restrictions](#direct-returns-of-existing-values) apply.
 GoBigO accepts a field path through a pointer receiver or pointer parameter,
 and the address of a package variable or one of its fields. A composite
 literal such as `&Block{}` constructs a new value and needs a separate proof.
+
+### Constructing one struct value
+
+Save this as `failure.go` and run `gobigo explain failure.go`.
+
+```go
+package demo
+
+// Failure reports what failed and why.
+type Failure struct {
+    Who   string
+    Code  int
+    Cause error
+}
+
+// NewFailure builds one failure from its parts.
+func NewFailure(who string, code int, cause error) *Failure {
+    return &Failure{Who: who, Code: code, Cause: cause}
+}
+```
+
+GoBigO reports **conditional Θ(1)** for both `NewFailure` and its return
+statement. The function copies a string descriptor, an integer and an error
+interface, then returns one pointer. The cost is independent of the length
+of `who` and the data behind `cause`.
+
+This assumes that obtaining storage for one fixed-size value succeeds and
+takes constant time. The budget check remains inconclusive. The rule leaves
+allocation and escape behavior unspecified.
+
+The [direct return restrictions](#direct-returns-of-existing-values) apply.
+A free function with named, non-blank parameters must return `&T{...}` as
+its only statement, with a single unnamed result of type `*T`. The literal
+must contain at least one entry. Each entry in a keyed literal names a
+direct field. A positional literal must supply every field in declaration
+order, and none of those fields can be blank.
+
+- `T` must be a local, non-generic named struct. Every field must be a
+  fixed-width scalar or a fixed-size descriptor. A keyed literal may omit
+  fields, which take their zero values.
+- A parameter must have the field's exact type. For an interface field such
+  as `Cause`, this permits copying an existing interface value and excludes
+  implicit boxing.
+- Other fields can also take basic literals or the predeclared `true` or
+  `false`. An integer field can take a unary `+` or `-` applied directly to
+  an integer literal when the value is representable in the field's type.
+  Arithmetic, other unary operations, calls, conversions, selectors and
+  computed values stay outside this rule.
+
+Save this positional example as `text.go` and run `gobigo explain text.go`.
+
+```go
+package demo
+
+type Text struct {
+    Source   string
+    Offset   int64
+    Previous int
+}
+
+func Open(s string) *Text {
+    return &Text{s, 0, -1}
+}
+```
+
+`Open` copies a string descriptor and two integers in declaration order,
+then returns one pointer. The function and its return both have a
+**conditional Θ(1)** time bound under the same storage assumption.
+The budget check remains inconclusive.
+
+### Returning a struct by value
+
+Save this as `label.go` and run `gobigo check --max-time=constant label.go`.
+
+```go
+package demo
+
+type Input struct {
+    Enabled  bool
+    Name     string
+    Cache    []byte
+    Revision *int
+}
+
+type Label struct {
+    Name    string
+    Enabled bool
+}
+
+func Project(in Input) Label {
+    return Label{Name: in.Name, Enabled: in.Enabled}
+}
+
+func New(name string) Label {
+    return Label{Name: name, Enabled: true}
+}
+```
+
+Both functions pass the constant-time budget. Passing `Input` copies a fixed
+number of values, including the slice descriptor and pointer. The size of
+the cache has no effect on the copy. Each return initializes two fields and
+copies a fixed-size `Label`. GoBigO establishes **Θ(1)** per call and per
+execution of the return statement.
+
+The [constructor rules](#constructing-one-struct-value) cover both keyed
+and positional literals returned by value, with two differences.
+
+- The result is `T`. The time bound needs no assumption about obtaining
+  storage for a pointer result.
+- A parameter can itself be a local, non-generic named struct with
+  fixed-size fields. A literal entry can copy one direct field of this
+  parameter when its type matches the destination exactly. Promoted fields,
+  nested selectors and reads through pointers stay outside the rule.
+
+The proof makes no claim about allocation or escape behavior.
