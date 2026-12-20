@@ -224,6 +224,37 @@ variable or field and a literal or named string constant. For example,
 share an arbitrarily long prefix, so their comparison stays unknown.
 The rule also leaves ordering and computed operands such as `read()` open.
 
+### Testing a fixed prefix or suffix
+
+A wrapper that returns one `strings.HasPrefix` or `strings.HasSuffix` call over
+a source-fixed affix takes conditional **Θ(1)** time for the call, the return
+and the function.
+
+```go
+package demo
+
+import "strings"
+
+const reserved = "gobigo"
+
+func IsMarker(body string) bool { return strings.HasPrefix(body, reserved) }
+func IsVersion(body string) bool { return strings.HasSuffix(body, ".0") }
+```
+
+Save this as `affix.go` and run `gobigo explain affix.go`. The length check
+rejects shorter inputs before comparing bytes. For longer inputs,
+`IsMarker` compares at most six bytes and `IsVersion` compares at most two.
+GoBigO assumes the standard signatures and behavior of these two functions
+because it does not load `strings`. The constant-time budget therefore stays
+inconclusive.
+
+The rule covers a non-generic free function with one named `string`
+parameter and one unnamed `bool` result. Its only statement must return the
+call directly. The first argument must be the parameter. The second must be
+a string literal or a named constant of untyped string, `string` or an alias
+of `string`. A variable, a computed argument, a constant of a distinct
+defined string type or a selector from another package stays unknown.
+
 ### Counting runes in a string
 
 The following loop counts runes. Its running time is linear in the number of **bytes**
