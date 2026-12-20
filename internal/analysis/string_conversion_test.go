@@ -91,3 +91,148 @@ func TestStringConversionShadow(t *testing.T) {
 		t.Fatalf("shadowed string:\n%s", dumpResults(report))
 	}
 }
+
+// bytesToStringFile holds the positive fixtures for the byte variant, one per
+// line. The parameter name b pins the first symbol of the closed byte-length
+// set, and OwnsN and OwnsM pin the symbol the dimension picks when the
+// parameter already owns the first choice or the second.
+const bytesToStringFile = `package demo
+
+func Text(b []byte) string  { return string(b) }
+func OwnsN(n []byte) string { return string(n) }
+func OwnsM(m []byte) string { return string(m) }
+`
+
+// TestBytesToStringIsConditionalLinear checks the supported shape in all three
+// scopes the rule records: the declaration, its sole return and the conversion
+// itself each report an independent conditional Θ(1 + symbol) bound over the
+// parameter's byte length, with the dimension the QA byte-length check admits.
+// Every fixture is type-checked before its bound is asserted, no result claims
+// space or any other foreign fact, and no reason, evidence slice or assumption
+// slice is shared between the three targets.
+func TestBytesToStringIsConditionalLinear(t *testing.T) {
+	report, _ := analyzeSource(t, bytesToStringFile)
+	if report.IllTyped {
+		t.Fatalf("unexpected type errors: %v", report.TypeErrors)
+	}
+	for _, tc := range []struct{ name, parameter, symbol string }{
+		{"Text", "b", "n"},
+		{"OwnsN", "n", "m"},
+		{"OwnsM", "m", "n"},
+	} {
+		want := "Θ(1 + " + tc.symbol + ")/conditional"
+		dim := analysis.Dimension{Name: tc.parameter, Symbol: tc.symbol,
+			Definition: tc.symbol + " = len(" + tc.parameter + ") in bytes"}
+		anchors := []string{"func " + tc.name, "return string(" + tc.parameter + ")",
+			"string(" + tc.parameter + ")"}
+		reasons := map[string]bool{}
+		evidence := map[*string]bool{}
+		assumptions := map[*string]bool{}
+		for _, anchor := range anchors {
+			result := resultAt(t, report, bytesToStringFile, anchor)
+			b := result.Time
+			if describeBound(result) != want || b.Growth != analysis.GrowthLinear ||
+				b.Dimension != dim || carriesAForeignFact(result) || result.Reason == "" {
+				t.Fatalf("unexpected bound for %q:\n%s", anchor, dumpResults(report))
+			}
+			text := strings.Join(b.Evidence, " ")
+			for _, phrase := range []string{"predeclared string type", "invalid UTF-8",
+				"no rune decoding", "byte-copy model", "empty input still pays", dim.Definition} {
+				if !strings.Contains(text, phrase) {
+					t.Fatalf("missing evidence %q for %q:\n%s", phrase, anchor, dumpResults(report))
+				}
+			}
+			joined := strings.Join(b.Assumptions, " | ")
+			if len(b.Assumptions) != 4 ||
+				!strings.Contains(joined, "completes successfully") ||
+				!strings.Contains(joined, "byte-copy cost model") ||
+				!strings.Contains(joined, "predeclared type string") ||
+				!strings.Contains(joined, "predeclared type byte") {
+				t.Fatalf("assumptions do not state the materialization, the cost model and both shadows for %q:\n%s",
+					anchor, dumpResults(report))
+			}
+			if reasons[result.Reason] || evidence[&b.Evidence[0]] || assumptions[&b.Assumptions[0]] {
+				t.Errorf("scope or mutable proof data shared at %q", anchor)
+			}
+			reasons[result.Reason] = true
+			evidence[&b.Evidence[0]] = true
+			assumptions[&b.Assumptions[0]] = true
+		}
+	}
+}
+
+const bytesToStringRefusals = `package demo
+
+type Bytes []byte
+type Alias = []byte
+type StringAlias = string
+
+var fallback []byte
+
+func Defined(v Bytes) string               { return string(v) }
+func Aliased(v Alias) string               { return string(v) }
+func RuneSlice(v []rune) string            { return string(v) }
+func Uint8Slice(v []uint8) string          { return string(v) }
+func (v Bytes) Text() string               { return string(v) }
+func OtherInput(v []byte) string           { return string(fallback) }
+func Subslice(v []byte) string             { return string(v[1:]) }
+func Called(v []byte) string               { return string(append(v)) }
+func NamedResult(v []byte) (out string)    { return string(v) }
+func TwoParams(v []byte, w []byte) string  { return string(v) }
+func ResultAlias(v []byte) StringAlias     { return string(v) }
+`
+
+// TestBytesToStringRefusals covers the well-typed boundaries the byte rule
+// refuses: a defined slice and its method, alias spellings of the parameter
+// and the result, []rune and []uint8, an operand that is not the parameter,
+// a subslice, a call, a named result and a second parameter. Each function
+// keeps its unknown cost, and no result anywhere in the fixture carries a
+// byte-conversion proof.
+func TestBytesToStringRefusals(t *testing.T) {
+	report, _ := analyzeSource(t, bytesToStringRefusals)
+	if report.IllTyped {
+		t.Fatal(report.TypeErrors)
+	}
+	for _, r := range report.Results {
+		if r.Kind == analysis.TargetFunction && r.Time.Supported() {
+			t.Errorf("%s: expected unknown cost, got %s", r.Name, describeBound(r))
+		}
+		for _, assumption := range r.Time.Assumptions {
+			if strings.Contains(assumption, "predeclared type string") ||
+				strings.Contains(assumption, "predeclared type byte") ||
+				strings.Contains(assumption, "materializes its result") {
+				t.Errorf("unexpected conversion proof at line %d", r.Target.Range.Start.Line)
+			}
+		}
+	}
+}
+
+// TestBytesToStringShadow keeps the shadowed near misses isolated: either
+// predeclared type replaced by a package-level alias leaves the fixture
+// well typed, but the rule refuses the declaration instead of trusting the
+// spelling.
+func TestBytesToStringShadow(t *testing.T) {
+	for _, shadow := range []string{"type byte = rune", "type string = []byte"} {
+		t.Run(shadow, func(t *testing.T) {
+			src := decl(shadow, "func Text(b []byte) string { return string(b) }")
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped || resultAt(t, report, src, "func Text").Time.Supported() {
+				t.Fatalf("shadowed conversion type:\n%s", dumpResults(report))
+			}
+		})
+	}
+}
+
+// TestBytesToStringRefusesIllTyped isolates the malformed input: the result is
+// not a string, so the checker reports a problem and the declaration keeps its
+// unknown cost even though the conversion shape alone looks supported.
+func TestBytesToStringRefusesIllTyped(t *testing.T) {
+	src := decl("func Text(b []byte) int { return string(b) }")
+	report, _ := analyzeSource(t, src)
+	if !report.IllTyped || len(report.TypeErrors) == 0 {
+		t.Fatalf("expected a type error, got none:\n%s", dumpResults(report))
+	}
+	if declarationOf(t, report, "Text").Time.Supported() {
+		t.Errorf("claimed a bound for an ill-typed declaration:\n%s", dumpResults(report))
+	}
+}
