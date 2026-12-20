@@ -121,6 +121,10 @@ type guardProof struct {
 	// comparison in a validated guard condition, matched by checker identity.
 	// It stays nil for a signature without such a parameter.
 	required map[*types.Var]bool
+	// narrowed records that one returned channel legally narrowed its direction
+	// from the type of the returned value to the declared result type. The proof
+	// names the narrowing once, however many results or arms supplied one.
+	narrowed bool
 }
 
 // accept takes one expression that is a constant per evaluation, carrying the
@@ -198,6 +202,9 @@ func (p guardProof) conclude(evidence []string, reason string) classification {
 	if p.sliceViews {
 		evidence = append(evidence, sliceViewClause)
 	}
+	if p.narrowed {
+		evidence = append(evidence, channelNarrowClause)
+	}
 	if len(p.assumptions) > 0 {
 		return conditionalConstant(evidence, p.assumptions, reason)
 	}
@@ -270,16 +277,28 @@ func (a *analyzer) unshadowedType(declared ast.Expr) bool {
 	return !shadowed
 }
 
-// guardReferenceResult checks one reference expression: the predeclared nil, or a
-// variable or a field that already holds the exact declared type. Nothing here
-// forms, converts or reaches a new value, so the return copies one descriptor.
+// guardReferenceResult checks one reference expression: the predeclared nil, a
+// variable or a field that already holds the exact declared type, or a
+// bidirectional channel that legally narrows to the declared one-directional
+// type. Nothing here forms, converts or reaches a new value, so the return
+// copies one descriptor.
 func (a *analyzer) guardReferenceResult(proof *guardProof, slot guardSlot, returned ast.Expr) bool {
 	node := ast.Unparen(returned)
 	if a.isNilLiteral(node) {
 		proof.assume(nilShadowAssumption)
 		return true
 	}
-	return a.rootedVariable(node) != nil && a.matchesSlotType(slot, node)
+	if a.rootedVariable(node) == nil {
+		return false
+	}
+	if a.matchesSlotType(slot, node) {
+		return true
+	}
+	if a.evidence.resolved(node) && channelNarrowing(types.Unalias(a.evidence.typeOf(node)), slot.typ) {
+		proof.narrowed = true
+		return true
+	}
+	return false
 }
 
 // guardSliceResult checks one slice expression against its declared type and
@@ -376,12 +395,13 @@ func (a *analyzer) definedString(expr ast.Expr, owner *types.Func) types.Type {
 }
 
 // guardIndexedResult checks one subscript against a string, a slice or a
-// reference slot: one element of a slice whose element is exactly the declared
-// type, reached through a plain variable or a verified field path, with a
-// checked integer index. The slice element, the subscript and the slot must agree on one type
-// after unaliasing, so a conversion, a boxing and a mismatched element do not
-// qualify. Nothing here says the index is in bounds; the proof charges the cost
-// of the index and requires one bounds check.
+// reference slot: one element of a slice, reached through a plain variable or a
+// verified field path, with a checked integer index. The slice element and the
+// subscript must still agree on one type after unaliasing, and that type must
+// match the slot exactly or legally narrow a channel direction to it, so a
+// conversion, a boxing and a mismatched element do not qualify. Nothing here
+// says the index is in bounds; the proof charges the cost of the index and
+// requires one bounds check.
 func (a *analyzer) guardIndexedResult(proof *guardProof, slot guardSlot, index *ast.IndexExpr) bool {
 	if !a.evidence.resolved(index) || !a.evidence.resolved(index.X) {
 		return false
@@ -390,9 +410,17 @@ func (a *analyzer) guardIndexedResult(proof *guardProof, slot guardSlot, index *
 	if !ok || a.rootedVariable(index.X) == nil {
 		return false
 	}
-	if !types.Identical(types.Unalias(slice.Elem()), slot.typ) ||
-		!types.Identical(types.Unalias(a.evidence.typeOf(index)), slot.typ) {
+	element := types.Unalias(slice.Elem())
+	if !types.Identical(types.Unalias(a.evidence.typeOf(index)), element) {
 		return false
+	}
+	if !types.Identical(element, slot.typ) {
+		// The element may still supply the result when it legally narrows a
+		// channel direction to the declared type; nothing else does.
+		if !channelNarrowing(element, slot.typ) {
+			return false
+		}
+		proof.narrowed = true
 	}
 	if !isInteger(a.evidence.typeOf(index.Index)) || !proof.accept(a.classifyExpr(index.Index)) {
 		return false

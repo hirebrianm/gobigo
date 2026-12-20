@@ -292,6 +292,25 @@ must match the single unnamed result exactly. The function must be non-generic a
 non-variadic. Each parameter must have fixed scalar or descriptor cost. Methods follow
 the [same receiver restrictions](#constant-string-returns) as constant-string returns.
 
+A bidirectional channel can also supply a send-only or receive-only result.
+Save this as `worker.go` and run `gobigo explain worker.go`.
+
+```go
+package demo
+
+// Worker signals completion over a channel it never exposes for sending.
+type Worker struct{ done chan struct{} }
+
+// Done returns the completion signal as a receive-only channel.
+func (w *Worker) Done() <-chan struct{} { return w.done }
+```
+
+Both `Done` and its return take **Θ(1)** time. The method copies a channel
+reference and restricts its direction. It never reads a buffered value or
+waits for a sender. Go requires identical element types and at least one
+unnamed channel type for this assignment. Explicit conversions, sends,
+receives and channel creation stay outside the rule.
+
 This rule excludes calls and conversions to an interface. A returned slice
 expression is a separate case, covered by
 [the subslice rule](#returning-a-subslice-or-substring). It establishes no storage
@@ -316,7 +335,8 @@ func (s *Set) At(i int) *Item { return s.items[i] }
 `At` takes **Θ(1)** time. It evaluates the index, checks the bounds and copies
 one pointer without traversing the item. The same reasoning covers a string,
 slice, map, channel or interface stored in a slice. The element type must
-match the declared result exactly.
+match the declared result exactly, with the same channel-narrowing exception
+as above. An element of `[]chan int` can supply a `<-chan int` result.
 
 GoBigO requires a slice variable or field and an integer index of known
 constant cost. Map and array lookups, call results, slice views, nested
