@@ -251,3 +251,44 @@ The counter may also be a zero-valued local declared with `var count int` or the
 named `int` result. The range must use the original `string` parameter directly,
 without iteration variables. The only work in the loop is the counter increment.
 A [constant-time budget](../check.md) flags this declaration and exits 2.
+
+### Joining strings with fixed parts
+
+Save this example as `quote.go` and run `gobigo explain quote.go`.
+
+```go
+package demo
+
+const Open = "["
+const Close = "]"
+
+func Quote(s string) string { return Open + s + Close }
+func Mark(s string) string { return s + "!" }
+```
+
+Both the function and the return statement take **conditional Θ(1 + n)**
+time for `n = len(s)` in bytes. The model assumes that the result fits in
+a string, construction succeeds and materializing the result takes work
+proportional to the bytes copied.
+
+`Quote` produces `n + 2` bytes. Even an empty input produces two brackets.
+Each join can copy both operands, but the source fixes the number of
+joins. Each input byte therefore contributes at least once to the result
+and can be copied at most a fixed number of times under this model.
+
+| Input to `Quote` | Input bytes | Output | Output bytes |
+| --- | ---: | --- | ---: |
+| `""` | 0 | `"[]"` | 2 |
+| `"ab"` | 2 | `"[ab]"` | 4 |
+| `"a界"` | 4 | `"[a界]"` | 6 |
+
+The rule covers a non-generic free function with one named `string`
+parameter, one unnamed `string` result and a single return. The expression
+must use the parameter exactly once. Other operands must be string
+literals or named string constants, and at least one must be nonempty.
+Parentheses can group joins on either side. The rule excludes `s + ""`,
+`s + s`, mutable variables, calls and conversions.
+
+GoBigO makes no prediction about allocation or storage reuse. A
+[constant-time budget](../check.md) stays inconclusive because the time
+bound depends on the byte-copy model.
