@@ -27,23 +27,27 @@ func (a *analyzer) composeValueReturn(declaration *ast.FuncDecl) (classification
 	if len(closing.Results) != 1 {
 		return classification{}, false
 	}
-	// A keyed struct literal returned by value constructs one value of fixed
-	// cost without taking its address. valueReturnInputs refuses struct results
-	// for the other rules, so this proof runs before it: the literal initializes
-	// one value in place and the return copies it, so the proof is unconditional.
-	if a.structProjectionProof(declaration, function, closing) {
-		a.statements[closing] = structProjectionCost(structProjectionReturnReason)
-		return structProjectionCost(structProjectionDeclarationReason), true
+	// A keyed or positional struct literal returned by value constructs one
+	// value of fixed cost without taking its address. valueReturnInputs refuses
+	// struct results for the other rules, so this proof runs before it: the
+	// literal initializes one value in place and the return copies it, so the
+	// proof is unconditional.
+	if positional, ok := a.structProjectionProof(declaration, function, closing); ok {
+		declarationReason, returnReason := structProjectionReasons(positional)
+		a.statements[closing] = structProjectionCost(positional, returnReason)
+		return structProjectionCost(positional, declarationReason), true
 	}
 	if !a.valueReturnInputs(declaration, function) {
 		return classification{}, false
 	}
-	// A keyed struct literal constructs one value of fixed cost; the constructor
-	// rule charges its initialization and its one-pointer return. Everything the
-	// constructor rule refuses falls through to the address branch unchanged.
-	if a.structConstructorProof(function, closing) {
-		a.statements[closing] = structConstructorCost(structConstructorReturnReason)
-		return structConstructorCost(structConstructorDeclarationReason), true
+	// A keyed or positional struct literal constructs one value of fixed cost;
+	// the constructor rule charges its initialization and its one-pointer
+	// return. Everything the constructor rule refuses falls through to the
+	// address branch unchanged.
+	if positional, ok := a.structConstructorProof(function, closing); ok {
+		declarationReason, returnReason := structConstructorReasons(positional)
+		a.statements[closing] = structConstructorCost(positional, returnReason)
+		return structConstructorCost(positional, declarationReason), true
 	}
 	if address, isAddress := closing.Results[0].(*ast.UnaryExpr); isAddress && address.Op == token.AND {
 		if !a.addressReturnProof(function.Signature().Results().At(0).Type(), address) {

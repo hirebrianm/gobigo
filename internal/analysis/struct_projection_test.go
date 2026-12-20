@@ -48,6 +48,7 @@ func TestStructProjectionEstablished(t *testing.T) {
 		{"Copied", decl(projectionHeader, "type Slot struct{ Revision *int }", "func Copied(in Input) Slot { return Slot{Revision: in.Revision} }")},
 		{"Mapped", decl(projectionHeader, "type Board struct{ Grid map[string]int }", "func Mapped(grid map[string]int) Board { return Board{Grid: grid} }")},
 		{"Packed", decl(projectionHeader, "type Payload struct{ Data any }", "func Packed(v any) Payload { return Payload{Data: v} }")},
+		{"Keyed", decl(projectionHeader, "type Text struct{ Source string; Offset int64; Previous int }", "func Keyed(s string) Text { return Text{Source:s, Previous:-1} }")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			report, _ := analyzeSource(t, tc.src)
@@ -79,6 +80,66 @@ func TestStructProjectionEstablished(t *testing.T) {
 			}
 			if len(statement.Time.Evidence) == 0 || carriesAForeignFact(statement) {
 				t.Errorf("the return carries %+v", statement)
+			}
+			supported := 0
+			for _, result := range report.Results {
+				if result.Supported() {
+					supported++
+				}
+			}
+			if supported != 2 {
+				t.Errorf("%d supported results, want the declaration and its return:\n%s", supported, dumpResults(report))
+			}
+		})
+	}
+}
+
+// TestStructProjectionPositional covers the positional literals the shared
+// walker admits for the by-value rule: one is the former refusal fixture,
+// supplying both fields of Label in declaration order, and the other supplies
+// one field a signed integer literal. Each fixture is well typed on its own,
+// and each proof lands on the declaration and its return as established with
+// no assumption, with evidence that says positional and declaration order and
+// claims neither an explicit key nor a zero value.
+func TestStructProjectionPositional(t *testing.T) {
+	for _, tc := range []struct{ name, src, anchor string }{
+		{"Unkeyed", decl(projectionHeader, "func Unkeyed(name string) Label { return Label{name, true} }"), "return Label{"},
+		{"Negated", decl(projectionHeader, "type Counter struct{ N int }", "func Negated() Counter { return Counter{-1} }"), "return Counter{"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, tc.src)
+			if report.IllTyped {
+				t.Fatalf("fixture is ill typed: %v", report.TypeErrors)
+			}
+			fn := declarationOf(t, report, tc.name)
+			ret := wantResult(t, report, tc.src, analysis.TargetStatement, tc.anchor)
+			for _, result := range []analysis.Result{fn, ret} {
+				if got := describeBound(result); got != establishedBound {
+					t.Fatalf("bound = %s, want %s\n  reason: %s", got, establishedBound, result.Reason)
+				}
+				if result.Time.Certainty != analysis.CertaintyEstablished || len(result.Time.Assumptions) != 0 ||
+					result.Space != nil || carriesAForeignFact(result) || len(result.Time.Evidence) == 0 {
+					t.Errorf("certainty, assumptions, storage or evidence wrong: %+v", result)
+				}
+				joined := strings.Join(result.Time.Evidence, " ")
+				for _, part := range []string{"positional", "no other work", "by value", "one direct field",
+					"declaration order", "fixed number of copies", "traverses none", "fixed-size struct value"} {
+					if !strings.Contains(joined, part) {
+						t.Errorf("evidence lacks %q: %s", part, joined)
+					}
+				}
+				for _, forbidden := range []string{"explicit key", "zero value", "omitted",
+					"allocat", "heap", "escap", "safety", "budget", "storage", "measure"} {
+					if strings.Contains(joined+result.Reason, forbidden) {
+						t.Errorf("proof claims %q: %s %s", forbidden, result.Reason, joined)
+					}
+				}
+			}
+			if !strings.Contains(fn.Reason, "positional struct literal") {
+				t.Errorf("declaration reason %q does not name the positional shape", fn.Reason)
+			}
+			if !strings.Contains(ret.Reason, "positional") || !strings.Contains(ret.Reason, "fixed-size value") {
+				t.Errorf("return reason %q does not name the positional shape and its fixed-size value", ret.Reason)
 			}
 			supported := 0
 			for _, result := range report.Results {
@@ -208,8 +269,12 @@ func TestStructProjectionRefusals(t *testing.T) {
 		{"non-struct named type", decl("type Names []string",
 			`func Made() Names { return Names{"a"} }`), "func Made"},
 		{"empty literal", decl(header, "func Empty() Label { return Label{} }"), "func Empty"},
-		{"positional element", decl(header,
-			"func Unkeyed(name string) Label { return Label{name, true} }"), "func Unkeyed"},
+		{"positional computed value", decl("type Text struct{ Source string; Offset int64; Previous int }",
+			"func Computed(s string, i int) Text { return Text{s, 0, -i} }"), "func Computed"},
+		{"positional blank field", decl("type Padded struct{ N int; _ int }",
+			"func Pad(n int) Padded { return Padded{n, 2} }"), "func Pad"},
+		{"positional into any", decl("type Slot struct{ N any; M int }",
+			"func Other() Slot { return Slot{-1, 0} }"), "func Other"},
 		{"named result", decl(header,
 			`func Named() (out Label) { return Label{Name: "x"} }`), "func Named"},
 		{"two results", decl(header,
@@ -261,6 +326,21 @@ func TestStructProjectionMalformedSpecs(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			checkGuardIllTyped(t, tc.src, "Build")
+		})
+	}
+}
+
+// TestStructProjectionPositionalErrors checks that a missing field, mixed
+// elements and int8 overflow each produce a diagnostic and leave Make unknown.
+func TestStructProjectionPositionalErrors(t *testing.T) {
+	for _, tc := range []struct{ name, items string }{
+		{"missing", "s"},
+		{"mixed", "s, I: 0, -1"},
+		{"overflow", "s,0,-129"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkGuardIllTyped(t, decl("type Out struct {S string; I int64; P int8}",
+				"func Make(s string) Out { return Out{"+tc.items+"} }"), "Make")
 		})
 	}
 }

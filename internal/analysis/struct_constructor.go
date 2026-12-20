@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"go/ast"
+	gobconstant "go/constant"
 	"go/token"
 	"go/types"
 )
@@ -10,10 +11,16 @@ import (
 const constructorStorageAssumption = "obtaining storage for this one fixed-size value succeeds and takes constant time, which this analysis cannot observe"
 
 // The declaration and its return carry independent wording for the same proof,
-// the way the address rule words its two targets.
+// the way the address rule words its two targets. Each shape keeps its own
+// wording: a positional literal carries no key and omits no field, so its
+// wording says declaration order and claims neither an explicit key nor a
+// zero value.
 const (
 	structConstructorDeclarationReason = "the only statement returns the address of one keyed struct literal of fixed cost"
 	structConstructorReturnReason      = "the return passes the address of one keyed struct literal as one pointer"
+
+	structConstructorPositionalDeclarationReason = "the only statement returns the address of one positional struct literal of fixed cost"
+	structConstructorPositionalReturnReason      = "the return passes the address of one positional struct literal as one pointer"
 )
 
 // The by-value result initializes one value in place and copies it out, and
@@ -21,85 +28,107 @@ const (
 const (
 	structProjectionDeclarationReason = "the only statement returns one keyed struct literal of fixed cost"
 	structProjectionReturnReason      = "the return copies one keyed struct literal as one fixed-size value"
+
+	structProjectionPositionalDeclarationReason = "the only statement returns one positional struct literal of fixed cost"
+	structProjectionPositionalReturnReason      = "the return copies one positional struct literal as one fixed-size value"
 )
+
+// The reason selectors keep the keyed and the positional proof of one rule
+// from sharing wording the other shape does not satisfy.
+func structConstructorReasons(positional bool) (declarationReason, returnReason string) {
+	if positional {
+		return structConstructorPositionalDeclarationReason, structConstructorPositionalReturnReason
+	}
+	return structConstructorDeclarationReason, structConstructorReturnReason
+}
+
+func structProjectionReasons(positional bool) (declarationReason, returnReason string) {
+	if positional {
+		return structProjectionPositionalDeclarationReason, structProjectionPositionalReturnReason
+	}
+	return structProjectionDeclarationReason, structProjectionReturnReason
+}
 
 // structConstructorProof checks a free function returning &T{...} after
 // valueReturnInputs has checked the signature. The local struct must have
-// fixed-size fields, including those the literal leaves at their zero values.
-// Match both field keys and parameters by checker object identity.
-func (a *analyzer) structConstructorProof(function *types.Func, closing *ast.ReturnStmt) bool {
+// fixed-size fields, whether the literal names them by key or supplies every
+// one in declaration order. Match both field keys and parameters by checker
+// object identity. It reports the shape the literal took, so the dispatch can
+// word the proof for it.
+func (a *analyzer) structConstructorProof(function *types.Func, closing *ast.ReturnStmt) (positional, ok bool) {
 	// The shape check runs first, ahead of any map building: the one return
 	// must be &T{...}; the element count belongs to the shared literal check.
 	address, ok := closing.Results[0].(*ast.UnaryExpr)
 	if !ok || address.Op != token.AND {
-		return false
+		return false, false
 	}
 	literal, ok := address.X.(*ast.CompositeLit)
 	if !ok {
-		return false
+		return false, false
 	}
 	signature := function.Signature()
 	if signature.Recv() != nil {
-		return false
+		return false, false
 	}
 	parameters, ok := namedParameters(signature)
 	if !ok {
-		return false
+		return false, false
 	}
 	pointer, ok := types.Unalias(signature.Results().At(0).Type()).(*types.Pointer)
 	if !ok {
-		return false
+		return false, false
 	}
 	named, ok := types.Unalias(a.evidence.typeOf(literal)).(*types.Named)
 	if !ok || !a.isLocalNamedStruct(named, function) {
-		return false
+		return false, false
 	}
 	if !types.Identical(pointer.Elem(), named) {
-		return false
+		return false, false
 	}
 	structure, ok := underlyingOf(named).(*types.Struct)
 	if !ok {
-		return false
+		return false, false
 	}
-	return a.keyedLiteralElements(literal, structure, func(field *types.Var, value ast.Expr) bool {
+	return a.literalElements(literal, structure, func(field *types.Var, value ast.Expr) bool {
 		return a.constructorValue(value, field, parameters)
 	})
 }
 
-// structProjectionProof handles a single keyed struct returned by value.
-// The input and output structs must both have fixed-size fields.
-func (a *analyzer) structProjectionProof(declaration *ast.FuncDecl, function *types.Func, closing *ast.ReturnStmt) bool {
+// structProjectionProof handles a single keyed or positional struct returned
+// by value. The input and output structs must both have fixed-size fields. It
+// reports the shape the literal took, so the dispatch can word the proof for it.
+func (a *analyzer) structProjectionProof(declaration *ast.FuncDecl, function *types.Func, closing *ast.ReturnStmt) (positional, ok bool) {
 	literal, ok := closing.Results[0].(*ast.CompositeLit)
 	if !ok {
-		return false
+		return false, false
 	}
 	signature := function.Signature()
 	if signature.Recv() != nil || signature.Variadic() || signature.TypeParams().Len() != 0 ||
 		signature.Results().Len() != 1 {
-		return false
+		return false, false
 	}
 	results := declaration.Type.Results
 	if results == nil || len(results.List) != 1 || len(results.List[0].Names) != 0 {
-		return false
+		return false, false
 	}
 	named, ok := types.Unalias(signature.Results().At(0).Type()).(*types.Named)
 	if !ok || !a.isLocalNamedStruct(named, function) {
-		return false
+		return false, false
 	}
 	structure, ok := underlyingOf(named).(*types.Struct)
 	if !ok {
-		return false
+		return false, false
 	}
 	// The literal must construct the declared result itself; the identical test
 	// refuses any implicit conversion between the literal's type and the result.
 	if !a.evidence.resolved(literal) || !types.Identical(types.Unalias(a.evidence.typeOf(literal)), named) {
-		return false
+		return false, false
 	}
 	parameters, ok := a.projectionParameters(signature, function)
 	if !ok {
-		return false
+		return false, false
 	}
-	return a.keyedLiteralElements(literal, structure, func(field *types.Var, value ast.Expr) bool {
+	return a.literalElements(literal, structure, func(field *types.Var, value ast.Expr) bool {
 		return a.projectionValue(value, field, parameters)
 	})
 }
@@ -142,39 +171,57 @@ func (a *analyzer) projectionParameters(signature *types.Signature, function *ty
 	return parameters, true
 }
 
-// keyedLiteralElements checks that the composite literal holds at least one
-// element and that every element is a keyed entry naming one direct field of
-// structure, with keys and fields matched by checker object identity. The
-// charge callback decides whether each element's value is admitted: the address
-// rule charges it with constructorValue and the by-value rule with
-// projectionValue.
-func (a *analyzer) keyedLiteralElements(literal *ast.CompositeLit, structure *types.Struct,
-	charge func(field *types.Var, value ast.Expr) bool) bool {
+// literalElements checks one nonempty struct literal against structure and
+// reports the shape its elements take: keyed elements name direct fields by
+// explicit key and may omit fields, and positional elements supply every
+// field exactly once, in declaration order. The charge callback decides
+// whether each element's value is admitted. A list that mixes the two shapes,
+// a wrong positional count, a blank positional destination, or a refused
+// value all reject the proof.
+func (a *analyzer) literalElements(literal *ast.CompositeLit, structure *types.Struct,
+	charge func(field *types.Var, value ast.Expr) bool) (positional, ok bool) {
 	if len(literal.Elts) == 0 {
-		return false
+		return false, false
 	}
-	fields := make(map[*types.Var]bool, structure.NumFields())
-	for index := 0; index < structure.NumFields(); index++ {
-		fields[structure.Field(index)] = true
+	if _, isKeyed := literal.Elts[0].(*ast.KeyValueExpr); isKeyed {
+		fields := make(map[*types.Var]bool, structure.NumFields())
+		for index := 0; index < structure.NumFields(); index++ {
+			fields[structure.Field(index)] = true
+		}
+		for _, element := range literal.Elts {
+			keyedElement, isKeyed := element.(*ast.KeyValueExpr)
+			if !isKeyed {
+				return false, false
+			}
+			key, ok := keyedElement.Key.(*ast.Ident)
+			if !ok {
+				return false, false
+			}
+			variable, ok := a.evidence.uses[key].(*types.Var)
+			if !ok || !variable.IsField() || !fields[variable] {
+				return false, false
+			}
+			if !charge(variable, keyedElement.Value) {
+				return false, false
+			}
+		}
+		return false, true
 	}
-	for _, element := range literal.Elts {
-		keyed, ok := element.(*ast.KeyValueExpr)
-		if !ok {
-			return false
+	// Positional: one element per field, in declaration order, none omitted
+	// and none aimed at a blank field.
+	if len(literal.Elts) != structure.NumFields() {
+		return false, false
+	}
+	for index, element := range literal.Elts {
+		if _, isKeyed := element.(*ast.KeyValueExpr); isKeyed {
+			return false, false
 		}
-		key, ok := keyed.Key.(*ast.Ident)
-		if !ok {
-			return false
-		}
-		variable, ok := a.evidence.uses[key].(*types.Var)
-		if !ok || !variable.IsField() || !fields[variable] {
-			return false
-		}
-		if !charge(variable, keyed.Value) {
-			return false
+		field := structure.Field(index)
+		if field.Name() == "_" || !charge(field, element) {
+			return false, false
 		}
 	}
-	return true
+	return true, true
 }
 
 // isLocalNamedStruct reports whether named is a local non-generic named type
@@ -207,15 +254,32 @@ func (a *analyzer) constructorValue(expr ast.Expr, field *types.Var, parameters 
 		return types.Identical(variable.Type(), field.Type())
 	case *ast.BasicLit:
 		return !isInterface && a.evidence.resolved(expr)
+	case *ast.UnaryExpr:
+		return !isInterface && a.signedIntegerLiteral(node)
 	default:
 		return false
 	}
 }
 
+// signedIntegerLiteral admits one unary + or - applied directly to an integer
+// literal, as in -1: the operand must be a token.INT BasicLit, and the checker
+// must have established the signed expression's type and recorded it as an
+// integer constant. A signed expression over anything else — a parameter, a
+// call, a conversion — is computed work the rule does not read.
+func (a *analyzer) signedIntegerLiteral(unary *ast.UnaryExpr) bool {
+	literal, ok := unary.X.(*ast.BasicLit)
+	if (unary.Op != token.SUB && unary.Op != token.ADD) || !ok || literal.Kind != token.INT {
+		return false
+	}
+	value := a.evidence.types[unary].Value
+	return a.evidence.resolved(unary) && value != nil && value.Kind() == gobconstant.Int
+}
+
 // projectionValue charges one element value of a by-value literal. It admits
 // everything constructorValue admits — a parameter of the field's exact type, a
-// basic literal of a non-interface field, the predeclared true or false — and
-// additionally one direct field read of a checked struct value parameter.
+// basic literal or a signed integer literal of a non-interface field, the
+// predeclared true or false — and additionally one direct field read of a
+// checked struct value parameter.
 func (a *analyzer) projectionValue(value ast.Expr, field *types.Var, parameters map[*types.Var]bool) bool {
 	if a.projectionFieldRead(value, field, parameters) {
 		return true
@@ -261,24 +325,49 @@ func (a *analyzer) projectionFieldRead(value ast.Expr, field *types.Var, paramet
 	return true
 }
 
-// Each target receives its own evidence and reason for the same conditional cost.
-func structConstructorCost(reason string) classification {
-	return conditionalConstant([]string{
-		"the entire body is one return of the address of one struct literal and performs no other work",
-		"every element names one direct field of the type by an explicit key, and every value is one of the parameters of the field's exact type, a basic literal of a non-interface field, or the predeclared true or false",
-		"a field the literal does not name keeps its zero value, which the same fixed initialization writes",
+// Each target receives its own evidence and reason for the same conditional
+// cost. The positional literal carries no key and omits no field, so its
+// evidence says declaration order and claims neither an explicit key nor a
+// zero value.
+func structConstructorCost(positional bool, reason string) classification {
+	elements := "every element names one direct field of the type by an explicit key"
+	shape := "one struct literal"
+	if positional {
+		elements = "every element supplies one direct field of the type in declaration order"
+		shape = "one positional struct literal"
+	}
+	evidence := []string{
+		"the entire body is one return of the address of " + shape + " and performs no other work",
+		elements + ", and every value is one of the parameters of the field's exact type, a basic literal or a signed integer literal of a non-interface field, or the predeclared true or false",
+	}
+	if !positional {
+		evidence = append(evidence, "a field the literal does not name keeps its zero value, which the same fixed initialization writes")
+	}
+	return conditionalConstant(append(evidence,
 		"the type fixes how many fields there are, and every field is a fixed-size scalar or descriptor, so the literal performs a fixed number of copies and traverses none of the data a field refers to",
 		"the result is one fixed-size pointer, so the return copies one pointer and does not copy the pointed-to value",
-	}, []string{constructorStorageAssumption}, reason)
+	), []string{constructorStorageAssumption}, reason)
 }
 
-// The time bound covers the by-value result and all its inputs.
-func structProjectionCost(reason string) classification {
-	return constant([]string{
-		"the function returns a single keyed literal and performs no other work",
+// The time bound covers the by-value result and all its inputs. The positional
+// literal claims no omitted field, so the zero-value clause is the keyed
+// proof's alone.
+func structProjectionCost(positional bool, reason string) classification {
+	elements := "each explicit key selects one direct field initialized from a parameter, a direct field of a struct parameter, a basic literal, a signed integer literal or a boolean constant"
+	shape := "keyed"
+	if positional {
+		elements = "each element supplies one direct field in declaration order, initialized from a parameter, a direct field of a struct parameter, a basic literal, a signed integer literal or a boolean constant"
+		shape = "positional"
+	}
+	evidence := []string{
+		"the function returns a single " + shape + " literal and performs no other work",
 		"passing the parameters by value copies a fixed number of scalars and descriptors",
-		"each explicit key selects one direct field initialized from a parameter, a direct field of a struct parameter, or a literal or boolean constant",
-		"each omitted field takes its zero value",
+		elements,
+	}
+	if !positional {
+		evidence = append(evidence, "each omitted field takes its zero value")
+	}
+	return constant(append(evidence,
 		"initializing and returning this fixed-size struct value makes a fixed number of copies and traverses none of the referenced data",
-	}, reason)
+	), reason)
 }

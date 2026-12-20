@@ -33,11 +33,11 @@ type Payload struct{ Data any }
 // TestStructConstructorConditional covers the constructors the rule proves, none
 // of them established: the full-key example over a string, an int and an error,
 // an any parameter kept as the field's own interface value, the predeclared
-// boolean example, partial literals that omit descriptor fields, and untyped
-// literals the checker takes as the field's own type. Each fixture is well typed
-// on its own, each proof is conditional on the storage precondition, carries
-// evidence for the fixed initialization, and claims no space, and each return
-// carries the same conditional bound.
+// boolean example, a signed integer literal, partial literals that omit
+// descriptor fields, and untyped literals the checker takes as the field's own
+// type. Each fixture is well typed on its own, each proof is conditional on the
+// storage precondition, carries evidence for the fixed initialization, and claims
+// no space, and each return carries the same conditional bound.
 func TestStructConstructorConditional(t *testing.T) {
 	for _, tc := range []struct{ name, declaration string }{
 		{"NewFailure", "func NewFailure(who string, code int, cause error) *Failure { return &Failure{Who: who, Code: code, Cause: cause} }"},
@@ -47,6 +47,7 @@ func TestStructConstructorConditional(t *testing.T) {
 		{"Tagged", "func Tagged(name string, tags []string) *Box { return &Box{Name: name, Tags: tags} }"},
 		{"Pinned", "func Pinned(flag *Flag) *Box { return &Box{Next: flag} }"},
 		{"Totalled", "func Totalled() *Wide { return &Wide{Total: 5} }"},
+		{"Negated", "func Negated() *Wide { return &Wide{Total: -5} }"},
 		{"DefaultRate", "func DefaultRate() *Rate { return &Rate{Value: 0.5} }"},
 		{"Switched", "func Switched(on OnOff) *Switch { return &Switch{Active: on} }"},
 		{"Flipped", "func Flipped() *Switch { return &Switch{Active: true} }"},
@@ -179,16 +180,86 @@ func TestStructConstructorDescriptorClaims(t *testing.T) {
 	}
 }
 
-// TestStructConstructorRefusals covers the well-typed near misses: the empty and
-// positional literals the older rules already refused, values that are not the
-// function's own parameters of the field's exact type, a method, and the
-// signatures and result shapes the rule does not read. Each fixture is well typed
-// on its own, so the refusals are the rule's, not the checker's.
+// TestStructConstructorPositional covers the positional literals the shared
+// walker admits for the address rule: one is the former refusal fixture,
+// supplying the single field of a one-field struct, and the other supplies
+// every field of a three-field struct in declaration order, the last a signed
+// integer literal. Each fixture is well typed on its own, and each proof lands
+// on the declaration and its return as conditional on the one storage
+// precondition, with evidence that says positional and declaration order and
+// claims neither an explicit key nor a zero value.
+func TestStructConstructorPositional(t *testing.T) {
+	for _, tc := range []struct{ name, src string }{
+		{"Unkeyed", decl("type Box struct{ Name string }",
+			"func Unkeyed(name string) *Box { return &Box{name} }")},
+		{"Open", decl("type Text struct{ Source string; Offset int64; Previous int }",
+			"func Open(s string) *Text { return &Text{s, 0, -1} }")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, tc.src)
+			if report.IllTyped {
+				t.Fatalf("fixture is ill typed: %v", report.TypeErrors)
+			}
+			fn := declarationOf(t, report, tc.name)
+			ret := wantResult(t, report, tc.src, analysis.TargetStatement, "return &")
+			for _, result := range []analysis.Result{fn, ret} {
+				if got := describeBound(result); got != conditionalBound {
+					t.Fatalf("bound = %s, want %s\n  reason: %s", got, conditionalBound, result.Reason)
+				}
+				if result.Time.Certainty != analysis.CertaintyConditional || len(result.Time.Assumptions) != 1 ||
+					!strings.Contains(result.Time.Assumptions[0], "obtaining storage") {
+					t.Errorf("certainty or assumptions wrong: %+v", result.Time)
+				}
+				if result.Space != nil || carriesAForeignFact(result) || len(result.Time.Evidence) == 0 {
+					t.Errorf("carried facts or missing evidence: %+v", result)
+				}
+				joined := strings.Join(result.Time.Evidence, " ")
+				for _, part := range []string{"positional", "declaration order", "fixed number of copies",
+					"traverses none"} {
+					if !strings.Contains(joined, part) {
+						t.Errorf("evidence lacks %q: %s", part, joined)
+					}
+				}
+				for _, forbidden := range []string{"explicit key", "zero value", "omitted",
+					"allocat", "heap", "escap", "safety", "budget"} {
+					if strings.Contains(joined+result.Reason, forbidden) {
+						t.Errorf("proof claims %q: %s %s", forbidden, result.Reason, joined)
+					}
+				}
+			}
+			if !strings.Contains(fn.Reason, "positional struct literal") {
+				t.Errorf("declaration reason %q does not name the positional shape", fn.Reason)
+			}
+			if !strings.Contains(ret.Reason, "positional") || !strings.Contains(ret.Reason, "one pointer") {
+				t.Errorf("return reason %q does not name the positional shape and its one pointer", ret.Reason)
+			}
+			supported := 0
+			for _, result := range report.Results {
+				if result.Supported() {
+					supported++
+				}
+			}
+			if supported != 2 {
+				t.Errorf("%d supported results, want the declaration and its return:\n%s", supported, dumpResults(report))
+			}
+		})
+	}
+}
+
+// TestStructConstructorRefusals covers the well-typed near misses: the empty
+// literal, the positional literals the walker cannot match against every field,
+// values that are not the function's own parameters of the field's exact type,
+// a method, and the signatures and result shapes the rule does not read. Each
+// fixture is well typed on its own, so the refusals are the rule's, not the
+// checker's.
 func TestStructConstructorRefusals(t *testing.T) {
 	const header = "type Box struct{ Name string }"
 	for _, tc := range []struct{ name, src, anchor string }{
 		{"empty literal", decl(header, `func Empty() *Box { return &Box{} }`), "func Empty"},
-		{"positional element", decl(header, `func Unkeyed(name string) *Box { return &Box{name} }`), "func Unkeyed"},
+		{"positional blank field", decl("type Padded struct{ N int; _ int }",
+			`func Pad(n int) *Padded { return &Padded{n, 2} }`), "func Pad"},
+		{"positional field read", decl("type Box struct{ Name int64 }", "type Wide struct{ Total int64 }",
+			`func Unkeyed(b *Box) *Wide { return &Wide{b.Name} }`), "func Unkeyed"},
 		{"package variable", decl(header, `var who = "alpha"`,
 			`func FromGlobal() *Box { return &Box{Name: who} }`), "func FromGlobal"},
 		{"shadowing constant", decl(header, `const Name = "alpha"`,

@@ -444,17 +444,42 @@ allocation and escape behavior unspecified.
 The [direct return restrictions](#direct-returns-of-existing-values) apply.
 A free function with named, non-blank parameters must return `&T{...}` as
 its only statement, with a single unnamed result of type `*T`. The literal
-needs at least one explicit field key. Every entry must name a direct field.
+must contain at least one entry. Each entry in a keyed literal names a
+direct field. A positional literal must supply every field in declaration
+order, and none of those fields can be blank.
 
 - `T` must be a local, non-generic named struct. Every field must be a
-  fixed-width scalar or a fixed-size descriptor. This includes omitted
+  fixed-width scalar or a fixed-size descriptor. A keyed literal may omit
   fields, which take their zero values.
 - A parameter must have the field's exact type. For an interface field such
   as `Cause`, this permits copying an existing interface value and excludes
   implicit boxing.
 - Other fields can also take basic literals or the predeclared `true` or
-  `false`. Calls, conversions, selectors and computed values stay outside
-  this rule.
+  `false`. An integer field can take a unary `+` or `-` applied directly to
+  an integer literal when the value is representable in the field's type.
+  Arithmetic, other unary operations, calls, conversions, selectors and
+  computed values stay outside this rule.
+
+Save this positional example as `text.go` and run `gobigo explain text.go`.
+
+```go
+package demo
+
+type Text struct {
+    Source   string
+    Offset   int64
+    Previous int
+}
+
+func Open(s string) *Text {
+    return &Text{s, 0, -1}
+}
+```
+
+`Open` copies a string descriptor and two integers in declaration order,
+then returns one pointer. The function and its return both have a
+**conditional Θ(1)** time bound under the same storage assumption.
+The budget check remains inconclusive.
 
 ### Returning a struct by value
 
@@ -490,8 +515,8 @@ the cache has no effect on the copy. Each return initializes two fields and
 copies a fixed-size `Label`. GoBigO establishes **Θ(1)** per call and per
 execution of the return statement.
 
-The [keyed constructor rules](#constructing-one-struct-value) also apply
-when a function returns `T{...}` by value, with two differences.
+The [constructor rules](#constructing-one-struct-value) cover both keyed
+and positional literals returned by value, with two differences.
 
 - The result is `T`. The time bound needs no assumption about obtaining
   storage for a pointer result.
