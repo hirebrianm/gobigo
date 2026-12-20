@@ -47,6 +47,9 @@ type analyzer struct {
 	// unambiguous qualifier to the path "fmt", which the formatted switch fallback
 	// needs.
 	bindsFmtImport bool
+	// bindsStringsImport indicates that this file's import specifications bind one
+	// unambiguous qualifier to the path "strings", which the fixed affix rule needs.
+	bindsStringsImport bool
 	// modeledOperation records whether any call of an unloaded import earned a
 	// conditional bound, through the modeled operations or a formatted fallback.
 	modeledOperation bool
@@ -131,12 +134,13 @@ func newAnalyzer(file syntax.File, ev evidence, scalarLeaves, scanHelpers map[*t
 		cumulative:   map[ast.Node]*Cumulative{},
 	}
 	a.problems = indexProblems(ev)
-	// Both single-file and package analysis build their analyzer here, so the one
-	// per-file import binding the formatted fallback rule reads is taken from this
-	// file's own tree and never from another file of the selection. A result holding
-	// no tree binds nothing.
+	// Both single-file and package analysis build their analyzer here, so the
+	// per-file import bindings the formatted fallback and the fixed affix rule
+	// read are taken from this file's own tree and never from another file of the
+	// selection. A result holding no tree binds nothing.
 	if parsed, err := fileTree(file); err == nil {
-		a.bindsFmtImport = bindsFmtImportSpec(parsed)
+		a.bindsFmtImport = bindsImportSpec(parsed, fmtPath)
+		a.bindsStringsImport = bindsImportSpec(parsed, stringAffixPath)
 	}
 	if candidates := a.index(file.Nodes); candidates > 0 {
 		a.results = make([]Result, 0, candidates)

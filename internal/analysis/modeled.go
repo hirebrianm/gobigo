@@ -7,14 +7,15 @@ import (
 	"strconv"
 )
 
-// This file models two fixed-width operations of one standard library package
-// without loading it. No importer is installed, so nothing here reads the
-// package's source, its export data, a build list, or a cache. What the model
-// holds is an explicit assumption about two standard signatures, and every bound
-// it produces carries that assumption. An operation that is not one of the two
-// below stays unknown.
+// This file dispatches package-qualified calls of the modeled packages to
+// their models, and models the two fixed-width operations of one standard
+// library package without loading it. No importer is installed, so nothing
+// here reads a package's source, its export data, a build list, or a cache.
+// What a model holds is an explicit assumption about standard signatures, and
+// every bound it produces carries that assumption. An operation that is not
+// modeled stays unknown.
 
-// modeledPath is the one import path the rules model operations of.
+// modeledPath is the one import path this file models operations of.
 const modeledPath = "math/bits"
 
 // modeledResult returns the predeclared type one modeled operation's standard
@@ -57,35 +58,45 @@ func modelsMathBitsImport(parsed *ast.File) bool {
 // operation.
 //
 // A false second result leaves the call to the ordinary rules, so an operation
-// of the modeled package the rules do not model keeps its generic
-// unresolved-selector result.
+// of a modeled package the rules do not model keeps its generic
+// unresolved-selector result. The qualifier's binding picks the model: the
+// fixed-width operations of one package and the fixed affix operations of
+// another, each behind its own import gate and its own texts.
 func (a *analyzer) classifyModeledCall(call *ast.CallExpr) (classification, bool) {
 	selector, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok || !a.modelsMathBits {
+	if !ok {
 		return classification{}, false
 	}
 	// The qualifier must be one plain name, which rules out a chained selector.
 	// The binding is the checker's own *types.PkgName and never that name's
 	// spelling, so an alias is accepted and a local declaration of the same name
-	// is not the package. With one import of the modeled path, that object is the
-	// one this file's import specification declares.
+	// is not the package.
 	qualifier, ok := selector.X.(*ast.Ident)
 	if !ok {
 		return classification{}, false
 	}
 	binding, ok := a.evidence.object(qualifier).(*types.PkgName)
-	if !ok {
+	if !ok || binding.Imported() == nil {
 		return classification{}, false
 	}
-	if binding.Imported() == nil || binding.Imported().Path() != modeledPath {
+	switch binding.Imported().Path() {
+	case modeledPath:
+		// With one import of the modeled path, the binding above is the one this
+		// file's import specification declares.
+		if !a.modelsMathBits {
+			return classification{}, false
+		}
+		name := selector.Sel.Name
+		result, modeled := modeledResult(name)
+		if !modeled {
+			return classification{}, false
+		}
+		return a.classifyModeledOperation(name, result, call), true
+	case stringAffixPath:
+		return a.classifyStringAffixCall(selector, call)
+	default:
 		return classification{}, false
 	}
-	name := selector.Sel.Name
-	result, modeled := modeledResult(name)
-	if !modeled {
-		return classification{}, false
-	}
-	return a.classifyModeledOperation(name, result, call), true
 }
 
 // classifyModeledOperation applies the model to one qualified call of a modeled
@@ -95,7 +106,7 @@ func (a *analyzer) classifyModeledCall(call *ast.CallExpr) (classification, bool
 // Nothing here establishes a type for the call, because the checker resolved no
 // member of a package it did not load.
 func (a *analyzer) classifyModeledOperation(name string, result *types.Basic, call *ast.CallExpr) classification {
-	declaration, refused := a.modeledCaller(name, result, call)
+	declaration, refused := a.modeledCaller(modeledPath, name, modeledOperand, result, call)
 	if refused != "" {
 		return unknown(refused)
 	}
@@ -119,7 +130,7 @@ func (a *analyzer) classifyModeledOperation(name string, result *types.Basic, ca
 // declaration. Every part of the wrapper is checked, because a missing import
 // hides a type error and a declaration spelling the wrong type produces no
 // diagnostic at all.
-func (a *analyzer) modeledCaller(name string, result *types.Basic, call *ast.CallExpr) (*ast.FuncDecl, string) {
+func (a *analyzer) modeledCaller(path, name string, operand, result *types.Basic, call *ast.CallExpr) (*ast.FuncDecl, string) {
 	discovered := a.nodes[call]
 	if discovered == nil || discovered.Func == nil {
 		return nil, "the modeled call is not inside a declaration this analysis holds a record for"
@@ -132,9 +143,9 @@ func (a *analyzer) modeledCaller(name string, result *types.Basic, call *ast.Cal
 	if caller == "_" {
 		return nil, "the declaration is named _, so it has no callable binding for the model to check"
 	}
-	if !a.modeledSignature(declaration, result) {
+	if !a.modeledSignature(declaration, operand, result) {
 		return nil, fmt.Sprintf("the declaration of %s is not the modeled signature of %s.%s, one named %s "+
-			"parameter and one unnamed %s result", caller, modeledPath, name, modeledOperand.Name(), result.Name())
+			"parameter and one unnamed %s result", caller, path, name, operand.Name(), result.Name())
 	}
 	if !a.modeledBody(declaration, call) {
 		return nil, fmt.Sprintf("the body of %s is not the one direct return of this call", caller)
@@ -145,15 +156,14 @@ func (a *analyzer) modeledCaller(name string, result *types.Basic, call *ast.Cal
 	return declaration, ""
 }
 
-// modeledSignature checks the declaration's own signature against the modeled
-// operation's standard one.
+// modeledSignature checks the declaration's own signature against one modeled
+// operation's standard one, which the operand and result types state.
 //
 // The declaration must be a receiverless non-generic function with exactly one
-// named nonblank parameter of the modeled operand type and exactly one unnamed
-// result of the modeled result type. A receiver, a type parameter, a second
-// parameter, a blank or unnamed parameter, and any named result are all outside
-// the model.
-func (a *analyzer) modeledSignature(declaration *ast.FuncDecl, result *types.Basic) bool {
+// named nonblank parameter of the operand type and exactly one unnamed result
+// of the result type. A receiver, a type parameter, a second parameter, a blank
+// or unnamed parameter, and any named result are all outside the model.
+func (a *analyzer) modeledSignature(declaration *ast.FuncDecl, operand, result *types.Basic) bool {
 	signature := declaration.Type
 	if signature == nil || declaration.Recv != nil {
 		return false
@@ -169,7 +179,7 @@ func (a *analyzer) modeledSignature(declaration *ast.FuncDecl, result *types.Bas
 	if len(parameter.Names) != 1 || parameter.Names[0].Name == "" || parameter.Names[0].Name == "_" {
 		return false
 	}
-	if !a.isPredeclared(parameter.Type, modeledOperand) {
+	if !a.isPredeclared(parameter.Type, operand) {
 		return false
 	}
 	results := signature.Results

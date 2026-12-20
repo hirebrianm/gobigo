@@ -15,32 +15,40 @@ import (
 // fmtPath is the one import path the formatted fallback rule models.
 const fmtPath = "fmt"
 
+// bindsImportSpec reports whether the file's import specifications bind one
+// unambiguous qualifier to path: exactly one specification of the path, in a
+// form that binds a qualifier, and no other specification resolving to the same
+// local name. A blank import declares no qualifier and a dot import puts the
+// members in the file's own scope, so neither binds one.
+//
 // Import diagnostics are excluded from declaration checks. A conflicting
 // qualifier can still resolve to the first import in go/types, so check both
-// the number of fmt imports and the uniqueness of the local name.
-func bindsFmtImportSpec(parsed *ast.File) bool {
-	fmts := 0
+// the number of imports of the path and the uniqueness of the local name. The
+// formatted switch fallback and the fixed affix rule each read one binding
+// taken this way for their own path.
+func bindsImportSpec(parsed *ast.File, path string) bool {
+	matches := 0
 	qualifier := ""
 	for _, spec := range parsed.Imports {
-		path, err := strconv.Unquote(spec.Path.Value)
-		if err != nil || path != fmtPath {
+		imported, err := strconv.Unquote(spec.Path.Value)
+		if err != nil || imported != path {
 			continue
 		}
 		if spec.Name != nil && (spec.Name.Name == "_" || spec.Name.Name == ".") {
 			return false
 		}
-		fmts++
+		matches++
 		qualifier = importedQualifier(spec, path)
 	}
-	if fmts != 1 {
+	if matches != 1 {
 		return false
 	}
 	for _, spec := range parsed.Imports {
-		path, err := strconv.Unquote(spec.Path.Value)
-		if err != nil || path == fmtPath {
+		imported, err := strconv.Unquote(spec.Path.Value)
+		if err != nil || imported == path {
 			continue
 		}
-		if name := importedQualifier(spec, path); name != "_" && name == qualifier {
+		if name := importedQualifier(spec, imported); name != "_" && name == qualifier {
 			return false
 		}
 	}
