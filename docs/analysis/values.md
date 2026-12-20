@@ -367,6 +367,35 @@ a string literal or a named constant of untyped string, `string` or an alias
 of `string`. A variable, a computed argument, a constant of a distinct
 defined string type or a selector from another package stays unknown.
 
+### Trimming a fixed prefix or suffix
+
+A wrapper that returns one `strings.TrimPrefix` or `strings.TrimSuffix` call
+over a source-fixed affix takes conditional **Θ(1)** time for the call, the
+return and the function.
+
+```go
+package demo
+
+import "strings"
+
+const prefix = "urn:"
+
+func Remove(s string) string { return strings.TrimPrefix(s, prefix) }
+func Clean(s string) string { return strings.TrimSuffix(s, ".") }
+```
+
+Save this as `trim.go` and run `gobigo explain trim.go`. For example,
+`Remove("urn:book")` returns `"book"` and `Clean("host..")` returns
+`"host."`. The model charges at most four byte comparisons for `Remove`
+and one for `Clean`. It assumes the operation returns a string descriptor
+in constant time, regardless of how much text remains. GoBigO also assumes
+the standard signatures because it does not load `strings`. The
+constant-time budget therefore stays inconclusive.
+
+The same [fixed prefix and suffix restrictions](#testing-a-fixed-prefix-or-suffix)
+apply, with one unnamed `string` result. A nested call, a method or a
+shadowed import stays outside this rule.
+
 ### Counting runes in a string
 
 The following loop counts runes. Its running time is linear in the number of **bytes**
