@@ -473,3 +473,45 @@ conversions.
 GoBigO makes no prediction about allocation or storage reuse. A
 [constant-time budget](../check.md) stays inconclusive because the time
 bound depends on the byte-copy model.
+
+### Normalizing a string
+
+Save this example as `normalize.go` and run `gobigo explain normalize.go`.
+
+```go
+package demo
+
+import "strings"
+
+func clean(s string) string {
+    s = strings.ToLower(strings.TrimSpace(s))
+    s = strings.TrimSuffix(s, ".")
+    return s
+}
+```
+
+For `"  Hi.  "`, the function returns `"hi"`. The whole function and its
+first assignment each take **conditional Θ(1 + n)** time, where
+`n = len(s)` in bytes on entry.
+
+The model charges `TrimSpace` for the bytes it removes plus constant
+overhead. It assumes `ToLower` scans all remaining bytes, even if the
+text is already lowercase. Together those two counts sum to `n`. Trimming
+does the work on all-whitespace input. Empty input still pays for setup.
+Neither call alone has to scan the entire original input.
+
+The model assumes bounded work per rune or invalid byte and amortized
+linear work to build the output. Lowercasing can change the UTF-8 byte
+length. Comparing a fixed suffix and returning a substring descriptor add
+constant work. GoBigO assumes the standard signatures of the unloaded
+`strings` package and successful calls with representable results. It
+makes no prediction about allocation or storage reuse.
+
+The rule requires the exact sequence above in a non-generic free function
+with one named `string` parameter and one unnamed `string` result. Both
+assignments must read and write that parameter. An import alias is fine.
+The [fixed suffix](#trimming-a-fixed-prefix-or-suffix) can be a string
+literal or a qualifying named constant. Changing the call order, using a
+variable suffix or shadowing the import falls outside the rule.
+A [constant-time budget](../check.md) stays inconclusive because the
+bound depends on the scan model.
