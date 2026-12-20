@@ -9,8 +9,9 @@ const nodeType = "type Node struct{ next *Node }"
 // TestGuardedReferenceReturns covers the guard rule over existing references: a
 // pointer, a map, a channel and an interface, including error, alone and beside
 // scalars, strings and slices, in every position and behind every guard form the
-// rule admits. One shared proof reads each path: the predeclared nil, or a value
-// that already carries the exact declared type. Every nil leaves the same
+// rule admits. One shared proof reads each path: the predeclared nil, a value
+// that already carries the exact declared type, or a bidirectional channel that
+// legally narrows to the declared one-directional type. Every nil leaves the same
 // assumption, which reaches the declaration once however many paths return one.
 func TestGuardedReferenceReturns(t *testing.T) {
 	for _, tc := range []struct {
@@ -34,6 +35,10 @@ func TestGuardedReferenceReturns(t *testing.T) {
 		), conditionalBound, 1},
 		{"a lone channel result", "Hold", decl(
 			`func Hold(c chan int) chan int { if c == nil { return nil }; return c }`,
+		), conditionalBound, 1},
+		{"a narrowed channel", "Narrow", decl(
+			nodeType,
+			`func Narrow(c chan *Node) <-chan *Node { if c == nil { return nil }; return c }`,
 		), conditionalBound, 1},
 		{"an error result", "OrNil", decl(
 			`func OrNil(err error) error { if err == nil { return nil }; return err }`,
@@ -165,10 +170,6 @@ func TestGuardedReferenceReturnsRefusals(t *testing.T) {
 		{"a different interface", "Pick", decl(
 			"type Reader interface{ Error() string }",
 			`func Pick(r Reader, ok bool) error { if r == nil || ok { return nil }; return r }`,
-		)},
-		{"a narrowed channel", "Narrow", decl(
-			nodeType,
-			`func Narrow(c chan *Node) <-chan *Node { if c == nil { return nil }; return c }`,
 		)},
 		{"a different named type", "Pick", decl(
 			nodeType, "type NodeRef *Node",

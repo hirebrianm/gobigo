@@ -454,11 +454,14 @@ declared type after resolving aliases, so a named pointer type and an alias of
 redeclares, such as `type string interface{}`, stays unknown, while a genuine
 `error` or `any` qualifies.
 
-GoBigO requires exact type identity even when Go permits an implicit
-conversion. For example, returning a concrete value as an interface or a
-bidirectional channel as a receive-only channel leaves the time unknown.
-One element of a slice of the exact declared type reads like a
-[guarded string slice read](#guarded-string-slice-reads). Explicit
+The one exception to exact type identity is
+[channel direction narrowing](functions.md#direct-returns-of-existing-values).
+A guard can return a `chan int` variable or an element of `[]chan int` as
+`<-chan int` or `chan<- int`. This copies the channel reference. It performs
+no communication. Slice elements follow the same index checks as a
+[guarded string slice read](#guarded-string-slice-reads).
+
+Returning a concrete value as an interface leaves the time unknown. Explicit
 dereferences, `&`, `new`, `make`, channel receives and calls in a reference
 position stay outside the rule. The time bound does not establish memory
 retention or safe use of a reference.

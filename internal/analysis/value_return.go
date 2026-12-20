@@ -81,6 +81,11 @@ func (a *analyzer) elementReturnProof(declaration *ast.FuncDecl, function *types
 	if function.Signature().Recv() != nil {
 		evidence = append(evidence, "passing this verified receiver takes constant time")
 	}
+	if proved.narrowed {
+		// The element proof builds its own evidence, so it names a legal channel
+		// narrowing here rather than through conclude.
+		evidence = append(evidence, channelNarrowClause)
+	}
 	reason := "return of one element of an existing slice"
 	if len(proved.assumptions) > 0 {
 		return conditionalConstant(evidence, proved.assumptions, reason), true
@@ -208,15 +213,26 @@ func (a *analyzer) valueReturnProof(signature *types.Signature, returned ast.Exp
 		return classification{}, false
 	}
 	declared := types.Unalias(signature.Results().At(0).Type())
-	if !types.Identical(types.Unalias(a.evidence.typeOf(returned)), declared) {
-		return classification{}, false
+	returnedType := types.Unalias(a.evidence.typeOf(returned))
+	narrowed := false
+	if !types.Identical(returnedType, declared) {
+		if !channelNarrowing(returnedType, declared) {
+			return classification{}, false
+		}
+		narrowed = true
 	}
 	evidence := []string{
 		"the entire body is one return and performs no other work",
 		"the returned expression is an existing variable or a chain of resolved fields",
-		"the result has the declared type",
-		"copying the fixed-size reference or descriptor does not traverse its contents",
 	}
+	if narrowed {
+		// A narrowed result does not carry the declared type, so the proof names
+		// the legal narrowing instead of claiming identity.
+		evidence = append(evidence, channelNarrowClause)
+	} else {
+		evidence = append(evidence, "the result has the declared type")
+	}
+	evidence = append(evidence, "copying the fixed-size reference or descriptor does not traverse its contents")
 	if signature.Recv() != nil {
 		evidence = append(evidence, receiverCopyEvidence(signature.Recv().Type()))
 	}
@@ -384,3 +400,44 @@ func validDescriptorValue(typ types.Type) bool {
 func validDescriptorComponent(typ types.Type) bool {
 	return typ != nil && underlyingOf(typ) != types.Typ[types.Invalid]
 }
+
+// channelNarrowing reports whether one channel type legally narrows to another.
+// Go copies the same reference and only restricts its direction, so a return of
+// one still copies one fixed-size descriptor and traverses nothing. The
+// original type must be assignable to the declared type, both underlying forms
+// must be channels, the original must be bidirectional and the declared type
+// send-only or receive-only, and the element types must be identical and valid.
+// Widening, a direction change that is not a narrowing, and two different
+// defined types do not narrow. The identical-type paths never reach this test.
+func channelNarrowing(original, declared types.Type) bool {
+	if original == nil || declared == nil {
+		return false
+	}
+	original, declared = types.Unalias(original), types.Unalias(declared)
+	if !types.AssignableTo(original, declared) {
+		return false
+	}
+	source, ok := underlyingOf(original).(*types.Chan)
+	if !ok || source.Dir() != types.SendRecv {
+		return false
+	}
+	target, ok := underlyingOf(declared).(*types.Chan)
+	if !ok || target.Dir() == types.SendRecv {
+		return false
+	}
+	if !validDescriptorComponent(source.Elem()) || !types.Identical(source.Elem(), target.Elem()) {
+		return false
+	}
+	if _, defined := original.(*types.Named); defined {
+		if _, alsoDefined := declared.(*types.Named); alsoDefined {
+			return false
+		}
+	}
+	return true
+}
+
+// channelNarrowClause states the one change a narrowed result makes: the
+// direction of the copied channel reference. It claims no identity with the
+// declared type and no safety, nonblocking operation or storage.
+const channelNarrowClause = "the returned channel legally narrows its direction to the declared " +
+	"result type, which copies the same reference"

@@ -53,9 +53,11 @@ func checkElementSingleProof(t *testing.T, src, declaration, closing, want strin
 // TestElementReturnDirectSingle covers the single direct return of one element
 // of an existing slice for every element kind the proof admits: the built-in
 // string, a named string type, a pointer, a map, a channel, a slice (a checked
-// element can itself be a slice), and an interface including error, behind a
-// plain parameter, a variable index and a length bound. The first case is the
-// former Subscript refusal of value_return_test.go.
+// element can itself be a slice), an interface including error, and a
+// bidirectional channel element that legally narrows to the declared
+// one-directional result, behind a plain parameter, a variable index and a
+// length bound. The first case is the former Subscript refusal of
+// value_return_test.go.
 func TestElementReturnDirectSingle(t *testing.T) {
 	checkElementSingleProof(t, decl(`func Subscript(v []string) string { return v[0] }`),
 		"func Subscript", "return v[0]", establishedBound, 0)
@@ -69,6 +71,8 @@ func TestElementReturnDirectSingle(t *testing.T) {
 		"func Cell", "return cells[i]", establishedBound, 0)
 	checkElementSingleProof(t, decl(`func Stream(chans []chan int, i int) chan int { return chans[i] }`),
 		"func Stream", "return chans[i]", establishedBound, 0)
+	checkElementSingleProof(t, decl(`func Narrow(chs []chan int, i int) <-chan int { return chs[i] }`),
+		"func Narrow", "return chs[i]", establishedBound, 0)
 	checkElementSingleProof(t, decl(`func Failure(fails []error, i int) error { return fails[i] }`),
 		"func Failure", "return fails[i]", establishedBound, 0)
 	checkElementSingleProof(t, decl(`func Boxed(vals []any, i int) any { return vals[i] }`),
@@ -174,9 +178,6 @@ func TestElementReturnRefusals(t *testing.T) {
 		)},
 		{"a boxed element", "Wrap", decl(
 			`func Wrap(v []string, i int) any { return v[i] }`,
-		)},
-		{"a narrowed channel", "Narrow", decl(
-			`func Narrow(chs []chan int, i int) <-chan int { return chs[i] }`,
 		)},
 		{"an aggregate element", "Rows", decl("type Pair struct{ Name string }",
 			`func Rows(rows []Pair, i int) Pair { return rows[i] }`,
