@@ -27,6 +27,14 @@ func (a *analyzer) composeValueReturn(declaration *ast.FuncDecl) (classification
 	if len(closing.Results) != 1 {
 		return classification{}, false
 	}
+	// A keyed struct literal returned by value constructs one value of fixed
+	// cost without taking its address. valueReturnInputs refuses struct results
+	// for the other rules, so this proof runs before it: the literal initializes
+	// one value in place and the return copies it, so the proof is unconditional.
+	if a.structProjectionProof(declaration, function, closing) {
+		a.statements[closing] = structProjectionCost(structProjectionReturnReason)
+		return structProjectionCost(structProjectionDeclarationReason), true
+	}
 	if !a.valueReturnInputs(declaration, function) {
 		return classification{}, false
 	}

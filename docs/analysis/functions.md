@@ -455,3 +455,49 @@ needs at least one explicit field key. Every entry must name a direct field.
 - Other fields can also take basic literals or the predeclared `true` or
   `false`. Calls, conversions, selectors and computed values stay outside
   this rule.
+
+### Returning a struct by value
+
+Save this as `label.go` and run `gobigo check --max-time=constant label.go`.
+
+```go
+package demo
+
+type Input struct {
+    Enabled  bool
+    Name     string
+    Cache    []byte
+    Revision *int
+}
+
+type Label struct {
+    Name    string
+    Enabled bool
+}
+
+func Project(in Input) Label {
+    return Label{Name: in.Name, Enabled: in.Enabled}
+}
+
+func New(name string) Label {
+    return Label{Name: name, Enabled: true}
+}
+```
+
+Both functions pass the constant-time budget. Passing `Input` copies a fixed
+number of values, including the slice descriptor and pointer. The size of
+the cache has no effect on the copy. Each return initializes two fields and
+copies a fixed-size `Label`. GoBigO establishes **Θ(1)** per call and per
+execution of the return statement.
+
+The [keyed constructor rules](#constructing-one-struct-value) also apply
+when a function returns `T{...}` by value, with two differences.
+
+- The result is `T`. The time bound needs no assumption about obtaining
+  storage for a pointer result.
+- A parameter can itself be a local, non-generic named struct with
+  fixed-size fields. A literal entry can copy one direct field of this
+  parameter when its type matches the destination exactly. Promoted fields,
+  nested selectors and reads through pointers stay outside the rule.
+
+The proof makes no claim about allocation or escape behavior.
