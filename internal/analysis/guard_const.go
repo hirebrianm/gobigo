@@ -147,8 +147,11 @@ func (a *analyzer) definedStringReceiver(declaration *ast.FuncDecl, function *ty
 }
 
 // Record which reference parameters need a direct nil comparison.
-// Scalars, strings and slices need no test. Function values fall outside
-// the supported comparisons even though Go allows testing them against nil.
+// Scalars, strings and slices need no test. A parameter whose type is one
+// locally defined fixed-cost struct is copied by value and needs no test
+// either; the proof records that so the explanation can state the copy.
+// Function values fall outside the supported comparisons even though Go
+// allows testing them against nil.
 func (a *analyzer) guardParametersEligible(function *types.Func, proof *guardProof) bool {
 	parameters := function.Signature().Params()
 	for index := 0; index < parameters.Len(); index++ {
@@ -160,6 +163,10 @@ func (a *analyzer) guardParametersEligible(function *types.Func, proof *guardPro
 			underlyingOf(parameter.Type()) == types.Typ[types.String] {
 			continue
 		}
+		if a.fixedCostStructParameter(parameter.Type(), function) {
+			proof.structParams = true
+			continue
+		}
 		if !nilComparable(parameter.Type()) {
 			return false
 		}
@@ -169,6 +176,22 @@ func (a *analyzer) guardParametersEligible(function *types.Func, proof *guardPro
 		proof.required[parameter] = true
 	}
 	return true
+}
+
+// fixedCostStructParameter reports whether one parameter is a fixed-cost
+// struct value: after unaliasing, the type is one non-generic named struct
+// this function's own package declares, and the struct passes the fixed-cost
+// field check. An alias to such a type resolves to it and qualifies. A
+// pointer is deliberately not a struct value here — receiverNamedType would
+// unwrap one, and a pointer parameter still owes its direct nil comparison.
+func (a *analyzer) fixedCostStructParameter(typ types.Type, owner *types.Func) bool {
+	named, ok := types.Unalias(typ).(*types.Named)
+	if !ok || named.Obj() == nil || named.Obj().Pkg() == nil ||
+		named.Obj().Pkg() != owner.Pkg() || named.TypeParams().Len() != 0 ||
+		named.TypeArgs().Len() != 0 {
+		return false
+	}
+	return a.isFixedCostStruct(named)
 }
 
 // dischargeNilTests removes from the required set every parameter one validated

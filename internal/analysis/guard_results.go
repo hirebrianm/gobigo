@@ -110,6 +110,9 @@ type guardProof struct {
 	indexed     bool
 	views       bool
 	sliceViews  bool
+	// structParams records that at least one parameter is a fixed-cost struct
+	// value, so the proof states what passing one costs.
+	structParams bool
 	// indexedElement records that one indexed read supplied an element that is
 	// not a string, so the shared clause names the element copy rather than the
 	// string read alone.
@@ -153,6 +156,14 @@ const substringViewClause = "each substring result does constant work per explic
 const sliceViewClause = "each slice view result does constant work per explicit bound and copies " +
 	"one fixed-size descriptor sharing the backing data of an existing slice"
 
+// structParamClause states what passing one fixed-cost struct value parameter
+// costs: the copy covers a source-fixed number of declared fields, and the
+// proof follows none of the data those fields refer to. An empty struct copies
+// its fixed-size value alone, and the clause stays accurate for that shape as
+// well. Nothing here claims storage, retention or safety.
+const structParamClause = "each fixed-cost struct parameter copies one fixed-size value covering a " +
+	"source-fixed number of declared fields, and the copy traverses none of the data those fields refer to"
+
 // classify states the declaration's bound: the explanation of its shape, the
 // cost of the views and indexed reads it proved, in that order, and the
 // assumptions the returns left.
@@ -161,14 +172,19 @@ func (p guardProof) classify(name string, guards int, declared bool, slots []gua
 	return p.conclude(evidence, reason)
 }
 
-// conclude finishes one proof: the clauses for the indexed reads and the views
-// the proof recorded, in that order, then the bound qualified by the
-// assumptions the returns left. The guard proof and the direct result proof
-// end here, so the shared clauses and the assumption handling are stated once.
-// The indexed clause names the element copy whenever one indexed read supplied
-// an element that is not a string, so a mixed list stays accurate; a proof of
-// string reads alone keeps the clause it always had.
+// conclude finishes one proof: the clauses for the struct parameters, the
+// indexed reads and the views the proof recorded, in that order, then the bound
+// qualified by the assumptions the returns left. The guard proof and the
+// direct result proof end here, so the shared clauses and the assumption
+// handling are stated once. The struct parameter clause appears once, however
+// many such parameters the signature holds, and a proof without them keeps the
+// clauses it always had. The indexed clause names the element copy whenever one
+// indexed read supplied an element that is not a string, so a mixed list stays
+// accurate; a proof of string reads alone keeps the clause it always had.
 func (p guardProof) conclude(evidence []string, reason string) classification {
+	if p.structParams {
+		evidence = append(evidence, structParamClause)
+	}
 	if p.indexed {
 		if p.indexedElement {
 			evidence = append(evidence, indexedElementReadClause)
