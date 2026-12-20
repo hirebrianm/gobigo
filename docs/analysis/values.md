@@ -31,6 +31,32 @@ when the cost of `fetch` is unknown. This rule covers numeric and boolean scalar
 types, including named types and aliases. It excludes strings, slices, interfaces,
 pointers and type parameters. It gives no storage bound.
 
+### Numeric min and max
+
+The predeclared `min` and `max` built-ins select among fixed-width numeric
+operands. The source fixes the operand count, every operand is evaluated once,
+and the comparisons that order the operands compare fixed-width values, so the
+selection takes constant time.
+
+```go
+package demo
+
+func Clamp(n, lo, hi int) int { return max(lo, min(n, hi)) }
+func Shorter(a, b []byte) int { return min(len(a), len(b)) }
+```
+
+Save the code as `clamp.go` and run `gobigo explain clamp.go`. Both declarations
+take conditional `Θ(1)` time. `Clamp` assumes no unchecked file shadows `min` or
+`max`, and `Shorter` also assumes `len` is the built-in. A conditional result
+cannot pass a constant-time budget on its own.
+
+Operands must be integers or floats, including named types and aliases, and the
+call needs at least one operand. Strings, complex values, booleans and type
+parameters are refused, as is an operand whose cost is unknown: `min(fetch(), 1)`
+is unknown when `fetch` is unknown. A local declaration named `min` or `max`
+shadows the built-in, so that name keeps the ordinary conversion and function
+rules instead.
+
 ### Local variables
 
 A local `var` declaration can group several scalar variables. GoBigO checks
