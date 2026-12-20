@@ -75,7 +75,7 @@ func Clean(s string) string { return st.TrimSuffix(s, ".") }
 	if !report.ModeledOperation {
 		t.Error("the report does not say a modeled operation was classified")
 	}
-	if !hasLimitation(report, "modeled calls have conditional bounds") {
+	if !hasLimitation(report, "modeled operations contribute to conditional bounds") {
 		t.Errorf("the modeled report does not state the modeled case: %v", report.Limitations)
 	}
 	wrappers := []struct {
@@ -514,7 +514,7 @@ func TestStringTrimRefusesShapesOutsideTheModel(t *testing.T) {
 			if !hasLimitation(report, "imports were not loaded") {
 				t.Errorf("the report does not keep the import visible: %v", report.Limitations)
 			}
-			if strings.Contains(strings.Join(report.Limitations, "\n"), "modeled calls have conditional bounds") {
+			if strings.Contains(strings.Join(report.Limitations, "\n"), "modeled operations contribute to conditional bounds") {
 				t.Errorf("the limitation claims a modeled exception for a refused call: %v", report.Limitations)
 			}
 		})
@@ -537,8 +537,8 @@ func TestStringTrimLimitationStatesTheException(t *testing.T) {
 	if withoutModel.ModeledOperation {
 		t.Error("a file with no modeled call reports one")
 	}
-	modeled := "imports were not loaded: strings; modeled calls have conditional bounds and all other " +
-		"import-dependent work is unknown"
+	modeled := "imports were not loaded: strings; modeled operations contribute to conditional bounds and all " +
+		"other import-dependent work is unknown"
 	if !hasLimitation(withModel, modeled) {
 		t.Errorf("the modeled report does not state the modeled case: %v", withModel.Limitations)
 	}

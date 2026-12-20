@@ -563,7 +563,8 @@ type Report struct {
 	// TypeErrors lists diagnostics in source order with physical positions
 	// where available. Unloaded imports appear in Limitations instead.
 	TypeErrors []string
-	// ModeledOperation signals a conditional bound for a call of an unloaded import,
-	// which is what narrows this report's statement about import-dependent work.
+	// ModeledOperation signals that an operation of an unloaded import contributed
+	// to a conditional bound, which is what narrows this report's statement about
+	// import-dependent work.
 	ModeledOperation bool
 }

@@ -85,8 +85,11 @@ func TestStringNormalizeReport(t *testing.T) {
 	if !report.ModeledOperation {
 		t.Error("the report does not say a modeled operation was classified")
 	}
-	if !hasLimitation(report, "modeled calls have conditional bounds") {
+	if !hasLimitation(report, "modeled operations contribute to conditional bounds") {
 		t.Errorf("the modeled report does not state the modeled case: %v", report.Limitations)
+	}
+	if strings.Contains(strings.Join(report.Limitations, "\n"), "modeled calls have conditional bounds") {
+		t.Errorf("the modeled report keeps the misleading claim about calls: %v", report.Limitations)
 	}
 	dim := analysis.Dimension{Name: "s", Symbol: "n", Definition: "n = len(s) in bytes"}
 	declaration := declarationOf(t, report, "clean")

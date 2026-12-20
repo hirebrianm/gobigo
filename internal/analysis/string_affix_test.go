@@ -474,7 +474,7 @@ func TestStringAffixRefusesShapesOutsideTheModel(t *testing.T) {
 			if !hasLimitation(report, "imports were not loaded") {
 				t.Errorf("the report does not keep the import visible: %v", report.Limitations)
 			}
-			if strings.Contains(strings.Join(report.Limitations, "\n"), "modeled calls have conditional bounds") {
+			if strings.Contains(strings.Join(report.Limitations, "\n"), "modeled operations contribute to conditional bounds") {
 				t.Errorf("the limitation claims a modeled exception for a refused call: %v", report.Limitations)
 			}
 		})
@@ -557,7 +557,7 @@ func TestStringAffixRefusesImportFormsOutsideTheRule(t *testing.T) {
 			if !hasLimitation(report, "imports were not loaded") {
 				t.Errorf("the report does not keep the import visible: %v", report.Limitations)
 			}
-			if strings.Contains(strings.Join(report.Limitations, "\n"), "modeled calls have conditional bounds") {
+			if strings.Contains(strings.Join(report.Limitations, "\n"), "modeled operations contribute to conditional bounds") {
 				t.Errorf("the limitation claims an exception for a refused import: %v", report.Limitations)
 			}
 		})

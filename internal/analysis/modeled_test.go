@@ -374,7 +374,7 @@ func TestModeledOperationRefusesShapesOutsideTheModel(t *testing.T) {
 			if !hasLimitation(report, "imports were not loaded") {
 				t.Errorf("the report does not keep the import visible: %v", report.Limitations)
 			}
-			if strings.Contains(strings.Join(report.Limitations, "\n"), "modeled calls have conditional bounds") {
+			if strings.Contains(strings.Join(report.Limitations, "\n"), "modeled operations contribute to conditional bounds") {
 				t.Errorf("the limitation claims a modeled exception for a refused call: %v", report.Limitations)
 			}
 		})
@@ -415,7 +415,7 @@ func TestModeledImportFormsOutsideTheModel(t *testing.T) {
 			if !hasLimitation(report, "imports were not loaded") {
 				t.Errorf("the report does not keep the import visible: %v", report.Limitations)
 			}
-			if strings.Contains(strings.Join(report.Limitations, "\n"), "modeled calls have conditional bounds") {
+			if strings.Contains(strings.Join(report.Limitations, "\n"), "modeled operations contribute to conditional bounds") {
 				t.Errorf("the limitation states a modeled exception: %v", report.Limitations)
 			}
 		})
@@ -456,8 +456,8 @@ func TestModeledLimitationStatesTheException(t *testing.T) {
 	if withoutModel.ModeledOperation {
 		t.Error("a file with no modeled call reports one")
 	}
-	modeled := "imports were not loaded: math/bits; modeled calls have conditional bounds and all other " +
-		"import-dependent work is unknown"
+	modeled := "imports were not loaded: math/bits; modeled operations contribute to conditional bounds and " +
+		"all other import-dependent work is unknown"
 	if !hasLimitation(withModel, modeled) {
 		t.Errorf("the modeled report does not state the modeled case: %v", withModel.Limitations)
 	}
