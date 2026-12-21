@@ -20,10 +20,22 @@ import (
 // use of the parameter. With two, require both parameters and assume the
 // full result is materialized even if one input is empty.
 //
-// Each input byte appears at least once in the result. Its copies are
-// bounded by its parameter's multiplicity times the maximum join depth,
-// both fixed by the source. The model assumes successful construction
-// and linear copying cost. Empty inputs still pay the fixed setup cost.
+// The two-input form also admits one leaf that is a direct call of a
+// normalization helper this file already models, over one of the two parameters
+// unchanged:
+//
+//	func Join(id, suffix string) string { return id + "." + clean(suffix) }
+//
+// That one call accounts for the parameter it hands over, so the other parameter
+// must still appear raw. The bound keeps both byte lengths, because the helper's
+// scans account for the whole normalized entry length, even though its result
+// can be shorter than its input.
+//
+// Each input byte of a raw join appears at least once in the result. Its copies
+// are bounded by its parameter's multiplicity times the maximum join depth, both
+// fixed by the source. The normalized form claims no such thing for the bytes a
+// helper may trim away. The model assumes successful construction and linear
+// copying cost. Empty inputs still pay the fixed setup cost.
 func (a *analyzer) composeStringConcat(declaration *ast.FuncDecl) (classification, bool) {
 	if declaration == nil || declaration.Recv != nil || declaration.Body == nil ||
 		declaration.Name.Name == "_" || declaration.Type.TypeParams != nil ||
@@ -42,20 +54,42 @@ func (a *analyzer) composeStringConcat(declaration *ast.FuncDecl) (classificatio
 	// lengths; one parameter keeps the single-input proof below.
 	if second != nil {
 		// The tree must hold both inputs at least once each: an input the tree
-		// never holds proves nothing about it.
-		if facts.parameter < 1 || facts.second < 1 {
+		// never holds proves nothing about it. The one admitted helper call stands
+		// for the parameter it hands over, so that parameter need not also appear
+		// raw, while the other one must.
+		normalizedFirst := facts.normalized != nil && facts.normalized.parameter == first
+		normalizedSecond := facts.normalized != nil && facts.normalized.parameter == second
+		if (facts.parameter < 1 && !normalizedFirst) || (facts.second < 1 && !normalizedSecond) {
 			return classification{}, false
 		}
 		firstDimension, secondDimension := concatPairDimensions(first, second)
 		// Each target gets its own classification, so no evidence slice, assumption
 		// slice or reason is shared between the declaration and the return. The walk
 		// visits the return after the declaration, so the memo is written here.
+		if facts.normalized == nil {
+			a.statements[closing] = conditionalSequential(
+				concatPairEvidence(), concatPairAssumptions(),
+				firstDimension, secondDimension, concatPairReturnReason(firstDimension, secondDimension))
+			return conditionalSequential(
+				concatPairEvidence(), concatPairAssumptions(),
+				firstDimension, secondDimension, concatPairDeclarationReason(firstDimension, secondDimension)), true
+		}
+		// The raw input states the bytes the tree copies and the normalized one the
+		// bytes the helper scans, so each names its own parameter's dimension: the
+		// normalized one holds its own, the raw one the other. The bound keeps the
+		// declared parameter order either way.
+		raw, normalized := firstDimension, secondDimension
+		if normalizedFirst {
+			raw, normalized = secondDimension, firstDimension
+		}
 		a.statements[closing] = conditionalSequential(
-			concatPairEvidence(), concatPairAssumptions(),
-			firstDimension, secondDimension, concatPairReturnReason(firstDimension, secondDimension))
+			concatNormalizeEvidence(facts.normalized, raw, normalized),
+			concatNormalizeAssumptions(facts.normalized.shape),
+			firstDimension, secondDimension, concatNormalizeReturnReason(firstDimension, secondDimension))
 		return conditionalSequential(
-			concatPairEvidence(), concatPairAssumptions(),
-			firstDimension, secondDimension, concatPairDeclarationReason(firstDimension, secondDimension)), true
+			concatNormalizeEvidence(facts.normalized, raw, normalized),
+			concatNormalizeAssumptions(facts.normalized.shape),
+			firstDimension, secondDimension, concatNormalizeDeclarationReason(firstDimension, secondDimension)), true
 	}
 	// The tree must hold the parameter once beside a positive fixed part, or
 	// two or more times with or without fixed parts. A single occurrence whose
@@ -152,18 +186,36 @@ func (a *analyzer) concatShape(declaration *ast.FuncDecl) (*types.Var, *types.Va
 
 // concatFacts counts what one + tree holds: the first parameter's occurrences,
 // the second parameter's occurrences, both by the checker's variable identity,
-// the fixed parts, and whether at least one fixed part holds a byte. The
-// one-input form passes no second parameter, and its count stays zero.
+// the fixed parts, whether at least one fixed part holds a byte, and the one
+// modeled helper call the tree holds as a leaf. The counts name raw occurrences
+// only, so the call is kept apart from them. The one-input form passes no second
+// parameter, admits no call, and its counts stay zero.
 type concatFacts struct {
-	parameter int
-	second    int
-	parts     int
-	nonempty  bool
+	parameter  int
+	second     int
+	parts      int
+	nonempty   bool
+	normalized *concatNormalizedLeaf
+}
+
+// concatNormalizedLeaf is the one modeled helper call the two-input form admits
+// as a leaf of its + tree.
+type concatNormalizedLeaf struct {
+	// callee is the checker's own function object of the direct call, and the key
+	// of the index entry that proved the helper's body.
+	callee *types.Func
+	// parameter is the declaration's own parameter the call hands over, by the
+	// checker's own object.
+	parameter *types.Var
+	// shape is the body the helper index holds for the callee, so the bound
+	// carries exactly the assumptions of that helper.
+	shape normalizeShape
 }
 
 // concatLeaves accepts a fixed tree of additions over the parameters,
-// string literals and checked constants. An absent second parameter must
-// never match a leaf with no variable binding.
+// string literals and checked constants, plus in the two-input form one call of
+// a helper this file models over one bare parameter. An absent second parameter
+// must never match a leaf with no variable binding.
 func (a *analyzer) concatLeaves(expr ast.Expr, first, second *types.Var) (concatFacts, bool) {
 	node := ast.Unparen(expr)
 	if binary, ok := node.(*ast.BinaryExpr); ok {
@@ -178,11 +230,21 @@ func (a *analyzer) concatLeaves(expr ast.Expr, first, second *types.Var) (concat
 		if !ok {
 			return concatFacts{}, false
 		}
+		// One call is the whole admission, so a tree holding two is refused here,
+		// where both sides are already in hand and no further walk is needed.
+		if left.normalized != nil && right.normalized != nil {
+			return concatFacts{}, false
+		}
+		normalized := left.normalized
+		if normalized == nil {
+			normalized = right.normalized
+		}
 		return concatFacts{
-			parameter: left.parameter + right.parameter,
-			second:    left.second + right.second,
-			parts:     left.parts + right.parts,
-			nonempty:  left.nonempty || right.nonempty,
+			parameter:  left.parameter + right.parameter,
+			second:     left.second + right.second,
+			parts:      left.parts + right.parts,
+			nonempty:   left.nonempty || right.nonempty,
+			normalized: normalized,
 		}, true
 	}
 	object := a.objectOf(node)
@@ -192,11 +254,59 @@ func (a *analyzer) concatLeaves(expr ast.Expr, first, second *types.Var) (concat
 	if second != nil && object == second {
 		return concatFacts{second: 1}, true
 	}
+	// A call leaf is admitted only where a second parameter gives the rule an
+	// input the call can stand for. In the one-input form it falls through to the
+	// fixed leaf check and is refused there.
+	if second != nil {
+		if call, ok := node.(*ast.CallExpr); ok {
+			leaf, ok := a.concatNormalizedCall(call, first, second)
+			if !ok {
+				return concatFacts{}, false
+			}
+			return concatFacts{normalized: &leaf}, true
+		}
+	}
 	value, ok := a.concatFixedValue(node)
 	if !ok {
 		return concatFacts{}, false
 	}
 	return concatFacts{parts: 1, nonempty: value != ""}, true
+}
+
+// concatNormalizedCall admits one call as a leaf of the two-input form: a direct
+// identifier call of a helper this file already models, without an ellipsis,
+// handing over one of the declaration's own two parameters by the checker's own
+// object.
+//
+// A selector call, a call the checker resolved to anything but a function, a
+// variable alias, a helper this file does not model, a chain through another
+// helper and every transformed argument are refused, because the bound is stated
+// in the bytes the declaration received and only the parameter's own object
+// establishes that the helper normalizes those same bytes.
+func (a *analyzer) concatNormalizedCall(call *ast.CallExpr,
+	first, second *types.Var) (concatNormalizedLeaf, bool) {
+	if call.Ellipsis.IsValid() || len(call.Args) != 1 {
+		return concatNormalizedLeaf{}, false
+	}
+	identifier, ok := call.Fun.(*ast.Ident)
+	if !ok {
+		return concatNormalizedLeaf{}, false
+	}
+	callee, ok := a.evidence.object(identifier).(*types.Func)
+	if !ok || callee == nil {
+		return concatNormalizedLeaf{}, false
+	}
+	form, indexed := a.normalizeHelpers[callee]
+	if !indexed {
+		return concatNormalizedLeaf{}, false
+	}
+	// objectOf refuses every expression that is not a plain identifier, so one of
+	// the two parameters' own objects alone establishes the unchanged argument.
+	parameter := a.objectOf(call.Args[0])
+	if parameter == nil || (parameter != first && parameter != second) {
+		return concatNormalizedLeaf{}, false
+	}
+	return concatNormalizedLeaf{callee: callee, parameter: parameter, shape: form.shape}, true
 }
 
 // concatFixedValue returns the value of one fixed leaf. A string literal
@@ -366,4 +476,58 @@ func concatPairDeclarationReason(first, second Dimension) string {
 func concatPairReturnReason(first, second Dimension) string {
 	return "the return hands back the concatenation the same source-fixed + tree built over both inputs, " +
 		"Θ(" + SequentialExpression(first.Symbol, second.Symbol) + ") under the byte-copy model"
+}
+
+// concatNormalizeAssumptions returns the normalized pair form's preconditions as
+// a fresh slice: the pair form's own, then exactly the two the helper's shape
+// carries. The declaration and its return each get their own, so no slice is
+// shared and the bound rests on the helper's own model of its scans.
+func concatNormalizeAssumptions(shape normalizeShape) []string {
+	return append(concatPairAssumptions(), normalizeShapeAssumptions(shape)...)
+}
+
+// concatNormalizeEvidence accounts for the scan of the original argument
+// and the copy of the other input, even if normalization removes all text.
+func concatNormalizeEvidence(leaf *concatNormalizedLeaf, raw, normalized Dimension) []string {
+	// The shape the helper holds decides what this call brings with it, so the
+	// statement of it stays short and the fixed suffix clause appears only for the
+	// suffix shape.
+	charges := "the helper's whole body is the chain of the two modeled scans over its own parameter"
+	if leaf.shape == normalizeShapeSuffix {
+		charges = "the helper's whole body is the case assignment, the fixed suffix assignment and the return " +
+			"of its parameter"
+	}
+	evidence := []string{
+		"the source fixes the + tree and its joins, so the number of joins is source-fixed",
+		"the byte-copy model makes at most one copy of each operand at each individual join",
+		"the source holds " + raw.Name + " itself in the tree at least once, so the full-result copy carries " +
+			"every one of its bytes",
+		"the call of " + leaf.callee.Name() + " resolves to a free function declaration this file already models, " +
+			"and its one argument " + leaf.parameter.Name() + " is the declaration's own parameter by the " +
+			"checker's own object and is passed unchanged",
+		charges,
+		normalized.Symbol + " is the normalized input's byte length on entry, before any operation removes a byte",
+		"trimming only removes bytes. Lowercasing can change a rune's UTF-8 width, but each input " +
+			"rune or invalid byte contributes a bounded number of bytes. The helper's output size is at most linear in " +
+			normalized.Symbol,
+		"the raw input's bytes are all copied into the result and the scans process the whole normalized entry " +
+			"length, so the linear work is matched from below by both lengths",
+		"the call earns no bound of its own: the scans it performs are charged once, inside this invocation and " +
+			"the return that carries it",
+		"the model makes no allocation promise",
+		"an empty input still pays the constant overhead of the joins, the copies and the return",
+	}
+	return append(evidence, normalizeScanCostEvidence(normalized)...)
+}
+
+func concatNormalizeDeclarationReason(first, second Dimension) string {
+	return "the declaration joins both string parameters into one result, one of them through the one modeled " +
+		"normalization call the source holds, so each invocation takes Θ(" +
+		SequentialExpression(first.Symbol, second.Symbol) + ") under the byte-copy model"
+}
+
+func concatNormalizeReturnReason(first, second Dimension) string {
+	return "the return hands back the concatenation the same source-fixed + tree built over both inputs, one of " +
+		"them normalized by the modeled helper call, Θ(" + SequentialExpression(first.Symbol, second.Symbol) +
+		") under the byte-copy model"
 }

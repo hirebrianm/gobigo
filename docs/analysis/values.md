@@ -570,6 +570,34 @@ GoBigO makes no prediction about allocation or storage reuse. A
 [constant-time budget](../check.md) stays inconclusive because the time
 bound depends on the byte-copy model.
 
+One operand can call a normalization helper in the same file. Save this
+example as `joinclean.go` and run `gobigo explain joinclean.go`.
+
+```go
+package demo
+
+import st "strings"
+
+func Join(id, suffix string) string { return id + "." + clean(suffix) }
+
+func clean(s string) string {
+    s = st.ToLower(st.TrimSpace(s))
+    s = st.TrimSuffix(s, ".")
+    return s
+}
+```
+
+`Join` and its return take **conditional Θ(1 + n + m)** time for
+`n = len(id)` and `m = len(suffix)` in bytes. The model charges for
+copying `id` and scanning all of `suffix`, including any bytes removed
+during normalization. Lowercasing can change the byte length, but the
+output length grows at most linearly. The call on its own stays unknown.
+
+The expression can contain one direct call to a
+[normalization helper](#normalizing-a-string). Pass one parameter unchanged
+and include the other directly in the join. Indirect calls, forwarding
+chains, transformed arguments and helpers in another file are excluded.
+
 ### Normalizing a string
 
 Save this example as `normalize.go` and run `gobigo explain normalize.go`.
