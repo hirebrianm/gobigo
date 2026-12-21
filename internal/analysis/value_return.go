@@ -53,8 +53,9 @@ func (a *analyzer) composeValueReturn(declaration *ast.FuncDecl) (classification
 	// address branch unchanged.
 	if positional, ok := a.structConstructorProof(function, closing); ok {
 		declarationReason, returnReason := structConstructorReasons(positional)
-		a.statements[closing] = structConstructorCost(positional, returnReason)
-		return structConstructorCost(positional, declarationReason), true
+		method := function.Signature().Recv() != nil
+		a.statements[closing] = structConstructorCost(positional, method, returnReason)
+		return structConstructorCost(positional, method, declarationReason), true
 	}
 	if address, isAddress := closing.Results[0].(*ast.UnaryExpr); isAddress && address.Op == token.AND {
 		if !a.addressReturnProof(function.Signature().Results().At(0).Type(), address) {

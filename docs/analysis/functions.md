@@ -491,8 +491,8 @@ takes constant time. The budget check remains inconclusive. The rule leaves
 allocation and escape behavior unspecified.
 
 The [direct return restrictions](#direct-returns-of-existing-values) apply.
-A free function with named, non-blank parameters must return `&T{...}` as
-its only statement, with a single unnamed result of type `*T`. The literal
+The only statement must return `&T{...}`. Any parameters must be named and
+non-blank. The single unnamed result must have type `*T`. The literal
 must contain at least one entry. Each entry in a keyed literal names a
 direct field. A positional literal must supply every field in declaration
 order, and none of those fields can be blank.
@@ -529,6 +529,34 @@ func Open(s string) *Text {
 then returns one pointer. The function and its return both have a
 **conditional Θ(1)** time bound under the same storage assumption.
 The budget check remains inconclusive.
+
+A method may store its own pointer receiver the same way. Save this as
+`session.go` and run `gobigo explain session.go`.
+
+```go
+package demo
+
+// Session holds one token.
+type Session struct{ Token string }
+
+// Handle wraps one session.
+type Handle struct{ Owner *Session }
+
+// Wrap stores its receiver in the handle it returns.
+func (s *Session) Wrap() *Handle {
+    return &Handle{Owner: s}
+}
+```
+
+`Wrap` copies the session pointer into the handle without reading through it.
+It returns a pointer to the new handle. The method and its return both have
+a **conditional Θ(1)** time bound under the same storage assumption, and the
+budget check remains inconclusive.
+
+The receiver must be named, non-blank and a pointer to a struct this package
+declares, and the literal must store it in at least one field. A method that
+ignores its receiver, a value receiver, a generic receiver and a receiver read
+through a selector stay outside this rule.
 
 ### Nil-guarded constructors
 
