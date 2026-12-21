@@ -47,7 +47,7 @@ func TestConversionRequiresScalarEvidence(t *testing.T) {
 		{decl("func F(x int)string{return string(x)}"), "string(x)"},
 		{decl("type Text = string", "func F(x int)Text{return Text(x)}"), "Text(x)"},
 		{decl("type Raw []byte", "func F(x string)Raw{return Raw(x)}"), "Raw(x)"},
-		{decl("func F(x string)[]byte{return []byte(x)}"), "[]byte(x)"},
+		{decl("func F(x string)[]byte{return []byte(x[:])}"), "[]byte(x[:])"},
 		{decl("type Ptr *int", "func F(p *int)Ptr{return Ptr(p)}"), "Ptr(p)"},
 		{decl("type Out interface{}", "func F(x int)Out{return Out(x)}"), "Out(x)"},
 		{decl("func F[T ~int](x T)T{return T(x)}"), "T(x)"},

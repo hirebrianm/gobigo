@@ -268,7 +268,36 @@ passes a fixed-size string descriptor. The method, return and conversion each
 take **Θ(1)** time, conditional on `string` referring to the predeclared type.
 
 The same rule covers a function with one string parameter and the same direct
-return. Converting a byte slice or encoding a rune requires a different analysis.
+return.
+
+### Converting a byte slice to a string
+
+Save this example as `text.go` and run `gobigo explain text.go`.
+
+```go
+package demo
+
+func Text(b []byte) string { return string(b) }
+```
+
+Go preserves every byte, including invalid UTF-8. For example,
+`Text([]byte{0xff})` returns a one-byte string. No rune decoding occurs.
+
+GoBigO reports **conditional Θ(1 + n)** for the function, the return and
+the conversion, where `n = len(b)` in bytes. The model assumes the conversion
+succeeds and materializes the result by copying the bytes at linear cost.
+It also assumes no unchecked file shadows `string` or `byte`. The constant
+term accounts for conversion overhead even when the slice is empty.
+
+This rule covers a non-generic free function whose only statement converts
+its one named `[]byte` parameter directly to an unnamed `string` result.
+Methods, subslices, aliases, defined slice types, `[]rune` and the spelling
+`[]uint8` stay outside this rule.
+
+The reverse conversion also preserves every byte, including invalid UTF-8.
+For `func Bytes(s string) []byte { return []byte(s) }`, GoBigO reports
+**conditional Θ(1 + n)** with `n = len(s)` in bytes. The same assumptions
+and restrictions apply, including the exact spellings `string` and `[]byte`.
 
 ### Direct returns of existing values
 
