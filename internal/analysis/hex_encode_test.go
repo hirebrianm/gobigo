@@ -1,6 +1,7 @@
 package analysis_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -73,6 +74,9 @@ func Hex(b []byte) string { return hex.EncodeToString(b) }
 	if report.IllTyped {
 		t.Fatalf("invalid fixture: %v", report.TypeErrors)
 	}
+	// The accepted wrapper is valid Go with the real encoding/hex loaded; the
+	// proof below is not resting on a fixture defect.
+	checkFixtureClean(t, src)
 	want := []string{hexEncodeAssumption, hexDynamicMaterializeAssumption,
 		hexByteShadowAssumption, hexStringShadowAssumption}
 	dimension := hexSizedDimension("b", "n")
@@ -137,6 +141,7 @@ func TestHexEncodeAcceptsAnImportAlias(t *testing.T) {
 	if report.IllTyped {
 		t.Fatalf("invalid fixture: %v", report.TypeErrors)
 	}
+	checkFixtureClean(t, src)
 	declaration := declarationOf(t, report, "Hex")
 	if got := describeBound(declaration); got != hexSizedBound {
 		t.Fatalf("bound = %s, want %s\n  reason: %s", got, hexSizedBound, declaration.Reason)
@@ -180,6 +185,10 @@ func TestHexEncodeRefusals(t *testing.T) {
 	if report.IllTyped {
 		t.Fatalf("invalid fixture: %v", report.TypeErrors)
 	}
+	// The fixture's typing is the compiler's own: with the real encoding/hex
+	// loaded the whole file type-checks cleanly, so every refusal below is the
+	// rule's own.
+	checkFixtureClean(t, hexEncodeRefusals)
 	for _, name := range []string{"AliasedSlice", "DefinedSlice", "SpelledByte", "OtherOperand",
 		"Converted", "Sliced", "ExtraWork"} {
 		result := declarationOf(t, report, name)
@@ -204,7 +213,9 @@ func TestHexEncodeRefusals(t *testing.T) {
 // the isolated checker leaves the bare member of the unloaded package
 // undefined and the rule binds no qualifier for the call either way. The
 // declaration keeps its unknown cost and the report earns no modeled-operation
-// flag.
+// flag. The fixture itself is valid Go with the real package loaded: the one
+// diagnostic the isolated analyzer reports is pinned to the unresolved member
+// and kept apart from the fixture's real validity.
 func TestHexEncodeRefusesDotImport(t *testing.T) {
 	const src = `package demo
 
@@ -212,9 +223,19 @@ import . "encoding/hex"
 
 func DotImport(v []byte) string { return EncodeToString(v) }
 `
+	checkFixtureClean(t, src)
 	report, _ := analyzeSource(t, src)
-	if !report.IllTyped || len(report.TypeErrors) == 0 {
+	if !report.IllTyped {
 		t.Fatalf("expected a type error for the undefined dot-imported member, got none:\n%s", dumpResults(report))
+	}
+	if len(report.TypeErrors) != 1 {
+		t.Fatalf("expected exactly the one diagnostic for the dot-imported member, got %d: %v",
+			len(report.TypeErrors), report.TypeErrors)
+	}
+	line, column := positionOf(t, src, "EncodeToString")
+	want := fmt.Sprintf("line %d, column %d: type error reported", line, column)
+	if got := report.TypeErrors[0]; !strings.HasPrefix(got, want) {
+		t.Errorf("the diagnostic does not sit at the dot-imported member: %q, want prefix %q", got, want)
 	}
 	if result := declarationOf(t, report, "DotImport"); result.Time.Supported() {
 		t.Errorf("DotImport claimed %s for a dot import, want unknown\n  reason: %s",
@@ -245,6 +266,9 @@ func Decode(s string) ([]byte, error) { return second.DecodeString(s) }
 	if report.IllTyped {
 		t.Fatalf("invalid fixture: %v", report.TypeErrors)
 	}
+	// Two names for one path are valid Go; the compiler says so with the real
+	// package loaded, so the refusal below rests on the binding, not the file.
+	checkFixtureClean(t, src)
 	if result := declarationOf(t, report, "Hex"); result.Time.Supported() {
 		t.Errorf("Hex claimed %s for a duplicate import, want unknown\n  reason: %s",
 			describeBound(result), result.Reason)
@@ -261,7 +285,10 @@ func Decode(s string) ([]byte, error) { return second.DecodeString(s) }
 // []byte that reaches the hex call check. The sibling declaration spells the
 // same call through the file's real encoding/hex binding, imported as real,
 // and keeps its conditional bound, so the refusal rests on the qualifier's
-// object and not on the name.
+// object and not on the name. A positive control re-spells the Fake
+// declaration's qualifier as the real import and changes nothing else, and
+// keeps the conditional bound, so the refusal is not an early refusal of the
+// wrapper shape.
 func TestHexEncodeQualifierObjectIdentity(t *testing.T) {
 	const src = `package demo
 
@@ -277,6 +304,10 @@ func Real(b []byte) string { return real.EncodeToString(b) }
 
 func Fake(b []byte) string { return hex.EncodeToString(b) }
 `
+	// The lookalike file is valid Go with the real imports loaded: the method
+	// call on the variable and the qualified call on the import both
+	// type-check.
+	checkFixtureClean(t, src)
 	report, _ := analyzeSource(t, src)
 	if report.IllTyped {
 		t.Fatalf("invalid fixture: %v", report.TypeErrors)
@@ -291,6 +322,15 @@ func Fake(b []byte) string { return hex.EncodeToString(b) }
 	}
 	if !report.ModeledOperation {
 		t.Error("the report does not say the real binding earned a conditional bound")
+	}
+	// Positive control: the same declaration through the real qualifier keeps
+	// the conditional bound, so the Fake refusal above rests on the object.
+	control := strings.Replace(src, "hex.EncodeToString(", "real.EncodeToString(", 1)
+	checkFixtureClean(t, control)
+	controlReport, _ := analyzeSource(t, control)
+	controlDecl := declarationOf(t, controlReport, "Fake")
+	if got := describeBound(controlDecl); got != hexSizedBound {
+		t.Errorf("control bound = %s, want %s\n  reason: %s", got, hexSizedBound, controlDecl.Reason)
 	}
 }
 
@@ -316,6 +356,7 @@ func Banner(n int) string { return fmt.Sprintf("n=%d", n) }
 	if report.IllTyped {
 		t.Fatalf("invalid fixture: %v", report.TypeErrors)
 	}
+	checkFixtureClean(t, src)
 	hexDecl := declarationOf(t, report, "Hex")
 	if got := describeBound(hexDecl); got != hexSizedBound {
 		t.Fatalf("Hex bound = %s, want %s\n  reason: %s", got, hexSizedBound, hexDecl.Reason)
@@ -369,17 +410,24 @@ func TestHexEncodeRefusesIllTyped(t *testing.T) {
 	if report.ModeledOperation {
 		t.Error("the report says an imported call earned a conditional bound for an ill-typed declaration")
 	}
+	// The analyzer's own report is silent about the checker's prose; pin the
+	// one real diagnostic: at the unique anchor, with the expected text.
+	checkFixtureIllTyped(t, src, "missing", "undefined: missing")
 }
 
 // TestHexEncodeRefusesMalformedCalls covers the two malformed call forms the
 // isolated checker cannot judge, because the callee is unresolved and no
 // argument or arity check runs against it: an ellipsis argument and a string
-// operand. The rule refuses both on its own checks, so each declaration keeps
-// its unknown cost and the report earns no modeled-operation flag.
+// operand. Against the real compiler each fixture carries exactly one
+// diagnostic, pinned below; the isolated analyzer sees neither error, so the
+// rule refuses both on its own checks, each declaration keeps its unknown
+// cost and the report earns no modeled-operation flag.
 func TestHexEncodeRefusesMalformedCalls(t *testing.T) {
-	tests := []struct{ name, declaration string }{
-		{"ellipsis argument", "func Hex(b []byte) string { return hex.EncodeToString(b...) }"},
-		{"string operand", "func Hex(s string) string { return hex.EncodeToString(s) }"},
+	tests := []struct{ name, declaration, anchor, message string }{
+		{"ellipsis argument", "func Hex(b []byte) string { return hex.EncodeToString(b...) }", "...",
+			"cannot use ... in call to non-variadic hex.EncodeToString"},
+		{"string operand", "func Hex(s string) string { return hex.EncodeToString(s) }", "s) }",
+			"cannot use s (variable of type string) as []byte value in argument to hex.EncodeToString"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -392,6 +440,7 @@ func TestHexEncodeRefusesMalformedCalls(t *testing.T) {
 			if report.ModeledOperation {
 				t.Error("the report says an imported call earned a conditional bound for a malformed call")
 			}
+			checkFixtureIllTyped(t, src, tt.anchor, tt.message)
 		})
 	}
 }
