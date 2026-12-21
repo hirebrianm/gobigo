@@ -72,6 +72,31 @@ GoBigO recognizes string literals for a built-in string result, and integer
 or Boolean constants for the corresponding scalar result. Calls, conversions,
 computed expressions and reads of unrelated variables fall outside this rule.
 
+A `func(string) bool` can use a [fixed prefix or suffix test](values.md#testing-a-fixed-prefix-or-suffix)
+as its fallback. Either a `default` clause or a trailing return can combine
+tests with `&&`, `||` and parentheses. Each test must use the same named
+string parameter and a source-fixed affix. The result must be unnamed.
+
+```go
+package demo
+
+import "strings"
+
+func isExcludedDir(name string) bool {
+    switch name {
+    case "vendor", "testdata":
+        return true
+    }
+    return strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
+}
+```
+
+The fallback runs only when no label matches. A match on `"."` skips the
+second prefix test. The function takes **conditional Θ(1)** time assuming
+the standard signatures and bounded work for fixed affixes. GoBigO does
+not load `strings`. The switch, fallback return and calls keep their
+individual unknown bounds.
+
 The fallback may return the original input unchanged. A string return copies
 the descriptor and does no work proportional to the number of bytes.
 

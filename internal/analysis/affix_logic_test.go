@@ -253,3 +253,105 @@ func TestStringAffixLogicRefusesTreesOutsideTheModel(t *testing.T) {
 		})
 	}
 }
+
+// TestStringAffixSwitchFallback covers the bool switch whose one fallback is a
+// fixed affix expression: the compiled shape with a trailing tree, a default
+// clause holding one suffix test behind an import alias, and two refusals — a
+// variable affix and an ordinary clause that does not return a constant — each
+// valid Go.
+//
+// Reasoning: the fallback runs only when no label matched, so an accepted
+// declaration alone takes the one conditional bound with one assumption per
+// distinct operation, and the report says a modeled operation was classified.
+// A refusal keeps the ordinary unknown and claims no modeled operation, so
+// nothing leaks from a shape the model does not bound. The switch, the fallback
+// return and the calls keep their own records.
+func TestStringAffixSwitchFallback(t *testing.T) {
+	tests := []struct {
+		name   string
+		src    string
+		caller string
+		want   []string // the fallback's assumptions; nil means the declaration is refused
+	}{
+		{
+			name: "the compiled trailing tree",
+			src: affix(`func isExcludedDir(name string) bool {
+	switch name {
+	case "vendor", "testdata":
+		return true
+	}
+	return strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
+}`),
+			caller: "isExcludedDir",
+			want:   []string{affixAssumption("HasPrefix", "prefix")},
+		},
+		{
+			name: "a default clause with one suffix test behind an alias",
+			src: "package demo\n\nimport s \"strings\"\n\n" +
+				"func isTemp(name string) bool {\n" +
+				"	switch name {\n" +
+				"	case \"ready\":\n" +
+				"		return true\n" +
+				"	default:\n" +
+				"		return s.HasSuffix(name, \".tmp\")\n" +
+				"	}\n" +
+				"}\n",
+			caller: "isTemp",
+			want:   []string{affixAssumption("HasSuffix", "suffix")},
+		},
+		{
+			name: "a variable affix in the fallback",
+			src: affix(`var hidden = ".git"`,
+				`func isHidden(name string) bool {
+	switch name {
+	case "vendor":
+		return true
+	}
+	return strings.HasPrefix(name, hidden)
+}`),
+			caller: "isHidden",
+		},
+		{
+			name: "an ordinary clause that is not a constant",
+			src: affix(`func isDot(name string) bool {
+	switch name {
+	case "vendor":
+		return strings.HasPrefix(name, ".")
+	default:
+		return false
+	}
+}`),
+			caller: "isDot",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, tt.src)
+			if report.IllTyped {
+				t.Fatalf("valid fixture is not well typed: %v", report.TypeErrors)
+			}
+			declaration := declarationOf(t, report, tt.caller)
+			if tt.want == nil {
+				wantUnknown(t, declaration, "is not a supported constant-time function")
+				if report.ModeledOperation {
+					t.Error("the report says a modeled operation was classified for a refused fallback")
+				}
+				return
+			}
+			if !report.ModeledOperation {
+				t.Error("the report does not say a modeled operation was classified")
+			}
+			if got := describeBound(declaration); got != conditionalBound {
+				t.Fatalf("func %s bound = %s, want %s\n  reason: %s", tt.caller, got, conditionalBound,
+					declaration.Reason)
+			}
+			wantAssumptions(t, "func "+tt.caller, declaration, tt.want...)
+			if declaration.Space != nil {
+				t.Errorf("%s reports a storage measure the model does not prove", tt.caller)
+			}
+			if declaration.Trips != nil {
+				t.Errorf("%s reports a trip count the model does not prove", tt.caller)
+			}
+		})
+	}
+}
