@@ -600,3 +600,73 @@ func lower(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 The function and its return each take **conditional Θ(1 + n)** time.
 The two calls retain their individual unknown bounds. As with `clean`,
 the model makes no prediction about allocation.
+
+### Splitting a string
+
+A wrapper that returns one `strings.Split` call over a source-fixed nonempty
+separator takes conditional **Θ(1 + n)** time for the function and its
+return.
+
+```go
+package demo
+
+import "strings"
+
+func Fields(s string) []string { return strings.Split(s, ",") }
+```
+
+Save this as `split.go` and run `gobigo explain split.go`. For `"a,b,c"`,
+`Fields` returns three pieces. Empty input produces one empty piece, and
+adjacent separators leave an empty piece between them. For `n = len(s)` bytes the result holds
+at most `n + 1` pieces. GoBigO assumes the standard signature of the unloaded
+`strings` package, a successful call with a representable result, a scan of
+the input with bounded work per byte for the fixed separator and bounded work
+per piece. The call keeps its own unknown bound, and the model makes no
+prediction about allocation, storage reuse or how the pieces are held.
+
+The rule covers a non-generic free function with one named `string` parameter
+and one unnamed `[]string` result whose only statement returns the call. The
+first argument must be the parameter itself. The separator must be a string
+literal or a constant of untyped `string`, `string` or an alias of `string`,
+and it must be nonempty. A variable, a computed or converted argument, an
+empty constant and a constant of another type stay unknown. A named result,
+a defined slice type, a receiver, type parameters, a variadic or grouped
+parameter and extra work fall outside the rule. A
+[constant-time budget](../check.md) stays inconclusive because the bound
+depends on the scan model.
+
+The same model covers the split-trim-filter idiom, where the wrapper splits the
+input, trims every piece and keeps the nonempty ones.
+
+```go
+func Fields(s string) []string {
+    parts := strings.Split(s, ",")
+    result := make([]string, 0, len(parts))
+    for _, p := range parts {
+        p = strings.TrimSpace(p)
+        if p != "" {
+            result = append(result, p)
+        }
+    }
+    return result
+}
+```
+
+For `"a, ,b"` this returns `["a", "b"]`. Only the declaration gets the
+conditional **Θ(1 + n)** bound. The model assumes a full scan of the
+`n = len(s)` input bytes, which gives the lower bound. The pieces exclude
+the matched separators. Their lengths total at most `n` bytes, and there
+are at most `n + 1` pieces. Trimming each piece costs at most a constant
+plus its original byte length under the model.
+
+The rule requires the body shown above. The import can have an alias and
+locals can be renamed. GoBigO checks that the loop trims each piece and
+appends only nonempty results. The result starts empty with capacity equal
+to the piece count, so at most one append per piece fits that capacity.
+Changing the capacity, adding a guard initializer or shadowing a built-in
+takes the function outside this rule.
+
+The bound assumes the standard `strings.TrimSpace` signature, the built-in
+`make`, `len` and `append`, successful slice creation in at most linear time
+in the capacity, and constant time for copying a string descriptor and
+appending within capacity.
