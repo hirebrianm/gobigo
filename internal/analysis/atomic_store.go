@@ -55,7 +55,7 @@ func (a *analyzer) composeAtomicStore(declaration *ast.FuncDecl) (classification
 	if !ok || a.objectOf(target.X) != receiver {
 		return classification{}, false
 	}
-	stored, ok := a.atomicFieldStore(target, structure, element)
+	stored, ok := a.atomicPointerField(target, structure, element)
 	if !ok {
 		return classification{}, false
 	}
@@ -196,28 +196,40 @@ func (a *analyzer) atomicStoreParameter(field *ast.Field) (*types.Var, atomicSto
 	if field.Names[0].Name == "_" {
 		return nil, atomicStoreElement{}, false
 	}
-	star, ok := field.Type.(*ast.StarExpr)
+	element, ok := a.atomicPointerElement(field.Type)
 	if !ok {
 		return nil, atomicStoreElement{}, false
+	}
+	return parameter, element, true
+}
+
+// atomicPointerElement reads the pointee of one type spelled as a pointer, in
+// either of the two forms the pointer rules admit. The store rule reads it off its
+// one parameter and the pointer load rule off its one result, so both sides of a
+// match go through this one read.
+func (a *analyzer) atomicPointerElement(expr ast.Expr) (atomicStoreElement, bool) {
+	star, ok := expr.(*ast.StarExpr)
+	if !ok || star.X == nil {
+		return atomicStoreElement{}, false
 	}
 	switch spell := star.X.(type) {
 	case *ast.Ident:
 		element, ok := a.atomicStoreElement(spell)
 		if !ok {
-			return nil, atomicStoreElement{}, false
+			return atomicStoreElement{}, false
 		}
-		return parameter, atomicStoreElement{local: element}, true
+		return atomicStoreElement{local: element}, true
 	case *ast.SelectorExpr:
 		element, ok := a.atomicStoreImportedElement(spell)
 		if !ok {
-			return nil, atomicStoreElement{}, false
+			return atomicStoreElement{}, false
 		}
-		return parameter, element, true
+		return element, true
 	}
-	return nil, atomicStoreElement{}, false
+	return atomicStoreElement{}, false
 }
 
-// atomicStoreElement is the one element the store rule matched, in the form both
+// atomicStoreElement is the one element a pointer rule matched, in the form both
 // sides spell: either a local non-generic struct the checker resolved to one type
 // name, or an exported member of an imported package. The unloaded import leaves
 // the imported form with no resolvable type on either side, so it holds the
@@ -315,12 +327,14 @@ type atomicStoreField struct {
 	path     string
 }
 
-// atomicFieldStore matches one selection against the checker's own field object at
+// atomicPointerField matches one selection against the checker's own field object at
 // the checker's own field index, then requires the atomic type this file declares for
-// it to be a Pointer whose element is the one element the parameter names. The two
+// it to be a Pointer whose element is the one element the other side names. The two
 // sides must be in the same form: a local element matches a plain identifier index
 // and an imported element a simple qualified index, and a mixed spelling refuses.
-func (a *analyzer) atomicFieldStore(selection *ast.SelectorExpr, structure *types.Struct,
+// The store rule names the other side by its parameter and the pointer load rule by
+// its result.
+func (a *analyzer) atomicPointerField(selection *ast.SelectorExpr, structure *types.Struct,
 	element atomicStoreElement) (atomicStoreField, bool) {
 	field, declared, ok := a.directAtomicFieldObject(selection, structure)
 	if !ok {

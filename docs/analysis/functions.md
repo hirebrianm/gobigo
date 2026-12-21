@@ -233,6 +233,36 @@ The call, return and declaration are conditional `Θ(1)`. The model assumes a va
 standard imported signature and fixed work per load. It makes no guarantee about latency or
 synchronization.
 
+### A modeled atomic pointer load
+
+Save this example as `holder.go`.
+
+```go
+package demo
+
+import "sync/atomic"
+
+type Item struct{ Name string }
+
+type Holder struct{ first, second atomic.Pointer[Item] }
+
+func (h *Holder) Get() *Item { return h.second.Load() }
+```
+
+The pointer load rule mirrors the load rule above: one pointer receiver on a local, non-generic struct, no
+parameters, one unnamed pointer result, and a body of the single return of `Load`, with no arguments, on
+one direct, named, non-embedded field declared as `atomic.Pointer[T]`. The type the index names must be one
+and the same as the type the result points to, spelled the same way on both sides: either one local,
+non-generic struct or one exported member of an imported package, the latter matched through the checker's
+own recorded import binding and the exported member name, since the unloaded import leaves the member with
+no resolvable type. Import aliases are allowed. A local type alias on either side, a promoted field,
+a value receiver or another object's field falls outside this rule.
+
+The declaration, return and call are conditional `Θ(1)`, assuming a valid receiver, the standard
+imported signature and fixed work per pointer load. For an imported pointee, the model also assumes
+that the member is a valid type and the load type-checks. The bound makes no guarantee about
+latency, synchronization or the size of the pointee.
+
 ### A modeled atomic increment
 
 Save this example as `counter.go`.

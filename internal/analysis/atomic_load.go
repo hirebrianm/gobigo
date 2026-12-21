@@ -57,6 +57,12 @@ func (a *analyzer) composeAtomicLoad(declaration *ast.FuncDecl) (classification,
 	if !ok || a.objectOf(field.X) != receiver {
 		return classification{}, false
 	}
+	if _, ok := results.List[0].Type.(*ast.StarExpr); ok {
+		// The pointer form reads its element off the result, so the proof is the
+		// store rule's element match against that result rather than against a
+		// parameter.
+		return a.composeAtomicPointerLoad(declaration, structure, closing, call, field, results.List[0].Type)
+	}
 	loaded, ok := a.atomicFieldLoad(field, structure, results.List[0].Type)
 	if !ok {
 		return classification{}, false
@@ -81,6 +87,42 @@ func (a *analyzer) composeAtomicLoad(declaration *ast.FuncDecl) (classification,
 		atomicLoadDeclarationEvidence(declaration.Name.Name, loaded),
 		[]string{atomicLoadAssumption},
 		atomicLoadDeclarationReason), true
+}
+
+// The pointer form of the load rule: one unnamed pointer result whose pointee is the
+// element the field's atomic type names. It reuses the receiver, body and direct
+// field proofs of the scalar form and the store rule's element match, reading the
+// element off the result instead of a parameter.
+func (a *analyzer) composeAtomicPointerLoad(declaration *ast.FuncDecl, structure *types.Struct,
+	closing *ast.ReturnStmt, call *ast.CallExpr, field *ast.SelectorExpr, result ast.Expr) (classification, bool) {
+	element, ok := a.atomicPointerElement(result)
+	if !ok {
+		return classification{}, false
+	}
+	pointer, ok := a.atomicPointerField(field, structure, element)
+	if !ok {
+		return classification{}, false
+	}
+	if a.declarationHasProblems(declaration) {
+		return classification{}, false
+	}
+	a.modeledOperation = true
+	// Each target gets its own classification, so no evidence slice, assumption
+	// slice or reason is shared between the declaration, the return and the call.
+	// The walk visits the return and the call after the declaration, so both memos
+	// are written here.
+	a.expressions[call] = conditionalConstant(
+		atomicPointerLoadCallEvidence(declaration.Name.Name, pointer),
+		atomicPointerLoadAssumptions(pointer),
+		atomicPointerLoadCallReason(pointer))
+	a.statements[closing] = conditionalConstant(
+		atomicPointerLoadReturnEvidence(pointer),
+		atomicPointerLoadAssumptions(pointer),
+		atomicPointerLoadReturnReason)
+	return conditionalConstant(
+		atomicPointerLoadDeclarationEvidence(declaration.Name.Name, pointer),
+		atomicPointerLoadAssumptions(pointer),
+		atomicPointerLoadDeclarationReason), true
 }
 
 // Require a pointer to a local non-generic struct with a valid declaration.
@@ -262,4 +304,108 @@ const atomicLoadReturnReason = "the return hands back the one fixed-size load of
 func atomicLoadCallReason(field atomicLoadField) string {
 	return "call of the modeled Load method of " + atomicPath + "." + field.atomic +
 		" on one direct field of the receiver"
+}
+
+const atomicPointerLoadAssumption = "the import of sync/atomic was not loaded, so the model assumes the " +
+	"standard zero-argument Load signature of the field's atomic.Pointer type returning a pointer to its " +
+	"element, a valid receiver and fixed Θ(1) work per pointer load, and claims no latency and no " +
+	"synchronization guarantee"
+
+// atomicPointerLoadImportedAssumption adds the one extra assumption the imported
+// pointee form forces: the pointee's package is unloaded too, so its member has no
+// resolvable type and the load's well-typedness is assumed, never established.
+const atomicPointerLoadImportedAssumption = atomicPointerLoadAssumption +
+	". Additionally, the import of the pointee's package was not loaded either, so the model assumes the " +
+	"imported member is a valid type and the load is well typed"
+
+// atomicPointerLoadAssumptions returns the one assumption the pointee form is proved
+// under. An imported pointee adds the clause the unloaded import of its package
+// forces. Each target gets its own slice, so no assumption is shared.
+func atomicPointerLoadAssumptions(pointer atomicStoreField) []string {
+	if pointer.imported {
+		return []string{atomicPointerLoadImportedAssumption}
+	}
+	return []string{atomicPointerLoadAssumption}
+}
+
+func atomicPointerLoadDeclarationEvidence(caller string, pointer atomicStoreField) []string {
+	return []string{
+		"the declaration of " + caller + " is a non-generic method with one pointer receiver on a local struct " +
+			"this file declares, no parameters and one unnamed pointer result",
+		"the receiver is a pointer to the local non-generic named struct, resolved by the checker to the method's " +
+			"own signature receiver",
+		"the entire body is this one return of the Load method of the field's atomic type, on one direct named " +
+			"field of that struct at the checker's own field index",
+		"the field " + pointer.name + " is declared in this file as " + atomicPath + ".Pointer[" + pointer.element +
+			"] behind the qualifier this file imports as " + atomicPath,
+		atomicPointerLoadPointeeEvidence(pointer),
+	}
+}
+
+// atomicPointerLoadPointeeEvidence states the pointee match. The imported form
+// states what was checked — the one shared recorded qualifier binding and the
+// exported member name — and never claims the checker resolved the member, because
+// the unloaded import leaves it with no type on either side.
+func atomicPointerLoadPointeeEvidence(pointer atomicStoreField) string {
+	if pointer.imported {
+		return "the result is a pointer to " + pointer.element + ", the one exported member of the package this " +
+			"file imports under the import path " + pointer.path + " that the field's atomic type names, matched " +
+			"by the one shared recorded qualifier binding and the exported member name rather than by a resolved " +
+			"type"
+	}
+	return "the result is a pointer to " + pointer.element + ", the one local non-generic struct the field's " +
+		"atomic type names, resolved by the checker to one type name"
+}
+
+func atomicPointerLoadReturnEvidence(pointer atomicStoreField) []string {
+	return []string{
+		"the entire body is this one return and performs no other work",
+		"the returned call is the Load method of the receiver's direct named field " + pointer.name +
+			", at the checker's own field index",
+		"the receiver and the field are the checker's own objects, so no promoted, nested or foreign field is " +
+			"read",
+		"the return hands back the one pointer the load reads and follows nothing that pointer refers to",
+	}
+}
+
+func atomicPointerLoadCallEvidence(caller string, pointer atomicStoreField) []string {
+	return []string{
+		"the checker bound the qualifier of the field's declared type to the package this file imports as " +
+			atomicPath,
+		"the selection names " + pointer.name + " at the receiver's own field index, and its object is the field " +
+			"definition this file declares as " + atomicPath + ".Pointer[" + pointer.element + "]",
+		atomicPointerLoadElementEvidence(pointer),
+		"given a valid receiver, the atomic field is at a fixed offset and its Load method returns one pointer",
+		"the call is Load with no arguments and no ellipsis, the one form the model admits",
+		"the declaration of " + caller + " is one pointer receiver, no parameters and one unnamed pointer result " +
+			"matching the field's atomic type",
+	}
+}
+
+// atomicPointerLoadElementEvidence states the pointee match behind the call. The
+// local form is the checker's own resolution; the imported form states what was
+// checked and never claims a resolved type, which the unloaded import leaves
+// unestablished.
+func atomicPointerLoadElementEvidence(pointer atomicStoreField) string {
+	if pointer.imported {
+		return "the element the field's atomic type names and the element the result points to are the same " +
+			"exported member of the package this file imports under the import path " + pointer.path +
+			": the checker recorded one package binding for the qualifier, the result side's qualifier resolves " +
+			"to that same binding by identity, and the import was never loaded, so no type was resolved for " +
+			"the member"
+	}
+	return "the element the field's atomic type names and the element the result points to are the same local " +
+		"non-generic struct, resolved by the checker to one type name"
+}
+
+const atomicPointerLoadDeclarationReason = "the method loads one pointer from one direct atomic field of " +
+	"its receiver in a single return, so each invocation takes Θ(1) under the conditional atomic pointer load " +
+	"model"
+
+const atomicPointerLoadReturnReason = "the return hands back the one fixed-size pointer the receiver's own " +
+	"direct atomic field loads"
+
+func atomicPointerLoadCallReason(pointer atomicStoreField) string {
+	return "call of the modeled Load method of " + atomicPath + ".Pointer[" + pointer.element +
+		"] on one direct field of the receiver"
 }
