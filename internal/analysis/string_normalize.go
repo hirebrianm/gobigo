@@ -17,6 +17,16 @@ import (
 // Trimming and lowercasing together account for the entry bytes. Either
 // operation alone can do bounded work, so only the first assignment and
 // the declaration receive the conditional linear bound.
+//
+// The rule also recognizes the chain as the whole body of its one direct
+// return, and gives the declaration and the return the same conditional
+// bound:
+//
+//	func clean(s string) string {
+//	    return strings.ToLower(strings.TrimSpace(s))
+//	}
+//
+// The direct form makes no allocation prediction.
 func (a *analyzer) composeStringNormalize(declaration *ast.FuncDecl) (classification, bool) {
 	if declaration == nil || declaration.Body == nil || declaration.Name.Name == "_" ||
 		a.declarationHasProblems(declaration) || !a.bindsStringsImport {
@@ -33,6 +43,9 @@ func (a *analyzer) composeStringNormalize(declaration *ast.FuncDecl) (classifica
 		return classification{}, false
 	}
 	body := declaration.Body.List
+	if len(body) == 1 {
+		return a.composeDirectNormalize(body[0], parameter)
+	}
 	if len(body) != 3 {
 		return classification{}, false
 	}
@@ -68,6 +81,25 @@ func (a *analyzer) composeStringNormalize(declaration *ast.FuncDecl) (classifica
 		normalizeDeclarationReason(dimension)), true
 }
 
+// Only the combined scan earns a linear bound. The calls remain unknown.
+func (a *analyzer) composeDirectNormalize(stmt ast.Stmt, parameter *types.Var) (classification, bool) {
+	closing, ok := stmt.(*ast.ReturnStmt)
+	if !ok || len(closing.Results) != 1 || !a.normalizeChainExpression(closing.Results[0], parameter) {
+		return classification{}, false
+	}
+	a.modeledOperation = true
+	dimension := concatDimension(parameter)
+	// Each target gets its own classification, so no evidence slice or assumption
+	// slice is shared between the return and the declaration. The walk visits the
+	// return after the declaration, so the memo is written here.
+	a.statements[closing] = conditionalLinear(
+		normalizeDirectReturnEvidence(dimension), normalizeDirectAssumptions(), dimension,
+		normalizeDirectReturnReason(dimension))
+	return conditionalLinear(
+		normalizeDirectDeclarationEvidence(dimension), normalizeDirectAssumptions(), dimension,
+		normalizeDirectDeclarationReason(dimension)), true
+}
+
 // normalizeAssignmentToParameter reports whether assign is a single
 // token.ASSIGN whose one destination is the parameter.
 func (a *analyzer) normalizeAssignmentToParameter(assign *ast.AssignStmt,
@@ -80,13 +112,23 @@ func (a *analyzer) normalizeAssignmentToParameter(assign *ast.AssignStmt,
 //
 //	s = strings.ToLower(strings.TrimSpace(s))
 //
-// as the two scan operations chained over the parameter by the checker's own
-// object, each behind the package's own qualifier with the exact arity.
+// as a single assignment into the parameter whose right-hand side is the
+// modeled chain.
 func (a *analyzer) normalizeCaseAssignment(assign *ast.AssignStmt, parameter *types.Var) bool {
 	if !a.normalizeAssignmentToParameter(assign, parameter) {
 		return false
 	}
-	outer, ok := a.normalizeStringsCall(assign.Rhs[0], "ToLower")
+	return a.normalizeChainExpression(assign.Rhs[0], parameter)
+}
+
+// normalizeChainExpression reports whether expr is the modeled chain
+//
+//	strings.ToLower(strings.TrimSpace(parameter))
+//
+// as the two scan operations chained over the parameter by the checker's own
+// object, each behind the package's own qualifier with the exact arity.
+func (a *analyzer) normalizeChainExpression(expr ast.Expr, parameter *types.Var) bool {
+	outer, ok := a.normalizeStringsCall(expr, "ToLower")
 	if !ok || len(outer.Args) != 1 {
 		return false
 	}
@@ -153,11 +195,24 @@ const normalizeSignatureAssumption = "the import of strings was not loaded, so t
 	"signatures of strings.TrimSpace, strings.ToLower and strings.TrimSuffix, and that each call completes " +
 	"successfully with a result the string representation can hold"
 
-const normalizeScanAssumption = "the scan cost model has the modeled TrimSpace process the bytes it removes " +
+// normalizeScanClauses is the scan cost model both rules state: what the two
+// modeled scans charge and what the degenerate inputs pay.
+const normalizeScanClauses = "the scan cost model has the modeled TrimSpace process the bytes it removes " +
 	"plus bounded overhead and the modeled ToLower scan every remaining byte even when unchanged, with bounded " +
-	"work per rune or invalid byte and amortized linear output construction while the UTF-8 width can change, " +
-	"and the fixed suffix and its constant-time descriptor add bounded cost only in the invocation, and " +
+	"work per rune or invalid byte and amortized linear output construction while the UTF-8 width can change"
+
+const normalizeScanAssumption = normalizeScanClauses +
+	", and the fixed suffix and its constant-time descriptor add bounded cost only in the invocation, and " +
 	"claims no guarantee about Go allocation or run-time behavior"
+
+// The direct return calls no suffix operation and performs no store, so its
+// assumptions name only the two modeled calls and drop the suffix clause.
+const normalizeDirectSignatureAssumption = "the import of strings was not loaded, so the model assumes the standard " +
+	"signatures of strings.TrimSpace and strings.ToLower, and that each call completes " +
+	"successfully with a result the string representation can hold"
+
+const normalizeDirectScanAssumption = normalizeScanClauses +
+	" and claims no guarantee about Go allocation or run-time behavior"
 
 // normalizeAssumptions returns the pair of preconditions as a fresh slice, so
 // the invocation and the first assignment never share one.
@@ -165,11 +220,16 @@ func normalizeAssumptions() []string {
 	return []string{normalizeSignatureAssumption, normalizeScanAssumption}
 }
 
-// normalizeCostEvidence states the scan cost model both targets share: what
-// each operation charges, what the degenerate inputs pay, where the suffix and
-// descriptor cost is charged and that nothing is promised about allocation. It
-// builds a fresh slice per call.
-func normalizeCostEvidence(dimension Dimension) []string {
+// normalizeDirectAssumptions returns the direct return's pair of preconditions
+// as a fresh slice, so the return and the declaration never share one.
+func normalizeDirectAssumptions() []string {
+	return []string{normalizeDirectSignatureAssumption, normalizeDirectScanAssumption}
+}
+
+// normalizeScanCostEvidence states the scan cost model every target shares:
+// what each operation charges and what the degenerate inputs pay. It builds a
+// fresh slice per call.
+func normalizeScanCostEvidence(dimension Dimension) []string {
 	return []string{
 		"the modeled " + stringAffixPath + ".TrimSpace processes the bytes it removes plus bounded overhead and " +
 			"the modeled " + stringAffixPath + ".ToLower scans every remaining byte even when unchanged, and " +
@@ -177,9 +237,17 @@ func normalizeCostEvidence(dimension Dimension) []string {
 		"an all-whitespace input pays for trimming its bytes and an empty input pays the constant setup, and " +
 			"the scan does bounded work per rune or invalid byte with amortized linear output construction " +
 			"while the UTF-8 width can change",
-		"the fixed suffix and its constant-time descriptor add bounded cost only in the invocation",
-		"the model makes no allocation promise",
 	}
+}
+
+// normalizeCostEvidence states the scan cost model both targets share: what
+// each operation charges, what the degenerate inputs pay, where the suffix and
+// descriptor cost is charged and that nothing is promised about allocation. It
+// builds a fresh slice per call.
+func normalizeCostEvidence(dimension Dimension) []string {
+	return append(normalizeScanCostEvidence(dimension),
+		"the fixed suffix and its constant-time descriptor add bounded cost only in the invocation",
+		"the model makes no allocation promise")
 }
 
 // normalizeDeclarationEvidence names what the invocation's bound rests on: the
@@ -215,6 +283,39 @@ func normalizeAssignmentEvidence(dimension Dimension) []string {
 	return append(evidence, normalizeCostEvidence(dimension)...)
 }
 
+// normalizeDirectDeclarationEvidence names what the direct invocation's bound
+// rests on: the source-fixed body, the checker's own qualifier binding, the
+// size the bound is stated in, the shared scan cost model, and the absence of
+// a separate linear bound on the nested calls. It builds a fresh slice per
+// call.
+func normalizeDirectDeclarationEvidence(dimension Dimension) []string {
+	evidence := []string{
+		"the source fixes the whole body: the single return chains the two scan operations over the " +
+			"parameter itself by the checker's own object",
+		"the qualifier of every modeled call is bound by the checker to the package this file imports as " +
+			stringAffixPath,
+		dimension.Symbol + " is the input's byte length on entry, before any operation removes a byte",
+	}
+	evidence = append(evidence, normalizeScanCostEvidence(dimension)...)
+	return append(evidence,
+		"the nested calls earn no linear bound of their own: their scan is accounted for inside the "+
+			"return and the invocation it belongs to")
+}
+
+// normalizeDirectReturnEvidence names what the direct return's bound rests on,
+// inclusive of its expression: the source-fixed return and the shared scan
+// cost model. It builds a fresh slice per call.
+func normalizeDirectReturnEvidence(dimension Dimension) []string {
+	evidence := []string{
+		"the source fixes the return: one call of the modeled " + stringAffixPath + ".TrimSpace inside " +
+			"one call of the modeled " + stringAffixPath + ".ToLower over the parameter itself by the checker's own object",
+		"the bound includes evaluating that expression, so the nested calls carry no linear bound of their own",
+		dimension.Symbol + " is the input's byte length on entry, so the scan of the returned expression is " +
+			"linear in it and the return adds constant work",
+	}
+	return append(evidence, normalizeScanCostEvidence(dimension)...)
+}
+
 func normalizeDeclarationReason(dimension Dimension) string {
 	return "the declaration performs the source-fixed normalization chain and returns the parameter, so each " +
 		"invocation takes Θ(1 + " + dimension.Symbol + ") under the conditional normalization model"
@@ -223,4 +324,14 @@ func normalizeDeclarationReason(dimension Dimension) string {
 func normalizeAssignmentReason(dimension Dimension) string {
 	return "the first assignment chains the two scan operations over the parameter, so the assignment including " +
 		"its right-hand side takes Θ(1 + " + dimension.Symbol + ") under the conditional normalization model"
+}
+
+func normalizeDirectDeclarationReason(dimension Dimension) string {
+	return "the declaration performs the source-fixed normalization chain and returns its result, so each " +
+		"invocation takes Θ(1 + " + dimension.Symbol + ") under the conditional normalization model"
+}
+
+func normalizeDirectReturnReason(dimension Dimension) string {
+	return "the return chains the two scan operations over the parameter, so the return including the " +
+		"evaluation of its expression takes Θ(1 + " + dimension.Symbol + ") under the conditional normalization model"
 }

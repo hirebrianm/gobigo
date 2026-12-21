@@ -467,3 +467,148 @@ func TestStringNormalizeRefusesShapesOutsideTheModel(t *testing.T) {
 		})
 	}
 }
+
+// normalizeDirectExpectedAssumptions is the pair of preconditions the direct
+// return's bounds carry. They name only the two modeled calls and drop the
+// suffix clause, and are restated here rather than shared with the rules, so a
+// change to the wording fails a test.
+func normalizeDirectExpectedAssumptions() []string {
+	return []string{
+		"the import of strings was not loaded, so the model assumes the standard signatures of " +
+			"strings.TrimSpace and strings.ToLower, and that each call completes successfully with a " +
+			"result the string representation can hold",
+		"the scan cost model has the modeled TrimSpace process the bytes it removes plus bounded overhead and " +
+			"the modeled ToLower scan every remaining byte even when unchanged, with bounded work per rune or " +
+			"invalid byte and amortized linear output construction while the UTF-8 width can change and " +
+			"claims no guarantee about Go allocation or run-time behavior",
+	}
+}
+
+// Check both inclusive bounds and keep each nested call unknown.
+func TestStringNormalizeDirectReturn(t *testing.T) {
+	tests := []struct {
+		name      string
+		src       string
+		parameter string
+		qualifier string
+		symbol    string
+	}{
+		{
+			name:      "the default import",
+			src:       "package demo\n\nimport \"strings\"\n\nfunc Clean(s string) string { return strings.ToLower(strings.TrimSpace(s)) }\n",
+			parameter: "s", qualifier: "strings", symbol: "n",
+		},
+		{
+			name:      "an aliased import and a parameter that owns n",
+			src:       "package demo\n\nimport st \"strings\"\n\nfunc Clean(n string) string { return st.ToLower(st.TrimSpace(n)) }\n",
+			parameter: "n", qualifier: "st", symbol: "m",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, tt.src)
+			if report.IllTyped {
+				t.Fatalf("invalid fixture: %v", report.TypeErrors)
+			}
+			if !report.ModeledOperation {
+				t.Error("the report does not say a modeled operation was classified")
+			}
+			dim := analysis.Dimension{Name: tt.parameter, Symbol: tt.symbol,
+				Definition: tt.symbol + " = len(" + tt.parameter + ") in bytes"}
+			declaration := declarationOf(t, report, "Clean")
+			returned := wantResult(t, report, tt.src, analysis.TargetStatement,
+				"return "+tt.qualifier+".ToLower("+tt.qualifier+".TrimSpace("+tt.parameter+"))")
+			for _, target := range []struct {
+				label  string
+				result analysis.Result
+			}{{"declaration", declaration}, {"return", returned}} {
+				if got := describeBound(target.result); got != "Θ(1 + "+tt.symbol+")/conditional" {
+					t.Errorf("%s: bound = %s, want Θ(1 + %s)/conditional\n  reason: %s",
+						target.label, got, tt.symbol, target.result.Reason)
+				}
+				if target.result.Time.Growth != analysis.GrowthLinear ||
+					target.result.Time.Dimension != dim {
+					t.Errorf("%s: growth or dimension = %v %+v, want linear %+v",
+						target.label, target.result.Time.Growth, target.result.Time.Dimension, dim)
+				}
+				if !slices.Equal(target.result.Time.Assumptions, normalizeDirectExpectedAssumptions()) {
+					t.Errorf("%s: assumptions = %v, want the modeled pair",
+						target.label, target.result.Time.Assumptions)
+				}
+				if len(target.result.Time.Evidence) == 0 {
+					t.Errorf("%s: supported bound carries no evidence", target.label)
+				}
+				if target.result.Space != nil || carriesAForeignFact(target.result) {
+					t.Errorf("%s: unexpected space or foreign facts", target.label)
+				}
+				proof := target.result.Reason + " " + strings.Join(target.result.Time.Evidence, " ")
+				for _, phrase := range []string{"on entry", "removed plus remaining", "all-whitespace",
+					"UTF-8 width", "no linear bound of their own"} {
+					if !strings.Contains(proof, phrase) {
+						t.Errorf("%s: the proof lacks %q:\n%s", target.label, phrase, proof)
+					}
+				}
+				for _, forbidden := range []string{"suffix", "store", "allocation"} {
+					if strings.Contains(proof, forbidden) {
+						t.Errorf("%s: the direct proof claims %q:\n%s", target.label, forbidden, proof)
+					}
+				}
+			}
+			if len(declaration.Time.Assumptions) > 0 && len(returned.Time.Assumptions) > 0 &&
+				&declaration.Time.Assumptions[0] == &returned.Time.Assumptions[0] {
+				t.Error("declaration and return share the assumption slice")
+			}
+			if len(declaration.Time.Evidence) > 0 && len(returned.Time.Evidence) > 0 &&
+				&declaration.Time.Evidence[0] == &returned.Time.Evidence[0] {
+				t.Error("declaration and return share the evidence slice")
+			}
+			for _, anchor := range []string{tt.qualifier + ".ToLower(", tt.qualifier + ".TrimSpace("} {
+				nested := wantResult(t, report, tt.src, analysis.TargetExpression, anchor)
+				if got := describeBound(nested); got != boundUnknown {
+					t.Errorf("nested %s: bound = %s, want %s\n  reason: %s",
+						anchor, got, boundUnknown, nested.Reason)
+				}
+			}
+		})
+	}
+}
+
+// Each refusal compiles and must leave the modeled operation flag clear.
+func TestStringNormalizeDirectReturnRefusesShapes(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "the chain is swapped",
+			src:  "package demo\n\nimport st \"strings\"\n\nfunc Clean(s string) string { return st.TrimSpace(st.ToLower(s)) }\n",
+		},
+		{
+			name: "the operand is another variable",
+			src:  "package demo\n\nimport st \"strings\"\n\nvar other string\n\nfunc Clean(s string) string { return st.ToLower(st.TrimSpace(other)) }\n",
+		},
+		{
+			name: "the qualifier is not the package",
+			src:  "package demo\n\nimport \"strings\"\n\nvar custom struct{ ToLower func(string) string }\n\nfunc Clean(s string) string { return custom.ToLower(strings.TrimSpace(s)) }\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, tt.src)
+			if report.IllTyped {
+				t.Fatalf("valid fixture is not well typed: %v", report.TypeErrors)
+			}
+			wantUnknown(t, declarationOf(t, report, "Clean"), "not a supported constant-time")
+			normalizeNoLinear(t, report)
+			if report.ModeledOperation {
+				t.Error("the report says a modeled operation was classified for a refused shape")
+			}
+			for i, result := range report.Results {
+				proof := result.Reason + " " + strings.Join(result.Time.Evidence, " ")
+				if strings.Contains(proof, "suffix") {
+					t.Errorf("result %d carries a suffix fact for a shape with no suffix:\n  %s", i, proof)
+				}
+			}
+		})
+	}
+}
