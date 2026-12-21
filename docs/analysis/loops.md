@@ -266,6 +266,44 @@ with `&&`, `||`, `!` and parentheses. The declaration ends by returning the
 predeclared `true`. The rule excludes variable limits, computed cap expressions,
 `cap`, a shadowed `len`, extra calls, mutation and ill-typed declarations.
 
+After the length guard and before the loop, a validator can also
+reject invalid UTF-8. For example, a string validator can start with
+these two checks.
+
+```go
+if len(text) != 16 {
+    return false
+}
+if !utf8.ValidString(text) {
+    return false
+}
+```
+
+Pass the original string to `utf8.ValidString` or the original byte
+slice to `utf8.Valid`. GoBigO verifies that the qualifier refers to
+`unicode/utf8`, including an aliased import. The second guard must negate
+the call directly and return `false`, with no initializer or `else`.
+
+The function still takes **conditional Θ(1)** time. In addition to the
+assumption about `len`, GoBigO assumes the standard validation signature
+and at most constant setup plus linear work in the capped byte length,
+including for empty or invalid input. The cap must precede validation.
+The validation call on its own has no such bound.
+
+A validator can also return the result of validation directly after
+the length guard.
+
+```go
+if len(text) > 64 {
+    return false
+}
+return utf8.ValidString(text)
+```
+
+The same import and argument checks apply. The cap can be zero and must
+be fixed by the source. Only the function gets the conditional **Θ(1)**
+bound. The guard limits how many bytes the call can examine.
+
 Without the guard, a string of valid digits forces the scan to visit every
 byte. Its worst-case cost then grows with the input length.
 
