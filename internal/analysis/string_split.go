@@ -26,6 +26,11 @@ func (a *analyzer) composeStringSplit(declaration *ast.FuncDecl) (classification
 		return classification{}, false
 	}
 	body := declaration.Body.List
+	// The filter form carries this same signature over a four statement body, so
+	// it is tried here and the body's own shape decides which form applies.
+	if lifted, ok := a.composeStringSplitFilter(body, parameter); ok {
+		return lifted, true
+	}
 	if len(body) != 1 {
 		return classification{}, false
 	}

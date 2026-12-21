@@ -634,3 +634,39 @@ a defined slice type, a receiver, type parameters, a variadic or grouped
 parameter and extra work fall outside the rule. A
 [constant-time budget](../check.md) stays inconclusive because the bound
 depends on the scan model.
+
+The same model covers the split-trim-filter idiom, where the wrapper splits the
+input, trims every piece and keeps the nonempty ones.
+
+```go
+func Fields(s string) []string {
+    parts := strings.Split(s, ",")
+    result := make([]string, 0, len(parts))
+    for _, p := range parts {
+        p = strings.TrimSpace(p)
+        if p != "" {
+            result = append(result, p)
+        }
+    }
+    return result
+}
+```
+
+For `"a, ,b"` this returns `["a", "b"]`. Only the declaration gets the
+conditional **Θ(1 + n)** bound. The model assumes a full scan of the
+`n = len(s)` input bytes, which gives the lower bound. The pieces exclude
+the matched separators. Their lengths total at most `n` bytes, and there
+are at most `n + 1` pieces. Trimming each piece costs at most a constant
+plus its original byte length under the model.
+
+The rule requires the body shown above. The import can have an alias and
+locals can be renamed. GoBigO checks that the loop trims each piece and
+appends only nonempty results. The result starts empty with capacity equal
+to the piece count, so at most one append per piece fits that capacity.
+Changing the capacity, adding a guard initializer or shadowing a built-in
+takes the function outside this rule.
+
+The bound assumes the standard `strings.TrimSpace` signature, the built-in
+`make`, `len` and `append`, successful slice creation in at most linear time
+in the capacity, and constant time for copying a string descriptor and
+appending within capacity.
