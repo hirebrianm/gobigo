@@ -263,6 +263,36 @@ imported signature and fixed work per pointer load. For an imported pointee, the
 that the member is a valid type and the load type-checks. The bound makes no guarantee about
 latency, synchronization or the size of the pointee.
 
+The pointer load rule also reads one nil-guarded receiver shape, which exits on a nil receiver and
+loads on the fall-through path. Save this example as `guarded.go`.
+
+```go
+package demo
+
+import "sync/atomic"
+
+type Item struct{ Name string }
+
+type Holder struct{ first, second atomic.Pointer[Item] }
+
+func (h *Holder) Get() *Item {
+    if h == nil {
+        return nil
+    }
+    return h.second.Load()
+}
+```
+
+The guard must test the receiver itself against the predeclared nil, with nil on either side, and
+must pass the general nil comparison rule. Its body must be the one `return nil`. An initializer, an
+else arm, the opposite comparison direction, a bare return, another pointer or a declaration named
+`nil` that shadows the predeclared identifier earns no bound, and neither does the shape behind a
+scalar result, which cannot return the predeclared nil. The declaration is conditional `Θ(1)` under
+the load assumption plus the one assumption the nil test carries, that the predeclared nil is not
+shadowed by a declaration in another file of the same package. The final return and call carry the
+load assumption alone. The comparison runs once and at most one load runs, so even the path that
+loads nothing takes constant time.
+
 ### A modeled atomic increment
 
 Save this example as `counter.go`.

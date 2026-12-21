@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"go/ast"
+	"go/token"
 	"go/types"
 )
 
@@ -31,7 +32,8 @@ func atomicLoadResult(name string) (*types.Basic, bool) {
 }
 
 // A blank name provides no callable binding. The method must do exactly
-// one load and return its result.
+// one load and return its result, either in that one return or, for a pointer
+// result only, behind a nil guard on the receiver.
 func (a *analyzer) composeAtomicLoad(declaration *ast.FuncDecl) (classification, bool) {
 	if declaration == nil || declaration.Body == nil || declaration.Name.Name == "_" ||
 		!a.bindsAtomicImport || declaration.Type.TypeParams != nil || declaration.Recv == nil ||
@@ -49,19 +51,36 @@ func (a *analyzer) composeAtomicLoad(declaration *ast.FuncDecl) (classification,
 	if !ok {
 		return classification{}, false
 	}
-	closing, call, selector, ok := atomicLoadBody(declaration.Body)
+	_, isPointer := results.List[0].Type.(*ast.StarExpr)
+	closing, call, selector, ok := atomicLoadBody(declaration.Body.List)
+	guarded := false
 	if !ok {
-		return classification{}, false
+		// The body is not the bare shape. Only a pointer result reads the one
+		// nil-guarded shape, since a scalar result cannot return the predeclared
+		// nil: the guard proves the receiver test and the statement matcher proves
+		// the load that follows it.
+		if !isPointer {
+			return classification{}, false
+		}
+		if !a.atomicLoadGuard(declaration.Body.List, receiver) {
+			return classification{}, false
+		}
+		closing, call, selector, ok = atomicLoadReturn(declaration.Body.List[1])
+		if !ok {
+			return classification{}, false
+		}
+		guarded = true
 	}
 	field, ok := selector.X.(*ast.SelectorExpr)
 	if !ok || a.objectOf(field.X) != receiver {
 		return classification{}, false
 	}
-	if _, ok := results.List[0].Type.(*ast.StarExpr); ok {
+	if isPointer {
 		// The pointer form reads its element off the result, so the proof is the
 		// store rule's element match against that result rather than against a
 		// parameter.
-		return a.composeAtomicPointerLoad(declaration, structure, closing, call, field, results.List[0].Type)
+		return a.composeAtomicPointerLoad(declaration, structure, closing, call, field, results.List[0].Type,
+			guarded)
 	}
 	loaded, ok := a.atomicFieldLoad(field, structure, results.List[0].Type)
 	if !ok {
@@ -92,9 +111,12 @@ func (a *analyzer) composeAtomicLoad(declaration *ast.FuncDecl) (classification,
 // The pointer form of the load rule: one unnamed pointer result whose pointee is the
 // element the field's atomic type names. It reuses the receiver, body and direct
 // field proofs of the scalar form and the store rule's element match, reading the
-// element off the result instead of a parameter.
+// element off the result instead of a parameter. It is also the one form that reads
+// the nil-guarded body: a nil test of the receiver and a return of the predeclared
+// nil ahead of the load.
 func (a *analyzer) composeAtomicPointerLoad(declaration *ast.FuncDecl, structure *types.Struct,
-	closing *ast.ReturnStmt, call *ast.CallExpr, field *ast.SelectorExpr, result ast.Expr) (classification, bool) {
+	closing *ast.ReturnStmt, call *ast.CallExpr, field *ast.SelectorExpr, result ast.Expr,
+	guarded bool) (classification, bool) {
 	element, ok := a.atomicPointerElement(result)
 	if !ok {
 		return classification{}, false
@@ -110,19 +132,26 @@ func (a *analyzer) composeAtomicPointerLoad(declaration *ast.FuncDecl, structure
 	// Each target gets its own classification, so no evidence slice, assumption
 	// slice or reason is shared between the declaration, the return and the call.
 	// The walk visits the return and the call after the declaration, so both memos
-	// are written here.
+	// are written here. The guard qualifies the declaration's bound alone, so the
+	// return and the call carry the load assumption either way.
 	a.expressions[call] = conditionalConstant(
 		atomicPointerLoadCallEvidence(declaration.Name.Name, pointer),
 		atomicPointerLoadAssumptions(pointer),
 		atomicPointerLoadCallReason(pointer))
 	a.statements[closing] = conditionalConstant(
-		atomicPointerLoadReturnEvidence(pointer),
+		atomicPointerLoadReturnEvidence(pointer, guarded),
 		atomicPointerLoadAssumptions(pointer),
 		atomicPointerLoadReturnReason)
+	assumptions := atomicPointerLoadAssumptions(pointer)
+	reason := atomicPointerLoadDeclarationReason
+	if guarded {
+		assumptions = append([]string{nilShadowAssumption}, assumptions...)
+		reason = atomicPointerLoadGuardedDeclarationReason
+	}
 	return conditionalConstant(
-		atomicPointerLoadDeclarationEvidence(declaration.Name.Name, pointer),
-		atomicPointerLoadAssumptions(pointer),
-		atomicPointerLoadDeclarationReason), true
+		atomicPointerLoadDeclarationEvidence(declaration.Name.Name, pointer, guarded),
+		assumptions,
+		reason), true
 }
 
 // Require a pointer to a local non-generic struct with a valid declaration.
@@ -157,12 +186,19 @@ func (a *analyzer) atomicReceiver(declaration *ast.FuncDecl) (*types.Var, *types
 }
 
 // atomicLoadBody requires the whole body to be one return of one zero-argument
-// Load call, and returns the three nodes the report and the memos name.
-func atomicLoadBody(body *ast.BlockStmt) (*ast.ReturnStmt, *ast.CallExpr, *ast.SelectorExpr, bool) {
-	if body == nil || len(body.List) != 1 {
+// Load call, and returns the three nodes the report and the memos name. The
+// nil-guarded shapes read the same return matcher through atomicLoadReturn.
+func atomicLoadBody(list []ast.Stmt) (*ast.ReturnStmt, *ast.CallExpr, *ast.SelectorExpr, bool) {
+	if len(list) != 1 {
 		return nil, nil, nil, false
 	}
-	closing, ok := body.List[0].(*ast.ReturnStmt)
+	return atomicLoadReturn(list[0])
+}
+
+// atomicLoadReturn requires one return of one zero-argument Load call, and returns
+// the three nodes the report and the memos name.
+func atomicLoadReturn(stmt ast.Stmt) (*ast.ReturnStmt, *ast.CallExpr, *ast.SelectorExpr, bool) {
+	closing, ok := stmt.(*ast.ReturnStmt)
 	if !ok || len(closing.Results) != 1 {
 		return nil, nil, nil, false
 	}
@@ -175,6 +211,44 @@ func atomicLoadBody(body *ast.BlockStmt) (*ast.ReturnStmt, *ast.CallExpr, *ast.S
 		return nil, nil, nil, false
 	}
 	return closing, call, selector, true
+}
+
+// atomicLoadGuard proves the one nil-guarded receiver shape of the pointer load
+// rule: "if h == nil { return nil }; return h.y.Load()". It tests the receiver
+// itself against the predeclared nil, with nil on either side, and the test must
+// pass the general nil comparison rule. The body must hold exactly two statements:
+// the guard, which must be one return of the predeclared nil itself, and the load.
+// A guard with an initializer, an else arm, the opposite comparison direction, a
+// bare return, any other returned value, a test of any object but the receiver, or
+// any further statement in the body is refused.
+func (a *analyzer) atomicLoadGuard(list []ast.Stmt, receiver *types.Var) bool {
+	if len(list) != 2 {
+		return false
+	}
+	branch, ok := list[0].(*ast.IfStmt)
+	if !ok || branch.Init != nil || branch.Else != nil ||
+		branch.Body == nil || len(branch.Body.List) != 1 {
+		return false
+	}
+	binary, ok := branch.Cond.(*ast.BinaryExpr)
+	if !ok || binary.Op != token.EQL {
+		return false
+	}
+	// Exactly one operand is the predeclared nil; the other must be the receiver
+	// itself by object identity, so a foreign variable, a field and a declaration
+	// that shadows nil all refuse.
+	tested, ok := a.nilTestOperand(binary)
+	if !ok || a.objectOf(ast.Unparen(tested)) != receiver {
+		return false
+	}
+	if _, ok := a.classifyNilCompare(binary); !ok {
+		return false
+	}
+	// The nil path hands back the predeclared nil and nothing else: a bare return
+	// does not compile with an unnamed result, and another pointer or a variable
+	// named nil denotes storage this rule holds no proof about.
+	exit, ok := branch.Body.List[0].(*ast.ReturnStmt)
+	return ok && len(exit.Results) == 1 && a.isNilLiteral(exit.Results[0])
 }
 
 // Use the selected object's name even if the field declaration groups several names.
@@ -328,18 +402,33 @@ func atomicPointerLoadAssumptions(pointer atomicStoreField) []string {
 	return []string{atomicPointerLoadAssumption}
 }
 
-func atomicPointerLoadDeclarationEvidence(caller string, pointer atomicStoreField) []string {
-	return []string{
+// atomicPointerLoadDeclarationEvidence states the declaration's facts under either
+// body shape: the guarded shape swaps the bare body fact for the one nil test and
+// the two returns it admits, and adds the constant-time fact the guard forces,
+// while every other fact is identical.
+func atomicPointerLoadDeclarationEvidence(caller string, pointer atomicStoreField, guarded bool) []string {
+	evidence := []string{
 		"the declaration of " + caller + " is a non-generic method with one pointer receiver on a local struct " +
 			"this file declares, no parameters and one unnamed pointer result",
 		"the receiver is a pointer to the local non-generic named struct, resolved by the checker to the method's " +
 			"own signature receiver",
-		"the entire body is this one return of the Load method of the field's atomic type, on one direct named " +
-			"field of that struct at the checker's own field index",
-		"the field " + pointer.name + " is declared in this file as " + atomicPath + ".Pointer[" + pointer.element +
-			"] behind the qualifier this file imports as " + atomicPath,
-		atomicPointerLoadPointeeEvidence(pointer),
 	}
+	if guarded {
+		evidence = append(evidence,
+			"the entire body is one nil test of the receiver itself and two returns, one of the predeclared nil and "+
+				"one of the Load method of the field's atomic type, on one direct named field of that struct at "+
+				"the checker's own field index, and performs no other work",
+			"the comparison runs once and at most one load runs, so even the path that loads nothing costs constant "+
+				"time")
+	} else {
+		evidence = append(evidence,
+			"the entire body is this one return of the Load method of the field's atomic type, on one direct named "+
+				"field of that struct at the checker's own field index")
+	}
+	return append(evidence,
+		"the field "+pointer.name+" is declared in this file as "+atomicPath+".Pointer["+pointer.element+
+			"] behind the qualifier this file imports as "+atomicPath,
+		atomicPointerLoadPointeeEvidence(pointer))
 }
 
 // atomicPointerLoadPointeeEvidence states the pointee match. The imported form
@@ -357,9 +446,17 @@ func atomicPointerLoadPointeeEvidence(pointer atomicStoreField) string {
 		"atomic type names, resolved by the checker to one type name"
 }
 
-func atomicPointerLoadReturnEvidence(pointer atomicStoreField) []string {
+// atomicPointerLoadReturnEvidence states the return's facts under either body
+// shape: the guarded shape swaps the whole-body fact for the one the guard admits
+// and claims nothing about the body the return sits in, while every other fact is
+// identical.
+func atomicPointerLoadReturnEvidence(pointer atomicStoreField, guarded bool) []string {
+	body := "the entire body is this one return and performs no other work"
+	if guarded {
+		body = "the nil guard admits this one return, so the load runs at most once per invocation"
+	}
 	return []string{
-		"the entire body is this one return and performs no other work",
+		body,
 		"the returned call is the Load method of the receiver's direct named field " + pointer.name +
 			", at the checker's own field index",
 		"the receiver and the field are the checker's own objects, so no promoted, nested or foreign field is " +
@@ -401,6 +498,10 @@ func atomicPointerLoadElementEvidence(pointer atomicStoreField) string {
 const atomicPointerLoadDeclarationReason = "the method loads one pointer from one direct atomic field of " +
 	"its receiver in a single return, so each invocation takes Θ(1) under the conditional atomic pointer load " +
 	"model"
+
+const atomicPointerLoadGuardedDeclarationReason = "the method nil-tests its receiver once and returns either " +
+	"the predeclared nil or one pointer from one direct atomic field of its receiver at most once, so each " +
+	"invocation takes Θ(1) under the conditional atomic pointer load model"
 
 const atomicPointerLoadReturnReason = "the return hands back the one fixed-size pointer the receiver's own " +
 	"direct atomic field loads"

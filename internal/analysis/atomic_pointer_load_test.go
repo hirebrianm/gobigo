@@ -1,6 +1,7 @@
 package analysis_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/hirebrianm/gobigo/internal/analysis"
@@ -103,6 +104,248 @@ func (h *Holder) Get() *Item { return h.second.Load() }
 		if !contains(call.Time.Evidence, evidence) {
 			t.Errorf("the call's evidence does not state %q: %q", evidence, call.Time.Evidence)
 		}
+	}
+}
+
+// atomicPointerLoadNilAssumption is the one assumption the nil-guarded shape adds
+// to the pointer load assumption: the predeclared nil is not shadowed by a
+// declaration in another file of the same package, which this analysis cannot read.
+func atomicPointerLoadNilAssumption() string {
+	return "the predeclared nil is not shadowed by a declaration in another file of the " +
+		"same package, which this analysis cannot read"
+}
+
+// wantAtomicPointerLoadGuardedChain is the pointer load chain with the nil
+// assumption the guarded shape adds to the declaration's bound. The return and the
+// call carry the load assumption alone: the nil assumption qualifies the
+// declaration's bound, not the one load.
+func wantAtomicPointerLoadGuardedChain(t *testing.T, report analysis.Report, src, caller, assumption string) {
+	t.Helper()
+	if !report.ModeledOperation {
+		t.Error("the report does not say a modeled operation was classified")
+	}
+	declaration := wantResult(t, report, src, analysis.TargetFunction, "func (h *Holder) "+caller)
+	if got := describeBound(declaration); got != conditionalBound {
+		t.Errorf("function: bound = %s, want %s\n  reason: %s", got, conditionalBound, declaration.Reason)
+	}
+	want := []string{atomicPointerLoadNilAssumption(), assumption}
+	if got := declaration.Time.Assumptions; !slices.Equal(got, want) {
+		t.Errorf("function: assumptions = %q, want %q", got, want)
+	}
+	for _, target := range []struct {
+		kind   analysis.TargetKind
+		anchor string
+	}{
+		{analysis.TargetStatement, "return h.second.Load()"},
+		{analysis.TargetExpression, "h.second.Load()"},
+	} {
+		result := wantResult(t, report, src, target.kind, target.anchor)
+		if got := describeBound(result); got != conditionalBound {
+			t.Errorf("%v at %q: bound = %s, want %s\n  reason: %s",
+				target.kind, target.anchor, got, conditionalBound, result.Reason)
+		}
+		if got := result.Time.Assumptions; len(got) != 1 || got[0] != assumption {
+			t.Errorf("%v at %q: assumptions = %q, want the one modeled assumption",
+				target.kind, target.anchor, got)
+		}
+		if result.Space != nil || result.Trips != nil || result.Cumulative != nil {
+			t.Errorf("%v at %q reports a measure the model does not prove", target.kind, target.anchor)
+		}
+	}
+	if declaration.Space != nil || declaration.Trips != nil || declaration.Cumulative != nil {
+		t.Error("function reports a measure the model does not prove")
+	}
+}
+
+// The nil-guarded shape earns the same conditional bound as the bare shape, plus
+// the one assumption the nil test carries. Both spellings of the test are read
+// here: the receiver on the left of the comparison and nil on the right, and the
+// reverse. The declaration states the guard, and the return states that the guard
+// admits it while claiming nothing about the whole body.
+func TestAtomicPointerLoadNilGuardedReceiver(t *testing.T) {
+	tests := []struct {
+		name   string
+		method string
+	}{
+		{
+			name:   "a nil receiver exits before the load",
+			method: "func (h *Holder) Get() *Item { if h == nil { return nil }; return h.second.Load() }",
+		},
+		{
+			name:   "a reversed nil test exits before the load",
+			method: "func (h *Holder) Get() *Item { if nil == h { return nil }; return h.second.Load() }",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			src := atomicLoadFile(`import a "sync/atomic"`,
+				"type Item struct{ Name string }",
+				"type Holder struct{ first, second a.Pointer[Item] }",
+				tt.method)
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped {
+				t.Fatalf("invalid fixture: %v", report.TypeErrors)
+			}
+			wantAtomicPointerLoadGuardedChain(t, report, src, "Get", atomicPointerLoadExpectedAssumption())
+			declaration := declarationOf(t, report, "Get")
+			for _, evidence := range []string{
+				"the entire body is one nil test of the receiver itself and two returns",
+				"the comparison runs once and at most one load runs",
+			} {
+				if !contains(declaration.Time.Evidence, evidence) {
+					t.Errorf("the declaration's evidence does not state %q: %q", evidence, declaration.Time.Evidence)
+				}
+			}
+			returned := wantResult(t, report, src, analysis.TargetStatement, "return h.second.Load()")
+			if contains(returned.Time.Evidence, "the entire body is this one return") {
+				t.Errorf("the return's evidence claims the whole body is one return: %q", returned.Time.Evidence)
+			}
+			if !contains(returned.Time.Evidence, "the nil guard admits this one return") {
+				t.Errorf("the return's evidence does not state the guard: %q", returned.Time.Evidence)
+			}
+		})
+	}
+}
+
+// The guarded shape reads an imported pointee the same way the bare shape does,
+// under both aliases: the load assumption gains the one clause the unloaded import
+// of the pointee's package forces, and the nil assumption is added on top of it.
+func TestAtomicPointerLoadNilGuardedImportedPointee(t *testing.T) {
+	src := atomicLoadFile(`import (
+	a "sync/atomic"
+	buf "bytes"
+)`,
+		"type Holder struct{ first, second a.Pointer[buf.Buffer] }",
+		"func (h *Holder) Get() *buf.Buffer { if h == nil { return nil }; return h.second.Load() }")
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("invalid fixture: %v", report.TypeErrors)
+	}
+	wantAtomicPointerLoadGuardedChain(t, report, src, "Get", atomicPointerLoadImportedExpectedAssumption())
+}
+
+// Every one of these fixtures compiles, so each refusal is the model's own. None
+// tests the receiver itself against the predeclared nil in the one direction and
+// shape the guard admits: the test points the wrong way, the guard returns
+// anything but the predeclared nil, an initializer, an else arm or extra work
+// accompanies the guard, a foreign variable guards instead of the receiver, a
+// statement precedes the guard, or the result is a scalar, which cannot return the
+// predeclared nil. Every method declares its receiver as h, so that anchor is the
+// declaration whose bound the model refused.
+func TestAtomicPointerLoadNilGuardedRefusals(t *testing.T) {
+	tests := []struct {
+		name   string
+		src    string
+		anchor string
+	}{
+		{
+			name: "the comparison points the wrong way",
+			src: atomicLoadFile(`import a "sync/atomic"`,
+				"type Item struct{ Name string }",
+				"type Holder struct{ first, second a.Pointer[Item] }",
+				"func (h *Holder) Get() *Item { if h != nil { return nil }; return h.second.Load() }"),
+			anchor: "h.second.Load()",
+		},
+		{
+			name: "the guard returns another pointer",
+			src: atomicLoadFile(`import a "sync/atomic"`,
+				"type Item struct{ Name string }",
+				"type Holder struct{ first, second a.Pointer[Item] }",
+				"var spare *Item",
+				"func (h *Holder) Get() *Item { if h == nil { return spare }; return h.second.Load() }"),
+			anchor: "h.second.Load()",
+		},
+		{
+			name: "the guard performs extra work",
+			src: atomicLoadFile(`import a "sync/atomic"`,
+				"type Item struct{ Name string }",
+				"type Holder struct{ first, second a.Pointer[Item] }",
+				"func (h *Holder) Get() *Item { if h == nil { _ = 1; return nil }; return h.second.Load() }"),
+			anchor: "h.second.Load()",
+		},
+		{
+			name: "an initializer accompanies the test",
+			src: atomicLoadFile(`import a "sync/atomic"`,
+				"type Item struct{ Name string }",
+				"type Holder struct{ first, second a.Pointer[Item] }",
+				"func (h *Holder) Get() *Item { if x := h; x == nil { return nil }; return h.second.Load() }"),
+			anchor: "h.second.Load()",
+		},
+		{
+			name: "an else arm accompanies the test",
+			src: atomicLoadFile(`import a "sync/atomic"`,
+				"type Item struct{ Name string }",
+				"type Holder struct{ first, second a.Pointer[Item] }",
+				"func (h *Holder) Get() *Item { if h == nil { return nil } else { return nil }; "+
+					"return h.second.Load() }"),
+			anchor: "h.second.Load()",
+		},
+		{
+			// The test passes the general nil rule, but it is no test of the
+			// receiver at all.
+			name: "a foreign variable guards instead of the receiver",
+			src: atomicLoadFile(`import a "sync/atomic"`,
+				"type Item struct{ Name string }",
+				"type Holder struct{ first, second a.Pointer[Item] }",
+				"var probe *Holder",
+				"func (h *Holder) Get() *Item { if probe == nil { return nil }; return h.second.Load() }"),
+			anchor: "h.second.Load()",
+		},
+		{
+			name: "a statement precedes the guard",
+			src: atomicLoadFile(`import a "sync/atomic"`,
+				"type Item struct{ Name string }",
+				"type Holder struct{ first, second a.Pointer[Item] }",
+				"func (h *Holder) Get() *Item { _ = h; if h == nil { return nil }; return h.second.Load() }"),
+			anchor: "h.second.Load()",
+		},
+		{
+			// The two-statement shape is the pointer form's alone, so the scalar
+			// form keeps the bare shape even behind a well-formed guard.
+			name: "a scalar result reads no guard",
+			src: atomicLoadFile(`import a "sync/atomic"`,
+				"type Holder struct{ first, second a.Int64 }",
+				"func (h *Holder) Get() int64 { if h == nil { return 0 }; return h.second.Load() }"),
+			anchor: "h.second.Load()",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, tt.src)
+			if report.IllTyped {
+				t.Fatalf("the valid fixture is not well typed: %v", report.TypeErrors)
+			}
+			call := wantResult(t, report, tt.src, analysis.TargetExpression, tt.anchor)
+			wantUnknown(t, call, "not resolved to a supported operation")
+			wantUnknown(t, wantResult(t, report, tt.src, analysis.TargetFunction, "func (h "),
+				"is not a supported constant-time")
+			if report.ModeledOperation {
+				t.Error("the report says a modeled operation was classified for a refused load")
+			}
+		})
+	}
+}
+
+// A package declaration may be named nil, so the test compares the receiver
+// against that variable and not against the predeclared nil. The guard's own
+// return is that variable too, and the receiver and the pointee are one type here
+// so the fixture compiles. The refusal is the model's own: only the predeclared
+// nil passes the test.
+func TestAtomicPointerLoadNilGuardedRefusesAShadowedNil(t *testing.T) {
+	src := atomicLoadFile(`import a "sync/atomic"`,
+		"type Item struct{ Name string; next a.Pointer[Item] }",
+		"var nil = &Item{}",
+		"func (h *Item) Get() *Item { if h == nil { return nil }; return h.next.Load() }")
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("the valid fixture is not well typed: %v", report.TypeErrors)
+	}
+	call := wantResult(t, report, src, analysis.TargetExpression, "h.next.Load()")
+	wantUnknown(t, call, "not resolved to a supported operation")
+	wantUnknown(t, wantResult(t, report, src, analysis.TargetFunction, "func (h "),
+		"is not a supported constant-time")
+	if report.ModeledOperation {
+		t.Error("the report says a modeled operation was classified for a refused load")
 	}
 }
 
