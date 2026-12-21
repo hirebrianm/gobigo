@@ -186,6 +186,108 @@ func TestBoundedUTF8Validators(t *testing.T) {
 	})
 }
 
+// directUTF8Return is the direct-return shape: the cap guard followed by a
+// single return of the modeled validity call on the input itself, behind an
+// aliased import.
+const directUTF8Return = `func Safe(text string) bool {
+	if len(text) > 64 {
+		return false
+	}
+	return u.ValidString(text)
+}`
+
+// TestBoundedUTF8DirectReturn covers the shape beside the scan: the cap guard
+// followed by nothing but a return of the modeled validity call on the input
+// itself. The positives cover the string and plain []byte forms, an aliased
+// import, an upper cap, an exact cap and a zero cap; the refusals cover a
+// variable cap, an operand that is not the input and the modeled qualifier
+// bound to another package. The scan family's tests remain the authority for
+// those shapes.
+func TestBoundedUTF8DirectReturn(t *testing.T) {
+	t.Run("string upper cap behind an alias", func(t *testing.T) {
+		checkUTF8Validator(t, utf8File(`u "unicode/utf8"`, directUTF8Return), "Safe", "ValidString")
+	})
+	t.Run("byte slice exact cap", func(t *testing.T) {
+		checkUTF8Validator(t, utf8File(`"unicode/utf8"`, "const limit = 64",
+			`func Safe(data []byte) bool {
+	if len(data) != limit {
+		return false
+	}
+	return utf8.Valid(data)
+}`), "Safe", "Valid")
+	})
+	t.Run("zero cap", func(t *testing.T) {
+		checkUTF8Validator(t, utf8File(`"unicode/utf8"`,
+			`func Safe(text string) bool {
+	if len(text) != 0 {
+		return false
+	}
+	return utf8.ValidString(text)
+}`), "Safe", "ValidString")
+	})
+	t.Run("variable cap", func(t *testing.T) {
+		checkUTF8Refusal(t, decl(`import "unicode/utf8"`, "var limit int",
+			`func Safe(text string) bool {
+	if len(text) > limit {
+		return false
+	}
+	return utf8.ValidString(text)
+}`), "Safe")
+	})
+	t.Run("operand that is not the input", func(t *testing.T) {
+		checkUTF8Refusal(t, decl(`import "unicode/utf8"`, `var other = "0123456789abcdef"`,
+			`func Safe(text string) bool {
+	if len(text) > 64 {
+		return false
+	}
+	return utf8.ValidString(other)
+}`), "Safe")
+	})
+	t.Run("lookalike package path", func(t *testing.T) {
+		checkUTF8Refusal(t, utf8File(`utf8 "encoding/json"`, "const limit = 64",
+			`func Safe(data []byte) bool {
+	if len(data) > limit {
+		return false
+	}
+	return utf8.Valid(data)
+}`), "Safe")
+	})
+	t.Run("two aliases of the modeled path", func(t *testing.T) {
+		// Go accepts both imports of unicode/utf8 and both aliases bind, but
+		// the file's import policy admits exactly one unambiguous qualifier,
+		// so the direct form refuses the validator.
+		checkUTF8Refusal(t, decl(`import u "unicode/utf8"`, `import v "unicode/utf8"`,
+			"var _ = v.Valid", directUTF8Return), "Safe")
+	})
+}
+
+// TestBoundedUTF8DirectReturnEvidence asserts the proof the direct-return form
+// carries: the cap facts, the qualifier binding, the one returned call and the
+// work of one validation, stated as constant setup plus linear work in the
+// capped length. The shape holds no scan, so the proof names no pass, index or
+// iteration and claims nothing the scan family's facts would carry.
+func TestBoundedUTF8DirectReturnEvidence(t *testing.T) {
+	result := checkUTF8Validator(t, utf8File(`u "unicode/utf8"`, directUTF8Return), "Safe", "ValidString")
+	proof := result.Reason + " " + strings.Join(result.Time.Evidence, " ")
+	for _, phrase := range []string{
+		"the package this file imports as unicode/utf8",
+		"the return hands back ValidString",
+		"its one argument is the input itself with no conversion and no ellipsis",
+		"at most 64 bytes costs at most constant setup plus work linear in the length of that capped input",
+		"including invalid and empty inputs",
+		"Θ(1)",
+	} {
+		if !strings.Contains(proof, phrase) {
+			t.Errorf("the proof lacks %q:\n%s", phrase, proof)
+		}
+	}
+	for _, phrase := range []string{"pass", "loop", "iteration", "index", "scan", "Θ(1 + "} {
+		if strings.Contains(proof, phrase) {
+			t.Errorf("the proof carries %q:\n%s", phrase, proof)
+		}
+	}
+}
+
 // TestBoundedUTF8Refusals covers the refusals of a well-typed fixture: the
 // rejection in the wrong place, on the wrong operand, behind another package's
 // qualifier, with an initializer, an else, extra work or another result, without

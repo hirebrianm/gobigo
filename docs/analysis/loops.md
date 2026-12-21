@@ -290,6 +290,20 @@ and at most constant setup plus linear work in the capped byte length,
 including for empty or invalid input. The cap must precede validation.
 The validation call on its own has no such bound.
 
+A validator can also return the result of validation directly after
+the length guard.
+
+```go
+if len(text) > 64 {
+    return false
+}
+return utf8.ValidString(text)
+```
+
+The same import and argument checks apply. The cap can be zero and must
+be fixed by the source. Only the function gets the conditional **Θ(1)**
+bound. The guard limits how many bytes the call can examine.
+
 Without the guard, a string of valid digits forces the scan to visit every
 byte. Its worst-case cost then grows with the input length.
 

@@ -41,6 +41,16 @@ const utf8Path = "unicode/utf8"
 //	    return true
 //	}
 //
+// A validator may also end at the cap and the validation, without an explicit loop:
+//
+//	func Safe(text string) bool {
+//	    if len(text) > 64 { return false }
+//	    return utf8.ValidString(text)
+//	}
+//
+// That shape returns the modeled call directly, so its proof names the cap and
+// the validation alone.
+//
 // The import of unicode/utf8 is never loaded, so the operation's signature and
 // the work one validation can take are assumptions this bound carries beside the
 // len one.
@@ -54,19 +64,27 @@ func (a *analyzer) composeBoundedBytes(declaration *ast.FuncDecl) (classificatio
 		return classification{}, false
 	}
 	body := declaration.Body.List
-	// Three statements is the shape with no validity rejection and four the shape
-	// with one, so a body of any other length holds neither.
-	if len(body) != 3 && len(body) != 4 {
+	// Three statements is the shape with no validity rejection, four the shape
+	// with one and two the shape that returns the modeled validation directly,
+	// so a body of any other length holds none of them.
+	if len(body) != 2 && len(body) != 3 && len(body) != 4 {
 		return classification{}, false
 	}
-	// A blank name provides no callable binding, so the form with the modeled
-	// rejection refuses it before any modeled flag is set.
-	if len(body) == 4 && declaration.Name.Name == "_" {
+	// A blank name provides no callable binding, so the forms with the modeled
+	// rejection and with the direct return refuse it before any modeled flag is
+	// set.
+	if (len(body) == 2 || len(body) == 4) && declaration.Name.Name == "_" {
 		return classification{}, false
 	}
 	limit, ok := a.boundedBytesGuard(body[0], input)
 	if !ok {
 		return classification{}, false
+	}
+	// Two statements hold nothing between the guard and the direct return of the
+	// modeled validation, so no scan is involved and the proof names the cap and
+	// the validation alone.
+	if len(body) == 2 {
+		return a.composeDirectUTF8Return(declaration, body, input, limit)
 	}
 	// The optional rejection is the one statement between the guard and the scan,
 	// so no work of any kind is admitted ahead of the cap.
@@ -125,9 +143,8 @@ func (a *analyzer) composeBoundedBytes(declaration *ast.FuncDecl) (classificatio
 // type are therefore all that can be checked, and each is checked, so no validity
 // is inferred from a name alone.
 func (a *analyzer) boundedBytesValidity(statement ast.Stmt, input *types.Var) (string, bool) {
-	operation := boundedUTF8Operation(input)
 	reject, ok := statement.(*ast.IfStmt)
-	if operation == "" || !ok || !a.bindsUTF8Import || reject.Init != nil || reject.Else != nil {
+	if !ok || reject.Init != nil || reject.Else != nil {
 		return "", false
 	}
 	if !a.predeclaredReturn(guardReturn(reject.Body), types.Universe.Lookup("false")) {
@@ -140,7 +157,22 @@ func (a *analyzer) boundedBytesValidity(statement ast.Stmt, input *types.Var) (s
 		return "", false
 	}
 	call, ok := negated.X.(*ast.CallExpr)
-	if !ok || call.Ellipsis.IsValid() || len(call.Args) != 1 {
+	if !ok {
+		return "", false
+	}
+	return a.boundedUTF8ValidityCall(call, input)
+}
+
+// Both validation forms require the same package, operation and input.
+func (a *analyzer) boundedUTF8ValidityCall(call *ast.CallExpr, input *types.Var) (string, bool) {
+	// The file's import policy is shared by both forms: exactly one
+	// unambiguous qualifier binds the modeled path, so a second import of it
+	// leaves the binding ambiguous even though each alias compiles.
+	if !a.bindsUTF8Import {
+		return "", false
+	}
+	operation := boundedUTF8Operation(input)
+	if operation == "" || call.Ellipsis.IsValid() || len(call.Args) != 1 {
 		return "", false
 	}
 	selection, ok := call.Fun.(*ast.SelectorExpr)
@@ -149,7 +181,39 @@ func (a *analyzer) boundedBytesValidity(statement ast.Stmt, input *types.Var) (s
 	}
 	// The argument is the input itself by the checker's own object, so a package
 	// variable of the same type, a conversion and a nested read are each refused.
-	return operation, a.objectOf(call.Args[0]) == input
+	if a.objectOf(call.Args[0]) != input {
+		return "", false
+	}
+	return operation, true
+}
+
+// composeDirectUTF8Return checks the return after a verified length guard.
+func (a *analyzer) composeDirectUTF8Return(declaration *ast.FuncDecl, body []ast.Stmt, input *types.Var, limit boundedBytesCap) (classification, bool) {
+	closing, ok := body[1].(*ast.ReturnStmt)
+	if !ok || len(closing.Results) != 1 {
+		return classification{}, false
+	}
+	call, ok := closing.Results[0].(*ast.CallExpr)
+	if !ok {
+		return classification{}, false
+	}
+	operation, ok := a.boundedUTF8ValidityCall(call, input)
+	if !ok {
+		return classification{}, false
+	}
+	if a.declarationHasProblems(declaration) {
+		return classification{}, false
+	}
+	// The flag is set only after every check has passed, so a refused shape
+	// leaks nothing to the rest of the file.
+	a.modeledOperation = true
+	fixed := strconv.FormatInt(limit.value, 10)
+	evidence := boundedDirectUTF8Evidence(input.Name(), fixed, limit.upper, operation)
+	return conditionalConstant(
+		evidence,
+		appendAssumptions([]string{lenNamedShadowAssumption}, boundedUTF8Assumption(operation)),
+		boundedDirectUTF8Reason(declaration.Name.Name, fixed, limit.upper),
+	), true
 }
 
 // boundedUTF8Qualifier reports whether one selector's qualifier denotes the
@@ -205,6 +269,35 @@ func boundedUTF8Assumption(operation string) string {
 	return "the import of " + utf8Path + " was not loaded, so the model assumes " + utf8Path + "." + operation +
 		" takes one argument of the input's own type and returns the predeclared bool, and validates it in at " +
 		"most linear time in the number of bytes it examines, which the fixed cap bounds"
+}
+
+// The direct return has no indexed loop to account for.
+func boundedDirectUTF8Evidence(input, fixed string, upper bool, operation string) []string {
+	rejection := "the guard rejects inputs longer than " + fixed + " bytes, so the call sees inputs of at most " + fixed + " bytes"
+	if !upper {
+		rejection = "the guard rejects inputs whose length differs from " + fixed + " bytes, so the call sees inputs of exactly " + fixed + " bytes"
+	}
+	return []string{
+		"len(" + input + ") reads the input's count of bytes, so one unit of the cap is one byte",
+		rejection,
+		"the checker bound the qualifier of this selector to the package this file imports as " + utf8Path,
+		"the return hands back " + operation + ", one of the two " + utf8Path + " validity operations this rule " +
+			"models, and its one argument is the input itself with no conversion and no ellipsis",
+		"after the guard, one validation of at most " +
+			fixed + " bytes costs at most constant setup plus work linear in the length of that capped input, " +
+			"including invalid and empty inputs",
+	}
+}
+
+// boundedDirectUTF8Reason states why the cap plus the returned validation makes
+// the whole declaration constant. Unlike the scan family's reason it names no
+// scan, because this shape holds none.
+func boundedDirectUTF8Reason(caller, fixed string, upper bool) string {
+	refusal := "rejects inputs longer than " + fixed + " bytes"
+	if !upper {
+		refusal = "rejects inputs whose length is not exactly " + fixed + " bytes"
+	}
+	return caller + " " + refusal + " and then returns one validation of the capped input, so each invocation takes Θ(1)"
 }
 
 // boundedBytesSignature reports the single byte input of a bounded validator.
