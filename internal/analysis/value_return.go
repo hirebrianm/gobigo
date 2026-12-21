@@ -34,6 +34,16 @@ func (a *analyzer) composeValueReturn(declaration *ast.FuncDecl) (classification
 	if len(closing.Results) != 1 {
 		return classification{}, false
 	}
+	// The empty literal is the zero-value construction: the sole return of a
+	// parameterless free function, T{} or &T{}, with T the exact local named
+	// struct the single unnamed result declares. The proof runs before the
+	// literal walkers, which require at least one element, and before
+	// valueReturnInputs, which refuses struct results.
+	if pointer, ok := a.zeroValueProof(declaration, function, closing); ok {
+		declarationReason, returnReason := zeroValueReasons(pointer)
+		a.statements[closing] = zeroValueCost(pointer, returnReason)
+		return zeroValueCost(pointer, declarationReason), true
+	}
 	// A keyed or positional struct literal returned by value constructs one
 	// value of fixed cost without taking its address. valueReturnInputs refuses
 	// struct results for the other rules, so this proof runs before it: the
@@ -43,6 +53,18 @@ func (a *analyzer) composeValueReturn(declaration *ast.FuncDecl) (classification
 		declarationReason, returnReason := structProjectionReasons(positional)
 		a.statements[closing] = structProjectionCost(positional, returnReason)
 		return structProjectionCost(positional, declarationReason), true
+	}
+	// A fixed-cost struct result is not a descriptor, so the element proof
+	// runs before the descriptor gate below.
+	if proof, ok := a.elementReturnProof(declaration, function, closing); ok {
+		a.statements[closing] = proof
+		return proof, true
+	}
+	// An existing fixed-cost struct value is not a descriptor either, so its
+	// proof runs before valueReturnInputs, which refuses struct results.
+	if proof, ok := a.structValueReturnProof(declaration, function, closing); ok {
+		a.statements[closing] = proof
+		return proof, true
 	}
 	if !a.valueReturnInputs(declaration, function) {
 		return classification{}, false
@@ -68,10 +90,6 @@ func (a *analyzer) composeValueReturn(declaration *ast.FuncDecl) (classification
 		a.statements[closing] = proof
 		return proof, true
 	}
-	if proof, ok := a.elementReturnProof(declaration, function, closing); ok {
-		a.statements[closing] = proof
-		return proof, true
-	}
 	proof, ok := a.valueReturnProof(function.Signature(), closing.Results[0])
 	if !ok {
 		return classification{}, false
@@ -89,7 +107,8 @@ func (a *analyzer) composeValueReturn(declaration *ast.FuncDecl) (classification
 // element, and it lands on the declaration and its one return only after it
 // succeeds.
 func (a *analyzer) elementReturnProof(declaration *ast.FuncDecl, function *types.Func, closing *ast.ReturnStmt) (classification, bool) {
-	if _, ok := ast.Unparen(closing.Results[0]).(*ast.IndexExpr); !ok {
+	if _, ok := ast.Unparen(closing.Results[0]).(*ast.IndexExpr); !ok ||
+		!a.directReturnInputs(declaration, function) {
 		return classification{}, false
 	}
 	slots := a.resultSlots(declaration, function)
@@ -120,6 +139,38 @@ func (a *analyzer) elementReturnProof(declaration *ast.FuncDecl, function *types
 	return constant(evidence, reason), true
 }
 
+// structValueReturnProof proves one return of an existing fixed-cost struct
+// value, testing the result shape before any walk or input check.
+func (a *analyzer) structValueReturnProof(declaration *ast.FuncDecl, function *types.Func, closing *ast.ReturnStmt) (classification, bool) {
+	results := function.Signature().Results()
+	if results.Len() != 1 {
+		return classification{}, false
+	}
+	if _, isStruct := underlyingOf(results.At(0).Type()).(*types.Struct); !isStruct {
+		return classification{}, false
+	}
+	if a.rootedVariable(closing.Results[0]) == nil || !a.directReturnInputs(declaration, function) {
+		return classification{}, false
+	}
+	slots := a.resultSlots(declaration, function)
+	if len(slots) != 1 || slots[0].kind != slotStruct {
+		return classification{}, false
+	}
+	if !a.matchesSlotType(slots[0], closing.Results[0]) {
+		return classification{}, false
+	}
+	evidence := []string{
+		"the entire body is one return and performs no other work",
+		"the returned expression is an existing variable or a chain of resolved fields rooted in one",
+		"the result is one fixed-cost struct copied as one fixed-size value covering a source-fixed " +
+			"number of declared fields, traversing none of the data those fields refer to",
+	}
+	if function.Signature().Recv() != nil {
+		evidence = append(evidence, "passing this verified receiver takes constant time")
+	}
+	return constant(evidence, "return of an existing fixed-cost struct value"), true
+}
+
 // directResults proves one return of a fixed list of two or more fixed-size
 // values. The list must hold at least one non-scalar: a list of scalars alone
 // already has the general return rule, and this rule adds the descriptor
@@ -146,11 +197,17 @@ func (a *analyzer) directResults(declaration *ast.FuncDecl, function *types.Func
 	if len(slots) == 0 || !a.guardReturnResults(&proved, slots, closing) {
 		return classification{}, false
 	}
+	// The wording names only the shapes the list holds: a list without a
+	// struct result keeps the scalar, string, slice and reference wording.
+	shapes := "a scalar, a string, a slice or a reference"
+	if hasSlotKind(slots, slotStruct) {
+		shapes = "a scalar, a string, a slice, a reference, or a fixed-cost struct copied or " +
+			"zero-initialized over its declared fields"
+	}
 	evidence := []string{
 		"the entire body is one return and performs no other work",
 		"the returned list is fixed: the return supplies exactly one expression for every declared result",
-		"each expression supplies one fixed-size value without traversing its contents: " +
-			"a scalar, a string, a slice or a reference",
+		"each expression supplies one fixed-size value without traversing its contents: " + shapes,
 	}
 	if signature.Recv() != nil {
 		evidence = append(evidence, "passing this verified receiver takes constant time")

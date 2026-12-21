@@ -349,7 +349,15 @@ memory the substrings retain.
 
 A function can return built-in strings and fixed-width scalars in any order.
 GoBigO checks each expression on every return path. Each path must supply one
-expression per unnamed result.
+expression per unnamed result. A [fixed-cost struct](#fixed-cost-struct-parameters)
+can also be a result. For that position each path must return an empty
+`T{}` literal, a variable or a verified chain of checker-resolved fields
+rooted in one and carrying the exact type after alias resolution, or one
+element of a slice of that type under the index checks of
+[guarded string slice reads](#guarded-string-slice-reads). The number of
+fields is fixed, and copying the struct does not traverse data behind its
+fields. A call, explicit dereference or index inside the field chain, a
+nonempty literal and a conversion keep the bound unknown.
 
 ```go
 package demo
@@ -399,9 +407,9 @@ index is safe.
 
 The slice must be a variable or a field reached from one. Its element type
 must match the result type exactly after resolving aliases. The same rule
-applies to defined strings, slices and references, including `error`.
-Map and array lookups, call results, slice views, nested indexing and
-conversions fall outside the rule.
+applies to defined strings, slices, references, including `error`, and
+fixed-cost structs. Map and array lookups, call results, slice views, nested
+indexing and conversions fall outside the rule.
 
 The integer index must have constant cost. For example, `names[len(names)-1]`
 carries the assumption about `len` even if the guard never calls it.

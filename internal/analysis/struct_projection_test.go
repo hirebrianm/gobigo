@@ -268,7 +268,6 @@ func TestStructProjectionRefusals(t *testing.T) {
 			"func NewSlot(v int) Slot[int] { return Slot[int]{V: v} }"), "func NewSlot"},
 		{"non-struct named type", decl("type Names []string",
 			`func Made() Names { return Names{"a"} }`), "func Made"},
-		{"empty literal", decl(header, "func Empty() Label { return Label{} }"), "func Empty"},
 		{"positional computed value", decl("type Text struct{ Source string; Offset int64; Previous int }",
 			"func Computed(s string, i int) Text { return Text{s, 0, -i} }"), "func Computed"},
 		{"positional blank field", decl("type Padded struct{ N int; _ int }",

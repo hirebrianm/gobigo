@@ -55,8 +55,8 @@ func TestGuardResultSlotsRejectUnsupportedResults(t *testing.T) {
 		// A non-comparable key invalidates the map type itself, so the
 		// position never qualifies.
 		"func F(x int) map[[]int]int {if x<0{return nil};return nil}",
-		// A struct is an aggregate, not a fixed-size reference.
-		"func F(x int) Pair {if x<0{return Pair{}};return Pair{}}\ntype Pair struct{ Name string }",
+		// A struct whose fields are not all fixed cost is outside the set.
+		"func F(x int) Pair {if x<0{return Pair{}};return Pair{}}\ntype Pair struct{ Data [512]int }",
 		// A result spelled with a reserved name the file redeclares denotes
 		// another type, so the spelling never qualifies.
 		"func F(x int) (int, string) {if x<0{return 0,nil};return x,nil}\ntype string interface{}",
@@ -157,4 +157,16 @@ func TestGuardResultSlotsAcceptReferences(t *testing.T) {
 			checkSlotKinds(t, tc.src, tc.want...)
 		})
 	}
+}
+
+// A fixed-cost struct result validates as its own kind and retains the declared
+// type after unaliasing: a lone struct, a grouped field declaration beside a
+// scalar, and an alias that resolves to the struct it denotes all qualify.
+func TestGuardResultSlotsAcceptStructs(t *testing.T) {
+	checkSlotKinds(t, "func F(x int) Pair {if x<0{return Pair{}};return Pair{}}\ntype Pair struct{ Name string }",
+		slotStruct)
+	checkSlotKinds(t, "func F(x int) (State, bool) {if x<0{return State{},false};return State{},true}\ntype State struct{ A,B int; Tags []string }",
+		slotStruct, slotScalar)
+	checkSlotKinds(t, "func F(x int) Alias {if x<0{return Alias{}};return Alias{}}\ntype State struct{ A,B int; Tags []string }\ntype Alias = State",
+		slotStruct)
 }

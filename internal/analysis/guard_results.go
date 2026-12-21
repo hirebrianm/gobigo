@@ -13,11 +13,12 @@ const (
 	slotString
 	slotSlice
 	slotReference
+	slotStruct
 )
 
-// A validated guard result position. A string, a slice and a reference slot
-// retain the declared type so every path can be checked against the exact type
-// after unaliasing.
+// A validated guard result position. A string, a slice, a reference and a
+// struct slot retain the declared type so every path can be checked against
+// the exact type after unaliasing.
 type guardSlot struct {
 	kind guardSlotKind
 	typ  types.Type
@@ -51,8 +52,8 @@ func (a *analyzer) guardSlots(declaration *ast.FuncDecl, proof *guardProof) []gu
 // each one accepts. The guard rule and the direct result rule share this loop;
 // their input restrictions stay separate. Check both syntax and type identity
 // because a string alias has the same type but a different spelling, and a
-// string, slice or reference position keeps the declared type every expression
-// must match.
+// string, slice, reference or struct position keeps the declared type every
+// expression must match.
 func (a *analyzer) resultSlots(declaration *ast.FuncDecl, function *types.Func) []guardSlot {
 	signature := function.Signature()
 	results := signature.Results()
@@ -88,6 +89,16 @@ func (a *analyzer) resultSlots(declaration *ast.FuncDecl, function *types.Func) 
 		if nilComparable(result.Type()) && a.unshadowedType(field.Type) {
 			slots[index] = guardSlot{kind: slotReference, typ: types.Unalias(result.Type())}
 			continue
+		}
+		// A fixed-cost struct result is one local non-generic named struct
+		// whose declared fields all have fixed cost. The slot retains the
+		// declared type after unaliasing, and the spelling must not reuse a
+		// predeclared name for another type.
+		if a.unshadowedType(field.Type) {
+			if named, isNamed := types.Unalias(result.Type()).(*types.Named); isNamed && a.isLocalNamedStruct(named, function) {
+				slots[index] = guardSlot{kind: slotStruct, typ: types.Unalias(result.Type())}
+				continue
+			}
 		}
 		if a.resultTypeCause(field.Type) != "" {
 			return nil
@@ -229,14 +240,15 @@ func (a *analyzer) guardReturnResults(proof *guardProof, slots []guardSlot, stat
 }
 
 // guardSlotResult checks one returned expression against one result slot. A
-// subscript read of a non-scalar slot takes the shared element proof before the
-// per-kind dispatch, so an element that is itself a slice reads like the other
-// element kinds; a slice slot keeps the nil, variable and view shapes of its
-// own rule for every other expression, and a scalar slot keeps the general
-// expression classification.
+// subscript read of a non-scalar slot takes the shared element proof first, so
+// an element that is itself a slice or a fixed-cost struct reads like the other
+// element kinds. Each slot checks its other expressions separately.
 func (a *analyzer) guardSlotResult(proof *guardProof, slot guardSlot, returned ast.Expr) bool {
 	if node, isIndex := ast.Unparen(returned).(*ast.IndexExpr); isIndex && slot.kind != slotScalar {
 		return a.guardIndexedResult(proof, slot, node)
+	}
+	if slot.kind == slotStruct {
+		return a.guardStructResult(slot, returned)
 	}
 	switch slot.kind {
 	case slotString:
@@ -299,6 +311,22 @@ func (a *analyzer) guardReferenceResult(proof *guardProof, slot guardSlot, retur
 		return true
 	}
 	return false
+}
+
+// guardStructResult checks one struct expression: an empty literal, which
+// zero-initializes one value in place, or a variable or a verified chain of
+// checker-resolved fields rooted in one that already holds the exact declared
+// type. Either way the copy covers a source-fixed number of declared fields
+// and traverses none of the data those fields refer to. A subscript read never
+// reaches here; guardSlotResult gives it the shared element proof. A selector
+// outside such a chain, a nonempty literal, a call, a dereference and a
+// conversion do not supply a struct result here.
+func (a *analyzer) guardStructResult(slot guardSlot, returned ast.Expr) bool {
+	node := ast.Unparen(returned)
+	if literal, isLiteral := node.(*ast.CompositeLit); isLiteral {
+		return len(literal.Elts) == 0 && a.matchesSlotType(slot, node)
+	}
+	return a.rootedVariable(node) != nil && a.matchesSlotType(slot, node)
 }
 
 // guardSliceResult checks one slice expression against its declared type and
@@ -394,10 +422,11 @@ func (a *analyzer) definedString(expr ast.Expr, owner *types.Func) types.Type {
 	return named
 }
 
-// guardIndexedResult checks one subscript against a string, a slice or a
-// reference slot: one element of a slice, reached through a plain variable or a
-// verified field path, with a checked integer index. The slice element and the
-// subscript must still agree on one type after unaliasing, and that type must
+// guardIndexedResult checks one subscript against a string, a slice, a
+// reference or a fixed-cost struct slot: one element of a slice, reached
+// through a plain variable or a verified field path, with a checked integer
+// index. The slice element and the subscript must agree on one type after
+// unaliasing. That type must
 // match the slot exactly or legally narrow a channel direction to it, so a
 // conversion, a boxing and a mismatched element do not qualify. Nothing here
 // says the index is in bounds; the proof charges the cost of the index and

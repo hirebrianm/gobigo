@@ -347,6 +347,12 @@ must match the single unnamed result exactly. The function must be non-generic a
 non-variadic. Each parameter must have fixed scalar or descriptor cost. Methods follow
 the [same receiver restrictions](#constant-string-returns) as constant-string returns.
 
+A local, non-generic named struct with fixed-cost fields can also be the single
+result. Return a variable or a field reached from one, as in
+`return b.inner.val`. Its type must match exactly after alias resolution.
+Copying the fields does not traverse the data they refer to. A call,
+explicit dereference or index inside the field path falls outside this rule.
+
 A bidirectional channel can also supply a send-only or receive-only result.
 Save this as `worker.go` and run `gobigo explain worker.go`.
 
@@ -389,9 +395,10 @@ func (s *Set) At(i int) *Item { return s.items[i] }
 
 `At` takes **Θ(1)** time. It evaluates the index, checks the bounds and copies
 one pointer without traversing the item. The same reasoning covers a string,
-slice, map, channel or interface stored in a slice. The element type must
-match the declared result exactly, with the same channel-narrowing exception
-as above. An element of `[]chan int` can supply a `<-chan int` result.
+slice, map, channel, interface or fixed-cost struct stored in a slice. The
+element type must match the declared result exactly, with the same
+channel-narrowing exception as above. An element of `[]chan int` can supply a
+`<-chan int` result.
 
 GoBigO requires a slice variable or field and an integer index of known
 constant cost. Map and array lookups, call results, slice views, nested
@@ -435,7 +442,18 @@ assumption, and the assumptions keep first-use order.
 The proof makes no claim about valid indices or how much memory a view keeps alive.
 A scalar position accepts supported scalar operations, including a call to a
 [scalar leaf](#one-call-one-leaf). An unknown call, an allocation, a conversion
-in a descriptor position or a struct or array result leaves the bound unknown.
+in a descriptor position or an array result leaves the bound unknown.
+
+A local, non-generic named struct with fixed-cost fields can also appear in
+a result list. Return a variable of that exact type, a verified chain of
+resolved fields rooted in one (`return b.inner.val, true`, exact after alias
+resolution), its empty literal (`return State{}, false`) or one element of a
+slice of that type (`return rows[i], true`). The read includes computing the
+index, checking bounds and copying one fixed-size element.
+GoBigO checks every field, including unused ones. A call, an explicit dereference or an
+indexing step inside a field chain, a nonempty literal and a conversion in
+that position fall outside the rule.
+
 For functions with several return paths, see [guarded mixed results](branches.md#guarded-mixed-results).
 
 ### Returning a subslice or substring
@@ -518,10 +536,16 @@ allocation and escape behavior unspecified.
 
 The [direct return restrictions](#direct-returns-of-existing-values) apply.
 The only statement must return `&T{...}`. Any parameters must be named and
-non-blank. The single unnamed result must have type `*T`. The literal
-must contain at least one entry. Each entry in a keyed literal names a
+non-blank. The single unnamed result must have type `*T`.
+Each entry in a keyed literal names a
 direct field. A positional literal must supply every field in declaration
 order, and none of those fields can be blank.
+
+A parameterless free function can also return `&T{}` as its only statement.
+It must have a non-blank name, no type parameters and one unnamed result
+of type `*T`. The same field restrictions and storage assumption apply.
+[Returning the zero value directly](#returning-a-struct-by-value) needs
+no storage assumption.
 
 - `T` must be a local, non-generic named struct. Every field must be a
   fixed-width scalar or a fixed-size descriptor. A keyed literal may omit
@@ -666,5 +690,26 @@ and positional literals returned by value, with two differences.
   fixed-size fields. A literal entry can copy one direct field of this
   parameter when its type matches the destination exactly. Promoted fields,
   nested selectors and reads through pointers stay outside the rule.
+
+For a parameterless constructor, an empty literal initializes each field
+to its zero value. The type fixes the amount of work, even when the struct
+has no fields.
+
+```go
+type State struct{ Hits, Misses int }
+
+func Default() State { return State{} }
+func NewState() *State { return &State{} }
+```
+
+GoBigO establishes **Θ(1)** for `Default` and its return. For `NewState`
+and its return, **Θ(1)** depends on the storage assumption. Both forms
+require a local, non-generic named struct with supported fields. Type
+aliases preserve identity. Distinct named pointer results, anonymous
+structs, methods and named results fall outside the empty-literal rule.
+
+An existing struct value follows the
+[direct return rule](#direct-returns-of-existing-values) for variables
+and field paths.
 
 The proof makes no claim about allocation or escape behavior.

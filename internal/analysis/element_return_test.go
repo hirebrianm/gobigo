@@ -53,10 +53,10 @@ func checkElementSingleProof(t *testing.T, src, declaration, closing, want strin
 // TestElementReturnDirectSingle covers the single direct return of one element
 // of an existing slice for every element kind the proof admits: the built-in
 // string, a named string type, a pointer, a map, a channel, a slice (a checked
-// element can itself be a slice), an interface including error, and a
-// bidirectional channel element that legally narrows to the declared
-// one-directional result, behind a plain parameter, a variable index and a
-// length bound. The first case is the former Subscript refusal of
+// element can itself be a slice), a fixed-cost struct, an interface including
+// error, and a bidirectional channel element that legally narrows to the
+// declared one-directional result, behind a plain parameter, a variable index
+// and a length bound. The first case is the former Subscript refusal of
 // value_return_test.go.
 func TestElementReturnDirectSingle(t *testing.T) {
 	checkElementSingleProof(t, decl(`func Subscript(v []string) string { return v[0] }`),
@@ -81,6 +81,20 @@ func TestElementReturnDirectSingle(t *testing.T) {
 		"func At", "return xs[i]", establishedBound, 0)
 	checkElementSingleProof(t, decl(`func Rows(rows [][]int, i int) []int { return rows[i] }`),
 		"func Rows", "return rows[i]", establishedBound, 0)
+	// A fixed-cost struct element reads like the other element kinds; this is
+	// the former aggregate-element refusal, whose struct the fixed-cost field
+	// check admits.
+	checkElementSingleProof(t, decl("type Pair struct{ A, B int; Name string }",
+		`func Rows(rows []Pair, i int) Pair { return rows[i] }`),
+		"func Rows", "return rows[i]", establishedBound, 0)
+	// A named slice base and a field reached from a verified receiver qualify
+	// like the plain slice parameter does.
+	checkElementSingleProof(t, decl("type Pair struct{ A, B int; Name string }", "type Pairs []Pair",
+		`func First(pairs Pairs, i int) Pair { return pairs[i] }`),
+		"func First", "return pairs[i]", establishedBound, 0)
+	checkElementSingleProof(t, decl("type Pair struct{ A, B int; Name string }", "type Box struct{ Values []Pair }",
+		`func (b *Box) At(i int) Pair { return b.Values[i] }`),
+		"func (b *Box)", "return b.Values[i]", establishedBound, 0)
 	// A length bound in the index reaches the declaration as its assumption.
 	checkElementSingleProof(t, decl(`func Tail(xs []string) string { return xs[len(xs)-1] }`),
 		"func Tail", "return xs[len(xs)-1]", conditionalBound, 1)
@@ -88,11 +102,15 @@ func TestElementReturnDirectSingle(t *testing.T) {
 
 // TestElementReturnDirectList covers the element read inside a fixed list, in
 // a reference position and beside a scalar, a list mixing a string element with
-// a pointer element, and a list mixing a string element with a slice element.
+// a pointer element, a list mixing a string element with a slice element, and a
+// list holding a fixed-cost struct element.
 func TestElementReturnDirectList(t *testing.T) {
 	checkDirectProof(t, decl("type Item struct{ Name string }",
 		`func At(items []*Item, i int) (*Item, bool) { return items[i], true }`),
 		"func At", "return items[i], true", establishedBound, 0)
+	checkDirectProof(t, decl("type Pair struct{ A, B int; Name string }",
+		`func Rows(rows []Pair, i int) (Pair, bool) { return rows[i], true }`),
+		"func Rows", "return rows[i], true", establishedBound, 0)
 	checkDirectProof(t, decl("type Item struct{ Name string }",
 		`func First(fails []error, ok bool) (error, bool) { return fails[0], ok }`),
 		"func First", "return fails[0], ok", establishedBound, 0)
@@ -105,8 +123,8 @@ func TestElementReturnDirectList(t *testing.T) {
 
 // TestElementReturnGuarded covers the guarded element read: a pointer element
 // behind a flag, an error element behind a nil arm, a slice element that is
-// itself a slice behind a flag, and a length-bound index merging with the nil
-// assumption.
+// itself a slice behind a flag, a length-bound index merging with the nil
+// assumption, and a fixed-cost struct element behind a length guard.
 func TestElementReturnGuarded(t *testing.T) {
 	checkGuardReturn(t, decl("type Item struct{ Name string }",
 		`func Head(items []*Item, ok bool) *Item { if !ok { return nil }; return items[0] }`),
@@ -120,6 +138,11 @@ func TestElementReturnGuarded(t *testing.T) {
 	checkGuardReturn(t, decl("type Item struct{ Name string }",
 		`func At(items []*Item) *Item { if len(items) == 0 { return nil }; return items[len(items)-1] }`),
 		"At", conditionalBound, 2)
+	// A struct element behind a length guard: the guard's len carries its
+	// assumption, and the plain index adds none.
+	checkGuardReturn(t, decl("type Pair struct{ A, B int; Name string }",
+		`func Rows(rows []Pair) (Pair, bool) { if len(rows) == 0 { return Pair{}, false }; return rows[0], true }`),
+		"Rows", conditionalBound, 1)
 }
 
 // TestElementReturnInputRestrictions keeps the single-result rule's input and
@@ -155,7 +178,8 @@ func TestElementReturnInputRestrictions(t *testing.T) {
 // the signature the single-return rule admits, so the refused part is the read
 // itself: a base that is not a plain slice reference, an element or subscript
 // that does not carry the declared type, a conversion, or an index the rules
-// cannot cost.
+// cannot cost. The array-field aggregate is the exception: its fields fail the
+// fixed-cost field check, so no struct position ever validates for it.
 func TestElementReturnRefusals(t *testing.T) {
 	for _, tt := range []struct{ name, function, src string }{
 		{"a map base", "Cell", decl(
@@ -179,7 +203,7 @@ func TestElementReturnRefusals(t *testing.T) {
 		{"a boxed element", "Wrap", decl(
 			`func Wrap(v []string, i int) any { return v[i] }`,
 		)},
-		{"an aggregate element", "Rows", decl("type Pair struct{ Name string }",
+		{"an aggregate with an array field", "Rows", decl("type Pair struct{ Data [2]int }",
 			`func Rows(rows []Pair, i int) Pair { return rows[i] }`,
 		)},
 		{"a function-value index", "At", decl("var work func() int",

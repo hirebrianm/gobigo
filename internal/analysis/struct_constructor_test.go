@@ -246,16 +246,14 @@ func TestStructConstructorPositional(t *testing.T) {
 	}
 }
 
-// TestStructConstructorRefusals covers the well-typed near misses: the empty
-// literal, the positional literals the walker cannot match against every field,
-// values that are not the function's own parameters of the field's exact type,
-// a method, and the signatures and result shapes the rule does not read. Each
-// fixture is well typed on its own, so the refusals are the rule's, not the
-// checker's.
+// TestStructConstructorRefusals covers the well-typed near misses: the
+// positional literals the walker cannot match against every field, values that
+// are not the function's own parameters of the field's exact type, a method,
+// and the signatures and result shapes the rule does not read. Each fixture is
+// well typed on its own, so the refusals are the rule's, not the checker's.
 func TestStructConstructorRefusals(t *testing.T) {
 	const header = "type Box struct{ Name string }"
 	for _, tc := range []struct{ name, src, anchor string }{
-		{"empty literal", decl(header, `func Empty() *Box { return &Box{} }`), "func Empty"},
 		{"positional blank field", decl("type Padded struct{ N int; _ int }",
 			`func Pad(n int) *Padded { return &Padded{n, 2} }`), "func Pad"},
 		{"positional field read", decl("type Box struct{ Name int64 }", "type Wide struct{ Total int64 }",
@@ -316,6 +314,109 @@ func Anon() *struct{ Name string } { return &struct{ Name string }{Name: "x"} }
 				t.Fatalf("fixture should be well typed: %v", report.TypeErrors)
 			}
 			wantNoCarriedFacts(t, wantAt(t, report, tc.src, analysis.TargetFunction, tc.anchor, boundUnknown))
+		})
+	}
+}
+
+// Both forms initialize the same fields. Only the pointer form requires
+// the fixed-cost storage assumption.
+func TestZeroValueConstruction(t *testing.T) {
+	for _, tc := range []struct {
+		name, src, fn, anchor string
+		pointer               bool
+	}{
+		{"empty pointer", decl("type Box struct{ Name string }",
+			"func Empty() *Box { return &Box{} }"), "Empty", "return &Box{}", true},
+		{"empty value", decl("type Label struct{ Name string; Enabled bool }",
+			"func Empty() Label { return Label{} }"), "Empty", "return Label{}", false},
+		{"alias", decl("type State struct{ A, B int; Tags []string }", "type Alias = State",
+			"func Default() State { return Alias{} }"), "Default", "return Alias{}", false},
+		{"grouped fields", decl("type Counters struct{ Hits, Misses int }",
+			"func Fresh() Counters { return Counters{} }"), "Fresh", "return Counters{}", false},
+		{"fieldless value", decl("type Nothing struct{}",
+			"func Bare() Nothing { return Nothing{} }"), "Bare", "return Nothing{}", false},
+		{"fieldless pointer", decl("type Nothing struct{}",
+			"func Bare() *Nothing { return &Nothing{} }"), "Bare", "return &Nothing{}", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, tc.src)
+			if report.IllTyped {
+				t.Fatalf("fixture is ill typed: %v", report.TypeErrors)
+			}
+			fn := declarationOf(t, report, tc.fn)
+			ret := wantResult(t, report, tc.src, analysis.TargetStatement, tc.anchor)
+			want := conditionalBound
+			if !tc.pointer {
+				want = establishedBound
+			}
+			for _, result := range []analysis.Result{fn, ret} {
+				if got := describeBound(result); got != want {
+					t.Fatalf("bound = %s, want %s\n  reason: %s", got, want, result.Reason)
+				}
+				if tc.pointer {
+					if result.Time.Certainty != analysis.CertaintyConditional || len(result.Time.Assumptions) != 1 ||
+						!strings.Contains(result.Time.Assumptions[0], "obtaining storage") {
+						t.Errorf("certainty or assumptions wrong: %+v", result.Time)
+					}
+				} else if result.Time.Certainty != analysis.CertaintyEstablished || len(result.Time.Assumptions) != 0 {
+					t.Errorf("certainty or assumptions wrong: %+v", result.Time)
+				}
+				if result.Space != nil || carriesAForeignFact(result) || len(result.Time.Evidence) == 0 {
+					t.Errorf("carried facts or missing evidence: %+v", result)
+				}
+				joined := strings.Join(result.Time.Evidence, " ")
+				for _, part := range []string{"no other work", "supplies no element", "zero value",
+					"fixed number of zero writes", "traverses none"} {
+					if !strings.Contains(joined, part) {
+						t.Errorf("evidence lacks %q: %s", part, joined)
+					}
+				}
+				forbidden := []string{"allocat", "heap", "escap", "safety", "budget"}
+				if !tc.pointer {
+					forbidden = append(forbidden, "storage", "measure")
+				}
+				for _, word := range forbidden {
+					if strings.Contains(joined+result.Reason, word) {
+						t.Errorf("proof claims %q: %s %s", word, result.Reason, joined)
+					}
+				}
+			}
+			if len(fn.Time.Evidence) > 0 && len(ret.Time.Evidence) > 0 &&
+				(fn.Reason == ret.Reason || &fn.Time.Evidence[0] == &ret.Time.Evidence[0]) {
+				t.Error("declaration and return share a reason or evidence storage")
+			}
+			supported := 0
+			for _, result := range report.Results {
+				if result.Supported() {
+					supported++
+				}
+			}
+			if supported != 2 {
+				t.Errorf("%d supported results, want the declaration and its return:\n%s", supported, dumpResults(report))
+			}
+		})
+	}
+	for _, tc := range []struct{ name, src, anchor string }{
+		{"array field", decl("type Padded struct{ Name string; Data [8]byte }",
+			"func Built() Padded { return Padded{} }"), "func Built"},
+		{"generic instantiation", decl("type Slot[T any] struct{ V T }",
+			"func NewSlot() Slot[int] { return Slot[int]{} }"), "func NewSlot"},
+		{"anonymous struct", "package demo\n\nfunc Anon() struct{} { return struct{}{} }\n", "func Anon"},
+		{"named pointer result", decl("type Box struct{ Name string }", "type PtrBox *Box",
+			"func Ptred() PtrBox { return &Box{} }"), "func Ptred"},
+		{"parameter", decl("type Box struct{ Name string }",
+			"func Filled(n int) Box { return Box{} }"), "func Filled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, tc.src)
+			if report.IllTyped {
+				t.Fatalf("fixture should be well typed: %v", report.TypeErrors)
+			}
+			result := wantResult(t, report, tc.src, analysis.TargetFunction, tc.anchor)
+			if got := describeBound(result); got != boundUnknown {
+				t.Errorf("bound = %s, want %s\n  reason: %s", got, boundUnknown, result.Reason)
+			}
+			wantNoCarriedFacts(t, result)
 		})
 	}
 }
