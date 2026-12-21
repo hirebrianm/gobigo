@@ -233,6 +233,28 @@ The call, return and declaration are conditional `Θ(1)`. The model assumes a va
 standard imported signature and fixed work per load. It makes no guarantee about latency or
 synchronization.
 
+### A modeled atomic increment
+
+Save this example as `counter.go`.
+
+```go
+package demo
+
+import "sync/atomic"
+
+type Counter struct{ x, y atomic.Uint64 }
+
+func (c *Counter) Bump() { c.y.Add(1) }
+```
+
+The increment rule mirrors the load rule above: one pointer receiver on a local, non-generic struct,
+no parameters and no results, and a body of the single statement `c.y.Add(1)` on one direct, named,
+non-embedded field declared as one of the five numeric atomic types. `atomic.Bool` has no `Add`
+method. A promoted field, a value receiver, an ambiguous import, another delta, a computed argument
+or any other shape earns no bound. The declaration, statement and call are conditional `Θ(1)`,
+assuming a valid receiver, the standard imported signature and fixed work per add, and making no
+guarantee about latency or synchronization.
+
 ## Returning a value
 
 ### Constant string returns
