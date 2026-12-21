@@ -10,9 +10,10 @@ import (
 // The body may start with short declarations and each guard may declare
 // its own variables. A sequence of early returns may end with an
 // else-if chain. Once an else appears, no statements may follow the chain.
-// Each unnamed result must be a fixed-width scalar, a string, a slice, or an
-// existing reference, alone or beside the other kinds. A string result is the
-// built-in string or one locally defined type whose underlying type it is.
+// Each unnamed result must be a fixed-width scalar, a string, a slice, an
+// existing reference or a fixed-cost struct, alone or beside the other kinds.
+// A string result is the built-in string or one locally defined type whose
+// underlying type it is.
 // Every pointer, map, channel or interface parameter must be compared
 // directly with nil in one validated condition of the chain.
 func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool) {
@@ -222,6 +223,8 @@ func guardExplanation(name string, guards int, declared bool, slots []guardSlot)
 	switch {
 	case len(slots) == 1 && slots[0].kind == slotString:
 		return guardStringExplanation(name, guards, declared)
+	case hasSlotKind(slots, slotStruct):
+		return guardMixedExplanation(name, guards, declared, structReturnClause)
 	case hasSlotKind(slots, slotReference):
 		return guardMixedExplanation(name, guards, declared, referenceReturnClause)
 	case hasSlotKind(slots, slotSlice):
@@ -301,6 +304,16 @@ const sliceReturnClause = "every returned value is a fixed-width scalar, a strin
 // refers to or what retains it.
 const referenceReturnClause = "every returned value is a fixed-width scalar, a string, a slice, or an " +
 	"existing reference or nil copied as a fixed-size descriptor without traversing its contents"
+
+// A result list can hold a fixed-cost struct value alone or beside the other
+// kinds. The clause names every kind the rule accepts, so it stays accurate
+// for every combination a list can hold. An empty literal zero-initializes one
+// value in place and a plain variable of the declared type is copied; the copy
+// covers a source-fixed number of declared fields and traverses none of the
+// data those fields refer to.
+const structReturnClause = "every returned value is a fixed-width scalar, a string, a slice, an " +
+	"existing reference or nil, or a fixed-cost struct copied or zero-initialized as one fixed-size " +
+	"value covering a source-fixed number of declared fields, traversing none of the data those fields refer to"
 
 func guardMixedExplanation(name string, guards int, declared bool, returnClause string) ([]string, string) {
 	switch {

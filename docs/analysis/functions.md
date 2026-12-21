@@ -435,7 +435,14 @@ assumption, and the assumptions keep first-use order.
 The proof makes no claim about valid indices or how much memory a view keeps alive.
 A scalar position accepts supported scalar operations, including a call to a
 [scalar leaf](#one-call-one-leaf). An unknown call, an allocation, a conversion
-in a descriptor position or a struct or array result leaves the bound unknown.
+in a descriptor position or an array result leaves the bound unknown.
+
+A local, non-generic named struct with fixed-cost fields can also appear in
+a result list. Return a variable of that exact type or its empty literal,
+as in `return State{}, false`. GoBigO checks every field, including unused
+ones. An index, selector or nonempty literal in that position falls outside
+the rule.
+
 For functions with several return paths, see [guarded mixed results](branches.md#guarded-mixed-results).
 
 ### Returning a subslice or substring

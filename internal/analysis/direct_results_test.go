@@ -92,6 +92,133 @@ type Row struct{ Name string; Active bool }
 	}
 }
 
+// TestDirectResultsStructValues covers the fixed-cost struct kind in a direct
+// list: a local non-generic named struct whose declared fields all have fixed
+// cost. An empty literal zero-initializes the value in place, a plain variable
+// of the exact type is copied, an alias resolves to the struct it denotes, and
+// a grouped field declaration such as A, B int holds two fields. The
+// declaration and its sole return carry the same bound, and a returned nil
+// error neighbour adds its assumption.
+func TestDirectResultsStructValues(t *testing.T) {
+	const header = `package demo
+
+type State struct{ A, B int; Tags []string }
+type Alias = State
+
+var Zero State
+`
+	for _, tt := range []struct {
+		name, declaration, closing, want string
+		assumptions                      int
+	}{
+		{"an empty literal beside nil", "func Miss() (State, error) { return State{}, nil }", "return State{}, nil", conditionalBound, 1},
+		{"an aliased empty literal", "func AliasMiss() (State, bool) { return Alias{}, false }", "return Alias{}, false", establishedBound, 0},
+		{"a plain variable beside a scalar", "func Held() (State, bool) { return Zero, true }", "return Zero, true", establishedBound, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			checkDirectProof(t, header+tt.declaration+"\n", tt.declaration, tt.closing, tt.want, tt.assumptions)
+		})
+	}
+}
+
+// TestDirectResultsEvidenceKinds keeps the list evidence honest about the
+// shapes a list holds: a list with no struct result keeps the non-struct
+// wording and names no struct, and a list holding one names the fixed-cost
+// struct kind. Echo holds a slice beside a scalar, and the pair holds a struct
+// beside a scalar; both land established on the declaration and its sole
+// return, with no assumption.
+func TestDirectResultsEvidenceKinds(t *testing.T) {
+	for _, tt := range []struct {
+		name, src, declaration, closing string
+		want, avoid                     []string
+	}{
+		{
+			"a list without a struct names none",
+			decl("func Echo(data []byte) ([]byte, bool) { return data, true }"),
+			"func Echo", "return data, true",
+			[]string{"a scalar, a string, a slice or a reference"},
+			[]string{"struct", "zero-initializ"},
+		},
+		{
+			"a list with a struct names the kind",
+			decl("type Pair struct{ Name string }", "func F() (Pair, bool) { return Pair{}, true }"),
+			"func F", "return Pair{}, true",
+			[]string{"a fixed-cost struct copied or zero-initialized over its declared fields"},
+			nil,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, tt.src)
+			if report.IllTyped {
+				t.Fatalf("fixture is ill typed: %v", report.TypeErrors)
+			}
+			for _, target := range []struct {
+				kind   analysis.TargetKind
+				anchor string
+			}{
+				{analysis.TargetFunction, tt.declaration},
+				{analysis.TargetStatement, tt.closing},
+			} {
+				result := wantResult(t, report, tt.src, target.kind, target.anchor)
+				if got := describeBound(result); got != establishedBound {
+					t.Errorf("%s: bound = %s, want %s\n  reason: %s", target.anchor, got, establishedBound, result.Reason)
+				}
+				if assumptions := result.Time.Assumptions; len(assumptions) != 0 {
+					t.Errorf("%s: assumptions = %v, want none", target.anchor, assumptions)
+				}
+				joined := strings.Join(result.Time.Evidence, " ")
+				for _, part := range tt.want {
+					if !strings.Contains(joined, part) {
+						t.Errorf("%s: evidence omits %q: %s", target.anchor, part, joined)
+					}
+				}
+				for _, part := range tt.avoid {
+					if strings.Contains(joined, part) {
+						t.Errorf("%s: evidence claims %q without a struct result: %s", target.anchor, part, joined)
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestGuardedStructResults covers the struct kind under the guard rule: the
+// proof lands on the declaration alone, each guarded return stays unknown in
+// isolation, and a nil error neighbour adds its assumption. A path the struct
+// position cannot carry leaves the declaration unknown.
+func TestGuardedStructResults(t *testing.T) {
+	src := decl(
+		"type State struct{ A, B int; Tags []string }",
+		"func OrDefault(ok bool, s State) State { if ok { return s }; return State{} }",
+		"func Missed(ok bool, s State) (State, error) { if ok { return s, nil }; return State{}, nil }",
+		"func Broken(ok bool, s State) State { if ok { return s }; return State{A: 1} }",
+	)
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("fixture is ill typed: %v", report.TypeErrors)
+	}
+	if got := describeBound(declarationOf(t, report, "OrDefault")); got != establishedBound {
+		t.Errorf("OrDefault: bound = %s, want %s", got, establishedBound)
+	}
+	missed := declarationOf(t, report, "Missed")
+	if got := describeBound(missed); got != conditionalBound {
+		t.Errorf("Missed: bound = %s, want %s\n  reason: %s", got, conditionalBound, missed.Reason)
+	}
+	if assumptions := missed.Time.Assumptions; len(assumptions) != 1 || !strings.Contains(assumptions[0], "nil") {
+		t.Errorf("Missed: assumptions = %v, want the predeclared nil alone", assumptions)
+	}
+	if got := describeBound(declarationOf(t, report, "Broken")); got != boundUnknown {
+		t.Errorf("Broken: bound = %s, want %s\n  reason: %s", got, boundUnknown, declarationOf(t, report, "Broken").Reason)
+	}
+	// The guarded declaration proves nothing on its returns: each stays
+	// unknown in isolation.
+	for _, anchor := range []string{"return s }", "return State{} }", "return s, nil }", "return State{}, nil }"} {
+		if got := describeBound(wantResult(t, report, src, analysis.TargetStatement, anchor)); got != boundUnknown {
+			t.Errorf("the return %q reports %s, want it to stay unknown", anchor, got)
+		}
+	}
+}
+
 // TestDirectResultsAssumptionOrder states the assumptions in first-use order:
 // a bound read enters where it stands and the predeclared nil follows it,
 // however the positions are ordered.
@@ -232,7 +359,8 @@ func TestDirectResultsRefusals(t *testing.T) {
 		{"a named result", decl("func F(v []int) (out []int, ok bool) { return v, true }"), "func F"},
 		{"a generic function", decl("func F[T any](v T) ([]T, bool) { return nil, true }"), "func F"},
 		{"an aggregate parameter", decl("type Pair struct{ Name string }\nfunc F(p Pair) ([]int, bool) { return nil, true }"), "func F"},
-		{"an aggregate result", decl("type Pair struct{ Name string }\nfunc F() (Pair, bool) { return Pair{}, true }"), "func F"},
+		{"an aggregate result", decl("type Pair struct{ Data [512]int }\nfunc F() (Pair, bool) { return Pair{}, true }"), "func F"},
+		{"a nonempty struct literal", decl("type State struct{ A, B int; Tags []string }\nfunc F() (State, bool) { return State{A: 1}, true }"), "func F"},
 		{"variadic parameters", decl("func F(v []int, rest ...string) ([]int, bool) { return v, true }"), "func F"},
 		{"a value receiver with an array field", decl("type Pair struct{ Data [512]int }\nfunc (p Pair) F() ([]int, bool) { return nil, true }"), "func ("},
 		{"a defined string receiver", decl("type Label string\nfunc (l Label) F(s string) (string, bool) { return s, true }"), "func ("},

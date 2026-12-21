@@ -349,7 +349,10 @@ memory the substrings retain.
 
 A function can return built-in strings and fixed-width scalars in any order.
 GoBigO checks each expression on every return path. Each path must supply one
-expression per unnamed result.
+expression per unnamed result. A [fixed-cost struct](#fixed-cost-struct-parameters)
+can also be a result. For that position each path must return an empty
+`T{}` literal or a plain variable of the exact type. The number of fields
+is fixed, and copying the struct does not traverse data behind its fields.
 
 ```go
 package demo

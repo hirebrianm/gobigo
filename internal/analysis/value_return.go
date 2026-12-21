@@ -156,11 +156,17 @@ func (a *analyzer) directResults(declaration *ast.FuncDecl, function *types.Func
 	if len(slots) == 0 || !a.guardReturnResults(&proved, slots, closing) {
 		return classification{}, false
 	}
+	// The wording names only the shapes the list holds: a list without a
+	// struct result keeps the scalar, string, slice and reference wording.
+	shapes := "a scalar, a string, a slice or a reference"
+	if hasSlotKind(slots, slotStruct) {
+		shapes = "a scalar, a string, a slice, a reference, or a fixed-cost struct copied or " +
+			"zero-initialized over its declared fields"
+	}
 	evidence := []string{
 		"the entire body is one return and performs no other work",
 		"the returned list is fixed: the return supplies exactly one expression for every declared result",
-		"each expression supplies one fixed-size value without traversing its contents: " +
-			"a scalar, a string, a slice or a reference",
+		"each expression supplies one fixed-size value without traversing its contents: " + shapes,
 	}
 	if signature.Recv() != nil {
 		evidence = append(evidence, "passing this verified receiver takes constant time")
