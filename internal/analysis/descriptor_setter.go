@@ -17,6 +17,8 @@ import (
 // conditional bound on both targets, because copying a function value is
 // assumed constant whatever the value captures, and storing a callback never
 // invokes it; see functionCopyAssumption.
+//
+// A fluent setter also returns its receiver. See composeFluentSetter.
 func (a *analyzer) composeDescriptorSetter(declaration *ast.FuncDecl) (classification, bool) {
 	if declaration.Body == nil || declaration.Recv == nil {
 		return classification{}, false
@@ -24,6 +26,9 @@ func (a *analyzer) composeDescriptorSetter(declaration *ast.FuncDecl) (classific
 	function, ok := a.evidence.defs[declaration.Name].(*types.Func)
 	if !ok || a.declarationHasProblems(declaration) {
 		return classification{}, false
+	}
+	if function.Signature().Results().Len() != 0 {
+		return a.composeFluentSetter(declaration, function)
 	}
 	param, receiver, structure, callback, ok := a.descriptorSetterInputs(declaration, function)
 	if !ok {
@@ -45,20 +50,14 @@ func (a *analyzer) composeDescriptorSetter(declaration *ast.FuncDecl) (classific
 	return classification{}, false
 }
 
-// descriptorSetterInputs proves the signature the setter rule covers: a method
-// with one named, non-blank pointer receiver of a non-generic struct this
-// package declares, exactly one named, non-blank parameter, and no results.
-// The parameter is either a descriptor type or a callback signature the rule
-// covers (callbackSignatureOf); the callback result reports which of the two
-// the signature proved. The struct spec must be one the checker accepted;
-// because the receiver is a pointer, the struct's other fields need no fixed
-// cost. The receiver is validated against the checker's own receiver object,
-// never against a name.
+// descriptorSetterInputs matches a named pointer receiver on a checked,
+// non-generic local struct and one named parameter. Both setter shapes take
+// descriptors or callbacks. Only the fluent shape takes fixed-width scalars,
+// leaving zero-result scalar setters to ordinary assignment analysis.
 func (a *analyzer) descriptorSetterInputs(declaration *ast.FuncDecl, function *types.Func) (param, receiver *types.Var, structure *types.Struct, callback bool, ok bool) {
 	signature := function.Signature()
 	if signature.TypeParams().Len() != 0 || signature.Variadic() ||
-		signature.Params().Len() != 1 || signature.Results().Len() != 0 ||
-		signature.Recv() == nil {
+		signature.Params().Len() != 1 || signature.Recv() == nil {
 		return nil, nil, nil, false, false
 	}
 	receiver = signature.Recv()
@@ -88,9 +87,10 @@ func (a *analyzer) descriptorSetterInputs(declaration *ast.FuncDecl, function *t
 		return param, receiver, structure, false, true
 	case callbackSignatureOf(param):
 		return param, receiver, structure, true, true
-	default:
-		return nil, nil, nil, false, false
+	case signature.Results().Len() == 1 && isFixedWidthScalar(param.Type()):
+		return param, receiver, structure, false, true
 	}
+	return nil, nil, nil, false, false
 }
 
 // functionCopyAssumption qualifies the cost of storing an existing function
@@ -284,69 +284,34 @@ func (a *analyzer) descriptorSetterStore(receiver *types.Var, structure *types.S
 }
 
 // recordSetter memoizes the store's proof on the assignment and returns the
-// declaration's proof for one setter shape. The descriptor shape claims the
-// fixed-size copy it establishes; the callback shape claims only the copy it
-// assumes, so its assignment carries the copy assumption alone.
+// declaration's proof for one zero-result setter shape. The descriptor shape
+// claims the fixed-size copy it establishes; the callback shape claims only
+// the copy it assumes, so its assignment carries the copy assumption alone.
 func (a *analyzer) recordSetter(assign *ast.AssignStmt, guarded, callback bool) classification {
+	a.recordSetterAssignment(assign, callback)
 	if callback {
-		return a.recordCallbackSetter(assign, guarded)
+		return callbackSetterCost(guarded)
 	}
-	return a.recordDescriptorSetter(assign, guarded)
+	return descriptorSetterCost(guarded)
 }
 
-// recordDescriptorSetter memoizes the assignment's own proof on the statement
-// and returns the declaration's proof separately. The assignment states only
-// the one store it performs, whatever guard the body may carry: no nil
-// assumption and no claim about the whole body. The declaration states the
-// cost per invocation: conditional on nil for a guarded shape, unconditional
-// otherwise.
-func (a *analyzer) recordDescriptorSetter(assign *ast.AssignStmt, guarded bool) classification {
+// recordSetterAssignment memoizes the assignment's own proof on the statement.
+// Both setter forms share this assignment-only classification. The assignment
+// states only the one store it performs, whatever guard the body may carry: no
+// nil assumption and no claim about the whole body. The callback shape
+// additionally carries the copy assumption, so both targets state that the
+// store copies the existing value and never invokes the callback.
+func (a *analyzer) recordSetterAssignment(assign *ast.AssignStmt, callback bool) {
+	if callback {
+		a.statements[assign] = conditionalConstant(callbackAssignmentEvidence(), []string{functionCopyAssumption},
+			"one function-value store to one direct field of the receiver")
+		return
+	}
 	a.statements[assign] = constant([]string{
 		"on a valid receiver, locating the field uses one pointer to a local struct",
 		"the destination is one direct field of that struct at a fixed offset",
 		"the store writes one fixed-size descriptor without traversing its contents",
 	}, "one fixed-size descriptor write to one direct field of the receiver")
-	return descriptorSetterCost(guarded)
-}
-
-// descriptorSetterCost states the bound and its evidence for one setter shape.
-// The bound covers time on valid inputs.
-func descriptorSetterCost(guarded bool) classification {
-	evidence := descriptorSetterEvidence(guarded)
-	if guarded {
-		return conditionalConstant(evidence, []string{nilShadowAssumption},
-			"nil-guarded store of one descriptor into a direct field of the receiver")
-	}
-	return constant(evidence, "store of one descriptor into a direct field of the receiver")
-}
-
-func descriptorSetterEvidence(guarded bool) []string {
-	shape := "the entire body is one assignment and performs no other work"
-	if guarded {
-		shape = "the entire body is one nil test and at most one assignment, and performs no other work"
-	}
-	return []string{
-		shape,
-		"the receiver is a pointer to a non-generic struct this package declares, " +
-			"so the method works through one fixed-size pointer",
-		"the destination is one direct field of that struct at a fixed offset",
-		"the source is the method's own descriptor parameter",
-		"the store copies one fixed-size descriptor without traversing its contents",
-	}
-}
-
-// recordCallbackSetter memoizes the assignment's copy-only proof on the
-// statement and returns the declaration's proof separately. The assignment
-// states only the one store it performs, whatever guard the body may carry: no
-// nil assumption and no claim about the whole body. The declaration states the
-// cost per invocation: conditional on the copy assumption, plus the nil
-// assumption for a guarded shape. Both targets state that the store copies the
-// existing value and never invokes the callback, so the proof cannot be read
-// as a claim about calling one.
-func (a *analyzer) recordCallbackSetter(assign *ast.AssignStmt, guarded bool) classification {
-	a.statements[assign] = conditionalConstant(callbackAssignmentEvidence(), []string{functionCopyAssumption},
-		"one function-value store to one direct field of the receiver")
-	return callbackSetterCost(guarded)
 }
 
 // callbackAssignmentEvidence states what the one store performs: the field is
@@ -357,6 +322,17 @@ func callbackAssignmentEvidence() []string {
 		"the destination is one direct field of that struct at a fixed offset",
 		"the store copies the existing function value itself and never invokes it",
 	}
+}
+
+// descriptorSetterCost states the bound and its evidence for one descriptor
+// setter shape. The bound covers time on valid inputs.
+func descriptorSetterCost(guarded bool) classification {
+	evidence := setterEvidence(setterBodyShape(guarded), false)
+	if guarded {
+		return conditionalConstant(evidence, []string{nilShadowAssumption},
+			"nil-guarded store of one descriptor into a direct field of the receiver")
+	}
+	return constant(evidence, "store of one descriptor into a direct field of the receiver")
 }
 
 // callbackSetterCost states the bound and its evidence for one callback setter
@@ -372,24 +348,144 @@ func callbackSetterCost(guarded bool) classification {
 	if guarded {
 		reason = "nil-guarded store of one callback into a direct field of the receiver"
 	}
-	return conditionalConstant(callbackSetterEvidence(guarded), assumptions, reason)
+	return conditionalConstant(setterEvidence(setterBodyShape(guarded), true), assumptions, reason)
 }
 
-// callbackSetterEvidence states what one callback setter declaration rests on.
-// The last entry separates the proof from a call: the store copies the value,
-// and storing a callback never runs it.
-func callbackSetterEvidence(guarded bool) []string {
-	shape := "the entire body is one assignment and performs no other work"
+// setterBodyShape describes the whole body for the zero-result shapes: one
+// assignment, or one nil test guarding at most one assignment.
+func setterBodyShape(guarded bool) string {
 	if guarded {
-		shape = "the entire body is one nil test and at most one assignment, and performs no other work"
+		return "the entire body is one nil test and at most one assignment, and performs no other work"
+	}
+	return "the entire body is one assignment and performs no other work"
+}
+
+// setterEvidence builds the declaration evidence the descriptor and callback
+// shapes share, given the body description: the store, the receiver it stores
+// through, and the parameter and copy the store reads. The callback variant's
+// last entry separates the proof from a call: the store copies the value, and
+// storing a callback never runs it.
+func setterEvidence(body string, callback bool) []string {
+	source := "the source is the method's own descriptor parameter"
+	store := "the store copies one fixed-size descriptor without traversing its contents"
+	if callback {
+		source = "the source is the method's own callback parameter"
+		store = "the store copies the existing function value itself and never invokes it, " +
+			"so the data the value captures is not traversed"
 	}
 	return []string{
-		shape,
+		body,
 		"the receiver is a pointer to a non-generic struct this package declares, " +
 			"so the method works through one fixed-size pointer",
 		"the destination is one direct field of that struct at a fixed offset",
-		"the source is the method's own callback parameter",
-		"the store copies the existing function value itself and never invokes it, " +
-			"so the data the value captures is not traversed",
+		source,
+		store,
+	}
+}
+
+// composeFluentSetter proves the fluent shape: one store of the descriptor,
+// callback or fixed-width scalar parameter into one direct field of the
+// receiver, followed by one return of that same receiver. The two statements
+// are the whole body — no guard, no second store and no other statement — and
+// every check runs before anything is recorded, so a shape this rule refuses
+// leaves each target exactly where the other rules left it.
+func (a *analyzer) composeFluentSetter(declaration *ast.FuncDecl, function *types.Func) (classification, bool) {
+	param, receiver, structure, callback, ok := a.descriptorSetterInputs(declaration, function)
+	if !ok {
+		return classification{}, false
+	}
+	// A fluent setter returns one unnamed result of the receiver pointer type;
+	// any other result shape says nothing about returning this receiver.
+	signature := function.Signature()
+	results := declaration.Type.Results
+	if signature.Results().Len() != 1 || results == nil ||
+		len(results.List) != 1 || len(results.List[0].Names) != 0 {
+		return classification{}, false
+	}
+	if !types.Identical(types.Unalias(signature.Results().At(0).Type()), types.Unalias(receiver.Type())) {
+		return classification{}, false
+	}
+	list := declaration.Body.List
+	if len(list) != 2 {
+		return classification{}, false
+	}
+	assign, ok := list[0].(*ast.AssignStmt)
+	if !ok || !a.descriptorSetterStore(receiver, structure, param, assign) {
+		return classification{}, false
+	}
+	closing, ok := list[1].(*ast.ReturnStmt)
+	if !ok || len(closing.Results) != 1 {
+		return classification{}, false
+	}
+	// The returned expression must denote the receiver itself. Another variable
+	// of the same pointer type, a conversion of the receiver and a boxed value
+	// each denote something else, so none of them says what this proof reads.
+	if a.objectOf(ast.Unparen(closing.Results[0])) != receiver {
+		return classification{}, false
+	}
+	// Keep the ordinary scalar store proof and check it before recording the return.
+	scalar := !callback && isFixedWidthScalar(param.Type())
+	if scalar {
+		class := a.classifyStatement(assign)
+		if !constantCost(class.bound) || class.bound.Certainty != CertaintyEstablished {
+			return classification{}, false
+		}
+	}
+	return a.recordFluentSetter(assign, closing, callback, scalar), true
+}
+
+// Each statement carries its own cost. Only the declaration covers both.
+// classifyStatement already recorded the scalar assignment.
+func (a *analyzer) recordFluentSetter(assign *ast.AssignStmt, closing *ast.ReturnStmt, callback, scalar bool) classification {
+	a.statements[closing] = fluentReceiverReturnCost()
+	if scalar {
+		return scalarFluentSetterCost()
+	}
+	a.recordSetterAssignment(assign, callback)
+	return fluentSetterCost(callback)
+}
+
+// fluentReceiverReturnCost states what returning the receiver performs: one
+// fixed-size pointer copied out. Nothing is read through it and nothing is
+// built, so the copy is the whole of the statement whatever the receiver holds.
+func fluentReceiverReturnCost() classification {
+	return constant([]string{
+		"the returned expression is the receiver itself, so nothing is read through it or built",
+		"the result is one fixed-size pointer, so the return copies one pointer and not the pointed-to value",
+	}, "return of the receiver pointer")
+}
+
+// Copying the pointer adds constant work and no extra assumptions.
+func fluentSetterCost(callback bool) classification {
+	reason := "store of one descriptor into a direct field of the receiver and return of the receiver"
+	if callback {
+		reason = "store of one callback into a direct field of the receiver and return of the receiver"
+		return conditionalConstant(fluentSetterEvidence(callback), []string{functionCopyAssumption}, reason)
+	}
+	return constant(fluentSetterEvidence(callback), reason)
+}
+
+func fluentSetterEvidence(callback bool) []string {
+	return append(setterEvidence("the entire body is one store and one return, and performs no other work", callback),
+		"the returned expression is the receiver itself, so the return copies one fixed-size pointer "+
+			"and does not copy the pointed-to value")
+}
+
+func scalarFluentSetterCost() classification {
+	return constant(scalarFluentSetterEvidence(),
+		"store of one fixed-width scalar into a direct field of the receiver and return of the receiver")
+}
+
+func scalarFluentSetterEvidence() []string {
+	return []string{
+		"the entire body is one store and one return, and performs no other work",
+		"the receiver is a pointer to a non-generic struct this package declares, " +
+			"so the method works through one fixed-size pointer",
+		"the destination is one direct field of that struct at a fixed offset",
+		"the source is the method's own fixed-width scalar parameter",
+		"the store copies one fixed-width scalar value, and a scalar's width is fixed by its type " +
+			"rather than by the value",
+		"the returned expression is the receiver itself, so the return copies one fixed-size pointer " +
+			"and does not copy the pointed-to value",
 	}
 }
