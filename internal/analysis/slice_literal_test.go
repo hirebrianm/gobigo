@@ -112,7 +112,12 @@ func Keyed() []string             { return []string{0: "a"} }
 func KeyedTwo(s string) []string  { return []string{2: "x"} }
 func NoOp(s string) []string      { return []string{s + ""} }
 func FixedJoin(s string) []string { return []string{"a" + "b", s + "!"} }
-func PairTree(s, t string) []string { return []string{s + t} }
+func PairOneCopy(s, t string) []string  { return []string{s + "!", t} }
+func PairNoOp(s, t string) []string     { return []string{s + t, t + ""} }
+func PairFixed(s, t string) []string    { return []string{"a" + "b", s, t} }
+func PairCalled(s, t string) []string   { return []string{Repeat() + s + t} }
+func PairPartial(s, t string) []string  { return []string{s + t, Held} }
+func PairThree(a, b, c string) []string { return []string{a + b, c} }
 func CalledTree(s string) []string  { return []string{Repeat() + s} }
 func ConvertedTree(s string) []string { return []string{string(rune(65)) + s} }
 func Partial(s string) []string      { return []string{s + "!", Held} }
@@ -145,7 +150,8 @@ func TestSliceLiteralRefusalsStayUnknown(t *testing.T) {
 		t.Fatalf("unexpected type errors: %v", report.TypeErrors)
 	}
 	for _, name := range []string{
-		"Keyed", "KeyedTwo", "NoOp", "FixedJoin", "PairTree", "CalledTree", "ConvertedTree",
+		"Keyed", "KeyedTwo", "NoOp", "FixedJoin", "CalledTree", "ConvertedTree",
+		"PairOneCopy", "PairNoOp", "PairFixed", "PairCalled", "PairPartial", "PairThree",
 		"Partial", "Called", "Converted", "Global", "FieldRead",
 		"AliasedParam", "AliasedResult", "AliasedLiteral", "DefinedLiteral", "DefinedParam",
 		"Method", "Generic", "Vargs", "Unnamed", "Blank", "Numbered", "NamedResult", "Guarded",
@@ -240,5 +246,125 @@ func TestSliceLiteralConcatDynamic(t *testing.T) {
 			&declaration.Time.Assumptions[0] == &closing.Time.Assumptions[0] {
 			t.Errorf("%s: declaration and return share the assumption slice", tc.name)
 		}
+	}
+}
+
+// sliceLiteralPairFile holds one positive fixture per pair shape, each on one
+// line so the shape it pins is readable at a glance. Grouped holds a fixed part,
+// a tree over both inputs and a bare read that copies nothing. Separate declares
+// its pair in two fields and gives each input its own tree. Distinct splits the
+// two inputs across two single-input trees, so only their sum copies both.
+// Reversed declares the pair the other way round the way the names sort, OwnsBoth
+// holds the two names the symbol selection would otherwise offer, and Shadowed
+// collides with a package level constant of the same spelling as one parameter.
+const sliceLiteralPairFile = `package demo
+
+const open = "["
+
+func Grouped(a, b string) []string                { return []string{"first " + a, "mix " + b + a, b} }
+func Separate(left string, right string) []string { return []string{"first " + left, "second " + right} }
+func Distinct(a, b string) []string               { return []string{"x" + a, b + "y"} }
+func Reversed(b, a string) []string               { return []string{"tail", a + "y", "x" + b} }
+func OwnsBoth(n, m string) []string               { return []string{n + m, "tail"} }
+func Shadowed(open, other string) []string        { return []string{open + "!", other + open} }
+`
+
+// TestSliceLiteralConcatPair pins the dynamic pair form: a literal whose + trees
+// copy both of its two string parameters reports the conditional Θ(1 + n + m)
+// bound on the declaration and its sole return, over both byte lengths in
+// declaration order, which Reversed and OwnsBoth pin. The assumptions state the
+// pair the byte-copy model rests on, including the full-result materialization
+// that holds when an input is empty, plus the literal's own fixed setup and slot
+// cost. Every fixture is type-checked before its bound is asserted, and no result
+// claims space, cases or any other foreign fact. The anchors are unique return
+// texts, so each return resolves to its own fixture line.
+func TestSliceLiteralConcatPair(t *testing.T) {
+	report, _ := analyzeSource(t, sliceLiteralPairFile)
+	if report.IllTyped {
+		t.Fatalf("unexpected type errors: %v", report.TypeErrors)
+	}
+	for _, tc := range []struct{ name, first, firstSymbol, second, secondSymbol, closing string }{
+		{"Grouped", "a", "n", "b", "m", `return []string{"first " + a, "mix " + b + a, b}`},
+		{"Separate", "left", "n", "right", "m", `return []string{"first " + left, "second " + right}`},
+		{"Distinct", "a", "n", "b", "m", `return []string{"x" + a, b + "y"}`},
+		{"Reversed", "b", "n", "a", "m", `return []string{"tail", a + "y", "x" + b}`},
+		{"OwnsBoth", "n", "p", "m", "q", `return []string{n + m, "tail"}`},
+		{"Shadowed", "open", "n", "other", "m", `return []string{open + "!", other + open}`},
+	} {
+		want := "Θ(1 + " + tc.firstSymbol + " + " + tc.secondSymbol + ")/conditional"
+		first := analysis.Dimension{Name: tc.first, Symbol: tc.firstSymbol,
+			Definition: tc.firstSymbol + " = len(" + tc.first + ") in bytes"}
+		second := analysis.Dimension{Name: tc.second, Symbol: tc.secondSymbol,
+			Definition: tc.secondSymbol + " = len(" + tc.second + ") in bytes"}
+		declaration := declarationOf(t, report, tc.name)
+		closing := wantResult(t, report, sliceLiteralPairFile, analysis.TargetStatement, tc.closing)
+		for _, result := range []analysis.Result{declaration, closing} {
+			if got := describeBound(result); got != want {
+				t.Errorf("%s: bound = %s, want %s\n  reason: %s", tc.name, got, want, result.Reason)
+				continue
+			}
+			if result.Time.Growth != analysis.GrowthSequentialRanges ||
+				result.Time.Dimension != first || result.Time.InnerDimension != second {
+				t.Errorf("%s: growth or dimensions = %v %+v %+v, want sequential %+v %+v",
+					tc.name, result.Time.Growth, result.Time.Dimension, result.Time.InnerDimension,
+					first, second)
+			}
+			assumptions := strings.Join(result.Time.Assumptions, " | ")
+			if len(result.Time.Assumptions) != 4 ||
+				!strings.Contains(assumptions, "completes successfully") ||
+				!strings.Contains(assumptions, "byte-copy cost model") ||
+				!strings.Contains(assumptions, "materializes the full result") ||
+				!strings.Contains(assumptions, "constant work for every element slot plus the fixed setup") {
+				t.Errorf("%s: assumptions do not pair the build, the cost model, the full copy and the slot cost: %v",
+					tc.name, result.Time.Assumptions)
+			}
+			if len(result.Time.Evidence) == 0 {
+				t.Errorf("%s: supported bound carries no evidence", tc.name)
+				continue
+			}
+			proof := result.Reason + " " + strings.Join(result.Time.Evidence, " ")
+			for _, phrase := range []string{"source-fixed", "byte-copy", "matched from below",
+				"constant setup", "at least once", "occurrences"} {
+				if !strings.Contains(proof, phrase) {
+					t.Errorf("%s: the proof lacks %q:\n%s", tc.name, phrase, proof)
+				}
+			}
+			if result.Space != nil || carriesAForeignFact(result) {
+				t.Errorf("%s: unexpected space or foreign facts", tc.name)
+			}
+		}
+		if len(declaration.Time.Evidence) > 0 && len(closing.Time.Evidence) > 0 &&
+			&declaration.Time.Evidence[0] == &closing.Time.Evidence[0] {
+			t.Errorf("%s: declaration and return share the evidence slice", tc.name)
+		}
+		if len(declaration.Time.Assumptions) > 0 && len(closing.Time.Assumptions) > 0 &&
+			&declaration.Time.Assumptions[0] == &closing.Time.Assumptions[0] {
+			t.Errorf("%s: declaration and return share the assumption slice", tc.name)
+		}
+	}
+}
+
+// TestSliceLiteralPairRefusesNormalizedCall pins the one pair admission
+// concatLeaves would otherwise hand over and the rule refuses: a tree holding a
+// call of a helper this package already models. The bytes that helper hands over
+// are not the bytes the pair bound counts, so the literal stays unknown even
+// though its tree would otherwise hold both inputs.
+func TestSliceLiteralPairRefusesNormalizedCall(t *testing.T) {
+	src := forwardPackage(
+		`func Labels(id, suffix string) []string { return []string{id + "." + clean(suffix), "tail"} }`,
+		forwardSuffixHelper)
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("unexpected type errors: %v", report.TypeErrors)
+	}
+	if declaration := declarationOf(t, report, "Labels"); declaration.Time.Supported() {
+		t.Errorf("Labels reports %s, want unknown\n  reason: %s",
+			describeBound(declaration), declaration.Reason)
+	}
+	closing := wantResult(t, report, src, analysis.TargetStatement,
+		`return []string{id + "." + clean(suffix), "tail"}`)
+	if closing.Time.Supported() {
+		t.Errorf("the return reports %s, want unknown\n  reason: %s",
+			describeBound(closing), closing.Reason)
 	}
 }

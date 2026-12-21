@@ -389,6 +389,23 @@ hold the parameter, trees that hold it once with only empty fixed parts, calls,
 conversions, keyed elements and partial success — a valid element ahead of
 unsupported work — stay outside the rule.
 
+With exactly two `string` parameters, an element may instead be a `+` tree over
+them, and both parameters must be copied by those trees at least once. A tree
+holding only one of them is admitted only where that parameter's own single-input
+admission holds, and a bare parameter never counts as a copy.
+
+```go
+func nested(first, second string) []string {
+    return []string{"first " + first, "mix " + second + first, second}
+}
+```
+
+GoBigO reports **conditional Θ(1 + n + m)** for the function and its return,
+where `n = len(first)` and `m = len(second)` in bytes. The two lengths add, since
+each join copies its operands once. The model assumes the byte-copy model
+materializes the full result even when one input is empty, on top of the
+preconditions above. Nothing here is claimed about the space the list occupies.
+
 The rule reads the exact spellings `string` and `[]string` for the parameters and
 the single unnamed result, and it admits zero or more named parameters. Methods,
 generic functions, aliased or defined spellings, keyed literal elements, calls,
