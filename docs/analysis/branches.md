@@ -351,11 +351,13 @@ A function can return built-in strings and fixed-width scalars in any order.
 GoBigO checks each expression on every return path. Each path must supply one
 expression per unnamed result. A [fixed-cost struct](#fixed-cost-struct-parameters)
 can also be a result. For that position each path must return an empty
-`T{}` literal, a plain variable of the exact type, or one element of a slice
-of that type under the index checks of
+`T{}` literal, a variable or a verified chain of checker-resolved fields
+rooted in one and carrying the exact type after alias resolution, or one
+element of a slice of that type under the index checks of
 [guarded string slice reads](#guarded-string-slice-reads). The number of
 fields is fixed, and copying the struct does not traverse data behind its
-fields.
+fields. A call, explicit dereference or index inside the field chain, a
+nonempty literal and a conversion keep the bound unknown.
 
 ```go
 package demo

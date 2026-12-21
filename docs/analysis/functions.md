@@ -347,6 +347,12 @@ must match the single unnamed result exactly. The function must be non-generic a
 non-variadic. Each parameter must have fixed scalar or descriptor cost. Methods follow
 the [same receiver restrictions](#constant-string-returns) as constant-string returns.
 
+A local, non-generic named struct with fixed-cost fields can also be the single
+result. Return a variable or a field reached from one, as in
+`return b.inner.val`. Its type must match exactly after alias resolution.
+Copying the fields does not traverse the data they refer to. A call,
+explicit dereference or index inside the field path falls outside this rule.
+
 A bidirectional channel can also supply a send-only or receive-only result.
 Save this as `worker.go` and run `gobigo explain worker.go`.
 
@@ -439,12 +445,14 @@ A scalar position accepts supported scalar operations, including a call to a
 in a descriptor position or an array result leaves the bound unknown.
 
 A local, non-generic named struct with fixed-cost fields can also appear in
-a result list. Return a variable of that exact type, its empty literal
-(`return State{}, false`) or one element of a slice of that type
-(`return rows[i], true`). The read includes computing the index, checking
-bounds and copying one fixed-size element.
-GoBigO checks every field, including unused ones. A selector, a nonempty
-literal, a call or a conversion in that position falls outside the rule.
+a result list. Return a variable of that exact type, a verified chain of
+resolved fields rooted in one (`return b.inner.val, true`, exact after alias
+resolution), its empty literal (`return State{}, false`) or one element of a
+slice of that type (`return rows[i], true`). The read includes computing the
+index, checking bounds and copying one fixed-size element.
+GoBigO checks every field, including unused ones. A call, an explicit dereference or an
+indexing step inside a field chain, a nonempty literal and a conversion in
+that position fall outside the rule.
 
 For functions with several return paths, see [guarded mixed results](branches.md#guarded-mixed-results).
 
@@ -699,5 +707,9 @@ and its return, **Θ(1)** depends on the storage assumption. Both forms
 require a local, non-generic named struct with supported fields. Type
 aliases preserve identity. Distinct named pointer results, anonymous
 structs, methods and named results fall outside the empty-literal rule.
+
+An existing struct value follows the
+[direct return rule](#direct-returns-of-existing-values) for variables
+and field paths.
 
 The proof makes no claim about allocation or escape behavior.

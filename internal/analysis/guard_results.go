@@ -242,10 +242,7 @@ func (a *analyzer) guardReturnResults(proof *guardProof, slots []guardSlot, stat
 // guardSlotResult checks one returned expression against one result slot. A
 // subscript read of a non-scalar slot takes the shared element proof first, so
 // an element that is itself a slice or a fixed-cost struct reads like the other
-// element kinds; a struct slot keeps the empty literal and plain variable shapes
-// of its own rule for every other expression, a slice slot keeps the nil,
-// variable and view shapes of its own rule, and a scalar slot keeps the general
-// expression classification.
+// element kinds. Each slot checks its other expressions separately.
 func (a *analyzer) guardSlotResult(proof *guardProof, slot guardSlot, returned ast.Expr) bool {
 	if node, isIndex := ast.Unparen(returned).(*ast.IndexExpr); isIndex && slot.kind != slotScalar {
 		return a.guardIndexedResult(proof, slot, node)
@@ -317,18 +314,19 @@ func (a *analyzer) guardReferenceResult(proof *guardProof, slot guardSlot, retur
 }
 
 // guardStructResult checks one struct expression: an empty literal, which
-// zero-initializes one value in place, or a plain variable that already holds
-// the exact declared type. Either way the copy covers a source-fixed number of
-// declared fields and traverses none of the data those fields refer to. A
-// subscript read never reaches here; guardSlotResult gives it the shared
-// element proof. A selector, a nonempty literal, a call and a conversion do
-// not supply a struct result here.
+// zero-initializes one value in place, or a variable or a verified chain of
+// checker-resolved fields rooted in one that already holds the exact declared
+// type. Either way the copy covers a source-fixed number of declared fields
+// and traverses none of the data those fields refer to. A subscript read never
+// reaches here; guardSlotResult gives it the shared element proof. A selector
+// outside such a chain, a nonempty literal, a call, a dereference and a
+// conversion do not supply a struct result here.
 func (a *analyzer) guardStructResult(slot guardSlot, returned ast.Expr) bool {
 	node := ast.Unparen(returned)
 	if literal, isLiteral := node.(*ast.CompositeLit); isLiteral {
 		return len(literal.Elts) == 0 && a.matchesSlotType(slot, node)
 	}
-	return a.objectOf(node) != nil && a.matchesSlotType(slot, node)
+	return a.rootedVariable(node) != nil && a.matchesSlotType(slot, node)
 }
 
 // guardSliceResult checks one slice expression against its declared type and

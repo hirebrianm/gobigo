@@ -121,6 +121,86 @@ var Zero State
 	}
 }
 
+// TestDirectResultsStructValuePaths covers the single direct return of an
+// existing fixed-cost struct value: a field path rooted in the receiver, an
+// alias of the declared type, a plain variable and the same field path in a
+// list. Each proof lands on the declaration and its sole return, established
+// with no assumption, no storage and no safety claim.
+func TestDirectResultsStructValuePaths(t *testing.T) {
+	const header = `package demo
+
+type Target struct{ A, B string }
+type Inner struct{ val Target }
+type Box struct{ inner *Inner }
+type Alias = Target
+
+var spare Target
+`
+	for _, tt := range []struct {
+		name, declaration, closing string
+	}{
+		{"a field path alone", "func (b *Box) Get() Target { return b.inner.val }", "return b.inner.val"},
+		{"a field path beside a scalar", "func (b *Box) GetOrMiss() (Target, bool) { return b.inner.val, true }", "return b.inner.val, true"},
+		{"an aliased result", "func (b *Box) Label() Alias { return b.inner.val }", "return b.inner.val"},
+		{"a plain variable", "func Held() Target { return spare }", "return spare"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			src := header + tt.declaration + "\n"
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped {
+				t.Fatalf("fixture is ill typed: %v", report.TypeErrors)
+			}
+			for _, target := range []struct {
+				kind   analysis.TargetKind
+				anchor string
+			}{
+				{analysis.TargetFunction, tt.declaration},
+				{analysis.TargetStatement, tt.closing},
+			} {
+				result := wantResult(t, report, src, target.kind, target.anchor)
+				if got := describeBound(result); got != establishedBound {
+					t.Errorf("%s: bound = %s, want %s\n  reason: %s", target.anchor, got, establishedBound, result.Reason)
+				}
+				if assumptions := result.Time.Assumptions; len(assumptions) != 0 {
+					t.Errorf("%s: assumptions = %v, want none", target.anchor, assumptions)
+				}
+				if result.Space != nil || carriesAForeignFact(result) {
+					t.Errorf("%s: carried storage or foreign facts: %+v", target.anchor, result)
+				}
+			}
+		})
+	}
+}
+
+// TestGuardedStructFieldPaths covers the verified field path under the guard
+// rule: a nil-guarded method returning one field of the struct it reaches
+// through its receiver. The proof lands on the declaration alone, conditional
+// on the predeclared nil, and each guarded return stays unknown in isolation.
+func TestGuardedStructFieldPaths(t *testing.T) {
+	src := decl(
+		"type Target struct{ A, B string }",
+		"type Inner struct{ val Target }",
+		"type Box struct{ inner *Inner }",
+		"func (b *Box) Get() Target { if b == nil || b.inner == nil { return Target{} }; return b.inner.val }",
+	)
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("fixture is ill typed: %v", report.TypeErrors)
+	}
+	result := wantResult(t, report, src, analysis.TargetFunction, "func (b *Box) Get")
+	if got := describeBound(result); got != conditionalBound {
+		t.Fatalf("bound = %s, want %s\n  reason: %s", got, conditionalBound, result.Reason)
+	}
+	if len(result.Time.Assumptions) != 1 || !strings.Contains(result.Time.Assumptions[0], "nil") {
+		t.Errorf("assumptions = %v, want the predeclared nil alone", result.Time.Assumptions)
+	}
+	for _, anchor := range []string{"return Target{}", "return b.inner.val"} {
+		if got := describeBound(wantResult(t, report, src, analysis.TargetStatement, anchor)); got != boundUnknown {
+			t.Errorf("the return %q reports %s, want it to stay unknown", anchor, got)
+		}
+	}
+}
+
 // TestDirectResultsEvidenceKinds keeps the list evidence honest about the
 // shapes a list holds: a list with no struct result keeps the non-struct
 // wording and names no struct, and a list holding one names the fixed-cost
@@ -361,6 +441,14 @@ func TestDirectResultsRefusals(t *testing.T) {
 		{"an aggregate parameter", decl("type Pair struct{ Name string }\nfunc F(p Pair) ([]int, bool) { return nil, true }"), "func F"},
 		{"an aggregate result", decl("type Pair struct{ Data [512]int }\nfunc F() (Pair, bool) { return Pair{}, true }"), "func F"},
 		{"a nonempty struct literal", decl("type State struct{ A, B int; Tags []string }\nfunc F() (State, bool) { return State{A: 1}, true }"), "func F"},
+		{"a single struct field of another type", decl("type Target struct{ A string }\ntype Other struct{ val struct{ A string } }\nfunc Get(b *Other) Target { return b.val }"), "func Get"},
+		{"a call in the field root", decl("type Target struct{ A string }\ntype Inner struct{ val Target }\nvar lookup func() Inner\nfunc Get() Target { return lookup().val }"), "func Get"},
+		{"an index in the field root", decl("type Target struct{ A string }\ntype Inner struct{ val Target }\ntype Box struct{ items []Inner }\nfunc (b *Box) Get() Target { return b.items[0].val }"), "func ("},
+		{"a conversion of a struct value", decl("type Target struct{ A string }\ntype Inner struct{ val Target }\ntype Box struct{ inner *Inner }\nfunc (b *Box) Get() Target { return Target(b.inner.val) }"), "func ("},
+		{"a nonempty literal behind a receiver", decl("type Target struct{ A string }\ntype Box struct{}\nfunc (b *Box) Get() Target { return Target{A: \"x\"} }"), "func ("},
+		{"an array-containing struct result", decl("type Wrap struct{ Data [512]int }\nvar spare Wrap\nfunc Get() Wrap { return spare }"), "func Get"},
+		{"an unsupported receiver for a struct field", decl("type Target struct{ A string }\ntype Inner struct{ val Target }\ntype Big struct{ inner *Inner; pad [8]byte }\nfunc (b Big) Get() Target { return b.inner.val }"), "func ("},
+		{"a named struct result", decl("type Target struct{ A string }\ntype Inner struct{ val Target }\ntype Box struct{ inner *Inner }\nfunc (b *Box) Get() (out Target) { return b.inner.val }"), "func ("},
 		{"variadic parameters", decl("func F(v []int, rest ...string) ([]int, bool) { return v, true }"), "func F"},
 		{"a value receiver with an array field", decl("type Pair struct{ Data [512]int }\nfunc (p Pair) F() ([]int, bool) { return nil, true }"), "func ("},
 		{"a defined string receiver", decl("type Label string\nfunc (l Label) F(s string) (string, bool) { return s, true }"), "func ("},
