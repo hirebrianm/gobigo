@@ -240,19 +240,18 @@ func (a *analyzer) guardReturnResults(proof *guardProof, slots []guardSlot, stat
 }
 
 // guardSlotResult checks one returned expression against one result slot. A
-// struct slot is checked before the index dispatch: only an empty literal or a
-// plain variable of the exact declared type supplies it. A subscript read of a
-// non-scalar slot takes the shared element proof before the per-kind dispatch,
-// so an element that is itself a slice reads like the other element kinds; a
-// slice slot keeps the nil, variable and view shapes of its own rule for every
-// other expression, and a scalar slot keeps the general expression
-// classification.
+// subscript read of a non-scalar slot takes the shared element proof first, so
+// an element that is itself a slice or a fixed-cost struct reads like the other
+// element kinds; a struct slot keeps the empty literal and plain variable shapes
+// of its own rule for every other expression, a slice slot keeps the nil,
+// variable and view shapes of its own rule, and a scalar slot keeps the general
+// expression classification.
 func (a *analyzer) guardSlotResult(proof *guardProof, slot guardSlot, returned ast.Expr) bool {
-	if slot.kind == slotStruct {
-		return a.guardStructResult(slot, returned)
-	}
 	if node, isIndex := ast.Unparen(returned).(*ast.IndexExpr); isIndex && slot.kind != slotScalar {
 		return a.guardIndexedResult(proof, slot, node)
+	}
+	if slot.kind == slotStruct {
+		return a.guardStructResult(slot, returned)
 	}
 	switch slot.kind {
 	case slotString:
@@ -321,8 +320,9 @@ func (a *analyzer) guardReferenceResult(proof *guardProof, slot guardSlot, retur
 // zero-initializes one value in place, or a plain variable that already holds
 // the exact declared type. Either way the copy covers a source-fixed number of
 // declared fields and traverses none of the data those fields refer to. A
-// selector, an index, a nonempty literal, a call and a conversion do not
-// supply a struct result here.
+// subscript read never reaches here; guardSlotResult gives it the shared
+// element proof. A selector, a nonempty literal, a call and a conversion do
+// not supply a struct result here.
 func (a *analyzer) guardStructResult(slot guardSlot, returned ast.Expr) bool {
 	node := ast.Unparen(returned)
 	if literal, isLiteral := node.(*ast.CompositeLit); isLiteral {
@@ -424,10 +424,11 @@ func (a *analyzer) definedString(expr ast.Expr, owner *types.Func) types.Type {
 	return named
 }
 
-// guardIndexedResult checks one subscript against a string, a slice or a
-// reference slot: one element of a slice, reached through a plain variable or a
-// verified field path, with a checked integer index. The slice element and the
-// subscript must still agree on one type after unaliasing, and that type must
+// guardIndexedResult checks one subscript against a string, a slice, a
+// reference or a fixed-cost struct slot: one element of a slice, reached
+// through a plain variable or a verified field path, with a checked integer
+// index. The slice element and the subscript must agree on one type after
+// unaliasing. That type must
 // match the slot exactly or legally narrow a channel direction to it, so a
 // conversion, a boxing and a mismatched element do not qualify. Nothing here
 // says the index is in bounds; the proof charges the cost of the index and

@@ -54,6 +54,12 @@ func (a *analyzer) composeValueReturn(declaration *ast.FuncDecl) (classification
 		a.statements[closing] = structProjectionCost(positional, returnReason)
 		return structProjectionCost(positional, declarationReason), true
 	}
+	// A fixed-cost struct result is not a descriptor, so the element proof
+	// runs before the descriptor gate below.
+	if proof, ok := a.elementReturnProof(declaration, function, closing); ok {
+		a.statements[closing] = proof
+		return proof, true
+	}
 	if !a.valueReturnInputs(declaration, function) {
 		return classification{}, false
 	}
@@ -78,10 +84,6 @@ func (a *analyzer) composeValueReturn(declaration *ast.FuncDecl) (classification
 		a.statements[closing] = proof
 		return proof, true
 	}
-	if proof, ok := a.elementReturnProof(declaration, function, closing); ok {
-		a.statements[closing] = proof
-		return proof, true
-	}
 	proof, ok := a.valueReturnProof(function.Signature(), closing.Results[0])
 	if !ok {
 		return classification{}, false
@@ -99,7 +101,8 @@ func (a *analyzer) composeValueReturn(declaration *ast.FuncDecl) (classification
 // element, and it lands on the declaration and its one return only after it
 // succeeds.
 func (a *analyzer) elementReturnProof(declaration *ast.FuncDecl, function *types.Func, closing *ast.ReturnStmt) (classification, bool) {
-	if _, ok := ast.Unparen(closing.Results[0]).(*ast.IndexExpr); !ok {
+	if _, ok := ast.Unparen(closing.Results[0]).(*ast.IndexExpr); !ok ||
+		!a.directReturnInputs(declaration, function) {
 		return classification{}, false
 	}
 	slots := a.resultSlots(declaration, function)

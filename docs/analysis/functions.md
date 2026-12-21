@@ -389,9 +389,10 @@ func (s *Set) At(i int) *Item { return s.items[i] }
 
 `At` takes **Θ(1)** time. It evaluates the index, checks the bounds and copies
 one pointer without traversing the item. The same reasoning covers a string,
-slice, map, channel or interface stored in a slice. The element type must
-match the declared result exactly, with the same channel-narrowing exception
-as above. An element of `[]chan int` can supply a `<-chan int` result.
+slice, map, channel, interface or fixed-cost struct stored in a slice. The
+element type must match the declared result exactly, with the same
+channel-narrowing exception as above. An element of `[]chan int` can supply a
+`<-chan int` result.
 
 GoBigO requires a slice variable or field and an integer index of known
 constant cost. Map and array lookups, call results, slice views, nested
@@ -438,10 +439,12 @@ A scalar position accepts supported scalar operations, including a call to a
 in a descriptor position or an array result leaves the bound unknown.
 
 A local, non-generic named struct with fixed-cost fields can also appear in
-a result list. Return a variable of that exact type or its empty literal,
-as in `return State{}, false`. GoBigO checks every field, including unused
-ones. An index, selector or nonempty literal in that position falls outside
-the rule.
+a result list. Return a variable of that exact type, its empty literal
+(`return State{}, false`) or one element of a slice of that type
+(`return rows[i], true`). The read includes computing the index, checking
+bounds and copying one fixed-size element.
+GoBigO checks every field, including unused ones. A selector, a nonempty
+literal, a call or a conversion in that position falls outside the rule.
 
 For functions with several return paths, see [guarded mixed results](branches.md#guarded-mixed-results).
 
