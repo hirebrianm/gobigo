@@ -22,37 +22,46 @@ const appendCopyAssumption = "the append completes successfully and its result i
 
 // appendCloneAssumptions returns the preconditions of the bound as a fresh
 // slice, so the declaration, its return and the call never share one. The nil
-// shadow qualifies only the []byte(nil) form, which reads the predeclared nil.
-func appendCloneAssumptions(nilForm bool) []string {
+// shadow qualifies only the []byte(nil) form, which reads the predeclared nil,
+// and the string shadow only the string input, whose spelling the source names
+// as the parameter's own type.
+func appendCloneAssumptions(nilForm, stringForm bool) []string {
 	assumptions := []string{appendBuiltinAssumption, byteConversionShadow}
+	if stringForm {
+		assumptions = append(assumptions, stringConversionShadow)
+	}
 	if nilForm {
 		assumptions = append(assumptions, nilShadowAssumption)
 	}
 	return append(assumptions, appendCopyAssumption)
 }
 
-// composeAppendClone classifies the snapshot-copy shape of one plain []byte
-// parameter: a non-generic free function whose single statement returns one
-// append that spreads the parameter into a fresh destination spelled either as
-// the conversion []byte(nil) of the predeclared nil or as the empty literal
-// []byte{}.
+// composeAppendClone classifies the snapshot-copy shape of one plain []byte or
+// one plain predeclared string parameter: a non-generic free function whose
+// single statement returns one append that spreads the parameter into a fresh
+// destination spelled either as the conversion []byte(nil) of the predeclared
+// nil or as the empty literal []byte{}.
 //
 //	func Snapshot(data []byte) []byte { return append([]byte(nil), data...) }
 //	func Seed(data []byte) []byte     { return append([]byte{}, data...) }
+//	func Copy(s string) []byte        { return append([]byte(nil), s...) }
 //
 // Both destination forms start at zero length and zero capacity, so the call
-// copies the parameter's bytes into the storage the append builds. The bound
-// is the conditional Θ(1 + n) of the byte-copy model: the fixed setup an empty
-// or nil parameter still pays, then one Θ(1) unit for every input byte. The
-// declaration, the sole return and the append call each get their own
+// copies the parameter's bytes into the storage the append builds. Go's append
+// special case spreads the bytes of a string operand with no rune
+// decoding, so the string form copies arbitrary bytes, including any invalid
+// UTF-8. The bound is the conditional Θ(1 + n) of the byte-copy model: the
+// fixed setup an empty input still pays, then one Θ(1) unit for every input
+// byte. The declaration, the sole return and the append call each get their own
 // classification, so no evidence slice, assumption slice or reason is shared
 // between them.
 //
-// The rule refuses a preexisting destination, a named or aliased slice, a
-// conversion of the parameter, a string parameter, extra work, a shadowed
-// built-in and any declaration the checker reported a problem in. It claims no
-// exact capacity, no allocation count, no space, no promise about whether
-// either form's result is nil, and nothing about any modeled import.
+// The rule refuses a preexisting destination, a parameter type the source does
+// not spell as the plain []byte or the predeclared string, a conversion of the
+// parameter, extra work, a shadowed built-in and any declaration the checker
+// reported a problem in. It claims no exact capacity, no allocation count, no
+// space, no promise about whether either form's result is nil and nothing
+// about any modeled import.
 func (a *analyzer) composeAppendClone(declaration *ast.FuncDecl) (classification, bool) {
 	if declaration.Body == nil || len(declaration.Body.List) != 1 {
 		return classification{}, false
@@ -85,7 +94,13 @@ func (a *analyzer) composeAppendClone(declaration *ast.FuncDecl) (classification
 		return classification{}, false
 	}
 	field := params.List[0]
-	if len(field.Names) != 1 || field.Names[0].Name == "_" || !a.isPlainByteSlice(field.Type) {
+	if len(field.Names) != 1 || field.Names[0].Name == "_" {
+		return classification{}, false
+	}
+	plain := a.isPlainByteSlice(field.Type)
+	// Go also permits append(dst, s...) for a byte slice dst and a string s.
+	stringForm := !plain && a.isPredeclared(field.Type, types.Typ[types.String])
+	if !plain && !stringForm {
 		return classification{}, false
 	}
 	// The second argument is the parameter itself by the checker's own object,
@@ -101,10 +116,15 @@ func (a *analyzer) composeAppendClone(declaration *ast.FuncDecl) (classification
 		return classification{}, false
 	}
 	dimension := bytesToStringDimension(parameter)
-	classify := func(reason string) classification {
-		return conditionalLinear(appendCloneEvidence(dimension), appendCloneAssumptions(nilForm), dimension, reason)
+	input := "byte slice parameter"
+	if stringForm {
+		input = "string parameter"
 	}
-	class := classify("the declaration copies its whole byte slice parameter into one fresh slice and returns it, " +
+	classify := func(reason string) classification {
+		return conditionalLinear(appendCloneEvidence(dimension, stringForm),
+			appendCloneAssumptions(nilForm, stringForm), dimension, reason)
+	}
+	class := classify("the declaration copies its whole " + input + " into one fresh slice and returns it, " +
 		"so each invocation takes Θ(1 + " + dimension.Symbol + ") under the byte-copy model")
 	// The walk visits the return and the call after the declaration.
 	a.statements[closing] = classify("the return hands back the fresh slice the append built, Θ(1 + " +
@@ -145,16 +165,27 @@ func (a *analyzer) appendCloneDestination(argument ast.Expr) (nilForm, ok bool) 
 // appendCloneEvidence names what the bound rests on: the source-fixed shape,
 // the zero start both destination forms share, the linear allocation and copy
 // charge the byte-copy model makes when the parameter holds bytes, and the
-// constant setup an empty or nil parameter still pays. It builds a fresh slice
-// per call, so the declaration, its return and the call never share one.
-func appendCloneEvidence(dimension Dimension) []string {
-	return []string{
-		"the source is one append that spreads the byte slice parameter itself into a fresh destination " +
-			"spelled []byte(nil) or []byte{}",
-		"both destination forms start at zero length and zero capacity, so a parameter of " + dimension.Symbol +
-			" bytes has exactly those " + dimension.Symbol + " bytes copied into the storage the append builds and nothing else",
-		"the byte-copy model charges work linear in the bytes copied only when the append completes successfully, " +
-			"so one invocation costs Θ(1 + " + dimension.Symbol + ") where " + dimension.Definition,
-		"an empty or nil parameter still pays the constant setup of the call and of the fresh destination",
+// constant setup an empty parameter still pays. The string input adds the Go
+// property that append spreads its bytes without decoding runes, and drops the
+// nil word a string parameter cannot take. It builds a fresh slice per call,
+// so the declaration, its return and the call never share one.
+func appendCloneEvidence(dimension Dimension, stringForm bool) []string {
+	parameter, empty := "the byte slice parameter itself", "an empty or nil parameter"
+	if stringForm {
+		parameter, empty = "the string parameter itself", "an empty parameter"
 	}
+	evidence := []string{
+		"the source is one append that spreads " + parameter + " into a fresh destination " +
+			"spelled []byte(nil) or []byte{}",
+	}
+	if stringForm {
+		evidence = append(evidence, "append spreads a string operand one byte at a time and no rune decoding runs, "+
+			"so the arbitrary bytes of the parameter, including any invalid UTF-8, are copied into the destination")
+	}
+	return append(evidence,
+		"both destination forms start at zero length and zero capacity, so a parameter of "+dimension.Symbol+" bytes "+
+			"has exactly those "+dimension.Symbol+" bytes copied into the storage the append builds and nothing else",
+		"the byte-copy model charges work linear in the bytes copied only when the append completes successfully, "+
+			"so one invocation costs Θ(1 + "+dimension.Symbol+") where "+dimension.Definition,
+		empty+" still pays the constant setup of the call and of the fresh destination")
 }

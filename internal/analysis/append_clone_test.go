@@ -15,22 +15,24 @@ const appendCloneBuiltIn = "append resolves to the built-in"
 // scopes the rule records: the declaration, its sole return and the append call
 // each report an independent conditional Θ(1 + symbol) bound over the parameter's
 // byte length, with the dimension the QA byte-length check admits. Both
-// destination forms are covered, including the parameter named n that reserves
-// the first symbol of the closed byte-length set. Every fixture is type-checked
-// before its bound is asserted, no result claims space or any other foreign
-// fact, the report claims no modeled operation, and no reason, evidence slice or
-// assumption slice is shared between the three targets. The nil form's
-// destination conversion is its own expression target and keeps its unknown
-// cost, while the literal form has no extra expression target at all.
+// destination forms and both input spellings are covered, including the
+// parameter named n that reserves the first symbol of the closed byte-length
+// set. Every fixture is type-checked before its bound is asserted, no result
+// claims space or any other foreign fact, the report claims no modeled
+// operation, and no reason, evidence slice or assumption slice is shared
+// between the three targets. The nil form's destination conversion is its own
+// expression target and keeps its unknown cost, while the literal form has no
+// extra expression target at all.
 func TestAppendCloneIsConditionalLinear(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		function  string
-		parameter string
-		symbol    string
-		source    string
-		call      string
-		inner     string
+		name        string
+		function    string
+		parameter   string
+		symbol      string
+		stringInput bool
+		source      string
+		call        string
+		inner       string
 	}{
 		{
 			name: "nil conversion", function: "Snapshot", parameter: "data", symbol: "n",
@@ -46,6 +48,16 @@ func TestAppendCloneIsConditionalLinear(t *testing.T) {
 			name: "parameter owns n", function: "OwnsN", parameter: "n", symbol: "m",
 			source: "func OwnsN(n []byte) []byte { return append([]byte(nil), n...) }",
 			call:   "append([]byte(nil), n...)", inner: "[]byte(nil)",
+		},
+		{
+			name: "string nil conversion", function: "Snapshot", parameter: "s", symbol: "n", stringInput: true,
+			source: "func Snapshot(s string) []byte { return append([]byte(nil), s...) }",
+			call:   "append([]byte(nil), s...)", inner: "[]byte(nil)",
+		},
+		{
+			name: "string empty literal", function: "Seed", parameter: "s", symbol: "n", stringInput: true,
+			source: "func Seed(s string) []byte { return append([]byte{}, s...) }",
+			call:   "append([]byte{}, s...)",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -71,12 +83,19 @@ func TestAppendCloneIsConditionalLinear(t *testing.T) {
 					b.Dimension != dim || carriesAForeignFact(result) || result.Reason == "" {
 					t.Fatalf("unexpected bound for %q:\n%s", anchor, dumpResults(report))
 				}
+				phrases := []string{"zero length and zero capacity", "byte-copy model",
+					"still pays the constant setup", dim.Definition}
+				if tc.stringInput {
+					phrases = append(phrases, "no rune decoding", "invalid UTF-8")
+				}
 				text := strings.Join(b.Evidence, " ")
-				for _, phrase := range []string{"zero length and zero capacity", "byte-copy model",
-					"still pays the constant setup", dim.Definition} {
+				for _, phrase := range phrases {
 					if !strings.Contains(text, phrase) {
 						t.Fatalf("missing evidence %q for %q:\n%s", phrase, anchor, dumpResults(report))
 					}
+				}
+				if tc.stringInput && strings.Contains(text, "nil parameter") {
+					t.Errorf("the string form claims a nil parameter at %q:\n%s", anchor, dumpResults(report))
 				}
 				joined := strings.Join(b.Assumptions, " | ")
 				for _, phrase := range []string{appendCloneBuiltIn, "predeclared type byte",
@@ -85,14 +104,31 @@ func TestAppendCloneIsConditionalLinear(t *testing.T) {
 						t.Fatalf("assumptions do not state %q for %q:\n%s", phrase, anchor, dumpResults(report))
 					}
 				}
-				if tc.inner == "" {
-					if len(b.Assumptions) != 3 || strings.Contains(joined, "predeclared nil") {
-						t.Fatalf("the literal form must not carry the nil shadow at %q:\n%s",
-							anchor, dumpResults(report))
-					}
-				} else if len(b.Assumptions) != 4 || !strings.Contains(joined, "predeclared nil") {
+				// The nil shadow qualifies the []byte(nil) destination alone and the
+				// string shadow the string input alone, so the count is exact both ways.
+				count := 3
+				if tc.inner != "" {
+					count++
+				}
+				if tc.stringInput {
+					count++
+				}
+				if len(b.Assumptions) != count {
+					t.Fatalf("assumption count = %d, want %d at %q:\n%s",
+						len(b.Assumptions), count, anchor, dumpResults(report))
+				}
+				if tc.inner != "" && !strings.Contains(joined, "predeclared nil") {
 					t.Fatalf("the nil form must carry the nil shadow at %q:\n%s",
 						anchor, dumpResults(report))
+				}
+				if tc.inner == "" && strings.Contains(joined, "predeclared nil") {
+					t.Fatalf("the literal form must not carry the nil shadow at %q:\n%s",
+						anchor, dumpResults(report))
+				}
+				stringShadow := strings.Contains(joined, "predeclared type string")
+				if stringShadow != tc.stringInput {
+					t.Fatalf("string shadow = %v, want %v at %q:\n%s",
+						stringShadow, tc.stringInput, anchor, dumpResults(report))
 				}
 				if reasons[result.Reason] || evidence[&b.Evidence[0]] || assumptions[&b.Assumptions[0]] {
 					t.Errorf("scope or mutable proof data shared at %q", anchor)
@@ -161,9 +197,17 @@ func TestAppendCloneRefusals(t *testing.T) {
 		{"named result", decl("func F(data []byte) (out []byte) { return append([]byte(nil), data...) }")},
 		{"method receiver", decl("func (d Data) F(data []byte) []byte { return append([]byte(nil), data...) }",
 			"type Data struct{}")},
-		// A string parameter is refused by the parameter's own spelling and
-		// resolution, before the append call is ever read.
-		{"string parameter", decl("func F(s string) []byte { return append([]byte(nil), s...) }")},
+		// The string input is admitted only in the plain predeclared spelling, so a
+		// defined or aliased string and a spelling the checker resolves to another
+		// type are refused by the parameter's own spelling and resolution, and a
+		// conversion of it by the operand's resolution.
+		{"defined string parameter", decl("type Label string",
+			"func F(s Label) []byte { return append([]byte(nil), s...) }")},
+		{"aliased string parameter", decl("type Alias = string",
+			"func F(s Alias) []byte { return append([]byte(nil), s...) }")},
+		{"shadowed string", decl("type string = []byte",
+			"func F(s string) []byte { return append([]byte(nil), s...) }")},
+		{"converted string operand", decl("func F(s string) []byte { return append([]byte(nil), string(s)...) }")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			checkAppendCloneRefusal(t, tc.src, "F")
@@ -232,6 +276,40 @@ func TestAppendCloneSameBodyControl(t *testing.T) {
 		t.Errorf("Snapshot dimension = %+v, want the parameter's byte length", dim)
 	}
 	for _, name := range []string{"_", "Shaped"} {
+		if got := describeBound(declarationOf(t, report, name)); got != boundUnknown {
+			t.Errorf("%s reports %s, want %s", name, got, boundUnknown)
+		}
+	}
+}
+
+// TestAppendCloneStringSameBodyControl keeps the string claims on the
+// declaration: the file holds one supported declaration and two refusals whose
+// bodies are the identical text, so only what the declaration says decides the
+// bound. The blank name and the aliased parameter keep their unknown costs, and
+// the supported sibling keeps its conditional linear bound over len(s).
+func TestAppendCloneStringSameBodyControl(t *testing.T) {
+	const body = "return append([]byte(nil), s...)"
+	src := decl(
+		"type Alias = string",
+		"func Copy(s string) []byte { "+body+" }",
+		"func _(s string) []byte { "+body+" }",
+		"func Aliased(s Alias) []byte { "+body+" }",
+	)
+	checkFixtureClean(t, src)
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("unexpected type errors: %v", report.TypeErrors)
+	}
+	supported := declarationOf(t, report, "Copy")
+	if got := describeBound(supported); got != "Θ(1 + n)/conditional" {
+		t.Errorf("Copy reports %s, want the conditional linear bound\n  reason: %s", got, supported.Reason)
+	}
+	if dim := supported.Time.Dimension; dim != (analysis.Dimension{
+		Name: "s", Symbol: "n", Definition: "n = len(s) in bytes",
+	}) {
+		t.Errorf("Copy dimension = %+v, want the parameter's byte length", dim)
+	}
+	for _, name := range []string{"_", "Aliased"} {
 		if got := describeBound(declarationOf(t, report, name)); got != boundUnknown {
 			t.Errorf("%s reports %s, want %s", name, got, boundUnknown)
 		}
