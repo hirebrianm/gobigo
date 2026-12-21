@@ -371,6 +371,48 @@ pointer. The field and parameter must have identical types. Computing a
 different value to store or returning another pointer falls outside this
 rule. Scalar setters with no result keep their ordinary assignment analysis.
 
+### Reading a field under a mutex
+
+A getter can acquire one `sync.Mutex` field of its receiver, defer that mutex's
+release and return another field. Save this as `cursor.go` and run
+`gobigo explain cursor.go`.
+
+```go
+package demo
+
+import "sync"
+
+type Counter struct {
+    cursor string
+    mu     sync.Mutex
+}
+
+func (c *Counter) Cursor() string {
+    c.mu.Lock()
+    defer c.mu.Unlock()
+    return c.cursor
+}
+```
+
+`Cursor` takes **conditional Θ(1)** time. The model charges one acquisition,
+one deferred registration, one release and the fixed-size field copy constant
+work each. It assumes the unloaded standard `sync` signatures, a valid receiver
+and mutex, and successful uncontended operations, including the defer. The
+bound excludes waiting, contention and scheduling, and claims no latency,
+progress, safety or space guarantee. The return statement alone establishes the
+constant field copy; the lock calls and the defer keep their ordinary
+classifications.
+
+The method must be named, take no parameters and declare one unnamed result on
+a pointer receiver to a local non-generic struct. The body must be exactly the
+acquisition, the deferred release and the return, in that order, with both
+calls on the one `sync.Mutex` field of the receiver, declared behind a qualifier
+the file imports unambiguously as `sync`; an alias of that import is admitted.
+The returned expression must be another direct field of the same receiver whose
+checked type is the declared result. Promoted fields, a second mutex object,
+other lock types, guards, conversions and extra statements stay outside the
+rule.
+
 ### Counting map entries
 
 `len` counts keys. Updating an existing key leaves the count unchanged,
