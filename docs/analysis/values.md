@@ -428,6 +428,19 @@ a string literal or a named constant of untyped string, `string` or an alias
 of `string`. A variable, a computed argument, a constant of a distinct
 defined string type or a selector from another package stays unknown.
 
+A single return can combine these tests with `&&`, `||` and parentheses.
+
+```go
+func isExcludedName(name string) bool {
+    return strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
+}
+```
+
+The first test always runs. A match skips the second. The source fixes
+both the maximum number of tests and the number of bytes each can compare.
+The function and its return take conditional **Θ(1)** time. The individual
+calls and operators in a compound expression keep their unknown bounds.
+
 ### Trimming a fixed prefix or suffix
 
 A wrapper that returns one `strings.TrimPrefix` or `strings.TrimSuffix` call

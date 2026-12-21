@@ -30,6 +30,11 @@ import (
 //
 //	func Remove(s string) string { return strings.TrimPrefix(s, prefix) }
 //
+// One return may also combine the two tests into a single boolean expression
+// tree joined by && and ||, possibly wrapped in parentheses. The source fixes
+// the whole tree, so the declaration and the return take the conditional Θ(1)
+// together, and the leaves keep no claim of their own.
+//
 // The source fixes the affix, so the standard operation tests a fixed maximum
 // number of bytes whatever the input holds, and a trim reads the rest of the
 // input as a constant-time substring descriptor under the model. No bound is
@@ -265,5 +270,142 @@ func stringTrimEvidence(name, caller string) []string {
 			" operation over the declaration's own parameter and a source-fixed affix",
 		"the operation compares at most the affix's fixed number of bytes and forms its result as a constant-time " +
 			"substring descriptor of the input",
+	}
+}
+
+// composeStringAffixLogic handles a direct return of a boolean expression tree
+// whose leaves are strings.HasPrefix or strings.HasSuffix tests over a
+// source-fixed affix, joined by && and || and possibly wrapped in parentheses.
+//
+//	func isExcludedName(name string) bool {
+//	    return strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
+//	}
+//
+// The source fixes the whole tree, so one or more tests run bounded by the
+// source, and && and || short-circuit, so a later test can be skipped. The
+// declaration and the return each take the conditional Θ(1). The leaf calls and
+// the operators stay unknown as in normalization, with no extra claims.
+func (a *analyzer) composeStringAffixLogic(declaration *ast.FuncDecl) (classification, bool) {
+	if declaration == nil || declaration.Body == nil || len(declaration.Body.List) != 1 ||
+		declaration.Name.Name == "_" || a.declarationHasProblems(declaration) || !a.bindsStringsImport {
+		return classification{}, false
+	}
+	closing, ok := declaration.Body.List[0].(*ast.ReturnStmt)
+	if !ok || len(closing.Results) != 1 {
+		return classification{}, false
+	}
+	// The signature is the modeled one for the two tests: one named nonblank
+	// string parameter and one unnamed bool result, with no receiver, no type
+	// parameter and no variadic field.
+	if !a.modeledSignature(declaration, types.Typ[types.String], types.Typ[types.Bool]) {
+		return classification{}, false
+	}
+	// The root must be one && or || join, so a single test stays with the
+	// single-call rule and nothing else changes.
+	root, ok := ast.Unparen(closing.Results[0]).(*ast.BinaryExpr)
+	if !ok || (root.Op != token.LAND && root.Op != token.LOR) {
+		return classification{}, false
+	}
+	var operations []string
+	if !a.affixLogicOperand(root, declaration, &operations) {
+		return classification{}, false
+	}
+	parameter := declaration.Type.Params.List[0].Names[0].Name
+	caller := declaration.Name.Name
+	a.modeledOperation = true
+	// Each target gets its own classification, evidence and assumption list, so
+	// nothing is shared between the declaration and the return. The walk visits
+	// the return after the declaration, so its memo is written here.
+	a.statements[closing] = conditionalConstant(
+		affixLogicReturnEvidence(parameter),
+		affixLogicAssumptions(operations),
+		"the return hands back the bool one source-fixed tree of modeled "+stringAffixPath+" affix tests computes, "+
+			"and short-circuit evaluation can skip later tests, so evaluating the return takes Θ(1)")
+	return conditionalConstant(
+		affixLogicDeclarationEvidence(caller, parameter),
+		affixLogicAssumptions(operations),
+		"the declaration returns one source-fixed tree of modeled "+stringAffixPath+" affix tests joined only by "+
+			"&& and ||, so each invocation takes Θ(1) under the fixed-affix model"), true
+}
+
+// affixLogicOperand checks one operand of the tree: either a paren-stripped
+// sub-tree joined by && or ||, or one modeled bool test behind the package's
+// own qualifier over the declaration's own parameter and a source-fixed affix.
+// The distinct operations the operands hold are collected in first-appearance
+// order, so the assumptions stay deterministic.
+func (a *analyzer) affixLogicOperand(expr ast.Expr, declaration *ast.FuncDecl, operations *[]string) bool {
+	switch node := ast.Unparen(expr).(type) {
+	case *ast.BinaryExpr:
+		if node.Op != token.LAND && node.Op != token.LOR {
+			return false
+		}
+		return a.affixLogicOperand(node.X, declaration, operations) &&
+			a.affixLogicOperand(node.Y, declaration, operations)
+	case *ast.CallExpr:
+		selector, ok := node.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return false
+		}
+		name := selector.Sel.Name
+		_, result, modeled := affixKind(name)
+		if !modeled || result != types.Typ[types.Bool] {
+			return false
+		}
+		if !a.normalizeStringsQualifier(selector) {
+			return false
+		}
+		if _, _, refused := a.stringAffixArguments(name, declaration, node); refused != "" {
+			return false
+		}
+		for _, seen := range *operations {
+			if seen == name {
+				return true
+			}
+		}
+		*operations = append(*operations, name)
+		return true
+	default:
+		return false
+	}
+}
+
+// affixLogicAssumptions states one precondition per distinct operation the tree
+// holds, in first-appearance order, as a fresh slice, so the declaration and
+// the return never share one.
+func affixLogicAssumptions(operations []string) []string {
+	assumptions := make([]string, 0, len(operations))
+	for _, name := range operations {
+		kind, _, _ := affixKind(name)
+		assumptions = append(assumptions, stringAffixAssumption(name, kind, types.Typ[types.Bool]))
+	}
+	return assumptions
+}
+
+// affixLogicDeclarationEvidence names what the declaration's bound rests on.
+// It builds a fresh slice per call, so the declaration and the return never
+// share one.
+func affixLogicDeclarationEvidence(caller, parameter string) []string {
+	return []string{
+		"the entire body is this one direct return and performs no other work",
+		"the declaration of " + caller + " is one named string parameter and one unnamed bool result",
+		"the returned expression is a tree of modeled " + stringAffixPath + ".HasPrefix and .HasSuffix tests joined " +
+			"only by && and ||, possibly wrapped in parentheses",
+		"every leaf of the tree is one modeled test over the parameter " + parameter +
+			" itself by the checker's own object and a source-fixed affix",
+		"&& and || short-circuit, so a later test can be skipped once an operand decides the result",
+		"the source fixes the whole tree, so one or more tests run bounded by the source and never by the " +
+			"length of the input",
+	}
+}
+
+// affixLogicReturnEvidence names what the return's bound rests on. It builds a
+// fresh slice per call.
+func affixLogicReturnEvidence(parameter string) []string {
+	return []string{
+		"the return hands back the bool one source-fixed tree of modeled " + stringAffixPath +
+			" affix tests computes",
+		"every leaf of the tree is one modeled test over the parameter " + parameter +
+			" itself by the checker's own object, and each test compares at most its affix's fixed number of bytes",
+		"&& and || short-circuit, so evaluating the tree takes Θ(1) under the fixed-affix model",
 	}
 }

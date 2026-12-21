@@ -10,9 +10,12 @@ import (
 // composeSwitch proves the cost of selecting a label for one integer or string
 // input. The fixed list of cases bounds the work, regardless of which label wins.
 //
-// Every clause returns a constant here. An integer switch whose result is the
-// predeclared string may instead format its one fallback, which switch_format.go
-// proves conditionally once the clauses below are verified.
+// Every ordinary clause returns a constant here. Two fallbacks may depart from
+// that once the clauses are verified: an integer switch whose result is the
+// predeclared string may format it, which switch_format.go proves
+// conditionally, and a string switch whose result is bool may end in one fixed
+// tree of modeled affix tests, which affixSwitchFallback below proves
+// conditionally.
 func (a *analyzer) composeSwitch(declaration *ast.FuncDecl) (classification, bool) {
 	// The cheap structural refusals come first, so a declaration that is not this
 	// shape never costs a scan of the checker's diagnostics.
@@ -61,6 +64,11 @@ func (a *analyzer) composeSwitch(declaration *ast.FuncDecl) (classification, boo
 	if !ok || a.declarationHasProblems(declaration) {
 		return classification{}, false
 	}
+	if stringTag && kind == gobconstant.Bool {
+		if affixFallback, ok := a.affixSwitchFallback(declaration, fallback); ok {
+			return affixFallback, true
+		}
+	}
 	if kind == gobconstant.String && !stringTag {
 		if formatted, ok := a.formattedSwitch(declaration.Name.Name, input, fallback); ok {
 			return formatted, true
@@ -76,6 +84,77 @@ func (a *analyzer) composeSwitch(declaration *ast.FuncDecl) (classification, boo
 		return constant(switchEvidence(input.Name()), switchReason(declaration.Name.Name, input.Name())), true
 	}
 	return switchConstantCost(declaration.Name.Name, input.Name(), stringTag, false), true
+}
+
+// affixSwitchFallback proves a string switch with a bool result whose one
+// fallback is a fixed affix expression.
+//
+//	func isExcludedDir(name string) bool {
+//	    switch name {
+//	    case "vendor", "testdata":
+//	        return true
+//	    }
+//	    return strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
+//	}
+//
+// The clauses already hold constant results and source-fixed labels. The
+// fallback runs only when no label matched, and its shape is the standalone
+// tree rule's: one modeled test per leaf over the declaration's own parameter
+// and a source-fixed affix, joined only by && and ||, or a single test. Like
+// the formatted fallback, only the declaration takes the bound and the modeled
+// flag is set after the whole shape matches.
+func (a *analyzer) affixSwitchFallback(declaration *ast.FuncDecl, fallback ast.Stmt) (classification, bool) {
+	if declaration.Name.Name == "_" {
+		// A declaration named _ has no callable binding for the bound to describe.
+		return classification{}, false
+	}
+	if !a.bindsStringsImport {
+		return classification{}, false
+	}
+	// The signature is the modeled one for the two tests: one named nonblank
+	// string parameter and one unnamed bool result, with no receiver, no type
+	// parameter and no variadic field.
+	if !a.modeledSignature(declaration, types.Typ[types.String], types.Typ[types.Bool]) {
+		return classification{}, false
+	}
+	returning, ok := fallback.(*ast.ReturnStmt)
+	if !ok || len(returning.Results) != 1 {
+		return classification{}, false
+	}
+	var operations []string
+	if !a.affixLogicOperand(returning.Results[0], declaration, &operations) {
+		return classification{}, false
+	}
+	parameter := declaration.Type.Params.List[0].Names[0].Name
+	a.modeledOperation = true
+	return conditionalConstant(
+		affixSwitchEvidence(parameter),
+		affixLogicAssumptions(operations),
+		affixSwitchReason(declaration.Name.Name)), true
+}
+
+// affixSwitchEvidence names the facts the declaration's bound rests on. The
+// clauses and the fallback are proved apart, so no clause claims every test
+// runs for the same input: the source fixes the labels, the fallback runs only
+// when no label matched, and the fallback expression is bounded by its
+// source-fixed affixes. It builds a fresh slice per call.
+func affixSwitchEvidence(parameter string) []string {
+	return []string{
+		"the switch tests the string input " + parameter + " against source-fixed case labels, and a length mismatch ends each test immediately, so fixed case strings bound the byte comparison work",
+		"the source fixes the number of case labels, and every ordinary clause returns one bool constant directly",
+		"the fallback runs only when no case label matched, and returns one source-fixed tree of modeled " + stringAffixPath +
+			".HasPrefix and .HasSuffix tests, possibly a single test, over the parameter " + parameter +
+			" itself by the checker's own object and source-fixed affixes, joined only by && and ||",
+		"each test compares at most its affix's fixed number of bytes",
+		"&& and || short-circuit, so a later test can be skipped once an operand decides the result",
+	}
+}
+
+// affixSwitchReason states why the whole declaration is conditionally constant
+// per invocation.
+func affixSwitchReason(caller string) string {
+	return caller + " selects a bool constant from a fixed list of string cases, or falls back to one source-fixed tree of modeled " +
+		stringAffixPath + " affix tests only when no case matches, and no path does work proportional to any input"
 }
 
 // switchInput accepts either a value receiver or a single parameter.
