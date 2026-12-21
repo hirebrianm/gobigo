@@ -78,10 +78,46 @@ func importedPointerBody(declaration *ast.FuncDecl) bool {
 	return ok
 }
 
-// descriptorSetterInputs matches a named pointer receiver on a checked,
-// non-generic local struct and one named parameter. Both setter shapes take
-// descriptors or callbacks. Only the fluent shape takes fixed-width scalars,
-// leaving zero-result scalar setters to ordinary assignment analysis.
+// descriptorSetterBase matches a named pointer receiver on a checked,
+// non-generic local struct and one named parameter — the admission every setter
+// shape starts from. The receiver is the method's own signature receiver, and
+// the struct is one the checker resolved and accepted; the parameter is the
+// method's only parameter.
+func (a *analyzer) descriptorSetterBase(declaration *ast.FuncDecl, function *types.Func) (param, receiver *types.Var, structure *types.Struct, ok bool) {
+	signature := function.Signature()
+	if signature.TypeParams().Len() != 0 || signature.Variadic() ||
+		signature.Params().Len() != 1 || signature.Recv() == nil {
+		return nil, nil, nil, false
+	}
+	receiver = signature.Recv()
+	if receiver.Name() == "" || receiver.Name() == "_" {
+		return nil, nil, nil, false
+	}
+	if !a.fixedCostReceiver(declaration, function) {
+		return nil, nil, nil, false
+	}
+	if _, isPointer := types.Unalias(receiver.Type()).(*types.Pointer); !isPointer {
+		return nil, nil, nil, false
+	}
+	named := receiverNamedType(receiver.Type())
+	if named == nil {
+		return nil, nil, nil, false
+	}
+	structure, isStruct := underlyingOf(named).(*types.Struct)
+	if !isStruct || a.evidence.brokenStructs[structure] {
+		return nil, nil, nil, false
+	}
+	param = signature.Params().At(0)
+	if param.Name() == "" || param.Name() == "_" {
+		return nil, nil, nil, false
+	}
+	return param, receiver, structure, true
+}
+
+// descriptorSetterInputs admits one setter parameter form on the base
+// admission. Both setter shapes take descriptors or callbacks. Only the fluent
+// shape takes fixed-width scalars, leaving zero-result scalar setters to
+// ordinary assignment analysis.
 //
 // The imported pointer form is a separate admission for the single-assignment
 // shape alone, and only where allowImported says the caller has already proved
@@ -89,34 +125,15 @@ func importedPointerBody(declaration *ast.FuncDecl) bool {
 // form matches, whose element no unloaded import resolves. validDescriptorType
 // is unchanged. The returned element reports the imported match and its zero
 // value reports no imported form; the local and callback forms never carry one.
+//
+// The imported callback form is not admitted here: it is proved separately for
+// the fluent shape alone. See composeImportedCallbackFluent.
 func (a *analyzer) descriptorSetterInputs(declaration *ast.FuncDecl, function *types.Func, allowImported bool) (param, receiver *types.Var, structure *types.Struct, callback bool, pointer atomicStoreElement, ok bool) {
+	param, receiver, structure, ok = a.descriptorSetterBase(declaration, function)
+	if !ok {
+		return nil, nil, nil, false, atomicStoreElement{}, false
+	}
 	signature := function.Signature()
-	if signature.TypeParams().Len() != 0 || signature.Variadic() ||
-		signature.Params().Len() != 1 || signature.Recv() == nil {
-		return nil, nil, nil, false, atomicStoreElement{}, false
-	}
-	receiver = signature.Recv()
-	if receiver.Name() == "" || receiver.Name() == "_" {
-		return nil, nil, nil, false, atomicStoreElement{}, false
-	}
-	if !a.fixedCostReceiver(declaration, function) {
-		return nil, nil, nil, false, atomicStoreElement{}, false
-	}
-	if _, isPointer := types.Unalias(receiver.Type()).(*types.Pointer); !isPointer {
-		return nil, nil, nil, false, atomicStoreElement{}, false
-	}
-	named := receiverNamedType(receiver.Type())
-	if named == nil {
-		return nil, nil, nil, false, atomicStoreElement{}, false
-	}
-	structure, isStruct := underlyingOf(named).(*types.Struct)
-	if !isStruct || a.evidence.brokenStructs[structure] {
-		return nil, nil, nil, false, atomicStoreElement{}, false
-	}
-	param = signature.Params().At(0)
-	if param.Name() == "" || param.Name() == "_" {
-		return nil, nil, nil, false, atomicStoreElement{}, false
-	}
 	switch {
 	case validDescriptorType(param.Type()):
 		return param, receiver, structure, false, atomicStoreElement{}, true
@@ -464,6 +481,250 @@ const importedPointerDeclarationReason = "the method stores one pointer to an ex
 const importedPointerAssignmentReason = "the statement stores one pointer to an exported member of an imported " +
 	"package into the receiver's own direct field and performs no other work"
 
+// composeImportedCallbackFluent proves the one fluent shape the ordinary
+// admission refuses: the parameter's declared type in this file is exactly a
+// zero-parameter function returning one exported member of an imported package,
+// stored into one direct field declared the same way, with the receiver
+// returned. No import is ever loaded, so the member has no type on either side
+// and the two function types are never equated: the match rests on the one
+// shared recorded qualifier binding and the exported member name, exactly as
+// the imported pointer setter form does. The store copies an existing function
+// value and never invokes it, and no resolved type is claimed for the member.
+// callbackSignatureOf stays untouched, so a signature with an unresolved
+// component never enters the ordinary callback shape, and the zero-result and
+// guarded setter forms never admit this form.
+func (a *analyzer) composeImportedCallbackFluent(declaration *ast.FuncDecl, function *types.Func) (classification, bool) {
+	if declaration.Name.Name == "_" {
+		return classification{}, false
+	}
+	param, receiver, structure, ok := a.descriptorSetterBase(declaration, function)
+	if !ok {
+		return classification{}, false
+	}
+	// The fluent shape returns one unnamed result of the receiver pointer type;
+	// any other result shape says nothing about returning this receiver.
+	signature := function.Signature()
+	results := declaration.Type.Results
+	if signature.Results().Len() != 1 || results == nil ||
+		len(results.List) != 1 || len(results.List[0].Names) != 0 {
+		return classification{}, false
+	}
+	if !types.Identical(types.Unalias(signature.Results().At(0).Type()), types.Unalias(receiver.Type())) {
+		return classification{}, false
+	}
+	list := declaration.Body.List
+	if len(list) != 2 {
+		return classification{}, false
+	}
+	assign, ok := list[0].(*ast.AssignStmt)
+	if !ok {
+		return classification{}, false
+	}
+	closing, ok := list[1].(*ast.ReturnStmt)
+	if !ok || len(closing.Results) != 1 {
+		return classification{}, false
+	}
+	// The returned expression must denote the receiver itself. Another variable
+	// of the same pointer type, a conversion of the receiver and a boxed value
+	// each denote something else, so none of them says what this proof reads.
+	if a.objectOf(ast.Unparen(closing.Results[0])) != receiver {
+		return classification{}, false
+	}
+	element, ok := a.importedCallbackElement(declaration, param)
+	if !ok {
+		return classification{}, false
+	}
+	// The store proof reads the one direct-field lookup and hands its field
+	// object and the declaration's own spelling to the recording, so the field
+	// is never looked up twice and nothing is recorded before the lookup holds.
+	field, declared, ok := a.importedCallbackStore(receiver, structure, param, assign)
+	if !ok {
+		return classification{}, false
+	}
+	return a.recordImportedCallbackSetter(element, field, declared, assign, closing)
+}
+
+// importedCallbackElement matches the imported callback form on the parameter
+// side: the parameter's declared type in this file is spelled exactly a
+// zero-parameter function whose one unnamed result is a simple selector, whose
+// qualifier the checker recorded as the package binding of an unambiguously
+// imported package and whose member is exported. The unloaded import leaves
+// the member with no type on either side, so the spelling and the recorded
+// binding are the whole match and no type is read or compared. A named callback
+// type, an alias, a parenthesized spelling, a callback with parameters or a
+// named result, an unexported member, a generic index and a conflicting or
+// duplicated import all refuse.
+func (a *analyzer) importedCallbackElement(declaration *ast.FuncDecl, param *types.Var) (atomicStoreElement, bool) {
+	if declaration.Type.Params == nil {
+		return atomicStoreElement{}, false
+	}
+	for _, field := range declaration.Type.Params.List {
+		candidate, ok := a.searchParameter(field)
+		if !ok || candidate != param {
+			continue
+		}
+		selector, ok := importedCallbackResult(field.Type)
+		if !ok {
+			return atomicStoreElement{}, false
+		}
+		return a.atomicStoreImportedElement(selector)
+	}
+	return atomicStoreElement{}, false
+}
+
+// importedCallbackResult reads the one result member a callback spelling names:
+// the type must be an explicit function type with no parameters and exactly one
+// unnamed result, and the result must be a simple selector — not an identifier,
+// a pointer, a parenthesized type, an index or any other form. Both sides of
+// the imported callback form are read this way from this file's own
+// declaration; the unresolved member it names has no checker type to compare.
+func importedCallbackResult(expr ast.Expr) (*ast.SelectorExpr, bool) {
+	funcType, ok := expr.(*ast.FuncType)
+	if !ok || (funcType.Params != nil && len(funcType.Params.List) != 0) {
+		return nil, false
+	}
+	if funcType.Results == nil || len(funcType.Results.List) != 1 {
+		return nil, false
+	}
+	result := funcType.Results.List[0]
+	if len(result.Names) != 0 {
+		return nil, false
+	}
+	selector, ok := result.Type.(*ast.SelectorExpr)
+	return selector, ok
+}
+
+// importedCallbackStore proves one assignment writes the parameter itself into
+// one direct field of the receiver's struct: the destination is the receiver
+// object's own field at the checker's own field index, and the source is the
+// parameter object itself. The two declared types are never compared — an
+// unloaded import leaves the callback's result member unresolved on both sides
+// — so the assignment's well-typedness is assumed under the import assumption,
+// never established here. No promotion, no nested field, no dereference, no
+// call, no conversion, and no compound or extra operation is admitted. The one
+// successful direct-field lookup is returned with the spelling of the field's
+// own declaration, so the recording reads it once and never looks the field up
+// again.
+func (a *analyzer) importedCallbackStore(receiver *types.Var, structure *types.Struct, param *types.Var,
+	assign *ast.AssignStmt) (field *types.Var, declared *ast.Field, ok bool) {
+	if assign.Tok != token.ASSIGN || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
+		return nil, nil, false
+	}
+	selector, ok := assign.Lhs[0].(*ast.SelectorExpr)
+	if !ok {
+		return nil, nil, false
+	}
+	base, ok := selector.X.(*ast.Ident)
+	if !ok || a.objectOf(base) != receiver {
+		return nil, nil, false
+	}
+	field, declared, ok = a.directAtomicFieldObject(selector, structure)
+	if !ok {
+		return nil, nil, false
+	}
+	if a.objectOf(ast.Unparen(assign.Rhs[0])) != param {
+		return nil, nil, false
+	}
+	return field, declared, true
+}
+
+// recordImportedCallbackSetter proves the field side of the imported callback
+// form and records the targets: the assignment, the receiver return and the
+// declaration. The store proof has already established that the assignment
+// writes the parameter itself into one direct field of the receiver at the
+// checker's own field index, and hands over that field together with the
+// spelling of its own declaration; what remains is that that declaration
+// spells the same one exported member behind the same one recorded package
+// binding as the parameter's declared type. The bound is conditional on both
+// targets: the copy of an already-created function value, and the unloaded
+// import that leaves the member with no type on either side, so the model
+// assumes the member denotes a valid type and the assignment is well typed. No
+// resolved type is claimed for the member, and the callback is never invoked.
+func (a *analyzer) recordImportedCallbackSetter(pointer atomicStoreElement, field *types.Var, declared *ast.Field,
+	assign *ast.AssignStmt, closing *ast.ReturnStmt) (classification, bool) {
+	spell, ok := importedCallbackResult(declared.Type)
+	if !ok {
+		return classification{}, false
+	}
+	if !a.atomicImportedFieldElement(spell, pointer) {
+		return classification{}, false
+	}
+	// The bound is import-dependent, so the report records the modeled operation
+	// only now that the whole proof holds. Each target gets its own assumption
+	// slice, so nothing is shared between the declaration and the assignment.
+	a.modeledOperation = true
+	// The receiver return is established independently of the callback and of
+	// the import, exactly as the ordinary fluent shape records it.
+	a.statements[closing] = fluentReceiverReturnCost()
+	match := importedCallbackField{name: field.Name(), member: pointer.member, path: pointer.path}
+	a.statements[assign] = conditionalConstant(importedCallbackAssignmentEvidence(match),
+		importedCallbackAssumptions(), importedCallbackAssignmentReason)
+	return conditionalConstant(importedCallbackDeclarationEvidence(match),
+		importedCallbackAssumptions(), importedCallbackDeclarationReason), true
+}
+
+// importedCallbackField is the one match the imported callback form reads: the
+// field's own name and the exported member both sides spell, with the path of
+// the package the one shared qualifier binding names. The unloaded import
+// leaves the member with no resolvable type on either side, so the match rests
+// on the binding identity and the member name alone.
+type importedCallbackField struct {
+	name   string
+	member string
+	path   string
+}
+
+// importedCallbackImportAssumption states what the one unloaded import forces
+// on the callback form: the callback result's own package was not loaded, so
+// the model assumes the exported member denotes a valid type and the assignment
+// is well typed, and claims no resolved type for the member. The pointer rule's
+// wording does not fit this shape — its only pointer is the receiver's own,
+// which is local — so the import is named for the callback result.
+const importedCallbackImportAssumption = "the import of the callback result's package was not loaded, so the model " +
+	"assumes the exported member denotes a valid type and the assignment is well typed, and claims no resolved " +
+	"type for the member"
+
+// importedCallbackAssumptions returns the one assumption pair the imported
+// callback form rests on: the copy of an already-created function value, and
+// the unloaded import that leaves the callback's result member unresolved on
+// both sides. Each target gets its own slice, so no assumption is shared.
+func importedCallbackAssumptions() []string {
+	return []string{functionCopyAssumption, importedCallbackImportAssumption}
+}
+
+// importedCallbackDeclarationEvidence states the declaration's facts: the
+// store, the receiver and the callback copy the callback shape states, the one
+// match both sides share, and the receiver return. The match entry states what
+// was checked — the one shared recorded qualifier binding and the exported
+// member name — and never claims a resolved type, which the unloaded import
+// leaves unestablished.
+func importedCallbackDeclarationEvidence(callback importedCallbackField) []string {
+	return append(setterEvidence("the entire body is one store and one return, and performs no other work", true),
+		"the field "+callback.name+" is declared in this file as a zero-parameter function returning "+
+			callback.member+", the one exported member of the package this file imports under the import path "+
+			callback.path,
+		"the callback parameter returns the same one exported member, matched by the one shared recorded "+
+			"qualifier binding and the exported member name rather than by a resolved type",
+		"the returned expression is the receiver itself, so the return copies one fixed-size pointer "+
+			"and does not copy the pointed-to value")
+}
+
+// importedCallbackAssignmentEvidence states the assignment's own facts: the one
+// store it performs, the direct field it writes and the one match it rests on.
+func importedCallbackAssignmentEvidence(callback importedCallbackField) []string {
+	return append(callbackAssignmentEvidence(),
+		"the parameter's callback and the field declare the same one exported member "+callback.member+" of the "+
+			"package this file imports under the import path "+callback.path+", matched by the one shared "+
+			"recorded qualifier binding and the exported member name rather than by a resolved type")
+}
+
+const importedCallbackDeclarationReason = "the method stores one callback returning an exported member of an " +
+	"imported package into one direct field of its receiver, followed by the return of the receiver, so each " +
+	"invocation takes Θ(1) under the conditional callback setter model"
+
+const importedCallbackAssignmentReason = "the statement stores one callback returning an exported member of an " +
+	"imported package into the receiver's own direct field and performs no other work"
+
 // recordSetter memoizes the store's proof on the assignment and returns the
 // declaration's proof for one zero-result setter shape. The descriptor shape
 // claims the fixed-size copy it establishes; the callback shape claims only
@@ -570,11 +831,16 @@ func setterEvidence(body string, callback bool) []string {
 // are the whole body — no guard, no second store and no other statement — and
 // every check runs before anything is recorded, so a shape this rule refuses
 // leaves each target exactly where the other rules left it.
+//
+// One exception is proved separately: a callback parameter whose declared type
+// in this file is a zero-parameter function returning one exported member of
+// an unloaded import. See composeImportedCallbackFluent.
 func (a *analyzer) composeFluentSetter(declaration *ast.FuncDecl, function *types.Func) (classification, bool) {
-	// The fluent shape never admits the imported pointer form.
+	// The fluent shape never admits the imported pointer form; the imported
+	// callback form is the single exception, and it is proved on its own terms.
 	param, receiver, structure, callback, _, ok := a.descriptorSetterInputs(declaration, function, false)
 	if !ok {
-		return classification{}, false
+		return a.composeImportedCallbackFluent(declaration, function)
 	}
 	// A fluent setter returns one unnamed result of the receiver pointer type;
 	// any other result shape says nothing about returning this receiver.

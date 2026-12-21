@@ -324,6 +324,35 @@ conversion, a boxed value, a value receiver, a promoted field, a guard and any
 further statement stay outside the rule. A method that stores into `c.Next` and
 then returns that other pointer keeps its unknown bound.
 
+A fluent setter can also store a callback whose declared type in this file is
+a zero-parameter function returning one exported member of an imported
+package, into one direct field declared the same way:
+
+```go
+package demo
+
+import s "strings"
+
+type C struct{ now func() s.Reader }
+
+func (c *C) WithClock(f func() s.Reader) *C {
+    c.now = f
+    return c
+}
+```
+
+`WithClock` and its assignment take **conditional Θ(1)** time; the return of
+the receiver takes **Θ(1)** on its own. The store copies one function value
+and never invokes it. As with the imported pointer setter, no import is
+loaded, so GoBigO matches the recorded import binding and the exported member
+name on both sides, assumes the member denotes a valid type and the assignment
+is well typed, and claims no resolved type for the member. The method must be
+named, the field and the parameter must both spell a zero-parameter function
+over the one exported member, and the body must be one store of the parameter
+itself followed by one return of the receiver. A named callback type or an
+alias, a callback carrying parameters or a named result, a promoted field, a
+guard and any further statement stay outside the rule.
+
 A fluent setter can also store a fixed-width numeric or boolean parameter,
 including one of a named type.
 
