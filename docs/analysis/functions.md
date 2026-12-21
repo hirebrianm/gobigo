@@ -369,10 +369,30 @@ The bound assumes the construction succeeds and that an explicit cost model char
 at most constant work per element plus the setup. It claims no promise about how
 Go allocates or grows storage.
 
+With exactly one `string` parameter, an element may instead be a `+` tree over it
+that the single-input string-concatenation rule admits: the parameter appears at
+least twice, or once beside a fixed part that holds a byte.
+
+```go
+func labels(symbol string) []string {
+    return []string{"count", symbol, "each " + symbol + " steps", symbol + symbol}
+}
+```
+
+GoBigO reports **conditional Θ(1 + n)** for the function and its return, where
+`n = len(symbol)` in bytes. The model assumes each concatenation completes
+successfully and its result is representable, and that the byte-copy model
+materializes the trees at linear cost. The fixed setup and the per-element slot
+cost are charged apart from computing the elements, so an empty input still pays
+the constant setup. At least one element must be such a tree. Trees that never
+hold the parameter, trees that hold it once with only empty fixed parts, calls,
+conversions, keyed elements and partial success — a valid element ahead of
+unsupported work — stay outside the rule.
+
 The rule reads the exact spellings `string` and `[]string` for the parameters and
 the single unnamed result, and it admits zero or more named parameters. Methods,
 generic functions, aliased or defined spellings, keyed literal elements, calls,
-conversions, global variables and computed elements stay outside this rule.
+conversions, global variables and other computed elements stay outside this rule.
 
 ### Direct returns of existing values
 
