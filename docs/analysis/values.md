@@ -200,7 +200,7 @@ an unchecked file could shadow [`nil`](branches.md#comparisons-with-nil).
 The assignment itself takes **Θ(1)** each time it executes.
 
 The method must take a pointer receiver to a local non-generic struct,
-one named parameter and no results. It must store the parameter directly
+one named parameter and, in these examples, no results. It must store the parameter directly
 into a field of the same type. Pointers, strings, slices, maps, channels
 and interfaces qualify. Only types comparable with `nil` can use the guard.
 Promoted fields, nested selectors, conversions and extra work stay
@@ -245,6 +245,49 @@ Its signature must have no receiver, type parameters or variadic parameter.
 Each parameter and result must be a fixed-width scalar or a descriptor.
 Instantiations of defined generic function types, method value expressions,
 conversions and calls in the setter stay outside the rule.
+
+A setter can also hand its own receiver back, so calls chain. Save this as
+`fluent.go` and run `gobigo explain fluent.go`.
+
+```go
+package demo
+
+type Config struct {
+    Name string
+    Next *Config
+    Hook func(int) bool
+}
+
+func (c *Config) WithName(s string) *Config {
+    c.Name = s
+    return c
+}
+```
+
+`WithName` takes **Θ(1)** time on a valid receiver. The assignment takes
+**Θ(1)** each time it executes, and so does `return c`. The store copies one
+descriptor at a fixed offset and the return copies one pointer.
+The declaration bound covers both statements, which are the
+whole body.
+
+Add the following callback setter to the same file. The bound for `WithHook`
+and its assignment is **conditional Θ(1)** under the function copy assumption.
+Returning the pointer still takes **Θ(1)** independently of the callback.
+
+```go
+func (c *Config) WithHook(h func(int) bool) *Config {
+    c.Hook = h
+    return c
+}
+```
+
+The receiver and destination restrictions are the setter rule's, and the body is
+one store followed by one return. The result must be a single unnamed result of
+the receiver's own pointer type, and the returned expression must be the
+receiver itself. A named result, another variable of the same pointer type, a
+conversion, a boxed value, a value receiver, a promoted field, a guard and any
+further statement stay outside the rule. A method that stores into `c.Next` and
+then returns that other pointer keeps its unknown bound.
 
 ### Counting map entries
 
