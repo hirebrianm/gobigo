@@ -539,6 +539,9 @@ func importDependents(modeled bool) string {
 	return "every operation that depends on one is unknown"
 }
 
+// Unloaded imports can explain a type gap without proving its cause.
+const importCaveat = "imports were not loaded, so type checking is limited even for valid Go"
+
 // fileLimitations states what the isolated evidence could not establish for one
 // evaluated file: the imports it declared and never loaded, and the type problems
 // the checker reported in its own code. Both bound what the file can prove, and
@@ -575,10 +578,8 @@ func (r *runner) fileLimitations(display string, file syntax.File, result analys
 			r.write(r.stdout, report.WrapUnder("    ", text)+"\n")
 		}
 		if r.packageMode {
-			// Missing imports can explain a gap without proving its cause.
 			if len(imports) > 0 {
-				r.write(r.stdout, report.WrapUnder("    ",
-					"imports were not loaded, so type checking is limited even for valid Go")+"\n")
+				r.write(r.stdout, report.WrapUnder("    ", importCaveat)+"\n")
 			}
 			return
 		}

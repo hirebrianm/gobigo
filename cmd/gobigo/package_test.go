@@ -121,3 +121,100 @@ func TestExplainPackageDiagnostics(t *testing.T) {
 		t.Fatal(details)
 	}
 }
+
+// Header compiles. Without an importer, the checker skips the value at
+// http.MethodGet and reports label as unused. Inc has no imports or gaps.
+func importCaveatWorkspace(t *testing.T) {
+	t.Helper()
+	workspace(t, map[string]string{
+		"header.go": "package demo\n\nimport \"net/http\"\n\nfunc Header(s string) map[string]string {\n\tlabel := s\n\treturn map[string]string{http.MethodGet: label}\n}\n",
+		"inc.go":    "package demo\n\nfunc Inc(x int) int { return x + 1 }\n",
+	})
+}
+
+// Neither file has both an import and a gap.
+func importCaveatNegativesWorkspace(t *testing.T) {
+	t.Helper()
+	workspace(t, map[string]string{
+		"plain.go":  "package demo\n\nimport \"fmt\"\n\nfunc Show() { fmt.Println(1) }\n",
+		"broken.go": "package demo\n\nvar Bad = missing\nvar Worse = absent\n",
+	})
+}
+
+const importCaveatNote = "imports were not loaded, so type checking is " +
+	"limited even for valid Go"
+
+// caveatCount counts the caveat across whatever wrapping the report applied.
+func caveatCount(stdout string) int {
+	return strings.Count(flatten(stdout), importCaveatNote)
+}
+
+// Check each command’s wording for the one gap in header.go and the two
+// in broken.go. Only header.go should receive the caveat in package mode.
+func TestAnalyzePackageImportCaveat(t *testing.T) {
+	for _, cmd := range []struct{ name, detail, broken string }{
+		{"analyze", "1 type error reported", "2 type errors reported"},
+		{"explain", "type errors:", "type errors:"},
+	} {
+		importCaveatWorkspace(t)
+		for _, tc := range []struct {
+			name   string
+			target []string
+			own    string
+		}{
+			{"selected", []string{"header.go"}, "imports were not loaded: net/http"},
+			{"context", []string{"inc.go"}, "header.go: analyzed with limitations:"},
+			{"both selected", []string{"header.go", "inc.go"}, "imports were not loaded: net/http"},
+		} {
+			stdout, stderr, status := execute(t, append([]string{cmd.name, "--package"}, tc.target...)...)
+			if status != exitSuccess || stderr != "" {
+				t.Errorf("%s %s: exit %d, stderr %q", cmd.name, tc.name, status, stderr)
+			}
+			if count := caveatCount(stdout); count != 1 {
+				t.Errorf("%s %s: the caveat is stated %d times, want once per affected file:\n%s", cmd.name, tc.name, count, stdout)
+			}
+			flat := flatten(stdout)
+			gap := strings.Index(flat, cmd.detail)
+			if gap < 0 {
+				t.Errorf("%s %s: header.go's gap is not stated:\n%s", cmd.name, tc.name, stdout)
+				continue
+			}
+			if !strings.Contains(flat, tc.own) {
+				t.Errorf("%s %s: %q is missing:\n%s", cmd.name, tc.name, tc.own, stdout)
+			}
+			if index := strings.Index(flat, importCaveatNote); index <= gap {
+				t.Errorf("%s %s: the caveat does not follow the diagnostic detail:\n%s", cmd.name, tc.name, stdout)
+			}
+		}
+		// An isolated run states the import limitation but not the package-mode caveat.
+		stdout, stderr, status := execute(t, cmd.name, "header.go")
+		if status != exitSuccess || stderr != "" {
+			t.Errorf("%s isolated: exit %d, stderr %q", cmd.name, status, stderr)
+		}
+		if !strings.Contains(flatten(stdout), "imports were not loaded: net/http") {
+			t.Errorf("%s isolated: the import limitation is not stated:\n%s", cmd.name, stdout)
+		}
+		if count := caveatCount(stdout); count != 0 {
+			t.Errorf("%s isolated: the caveat is stated %d times, want none:\n%s", cmd.name, count, stdout)
+		}
+		// Neither half alone earns the caveat: a file with imports and no gap, and a
+		// file with a gap and no imports, state their blocks without it.
+		importCaveatNegativesWorkspace(t)
+		for _, tc := range []struct{ target, want string }{
+			{"plain.go", "imports were not loaded"},
+			{"broken.go", cmd.broken},
+		} {
+			stdout, stderr, status := execute(t, cmd.name, "--package", tc.target)
+			if status != exitSuccess || stderr != "" {
+				t.Errorf("%s %s: exit %d, stderr %q", cmd.name, tc.target, status, stderr)
+			}
+			flat := flatten(stdout)
+			if !strings.Contains(flat, "analyzed with limitations") || !strings.Contains(flat, tc.want) {
+				t.Errorf("%s %s: the limitation block is missing:\n%s", cmd.name, tc.target, stdout)
+			}
+			if count := caveatCount(stdout); count != 0 {
+				t.Errorf("%s %s: the caveat is stated %d times, want none:\n%s", cmd.name, tc.target, count, stdout)
+			}
+		}
+	}
+}
