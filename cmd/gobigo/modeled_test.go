@@ -132,8 +132,8 @@ func TestCheckLeavesTheModeledDeclarationInconclusive(t *testing.T) {
 	flat := flatten(stdout)
 	for _, want := range []string{
 		"conditional bound, not established: it rests on " + bitsAssumption,
-		"imports were not loaded: 1 import; modeled calls have conditional bounds and all other " +
-			"import-dependent work is unknown",
+		"imports were not loaded: 1 import; modeled operations contribute to conditional bounds and all " +
+			"other import-dependent work is unknown",
 		"0 within, 0 over, 1 inconclusive",
 		"outcome: inconclusive",
 	} {
@@ -168,7 +168,7 @@ func Count(x uint64) uint64 {
 	if !strings.Contains(flat, want) {
 		t.Errorf("check does not contain %q:\n%s", want, stdout)
 	}
-	if strings.Contains(flat, "modeled calls have conditional bounds") {
+	if strings.Contains(flat, "modeled operations contribute to conditional bounds") {
 		t.Errorf("check states a modeled exception for a file with no modeled call:\n%s", stdout)
 	}
 }
@@ -200,7 +200,7 @@ func Count(x uint64) uint8 {
 	if strings.Contains(flat, "Θ(1)") {
 		t.Errorf("analyze reports a bound for an unmodeled operation:\n%s", stdout)
 	}
-	if strings.Contains(flat, "modeled calls have conditional bounds") {
+	if strings.Contains(flat, "modeled operations contribute to conditional bounds") {
 		t.Errorf("the limitations block states a modeled exception for an unmodeled operation:\n%s", stdout)
 	}
 }

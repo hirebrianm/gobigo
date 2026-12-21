@@ -50,8 +50,9 @@ type analyzer struct {
 	// bindsStringsImport indicates that this file's import specifications bind one
 	// unambiguous qualifier to the path "strings", which the fixed affix rule needs.
 	bindsStringsImport bool
-	// modeledOperation records whether any call of an unloaded import earned a
-	// conditional bound, through the modeled operations or a formatted fallback.
+	// modeledOperation records whether any operation of an unloaded import
+	// contributed to a conditional bound, through the modeled operations or a
+	// formatted fallback.
 	modeledOperation bool
 	// cumulative records the per-entry work each direct statement of a proved loop
 	// body performs, and the operations of a proved halving loop, keyed by the
@@ -309,7 +310,7 @@ func (a *analyzer) limitations() []string {
 			dependents = "every import is outside this isolated analysis, so the operations that depend on one are unknown"
 		}
 		if a.modeledOperation {
-			dependents = "modeled calls have conditional bounds and all other import-dependent work is unknown"
+			dependents = "modeled operations contribute to conditional bounds and all other import-dependent work is unknown"
 		}
 		limitations = append(limitations, fmt.Sprintf("imports were not loaded: %s; %s", imports, dependents))
 	}

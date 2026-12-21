@@ -541,7 +541,7 @@ func (r *runner) display(path string) string {
 // importDependents qualifies the limitation when an import model applied.
 func importDependents(modeled bool) string {
 	if modeled {
-		return "modeled calls have conditional bounds and all other import-dependent work is unknown"
+		return "modeled operations contribute to conditional bounds and all other import-dependent work is unknown"
 	}
 	return "every operation that depends on one is unknown"
 }

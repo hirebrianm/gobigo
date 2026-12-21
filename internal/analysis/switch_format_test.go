@@ -108,7 +108,7 @@ func TestFormattedSwitchFallbackIsOneConditionalConstant(t *testing.T) {
 			if !report.ModeledOperation {
 				t.Error("the report does not say an imported call earned a conditional bound")
 			}
-			if !hasLimitation(report, "modeled calls have conditional bounds") {
+			if !hasLimitation(report, "modeled operations contribute to conditional bounds") {
 				t.Errorf("the report does not narrow the import limitation: %v", report.Limitations)
 			}
 		})
@@ -259,7 +259,7 @@ func Banner(n int) string { return fmt.Sprintf("n=%d", n) }`),
 		if reports[1].ModeledOperation {
 			t.Error("the sibling file reports an imported call it never proved")
 		}
-		if !hasLimitation(reports[0], "modeled calls have conditional bounds") {
+		if !hasLimitation(reports[0], "modeled operations contribute to conditional bounds") {
 			t.Errorf("the formatted report does not narrow the import limitation: %v", reports[0].Limitations)
 		}
 	})
@@ -377,7 +377,7 @@ func TestFormattedSwitchRefusesShapesOutsideTheRule(t *testing.T) {
 			if !hasLimitation(report, "imports were not loaded") {
 				t.Errorf("the report does not keep the import visible: %v", report.Limitations)
 			}
-			if strings.Contains(strings.Join(report.Limitations, "\n"), "modeled calls have conditional bounds") {
+			if strings.Contains(strings.Join(report.Limitations, "\n"), "modeled operations contribute to conditional bounds") {
 				t.Errorf("the limitation claims an exception for a refused shape: %v", report.Limitations)
 			}
 		})
@@ -445,7 +445,7 @@ func TestFormattedSwitchRefusesImportFormsOutsideTheRule(t *testing.T) {
 			if !hasLimitation(report, "imports were not loaded") {
 				t.Errorf("the report does not keep the import visible: %v", report.Limitations)
 			}
-			if strings.Contains(strings.Join(report.Limitations, "\n"), "modeled calls have conditional bounds") {
+			if strings.Contains(strings.Join(report.Limitations, "\n"), "modeled operations contribute to conditional bounds") {
 				t.Errorf("the limitation claims an exception for a refused import: %v", report.Limitations)
 			}
 		})
