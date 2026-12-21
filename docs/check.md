@@ -53,7 +53,10 @@ no record. Check `partial` before treating a pass as whole-declaration coverage 
 The `time` object describes one invocation or statement execution and carries `kind` (`theta` or `unknown` for check
 results), `expression`, `certainty`, `growth`, `dimensions`, `assumptions` and `evidence`. Growth is `constant`,
 `logarithmic`, `linear`, `sequential`, `nested`, `triangular` or `unknown`. Each dimension lists its `name`, `symbol`
-and `definition` in expression order.
+and `definition` in expression order. A `sequential` sum uses two slice lengths in traversal order
+or two string lengths in parameter order. String lengths use bytes (`n = len(text) in bytes`).
+A byte-length sum is conditional and stays inconclusive against every budget.
+Older strict readers may reject reports containing these bounds.
 
 Read `verdict` directly. For example, both searches below are inconclusive under a constant budget.
 

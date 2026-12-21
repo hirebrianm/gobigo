@@ -108,6 +108,26 @@ func sequential() analysis.Bound {
 	}
 }
 
+const byteScanPrecondition = "materializing the result costs time proportional to its byte length"
+
+// sequentialBytes describes a conditional sum over two string inputs.
+func sequentialBytes() analysis.Bound {
+	return analysis.Bound{
+		Kind:       analysis.Theta,
+		Expression: "1 + n + m",
+		Growth:     analysis.GrowthSequentialRanges,
+		Dimension: analysis.Dimension{
+			Name: "text", Symbol: "n", Definition: "n = len(text) in bytes",
+		},
+		InnerDimension: analysis.Dimension{
+			Name: "data", Symbol: "m", Definition: "m = len(data) in bytes",
+		},
+		Certainty:   analysis.CertaintyConditional,
+		Assumptions: []string{byteScanPrecondition},
+		Evidence:    []string{"the body scans both strings once in sequence and the rules summed them"},
+	}
+}
+
 const triangularPrecondition = "the predeclared len is not shadowed by a declaration in another file of the " +
 	"same package, which this analysis cannot read"
 
@@ -793,6 +813,13 @@ func withName(bound analysis.Bound, name, symbol, definition string) analysis.Bo
 // pick, a definition of another parameter, a name that is not an identifier, a missing
 // size, a conditional bound, an established bound still resting on an assumption, and
 // no evidence at all.
+//
+// The same additive sum also admits two conditional byte lengths, the pair the string
+// rule states: the fact keeps the linear class and both sizes but is never established,
+// because the assumptions leave the verdict inconclusive against every budget. Over
+// that pair an established claim, a missing or blank assumption, a slice length beside
+// a byte length, a rejected symbol, a product, duplicate names and the same blank,
+// missing and unevidenced shapes as above are refused as well.
 func TestSequentialRangesAreComparedAsLinear(t *testing.T) {
 	// The same two parameters, stated in the symbols the shared selection picks for
 	// a pair whose names already own n and m.
@@ -818,6 +845,34 @@ func TestSequentialRangesAreComparedAsLinear(t *testing.T) {
 		}
 		if verdict := complexityqa.Compare(selected(), fact); verdict != complexityqa.VerdictOver {
 			t.Errorf("%s: verdict = %v, want %v", name, verdict, complexityqa.VerdictOver)
+		}
+	}
+
+	// The same additive sum over two conditional byte lengths. The fact keeps the
+	// linear class and both sizes, but a byte pair is never established: its
+	// assumptions leave every budget inconclusive.
+	bytePairElsewhere := sequentialBytes()
+	bytePairElsewhere.Expression = "1 + p + q"
+	bytePairElsewhere.Dimension = analysis.Dimension{Name: "n", Symbol: "p", Definition: "p = len(n) in bytes"}
+	bytePairElsewhere.InnerDimension = analysis.Dimension{Name: "m", Symbol: "q", Definition: "q = len(m) in bytes"}
+
+	for name, bound := range map[string]analysis.Bound{
+		"the canonical pair of byte lengths": sequentialBytes(),
+		"a byte pair stated in p and q":      bytePairElsewhere,
+	} {
+		fact := complexityqa.FactOf(complexityqa.Declaration{Name: "Sums", Bound: bound})
+		if fact.Growth != complexityqa.GrowthLinear {
+			t.Errorf("%s: bound %+v yielded %+v, want the linear class", name, bound, fact)
+		}
+		if fact.Established {
+			t.Errorf("%s: a conditional byte-pair fact was read as established: %+v", name, fact)
+		}
+		if fact.Dimension != bound.Dimension || fact.InnerDimension != bound.InnerDimension {
+			t.Errorf("%s: the fact carried %q and %q, want %q and %q", name,
+				fact.Dimension, fact.InnerDimension, bound.Dimension, bound.InnerDimension)
+		}
+		if verdict := complexityqa.Compare(selected(), fact); verdict != complexityqa.VerdictInconclusive {
+			t.Errorf("%s: verdict = %v, want %v", name, verdict, complexityqa.VerdictInconclusive)
 		}
 	}
 
@@ -863,6 +918,38 @@ func TestSequentialRangesAreComparedAsLinear(t *testing.T) {
 	unevidenced := sequential()
 	unevidenced.Evidence = nil
 
+	establishedBytePair := sequentialBytes()
+	establishedBytePair.Certainty = analysis.CertaintyEstablished
+	establishedBytePair.Assumptions = nil
+
+	noAssumptionBytePair := sequentialBytes()
+	noAssumptionBytePair.Assumptions = nil
+
+	blankAssumptionBytePair := sequentialBytes()
+	blankAssumptionBytePair.Assumptions = []string{" "}
+
+	mixedBytePair := sequentialBytes()
+	mixedBytePair.Dimension.Definition = "n = len(text)"
+
+	wrongSymbolBytePair := sequentialBytes()
+	wrongSymbolBytePair.Expression = "1 + n + p"
+	wrongSymbolBytePair.InnerDimension = analysis.Dimension{Name: "data", Symbol: "p", Definition: "p = len(data) in bytes"}
+
+	productBytePair := sequentialBytes()
+	productBytePair.Expression = "1 + n·(m + 1)"
+
+	duplicateNameBytePair := sequentialBytes()
+	duplicateNameBytePair.InnerDimension = analysis.Dimension{Name: "text", Symbol: "m", Definition: "m = len(text) in bytes"}
+
+	blankNameBytePair := sequentialBytes()
+	blankNameBytePair.InnerDimension.Name = "_"
+
+	noInnerBytePair := sequentialBytes()
+	noInnerBytePair.InnerDimension = analysis.Dimension{}
+
+	unevidencedBytePair := sequentialBytes()
+	unevidencedBytePair.Evidence = nil
+
 	refused := map[string]analysis.Bound{
 		"the nested product over the same sizes":         product,
 		"the body count instead of the bound":            bodyCount,
@@ -876,6 +963,16 @@ func TestSequentialRangesAreComparedAsLinear(t *testing.T) {
 		"a conditional sequential bound":                 conditional,
 		"an established bound with a pending assumption": pendingAssumption,
 		"a sequential bound with no evidence":            unevidenced,
+		"a byte pair claiming to be established":         establishedBytePair,
+		"a byte pair resting on no assumption":           noAssumptionBytePair,
+		"a byte pair resting on a blank assumption":      blankAssumptionBytePair,
+		"a slice length beside a byte length":            mixedBytePair,
+		"a byte pair in a rejected symbol":               wrongSymbolBytePair,
+		"a byte pair stated as the product":              productBytePair,
+		"a byte pair over one parameter":                 duplicateNameBytePair,
+		"a byte pair whose name is blank":                blankNameBytePair,
+		"a byte pair with no second size":                noInnerBytePair,
+		"a byte pair with no evidence":                   unevidencedBytePair,
 	}
 	for name, bound := range refused {
 		fact := complexityqa.FactOf(complexityqa.Declaration{Name: "Sums", Bound: bound})

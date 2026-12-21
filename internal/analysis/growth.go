@@ -57,8 +57,9 @@ const (
 	// GrowthTriangular describes a dependent traversal over a single
 	// input of length n, including setup even when there are no pairs.
 	GrowthTriangular
-	// GrowthSequentialRanges sums the sizes of two full traversals
-	// in execution order, plus their fixed setup.
+	// GrowthSequentialRanges sums two input sizes plus fixed setup.
+	// The sizes are slice lengths in traversal order or, for conditional
+	// string costs, byte lengths in parameter order.
 	GrowthSequentialRanges
 )
 
@@ -91,8 +92,7 @@ func TriangularExpression(symbol string) string {
 	return "1 + " + symbol + "²"
 }
 
-// SequentialExpression gives the inclusive time of two complete sequential
-// traversals: the setup, then each traversal's size in the order the loops run.
+// SequentialExpression gives the additive bound for two independent sizes.
 func SequentialExpression(left, right string) string {
 	return "1 + " + left + " + " + right
 }
