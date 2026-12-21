@@ -289,6 +289,24 @@ conversion, a boxed value, a value receiver, a promoted field, a guard and any
 further statement stay outside the rule. A method that stores into `c.Next` and
 then returns that other pointer keeps its unknown bound.
 
+A fluent setter can also store a fixed-width numeric or boolean parameter,
+including one of a named type.
+
+```go
+type Settings struct{ Level int }
+
+func (s *Settings) WithLevel(level int) *Settings {
+    s.Level = level
+    return s
+}
+```
+
+`WithLevel` takes **Θ(1)** on a valid receiver. The ordinary assignment
+rule accounts for copying one fixed-width value. The return copies one
+pointer. The field and parameter must have identical types. Computing a
+different value to store or returning another pointer falls outside this
+rule. Scalar setters with no result keep their ordinary assignment analysis.
+
 ### Counting map entries
 
 `len` counts keys. Updating an existing key leaves the count unchanged,

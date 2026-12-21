@@ -50,17 +50,10 @@ func (a *analyzer) composeDescriptorSetter(declaration *ast.FuncDecl) (classific
 	return classification{}, false
 }
 
-// descriptorSetterInputs proves the signature both setter shapes share: a method
-// with one named, non-blank pointer receiver of a non-generic struct this
-// package declares, and exactly one named, non-blank parameter. The parameter is
-// either a descriptor type or a callback signature the rule covers
-// (callbackSignatureOf); the callback result reports which of the two the
-// signature proved. The struct spec must be one the checker accepted; because
-// the receiver is a pointer, the struct's other fields need no fixed cost. The
-// receiver is validated against the checker's own receiver object, never against
-// a name. How many results the signature declares is each shape's own question:
-// composeDescriptorSetter routes a signature with results to the fluent shape,
-// and fluentSetterInputs states what that shape requires.
+// descriptorSetterInputs matches a named pointer receiver on a checked,
+// non-generic local struct and one named parameter. Both setter shapes take
+// descriptors or callbacks. Only the fluent shape takes fixed-width scalars,
+// leaving zero-result scalar setters to ordinary assignment analysis.
 func (a *analyzer) descriptorSetterInputs(declaration *ast.FuncDecl, function *types.Func) (param, receiver *types.Var, structure *types.Struct, callback bool, ok bool) {
 	signature := function.Signature()
 	if signature.TypeParams().Len() != 0 || signature.Variadic() ||
@@ -94,9 +87,10 @@ func (a *analyzer) descriptorSetterInputs(declaration *ast.FuncDecl, function *t
 		return param, receiver, structure, false, true
 	case callbackSignatureOf(param):
 		return param, receiver, structure, true, true
-	default:
-		return nil, nil, nil, false, false
+	case signature.Results().Len() == 1 && isFixedWidthScalar(param.Type()):
+		return param, receiver, structure, false, true
 	}
+	return nil, nil, nil, false, false
 }
 
 // functionCopyAssumption qualifies the cost of storing an existing function
@@ -389,15 +383,26 @@ func setterEvidence(body string, callback bool) []string {
 	}
 }
 
-// composeFluentSetter proves the fluent shape: one store of the descriptor or
-// callback parameter into one direct field of the receiver, followed by one
-// return of that same receiver. The two statements are the whole body — no
-// guard, no second store and no other statement — and every check runs before
-// anything is recorded, so a shape this rule refuses leaves each target exactly
-// where the other rules left it.
+// composeFluentSetter proves the fluent shape: one store of the descriptor,
+// callback or fixed-width scalar parameter into one direct field of the
+// receiver, followed by one return of that same receiver. The two statements
+// are the whole body — no guard, no second store and no other statement — and
+// every check runs before anything is recorded, so a shape this rule refuses
+// leaves each target exactly where the other rules left it.
 func (a *analyzer) composeFluentSetter(declaration *ast.FuncDecl, function *types.Func) (classification, bool) {
-	param, receiver, structure, callback, ok := a.fluentSetterInputs(declaration, function)
+	param, receiver, structure, callback, ok := a.descriptorSetterInputs(declaration, function)
 	if !ok {
+		return classification{}, false
+	}
+	// A fluent setter returns one unnamed result of the receiver pointer type;
+	// any other result shape says nothing about returning this receiver.
+	signature := function.Signature()
+	results := declaration.Type.Results
+	if signature.Results().Len() != 1 || results == nil ||
+		len(results.List) != 1 || len(results.List[0].Names) != 0 {
+		return classification{}, false
+	}
+	if !types.Identical(types.Unalias(signature.Results().At(0).Type()), types.Unalias(receiver.Type())) {
 		return classification{}, false
 	}
 	list := declaration.Body.List
@@ -418,31 +423,25 @@ func (a *analyzer) composeFluentSetter(declaration *ast.FuncDecl, function *type
 	if a.objectOf(ast.Unparen(closing.Results[0])) != receiver {
 		return classification{}, false
 	}
-	return a.recordFluentSetter(assign, closing, callback), true
-}
-
-// A fluent setter returns one unnamed result of the receiver pointer type.
-func (a *analyzer) fluentSetterInputs(declaration *ast.FuncDecl, function *types.Func) (param, receiver *types.Var, structure *types.Struct, callback bool, ok bool) {
-	signature := function.Signature()
-	results := declaration.Type.Results
-	if signature.Results().Len() != 1 || results == nil ||
-		len(results.List) != 1 || len(results.List[0].Names) != 0 {
-		return nil, nil, nil, false, false
+	// Keep the ordinary scalar store proof and check it before recording the return.
+	scalar := !callback && isFixedWidthScalar(param.Type())
+	if scalar {
+		class := a.classifyStatement(assign)
+		if !constantCost(class.bound) || class.bound.Certainty != CertaintyEstablished {
+			return classification{}, false
+		}
 	}
-	param, receiver, structure, callback, ok = a.descriptorSetterInputs(declaration, function)
-	if !ok {
-		return nil, nil, nil, false, false
-	}
-	if !types.Identical(types.Unalias(signature.Results().At(0).Type()), types.Unalias(receiver.Type())) {
-		return nil, nil, nil, false, false
-	}
-	return param, receiver, structure, callback, true
+	return a.recordFluentSetter(assign, closing, callback, scalar), true
 }
 
 // Each statement carries its own cost. Only the declaration covers both.
-func (a *analyzer) recordFluentSetter(assign *ast.AssignStmt, closing *ast.ReturnStmt, callback bool) classification {
-	a.recordSetterAssignment(assign, callback)
+// classifyStatement already recorded the scalar assignment.
+func (a *analyzer) recordFluentSetter(assign *ast.AssignStmt, closing *ast.ReturnStmt, callback, scalar bool) classification {
 	a.statements[closing] = fluentReceiverReturnCost()
+	if scalar {
+		return scalarFluentSetterCost()
+	}
+	a.recordSetterAssignment(assign, callback)
 	return fluentSetterCost(callback)
 }
 
@@ -470,4 +469,23 @@ func fluentSetterEvidence(callback bool) []string {
 	return append(setterEvidence("the entire body is one store and one return, and performs no other work", callback),
 		"the returned expression is the receiver itself, so the return copies one fixed-size pointer "+
 			"and does not copy the pointed-to value")
+}
+
+func scalarFluentSetterCost() classification {
+	return constant(scalarFluentSetterEvidence(),
+		"store of one fixed-width scalar into a direct field of the receiver and return of the receiver")
+}
+
+func scalarFluentSetterEvidence() []string {
+	return []string{
+		"the entire body is one store and one return, and performs no other work",
+		"the receiver is a pointer to a non-generic struct this package declares, " +
+			"so the method works through one fixed-size pointer",
+		"the destination is one direct field of that struct at a fixed offset",
+		"the source is the method's own fixed-width scalar parameter",
+		"the store copies one fixed-width scalar value, and a scalar's width is fixed by its type " +
+			"rather than by the value",
+		"the returned expression is the receiver itself, so the return copies one fixed-size pointer " +
+			"and does not copy the pointed-to value",
+	}
 }
