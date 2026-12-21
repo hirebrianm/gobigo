@@ -503,20 +503,13 @@ func merge(base, addition complexityqa.Run) complexityqa.Run {
 	return base
 }
 
-// fileTypeGap reports the type-checking gap of one analyzed file on the diagnostic
-// stream, at the file it concerns: the count the checker's own report carries and
-// why the file cannot license a pass. The diagnostics themselves are stated once,
-// in the file's limitations block on the report stream, so this says only what the
-// gap costs the run and does not repeat them.
-//
-// It is a gap rather than an operational failure. The file loaded, parsed, and was
-// analyzed, and its independent declarations were evaluated and keep their
-// findings; what the checker reported means part of the file has no established
-// cost, so the run cannot pass over it. Operational failures are the load, parse,
-// analyze, target, and stream errors, and those keep exit status 1.
+// fileTypeGap attributes the diagnostic to the limited check. Even valid
+// Go can trigger one when imports or sibling declarations are unavailable.
+// Independent findings stand, but the gap prevents a pass. Locations appear
+// once in the file's limitations block on stdout.
 func (r *runner) fileTypeGap(display string, result analysis.Report) {
-	text := fmt.Sprintf("%s: %d %s in this file's own code, so no declaration in it is certified and the "+
-		"run cannot pass", display, len(result.TypeErrors),
+	text := fmt.Sprintf("%s: GoBigO's limited check reported %d %s, so the run cannot pass",
+		display, len(result.TypeErrors),
 		noun(len(result.TypeErrors), "type error", "type errors"))
 	r.write(r.stderr, "gobigo: check: "+report.Escape(text)+"\n")
 }
@@ -582,7 +575,11 @@ func (r *runner) fileLimitations(display string, file syntax.File, result analys
 			r.write(r.stdout, report.WrapUnder("    ", text)+"\n")
 		}
 		if r.packageMode {
-			// The report already identifies the scope and the type error.
+			// Missing imports can explain a gap without proving its cause.
+			if len(imports) > 0 {
+				r.write(r.stdout, report.WrapUnder("    ",
+					"imports were not loaded, so type checking is limited even for valid Go")+"\n")
+			}
 			return
 		}
 		// The checker establishes the types of one file alone, with no importer and
