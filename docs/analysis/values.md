@@ -207,6 +207,28 @@ Promoted fields, nested selectors, conversions and extra work stay
 outside the rule. The proof gives no guarantee about pointer validity,
 concurrency or how long the referenced data remains live.
 
+The setter also accepts one pointer to an exported member of an imported
+package, stored into one direct field declared the same way. Save this as
+`reader.go` and run `gobigo explain reader.go`.
+
+```go
+package demo
+
+import s "strings"
+
+type Holder struct{ first, second *s.Reader }
+
+func (h *Holder) Set(v *s.Reader) { h.second = v }
+```
+
+`Set` and its assignment take **conditional Θ(1)** time. The assignment
+copies one pointer regardless of the size of the value it points to.
+GoBigO matches the import binding and exported name on both sides. Since
+it leaves imports unloaded, it assumes the member denotes a valid type
+and the assignment is well typed. This rule requires a named method with
+one assignment. It excludes promoted fields, pointer aliases, guards,
+returned receivers and duplicate imports of the same package.
+
 A setter can also store a callback in a direct field of the same function
 type. Save this as `callback.go` and run `gobigo explain callback.go`.
 

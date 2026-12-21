@@ -18,6 +18,13 @@ import (
 // assumed constant whatever the value captures, and storing a callback never
 // invokes it; see functionCopyAssumption.
 //
+// The rule also covers one imported pointer form: a parameter whose declared
+// type in this file is a pointer to one exported member of an imported package,
+// stored into one direct field declared the same way. No import is ever loaded,
+// so the member has no type on either side and the match rests on the one
+// shared recorded qualifier binding and the exported member name; the bound is
+// conditional and claims no resolved type. See recordImportedPointerSetter.
+//
 // A fluent setter also returns its receiver. See composeFluentSetter.
 func (a *analyzer) composeDescriptorSetter(declaration *ast.FuncDecl) (classification, bool) {
 	if declaration.Body == nil || declaration.Recv == nil {
@@ -30,7 +37,11 @@ func (a *analyzer) composeDescriptorSetter(declaration *ast.FuncDecl) (classific
 	if function.Signature().Results().Len() != 0 {
 		return a.composeFluentSetter(declaration, function)
 	}
-	param, receiver, structure, callback, ok := a.descriptorSetterInputs(declaration, function)
+	// The imported pointer form is admitted for the single-assignment shape
+	// alone, so the body shape decides whether the parameter may carry the one
+	// imported spelling.
+	param, receiver, structure, callback, pointer, ok := a.descriptorSetterInputs(declaration, function,
+		importedPointerBody(declaration))
 	if !ok {
 		return classification{}, false
 	}
@@ -39,6 +50,9 @@ func (a *analyzer) composeDescriptorSetter(declaration *ast.FuncDecl) (classific
 	case 1:
 		if assign, ok := list[0].(*ast.AssignStmt); ok {
 			if a.descriptorSetterStore(receiver, structure, param, assign) {
+				if pointer.binding != nil {
+					return a.recordImportedPointerSetter(pointer, assign, structure)
+				}
 				return a.recordSetter(assign, false, callback), true
 			}
 			return classification{}, false
@@ -50,47 +64,116 @@ func (a *analyzer) composeDescriptorSetter(declaration *ast.FuncDecl) (classific
 	return classification{}, false
 }
 
+// importedPointerBody limits the imported form to a named method containing
+// just one assignment. The caller has already checked that it returns nothing.
+func importedPointerBody(declaration *ast.FuncDecl) bool {
+	if declaration.Name.Name == "_" {
+		return false
+	}
+	list := declaration.Body.List
+	if len(list) != 1 {
+		return false
+	}
+	_, ok := list[0].(*ast.AssignStmt)
+	return ok
+}
+
 // descriptorSetterInputs matches a named pointer receiver on a checked,
 // non-generic local struct and one named parameter. Both setter shapes take
 // descriptors or callbacks. Only the fluent shape takes fixed-width scalars,
 // leaving zero-result scalar setters to ordinary assignment analysis.
-func (a *analyzer) descriptorSetterInputs(declaration *ast.FuncDecl, function *types.Func) (param, receiver *types.Var, structure *types.Struct, callback bool, ok bool) {
+//
+// The imported pointer form is a separate admission for the single-assignment
+// shape alone, and only where allowImported says the caller has already proved
+// that shape: the parameter may then be the one pointer spelling the imported
+// form matches, whose element no unloaded import resolves. validDescriptorType
+// is unchanged. The returned element reports the imported match and its zero
+// value reports no imported form; the local and callback forms never carry one.
+func (a *analyzer) descriptorSetterInputs(declaration *ast.FuncDecl, function *types.Func, allowImported bool) (param, receiver *types.Var, structure *types.Struct, callback bool, pointer atomicStoreElement, ok bool) {
 	signature := function.Signature()
 	if signature.TypeParams().Len() != 0 || signature.Variadic() ||
 		signature.Params().Len() != 1 || signature.Recv() == nil {
-		return nil, nil, nil, false, false
+		return nil, nil, nil, false, atomicStoreElement{}, false
 	}
 	receiver = signature.Recv()
 	if receiver.Name() == "" || receiver.Name() == "_" {
-		return nil, nil, nil, false, false
+		return nil, nil, nil, false, atomicStoreElement{}, false
 	}
 	if !a.fixedCostReceiver(declaration, function) {
-		return nil, nil, nil, false, false
+		return nil, nil, nil, false, atomicStoreElement{}, false
 	}
 	if _, isPointer := types.Unalias(receiver.Type()).(*types.Pointer); !isPointer {
-		return nil, nil, nil, false, false
+		return nil, nil, nil, false, atomicStoreElement{}, false
 	}
 	named := receiverNamedType(receiver.Type())
 	if named == nil {
-		return nil, nil, nil, false, false
+		return nil, nil, nil, false, atomicStoreElement{}, false
 	}
 	structure, isStruct := underlyingOf(named).(*types.Struct)
 	if !isStruct || a.evidence.brokenStructs[structure] {
-		return nil, nil, nil, false, false
+		return nil, nil, nil, false, atomicStoreElement{}, false
 	}
 	param = signature.Params().At(0)
 	if param.Name() == "" || param.Name() == "_" {
-		return nil, nil, nil, false, false
+		return nil, nil, nil, false, atomicStoreElement{}, false
 	}
 	switch {
 	case validDescriptorType(param.Type()):
-		return param, receiver, structure, false, true
+		return param, receiver, structure, false, atomicStoreElement{}, true
 	case callbackSignatureOf(param):
-		return param, receiver, structure, true, true
+		return param, receiver, structure, true, atomicStoreElement{}, true
+	case allowImported:
+		// The imported form cannot collide with the scalar case below:
+		// allowImported says the caller has proved the single-assignment shape,
+		// which a zero-result declaration reaches and the fluent shape never
+		// admits, and the scalar case needs one result.
+		if element, ok := a.importedPointerElement(declaration, param); ok {
+			return param, receiver, structure, false, element, true
+		}
 	case signature.Results().Len() == 1 && isFixedWidthScalar(param.Type()):
-		return param, receiver, structure, false, true
+		return param, receiver, structure, false, atomicStoreElement{}, true
 	}
-	return nil, nil, nil, false, false
+	return nil, nil, nil, false, atomicStoreElement{}, false
+}
+
+// importedPointerElement matches the imported pointer form on the parameter
+// side: the parameter's declared type in this file is spelled exactly one star
+// over one simple selector, whose qualifier the checker recorded as the package
+// binding of an unambiguously imported package and whose member is exported.
+// The unloaded import leaves the member with no type on either side, so the
+// spelling and the recorded binding are the whole match and no type is read or
+// compared: two invalid checker components are never read as evidence of one
+// type. A pointer alias, a named pointer type, a local element, an unexported
+// member, a generic index and a conflicting or duplicated import all refuse.
+func (a *analyzer) importedPointerElement(declaration *ast.FuncDecl, param *types.Var) (atomicStoreElement, bool) {
+	if declaration.Type.Params == nil {
+		return atomicStoreElement{}, false
+	}
+	for _, field := range declaration.Type.Params.List {
+		candidate, ok := a.searchParameter(field)
+		if !ok || candidate != param {
+			continue
+		}
+		selector, ok := starOperand(field.Type)
+		if !ok {
+			return atomicStoreElement{}, false
+		}
+		return a.atomicStoreImportedElement(selector)
+	}
+	return atomicStoreElement{}, false
+}
+
+// starOperand reads the one simple selector a type spelled as a pointer names,
+// refusing every other spelling: the star must be there and its operand must
+// be a selector — not an identifier, a parenthesized type, an index or any
+// other form.
+func starOperand(expr ast.Expr) (*ast.SelectorExpr, bool) {
+	star, ok := expr.(*ast.StarExpr)
+	if !ok || star.X == nil {
+		return nil, false
+	}
+	selector, ok := star.X.(*ast.SelectorExpr)
+	return selector, ok
 }
 
 // functionCopyAssumption qualifies the cost of storing an existing function
@@ -283,6 +366,104 @@ func (a *analyzer) descriptorSetterStore(receiver *types.Var, structure *types.S
 	return a.objectOf(ast.Unparen(assign.Rhs[0])) == param
 }
 
+// recordImportedPointerSetter proves the field side of the imported pointer
+// form and records both targets. The store proof has already established that
+// the assignment writes the parameter itself into one direct field of the
+// receiver at the checker's own field index; what remains is that the field's
+// own declaration in this file spells the same one exported member behind the
+// same one recorded package binding as the parameter's declared type. The bound
+// is conditional on both targets: the unloaded import leaves the member with no
+// type on either side, so the model assumes the member is a valid type and the
+// assignment is well typed, and claims no resolved type and no atomic
+// operation.
+func (a *analyzer) recordImportedPointerSetter(pointer atomicStoreElement, assign *ast.AssignStmt,
+	structure *types.Struct) (classification, bool) {
+	selector, ok := assign.Lhs[0].(*ast.SelectorExpr)
+	if !ok {
+		return classification{}, false
+	}
+	field, declared, ok := a.directAtomicFieldObject(selector, structure)
+	if !ok {
+		return classification{}, false
+	}
+	spell, ok := starOperand(declared.Type)
+	if !ok {
+		return classification{}, false
+	}
+	if !a.atomicImportedFieldElement(spell, pointer) {
+		return classification{}, false
+	}
+	// The bound is import-dependent, so the report records the modeled operation
+	// only now that the whole proof holds. Each target gets its own assumption
+	// slice, so nothing is shared between the declaration and the assignment.
+	a.modeledOperation = true
+	match := importedPointerField{name: field.Name(), member: pointer.member, path: pointer.path}
+	a.statements[assign] = conditionalConstant(importedPointerAssignmentEvidence(match),
+		[]string{importedPointerAssumption}, importedPointerAssignmentReason)
+	return conditionalConstant(importedPointerDeclarationEvidence(match),
+		[]string{importedPointerAssumption}, importedPointerDeclarationReason), true
+}
+
+// importedPointerField is the one match the imported pointer setter form reads:
+// the field's own name and the exported member both sides spell, with the path
+// of the package the one shared qualifier binding names. The unloaded import
+// leaves the member with no resolvable type on either side, so the match rests
+// on the binding identity and the member name alone.
+type importedPointerField struct {
+	name   string
+	member string
+	path   string
+}
+
+// importedPointerAssumption states what the one unloaded import forces: the
+// member has no resolvable type on either side, so the model assumes the member
+// is a valid type and the assignment is well typed, and claims no resolved type
+// for the member. It never claims an atomic operation, which the shape does not
+// perform.
+const importedPointerAssumption = "the import of the pointer's package was not loaded, so the model assumes " +
+	"the exported member is a valid type and the assignment is well typed, and claims no resolved type for the " +
+	"member"
+
+// importedPointerDeclarationEvidence states the declaration's facts: the shape,
+// the destination, and the one match both sides share. The match entry states
+// what was checked — the one shared recorded qualifier binding and the exported
+// member name — and never claims a resolved type, which the unloaded import
+// leaves unestablished.
+func importedPointerDeclarationEvidence(pointer importedPointerField) []string {
+	return []string{
+		"the entire body is one assignment and performs no other work",
+		"the receiver is a pointer to a non-generic struct this package declares, " +
+			"so the method works through one fixed-size pointer",
+		"the destination is one direct field of that struct at a fixed offset",
+		"the field " + pointer.name + " is declared in this file as a pointer to " + pointer.member +
+			", the one exported member of the package this file imports under the import path " + pointer.path,
+		"the parameter points to the same one exported member, matched by the one shared recorded qualifier " +
+			"binding and the exported member name rather than by a resolved type",
+		"the store copies one fixed-size pointer and follows nothing the pointer refers to",
+	}
+}
+
+// importedPointerAssignmentEvidence states the assignment's own facts: the one
+// store it performs, the direct field it writes and the one match it rests on.
+func importedPointerAssignmentEvidence(pointer importedPointerField) []string {
+	return []string{
+		"the entire body is this one assignment and performs no other work",
+		"the destination is one direct field of the receiver at a fixed offset, and the field is the " +
+			"checker's own object, so no promoted, nested or foreign field is written",
+		"the parameter and the field declare the same one exported member " + pointer.member + " of the package " +
+			"this file imports under the import path " + pointer.path + ", matched by the one shared recorded " +
+			"qualifier binding and the exported member name rather than by a resolved type",
+		"the store copies one fixed-size pointer and follows nothing the pointer refers to",
+	}
+}
+
+const importedPointerDeclarationReason = "the method stores one pointer to an exported member of an imported " +
+	"package into one direct field of its receiver in a single assignment, so each invocation takes Θ(1) under " +
+	"the conditional imported pointer setter model"
+
+const importedPointerAssignmentReason = "the statement stores one pointer to an exported member of an imported " +
+	"package into the receiver's own direct field and performs no other work"
+
 // recordSetter memoizes the store's proof on the assignment and returns the
 // declaration's proof for one zero-result setter shape. The descriptor shape
 // claims the fixed-size copy it establishes; the callback shape claims only
@@ -390,7 +571,8 @@ func setterEvidence(body string, callback bool) []string {
 // every check runs before anything is recorded, so a shape this rule refuses
 // leaves each target exactly where the other rules left it.
 func (a *analyzer) composeFluentSetter(declaration *ast.FuncDecl, function *types.Func) (classification, bool) {
-	param, receiver, structure, callback, ok := a.descriptorSetterInputs(declaration, function)
+	// The fluent shape never admits the imported pointer form.
+	param, receiver, structure, callback, _, ok := a.descriptorSetterInputs(declaration, function, false)
 	if !ok {
 		return classification{}, false
 	}

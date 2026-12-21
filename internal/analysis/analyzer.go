@@ -74,13 +74,15 @@ type analyzer struct {
 	bindsHexImport bool
 	// atomicFields maps the checker's own field object of every field this file's
 	// struct declarations name to that field's declaration, resolved through the
-	// definition of each field's name, so the atomic load rule can read the
-	// qualifier the source spells without guessing from a name. Only this file's
-	// own tree contributes, which is what keeps the rule same-file only.
+	// definition of each field's name, so the rules that read a same-file field
+	// declaration — the atomic rules and the imported pointer setter form — read
+	// the qualifier the source spells without guessing from a name. Only this
+	// file's own tree contributes, which is what keeps those reads same-file
+	// only, and the index is built for every file with imports.
 	atomicFields map[*types.Var]*ast.Field
 	// atomicFile is this file's own tree, kept alongside atomicFields for the
-	// store rule's imported element: bindsImportSpec reads this tree to refuse an
-	// ambiguous import of the element's package.
+	// rules that read an import binding: bindsImportSpec reads this tree to
+	// refuse an ambiguous import of a package one of those rules models.
 	atomicFile *ast.File
 	// importBindings memoizes bindsImportSpec per path, so repeated store
 	// declarations in one file scan the import list once per path.
@@ -182,7 +184,13 @@ func newAnalyzer(file syntax.File, ev evidence, scalarLeaves, scanHelpers map[*t
 		a.bindsAtomicImport = bindsImportSpec(parsed, atomicPath)
 		a.bindsUTF8Import = bindsImportSpec(parsed, utf8Path)
 		a.bindsHexImport = bindsImportSpec(parsed, hexEncodePath)
-		if a.bindsAtomicImport {
+		// The field index and this file's tree are shared by every rule that reads
+		// a same-file field declaration or an import binding — the atomic rules
+		// and the imported pointer setter form — so both are built for every file
+		// with imports. The atomic operations stay gated on bindsAtomicImport at
+		// their own entry points, and a file without imports has nothing for
+		// either rule to read.
+		if len(parsed.Imports) > 0 {
 			a.atomicFields = indexAtomicFields(parsed, a.evidence.defs)
 			a.atomicFile = parsed
 		}
