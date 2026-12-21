@@ -436,6 +436,9 @@ func TestHexFormatRefusals(t *testing.T) {
 	if report.IllTyped {
 		t.Fatalf("invalid fixture: %v", report.TypeErrors)
 	}
+	// The fixture's typing is the compiler's own: with the real fmt loaded, the
+	// whole file type-checks cleanly, so every refusal below is the rule's own.
+	checkFixtureClean(t, hexRefusals)
 	for _, name := range []string{"Named", "Aliased", "ConstantLength", "Render", "Blank",
 		"OtherOperand", "Lower", "Prefixed", "Spaced", "Width", "Doubled", "TwoVerbs", "Computed",
 		"NoValue", "ThreeValues", "Converted", "NamedResult", "TwoParams", "TwoResults", "Variadic",
@@ -480,6 +483,9 @@ func TestHexFormatShadow(t *testing.T) {
 			if report.IllTyped {
 				t.Fatalf("invalid fixture: %v", report.TypeErrors)
 			}
+			// The shadowed spellings are valid Go; the compiler says so with the
+			// real fmt loaded, which is what the rule's refusal below rests on.
+			checkFixtureClean(t, src)
 			if declarationOf(t, report, "Hex").Time.Supported() {
 				t.Errorf("claimed a bound for a shadowed spelling:\n%s", dumpResults(report))
 			}
@@ -512,6 +518,9 @@ func TestHexFormatRefusesIllTyped(t *testing.T) {
 			if report.ModeledOperation {
 				t.Error("the report says an imported call earned a conditional bound for an ill-typed declaration")
 			}
+			// The analyzer's own report is silent about the checker's prose; pin
+			// the one real diagnostic: at the unique anchor, with the expected text.
+			checkFixtureIllTyped(t, src, "missing", "undefined: missing")
 		})
 	}
 }
