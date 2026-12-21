@@ -49,12 +49,15 @@ func structProjectionReasons(positional bool) (declarationReason, returnReason s
 	return structProjectionDeclarationReason, structProjectionReturnReason
 }
 
-// structConstructorProof checks a free function returning &T{...} after
-// valueReturnInputs has checked the signature. The local struct must have
+// structConstructorProof checks a free function or a method returning &T{...}
+// after valueReturnInputs has checked the signature. The local struct must have
 // fixed-size fields, whether the literal names them by key or supplies every
-// one in declaration order. Match both field keys and parameters by checker
-// object identity. It reports the shape the literal took, so the dispatch can
-// word the proof for it.
+// one in declaration order. Match both field keys and inputs by checker object
+// identity. It reports the shape the literal took, so the dispatch can word the
+// proof for it.
+//
+// A method must store its own receiver in at least one field. Use the
+// receiver object so a different pointer of the same type cannot qualify.
 func (a *analyzer) structConstructorProof(function *types.Func, closing *ast.ReturnStmt) (positional, ok bool) {
 	// The shape check runs first, ahead of any map building: the one return
 	// must be &T{...}; the element count belongs to the shared literal check.
@@ -67,12 +70,31 @@ func (a *analyzer) structConstructorProof(function *types.Func, closing *ast.Ret
 		return false, false
 	}
 	signature := function.Signature()
-	if signature.Recv() != nil {
-		return false, false
-	}
 	parameters, ok := namedParameters(signature)
 	if !ok {
 		return false, false
+	}
+	// The method copies a pointer. Fields behind it need no cost proof,
+	// but the receiver type itself must be valid.
+	receiver := signature.Recv()
+	reads := receiver == nil
+	if receiver != nil {
+		if function.Name() == "" || function.Name() == "_" ||
+			receiver.Name() == "" || receiver.Name() == "_" {
+			return false, false
+		}
+		if _, isPointer := types.Unalias(receiver.Type()).(*types.Pointer); !isPointer {
+			return false, false
+		}
+		named := receiverNamedType(receiver.Type())
+		if named == nil {
+			return false, false
+		}
+		received, isStruct := underlyingOf(named).(*types.Struct)
+		if !isStruct || a.evidence.brokenStructs[received] {
+			return false, false
+		}
+		parameters[receiver] = true
 	}
 	pointer, ok := types.Unalias(signature.Results().At(0).Type()).(*types.Pointer)
 	if !ok {
@@ -89,9 +111,19 @@ func (a *analyzer) structConstructorProof(function *types.Func, closing *ast.Ret
 	if !ok {
 		return false, false
 	}
-	return a.literalElements(literal, structure, func(field *types.Var, value ast.Expr) bool {
-		return a.constructorValue(value, field, parameters)
+	elements, admitted := a.literalElements(literal, structure, func(field *types.Var, value ast.Expr) bool {
+		if !a.constructorValue(value, field, parameters) {
+			return false
+		}
+		if receiver != nil && a.objectOf(value) == receiver {
+			reads = true
+		}
+		return true
 	})
+	if !admitted || !reads {
+		return false, false
+	}
+	return elements, true
 }
 
 // structProjectionProof handles a single keyed or positional struct returned
@@ -328,17 +360,25 @@ func (a *analyzer) projectionFieldRead(value ast.Expr, field *types.Var, paramet
 // Each target receives its own evidence and reason for the same conditional
 // cost. The positional literal carries no key and omits no field, so its
 // evidence says declaration order and claims neither an explicit key nor a
-// zero value.
-func structConstructorCost(positional bool, reason string) classification {
+// zero value. A method copies its receiver pointer without following it.
+func structConstructorCost(positional, method bool, reason string) classification {
 	elements := "every element names one direct field of the type by an explicit key"
 	shape := "one struct literal"
 	if positional {
 		elements = "every element supplies one direct field of the type in declaration order"
 		shape = "one positional struct literal"
 	}
+	sources := "one of the parameters of the field's exact type"
+	if method {
+		sources = "one of the parameters, or the receiver, of the field's exact type"
+	}
 	evidence := []string{
 		"the entire body is one return of the address of " + shape + " and performs no other work",
-		elements + ", and every value is one of the parameters of the field's exact type, a basic literal or a signed integer literal of a non-interface field, or the predeclared true or false",
+		elements + ", and every value is " + sources + ", a basic literal or a signed integer literal of a non-interface field, or the predeclared true or false",
+	}
+	if method {
+		evidence = append(evidence, "the literal stores the receiver as one value of the field's own type, "+
+			"a copy that follows none of the data that value names")
 	}
 	if !positional {
 		evidence = append(evidence, "a field the literal does not name keeps its zero value, which the same fixed initialization writes")
