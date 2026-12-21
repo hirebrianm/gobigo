@@ -8,9 +8,16 @@ import (
 
 // A direct return copies a fixed-size reference or descriptor, returns one
 // element of an existing slice, or returns a fixed list of them. Record the
-// proof only on the declaration and its one return statement.
+// proof only on the declaration and its one return statement. A two-statement
+// body is the nil-guarded constructor's shape, which has its own rule.
 func (a *analyzer) composeValueReturn(declaration *ast.FuncDecl) (classification, bool) {
-	if declaration.Body == nil || len(declaration.Body.List) != 1 {
+	if declaration.Body == nil {
+		return classification{}, false
+	}
+	if len(declaration.Body.List) == 2 {
+		return a.composeGuardConstructor(declaration)
+	}
+	if len(declaration.Body.List) != 1 {
 		return classification{}, false
 	}
 	closing, ok := declaration.Body.List[0].(*ast.ReturnStmt)

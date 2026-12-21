@@ -530,6 +530,45 @@ then returns one pointer. The function and its return both have a
 **conditional Θ(1)** time bound under the same storage assumption.
 The budget check remains inconclusive.
 
+### Nil-guarded constructors
+
+Save this as `handle.go` and run `gobigo explain handle.go`.
+
+```go
+package demo
+
+// Node is the value a handle wraps.
+type Node struct{}
+
+// Handle wraps one node.
+type Handle struct{ P *Node }
+
+// New wraps p, or returns nil when p is nil.
+func New(p *Node) *Handle {
+    if p == nil {
+        return nil
+    }
+    return &Handle{P: p}
+}
+```
+
+GoBigO reports **conditional Θ(1)** for the declaration of `New`. Testing
+one pointer takes constant time. The function either returns `nil` immediately
+or initializes a fixed number of fields and returns one pointer. The rule
+adds no bound to the individual statements.
+
+This assumes that no unchecked file shadows the predeclared
+[`nil`](branches.md#comparisons-with-nil) and that obtaining storage on the
+construction path succeeds in constant time. GoBigO makes no prediction
+about heap allocation or escape. The budget check stays inconclusive.
+
+The [constructor restrictions](#constructing-one-struct-value) apply to
+the final return. The function must have one named pointer parameter.
+The only statement before the constructor must compare that parameter
+directly with `nil` using `==` and return `nil` on equality. Either operand
+order and parentheses are allowed. An initializer, an `else` arm or a test
+of a field falls outside this rule.
+
 ### Returning a struct by value
 
 Save this as `label.go` and run `gobigo check --max-time=constant label.go`.
