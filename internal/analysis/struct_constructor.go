@@ -33,6 +33,17 @@ const (
 	structProjectionPositionalReturnReason      = "the return copies one positional struct literal as one fixed-size value"
 )
 
+// The zero-value construction words its two targets the same way the address
+// rule words its two. An empty literal supplies no element, so its wording
+// claims no key and no position.
+const (
+	zeroValuePointerDeclarationReason = "the only statement returns the address of one empty struct literal of fixed cost"
+	zeroValuePointerReturnReason      = "the return passes the address of one empty struct literal as one pointer"
+
+	zeroValueDeclarationReason = "the only statement returns the zero value of one empty struct literal of fixed cost"
+	zeroValueReturnReason      = "the return copies the zero value of one empty struct literal as one fixed-size value"
+)
+
 // The reason selectors keep the keyed and the positional proof of one rule
 // from sharing wording the other shape does not satisfy.
 func structConstructorReasons(positional bool) (declarationReason, returnReason string) {
@@ -47,6 +58,13 @@ func structProjectionReasons(positional bool) (declarationReason, returnReason s
 		return structProjectionPositionalDeclarationReason, structProjectionPositionalReturnReason
 	}
 	return structProjectionDeclarationReason, structProjectionReturnReason
+}
+
+func zeroValueReasons(pointer bool) (declarationReason, returnReason string) {
+	if pointer {
+		return zeroValuePointerDeclarationReason, zeroValuePointerReturnReason
+	}
+	return zeroValueDeclarationReason, zeroValueReturnReason
 }
 
 // structConstructorProof checks a free function or a method returning &T{...}
@@ -163,6 +181,49 @@ func (a *analyzer) structProjectionProof(declaration *ast.FuncDecl, function *ty
 	return a.literalElements(literal, structure, func(field *types.Var, value ast.Expr) bool {
 		return a.projectionValue(value, field, parameters)
 	})
+}
+
+// zeroValueProof recognizes the zero-value construction: a parameterless,
+// non-generic, non-blank free function whose sole return is T{} or &T{}, with
+// T the exact local named struct the single unnamed result declares or points
+// to. The empty literal carries no element to charge, so the shared check is
+// one type identity: isLocalNamedStruct already excludes a broken spec, a
+// generic instantiation and a field of unsupported shape, and it admits a
+// struct with no fields. Calls, named pointer types and anonymous structs
+// stay outside the rule.
+func (a *analyzer) zeroValueProof(declaration *ast.FuncDecl, function *types.Func, closing *ast.ReturnStmt) (pointer, ok bool) {
+	signature := function.Signature()
+	if signature.Recv() != nil || signature.TypeParams().Len() != 0 || signature.Params().Len() != 0 ||
+		signature.Results().Len() != 1 || function.Name() == "" || function.Name() == "_" {
+		return false, false
+	}
+	results := declaration.Type.Results
+	if results == nil || len(results.List) != 1 || len(results.List[0].Names) != 0 {
+		return false, false
+	}
+	declared := types.Unalias(signature.Results().At(0).Type())
+	returned := ast.Unparen(closing.Results[0])
+	if address, isAddress := returned.(*ast.UnaryExpr); isAddress && address.Op == token.AND {
+		pointer = true
+		pointerType, isPointer := declared.(*types.Pointer)
+		if !isPointer {
+			return false, false
+		}
+		declared = types.Unalias(pointerType.Elem())
+		returned = ast.Unparen(address.X)
+	}
+	literal, isLiteral := returned.(*ast.CompositeLit)
+	if !isLiteral || len(literal.Elts) != 0 {
+		return false, false
+	}
+	named, isNamed := types.Unalias(a.evidence.typeOf(literal)).(*types.Named)
+	if !isNamed || !a.isLocalNamedStruct(named, function) {
+		return false, false
+	}
+	if !a.evidence.resolved(literal) || !types.Identical(named, declared) {
+		return false, false
+	}
+	return pointer, true
 }
 
 // namedParameters collects the function's parameters for identity matching,
@@ -409,5 +470,24 @@ func structProjectionCost(positional bool, reason string) classification {
 	}
 	return constant(append(evidence,
 		"initializing and returning this fixed-size struct value makes a fixed number of copies and traverses none of the referenced data",
+	), reason)
+}
+
+// The pointer form depends on obtaining storage for one value.
+// Both forms initialize a fixed number of fields, possibly zero.
+func zeroValueCost(pointer bool, reason string) classification {
+	evidence := []string{
+		"the entire body is one return and performs no other work",
+		"the literal supplies no elements, so each field takes its zero value. A fieldless struct needs no field initialization",
+		"the type fixes how many fields there are, and every field is a fixed-size scalar or descriptor, " +
+			"so the initialization performs a fixed number of zero writes and traverses none of the data a field refers to",
+	}
+	if pointer {
+		return conditionalConstant(append(evidence,
+			"the result is one fixed-size pointer, so the return copies one pointer and does not copy the pointed-to value",
+		), []string{constructorStorageAssumption}, reason)
+	}
+	return constant(append(evidence,
+		"the return copies the one fixed-size struct value and traverses none of the data it refers to",
 	), reason)
 }

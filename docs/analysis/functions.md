@@ -518,10 +518,16 @@ allocation and escape behavior unspecified.
 
 The [direct return restrictions](#direct-returns-of-existing-values) apply.
 The only statement must return `&T{...}`. Any parameters must be named and
-non-blank. The single unnamed result must have type `*T`. The literal
-must contain at least one entry. Each entry in a keyed literal names a
+non-blank. The single unnamed result must have type `*T`.
+Each entry in a keyed literal names a
 direct field. A positional literal must supply every field in declaration
 order, and none of those fields can be blank.
+
+A parameterless free function can also return `&T{}` as its only statement.
+It must have a non-blank name, no type parameters and one unnamed result
+of type `*T`. The same field restrictions and storage assumption apply.
+[Returning the zero value directly](#returning-a-struct-by-value) needs
+no storage assumption.
 
 - `T` must be a local, non-generic named struct. Every field must be a
   fixed-width scalar or a fixed-size descriptor. A keyed literal may omit
@@ -666,5 +672,22 @@ and positional literals returned by value, with two differences.
   fixed-size fields. A literal entry can copy one direct field of this
   parameter when its type matches the destination exactly. Promoted fields,
   nested selectors and reads through pointers stay outside the rule.
+
+For a parameterless constructor, an empty literal initializes each field
+to its zero value. The type fixes the amount of work, even when the struct
+has no fields.
+
+```go
+type State struct{ Hits, Misses int }
+
+func Default() State { return State{} }
+func NewState() *State { return &State{} }
+```
+
+GoBigO establishes **Θ(1)** for `Default` and its return. For `NewState`
+and its return, **Θ(1)** depends on the storage assumption. Both forms
+require a local, non-generic named struct with supported fields. Type
+aliases preserve identity. Distinct named pointer results, anonymous
+structs, methods and named results fall outside the empty-literal rule.
 
 The proof makes no claim about allocation or escape behavior.

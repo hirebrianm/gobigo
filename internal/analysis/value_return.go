@@ -34,6 +34,16 @@ func (a *analyzer) composeValueReturn(declaration *ast.FuncDecl) (classification
 	if len(closing.Results) != 1 {
 		return classification{}, false
 	}
+	// The empty literal is the zero-value construction: the sole return of a
+	// parameterless free function, T{} or &T{}, with T the exact local named
+	// struct the single unnamed result declares. The proof runs before the
+	// literal walkers, which require at least one element, and before
+	// valueReturnInputs, which refuses struct results.
+	if pointer, ok := a.zeroValueProof(declaration, function, closing); ok {
+		declarationReason, returnReason := zeroValueReasons(pointer)
+		a.statements[closing] = zeroValueCost(pointer, returnReason)
+		return zeroValueCost(pointer, declarationReason), true
+	}
 	// A keyed or positional struct literal returned by value constructs one
 	// value of fixed cost without taking its address. valueReturnInputs refuses
 	// struct results for the other rules, so this proof runs before it: the
