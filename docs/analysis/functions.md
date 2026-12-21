@@ -357,12 +357,20 @@ assume no unchecked file shadows `string`. The array and slice forms also
 assume no unchecked file shadows `byte`. These bounds make no allocation
 or space guarantee.
 
-The rule covers a non-generic free function whose one statement returns one
+The formatting rule covers a non-generic free function whose one statement returns one
 direct `fmt.Sprintf` call with the exact format and the parameter itself.
 The checker must resolve the names in `[K]byte`, `[]byte` or `string` to
 their predeclared meanings. Methods, user-defined types and aliases, lengths
 written as named constants, conversions, other values, other verbs and any
 extra work stay outside this rule.
+
+For a plain `[]byte` parameter, the same **conditional Θ(1 + n)** bound
+applies to `func Hex(b []byte) string { return hex.EncodeToString(b) }`,
+its return and the call. The qualifier must refer to `encoding/hex`.
+The analyzer assumes the standard behavior of this unloaded package,
+successful materialization of a representable result, and no shadowing of
+`byte` or `string` in unchecked files. Each input byte produces two hex
+digits at bounded cost per digit. Even a nil slice pays the fixed setup.
 
 ### Converting a byte slice to a string
 

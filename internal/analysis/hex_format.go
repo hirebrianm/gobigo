@@ -32,6 +32,17 @@ const hexFormatDynamicAssumption = "fmt was not loaded, so the model assumes sta
 const hexFormatDynamicMaterializeAssumption = "the call completes successfully and its result is representable, " +
 	"so the bound covers a successful materialization and no failure path"
 
+// hexEncodePath is the one import path the encoding/hex wrapper models.
+const hexEncodePath = "encoding/hex"
+
+// hexEncodeAssumption states what the model assumes about encoding/hex, which
+// this analysis does not load: the standard encoding/hex.EncodeToString
+// behavior for one plain []byte parameter whose names the checker verified as
+// predeclared.
+const hexEncodeAssumption = "encoding/hex was not loaded, so the model assumes standard " +
+	"encoding/hex.EncodeToString behavior for one plain []byte parameter whose names the checker " +
+	"verified as predeclared"
+
 // composeHexFormat proves one of two bounds for a standard wrapper that formats
 // its whole parameter as hex and returns the result:
 //
@@ -55,9 +66,15 @@ const hexFormatDynamicMaterializeAssumption = "the call completes successfully a
 // conversions, other values, other verbs and any extra work stay outside the
 // rule.
 //
+// The plain []byte form has one more proven call: the one-argument
+// encoding/hex.EncodeToString call over the parameter itself, dispatched
+// before the fmt call check and bounded by classifyHexEncode in the same
+// conditional Θ(1 + n) over the parameter's byte length, under the standard
+// encoding/hex behavior the model assumes.
+//
 // The declaration, the sole return and the call each get their own
 // classification, so no evidence slice, assumption slice or reason is shared
-// between them. Both bounds are conditional on the standard fmt behavior the
+// between them. Both bounds are conditional on the standard behavior the
 // model assumes for the import it does not load, on the call completing
 // successfully and materializing a result that fits the string representation,
 // and on the predeclared types the source spells not being shadowed in a file
@@ -77,13 +94,19 @@ func (a *analyzer) composeHexFormat(declaration *ast.FuncDecl) (classification, 
 		return classification{}, false
 	}
 	call, ok := closing.Results[0].(*ast.CallExpr)
-	if !ok || !a.hexFormatSignature(declaration, function) || !a.hexFormatCall(function, call) {
+	if !ok || !a.hexFormatSignature(declaration, function) {
 		return classification{}, false
 	}
 	// Only the parameter's type syntax picks the form, and nothing is classified
-	// until one of the three is settled, so no shape is half-proved.
+	// until one of them is settled, so no shape is half-proved.
 	parameter := declaration.Type.Params.List[0]
 	slice := a.isPlainByteSlice(parameter.Type)
+	if slice && a.hexEncodeCall(function, call) {
+		return a.classifyHexEncode(closing, call, function)
+	}
+	if !a.hexFormatCall(function, call) {
+		return classification{}, false
+	}
 	if slice || a.isPredeclared(parameter.Type, types.Typ[types.String]) {
 		return a.classifyHexFormatSized(closing, call, function, slice)
 	}
@@ -138,6 +161,26 @@ func (a *analyzer) hexFormatCall(function *types.Func, call *ast.CallExpr) bool 
 		return false
 	}
 	return a.objectOf(call.Args[1]) == function.Signature().Params().At(0)
+}
+
+// hexEncodeCall checks the one call: encoding/hex.EncodeToString through one
+// unambiguous encoding/hex binding, exactly one argument, no ellipsis, and the
+// parameter itself as the argument by the checker's own object.
+func (a *analyzer) hexEncodeCall(function *types.Func, call *ast.CallExpr) bool {
+	if !a.bindsHexImport || call.Ellipsis.IsValid() || len(call.Args) != 1 {
+		return false
+	}
+	selector, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || selector.Sel.Name != "EncodeToString" {
+		return false
+	}
+	qualifier, ok := selector.X.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	binding, ok := a.evidence.object(qualifier).(*types.PkgName)
+	return ok && binding.Imported() != nil && binding.Imported().Path() == hexEncodePath &&
+		a.objectOf(call.Args[0]) == function.Signature().Params().At(0)
 }
 
 // isPlainByteArray requires both the [K]byte syntax with an integer-literal
@@ -235,6 +278,67 @@ func hexFormatDynamicAssumptions(slice bool) []string {
 		assumptions = append(assumptions, byteConversionShadow)
 	}
 	return append(assumptions, stringConversionShadow)
+}
+
+// classifyHexEncode records the conditional Θ(1 + n) bound of the one-argument
+// encoding/hex.EncodeToString wrapper over a plain []byte parameter, whose byte
+// length no source literal fixes. The declaration, the sole return and the call
+// each get their own conditional Θ(1 + n), so no evidence slice, assumption
+// slice or reason is shared between them.
+func (a *analyzer) classifyHexEncode(closing *ast.ReturnStmt, call *ast.CallExpr,
+	function *types.Func) (classification, bool) {
+	dimension := bytesToStringDimension(function.Signature().Params().At(0))
+	classify := func(reason string) classification {
+		return conditionalLinear(hexEncodeEvidence(dimension), hexEncodeAssumptions(), dimension, reason)
+	}
+	a.modeledOperation = true
+	class := classify("the declaration encodes its whole parameter into one hex string and returns it, " +
+		"so each invocation takes Θ(1 + " + dimension.Symbol + ") under the standard encoding/hex model")
+	// The walk visits the return and the call after the declaration.
+	a.statements[closing] = classify("the return hands back the encoded string the call built, Θ(1 + " +
+		dimension.Symbol + ") under the standard encoding/hex model")
+	a.expressions[call] = classify("the call writes the hex digits of every one of the " + dimension.Symbol +
+		" input bytes, Θ(1 + " + dimension.Symbol + ") under the standard encoding/hex model")
+	return class, true
+}
+
+// hexEncodeAssumptions returns the preconditions of the encoding/hex bound as a
+// fresh slice, so the declaration, its return and the call never share one.
+// The materialization precondition is the one the sized fmt form states: both
+// bound a call whose result must fit the string representation. The byte shadow
+// is stated because the []byte spelling names the element type, and the string
+// shadow because the result is spelled string.
+func hexEncodeAssumptions() []string {
+	return []string{
+		hexEncodeAssumption,
+		hexFormatDynamicMaterializeAssumption,
+		byteConversionShadow,
+		stringConversionShadow,
+	}
+}
+
+// hexEncodeEvidence names what the encoding/hex bound rests on: the parameter's
+// byte length as the one size the call reads, the checker's verification of the
+// predeclared names and of the qualifier binding, the two hex digits every
+// input byte contributes and the lower bound their writing puts on the work,
+// the bounded per-byte and per-digit work the model charges, and the setup a
+// nil slice still pays. It builds a fresh slice per call.
+func hexEncodeEvidence(dimension Dimension) []string {
+	return []string{
+		"the parameter is one plain []byte whose length no source literal fixes, so the size the call reads " +
+			"is " + dimension.Definition,
+		"the checker verified the predeclared names in that spelling of the parameter type",
+		"the checker bound the qualifier of this selector to the package this file imports as " + hexEncodePath,
+		"the call is one direct " + hexEncodePath + ".EncodeToString call with exactly one argument, no " +
+			"ellipsis, and the parameter itself by the checker's own object",
+		"EncodeToString writes exactly two hex digits for every input byte, counting the bytes of a " +
+			"multi-byte rune separately rather than the rune itself, so the output holds twice the " +
+			dimension.Symbol + " input bytes, and the work is bounded below by the cost of writing every " +
+			"one of the digits of that output",
+		"the model charges bounded work per input byte and per output digit, so the total work is linear in " +
+			dimension.Symbol + " plus a fixed setup",
+		"a nil slice still pays the call's setup, so the constant term covers the empty case",
+	}
 }
 
 // hexFormatDynamicEvidence names what the dynamic-size bound rests on: the
