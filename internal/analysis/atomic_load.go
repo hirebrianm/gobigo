@@ -145,6 +145,22 @@ type atomicLoadField struct {
 // Match a direct field by identity, then check its declared type in this file.
 func (a *analyzer) atomicFieldLoad(selection *ast.SelectorExpr, structure *types.Struct,
 	resultType ast.Expr) (atomicLoadField, bool) {
+	field, ok := a.directAtomicField(selection, structure)
+	if !ok {
+		return atomicLoadField{}, false
+	}
+	if !a.isPredeclared(resultType, field.result) {
+		return atomicLoadField{}, false
+	}
+	return field, true
+}
+
+// Match one selection against the checker's own field object at the checker's own
+// field index, then read the atomic type this file declares for it behind a
+// qualifier bound to sync/atomic. The load and increment rules read this one
+// match, so both agree on the object, the file, the qualifier and the index.
+func (a *analyzer) directAtomicField(selection *ast.SelectorExpr,
+	structure *types.Struct) (atomicLoadField, bool) {
 	recorded := a.evidence.selections[selection]
 	if recorded == nil || recorded.Kind() != types.FieldVal || len(recorded.Index()) != 1 {
 		return atomicLoadField{}, false
@@ -169,7 +185,7 @@ func (a *analyzer) atomicFieldLoad(selection *ast.SelectorExpr, structure *types
 		return atomicLoadField{}, false
 	}
 	result, modeled := atomicLoadResult(typ.Sel.Name)
-	if !modeled || !a.isPredeclared(resultType, result) {
+	if !modeled {
 		return atomicLoadField{}, false
 	}
 	return atomicLoadField{name: field.Name(), atomic: typ.Sel.Name, result: result}, true

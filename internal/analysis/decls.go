@@ -142,7 +142,7 @@ func (a *analyzer) classifyDeclaration(funcDecl *ast.FuncDecl) classification {
 		return unknown(fmt.Sprintf("%s is generic; its cost depends on type arguments this analysis does not see",
 			funcDecl.Name.Name))
 	}
-	lifts := []func(*ast.FuncDecl) (classification, bool){a.composeDescriptorSetter,
+	lifts := []func(*ast.FuncDecl) (classification, bool){a.composeDescriptorSetter, a.composeAtomicAdd,
 		a.composeLoop, a.composeSequentialRanges,
 		a.composeHalving, a.composeCounterHalving, a.composeDigitLoop, a.composePower,
 		a.composeRecursion, a.composeIndexed, a.composeIndexedSum, a.composeIntegerTraversal,
