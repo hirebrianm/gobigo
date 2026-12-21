@@ -130,6 +130,9 @@ func (r *runner) packageSection(found packageEvidence) {
 	if len(found.report.TypeErrors) > 0 {
 		text += r.typeErrors(found.report.TypeErrors)
 	}
+	if len(imports) > 0 && typeGap(found.report) {
+		text += report.WrapUnder("    ", importCaveat) + "\n"
+	}
 	r.write(r.stdout, text)
 }
 
@@ -474,6 +477,9 @@ func (r *runner) limitations(file syntax.File, result analysis.Report) {
 	}
 	if len(result.TypeErrors) > 0 {
 		text += r.typeErrors(result.TypeErrors)
+	}
+	if r.packageMode && len(imports) > 0 && typeGap(result) {
+		text += report.WrapUnder("    ", importCaveat) + "\n"
 	}
 	r.write(r.stdout, text)
 }
