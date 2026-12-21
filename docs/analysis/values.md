@@ -612,6 +612,14 @@ variable suffix or shadowing the import falls outside the rule.
 A [constant-time budget](../check.md) stays inconclusive because the
 bound depends on the scan model.
 
+A wrapper can pass its only string parameter unchanged to a modeled
+normalization helper in the same file. For example, given `clean` above,
+`func Wrap(n string) string { return clean(n) }` gives the function and
+its return **conditional Θ(1 + m)** time for `m = len(n)` in bytes. The
+wrapper inherits the helper's assumptions. The call expression stays
+unknown in isolation. Methods, indirect calls, forwarding chains and
+transformed arguments fall outside this rule.
+
 The same scan model applies if the function returns the lowercased text
 directly.
 

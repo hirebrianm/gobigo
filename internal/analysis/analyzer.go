@@ -41,6 +41,16 @@ type analyzer struct {
 	// analyzers. A forwarded scan resolves the callee by this object identity and
 	// reads the parameter it ranges over from the callee's own signature.
 	scanHelpers map[*types.Func]bool
+	// normalizeHelpers maps each free function this file declares with a body that
+	// is exactly one of the two modeled normalization shapes to the recognized
+	// form of that body, so the composer publishes a helper's proof from this
+	// index without recognizing the body again, and a forwarded call resolves its
+	// callee by this object identity and reuses that shape's assumptions without
+	// any per-caller scan of the declarations.
+	// Recognition is side-effect-free, so building this index classifies no body
+	// and sets no flag. Only this file's own tree contributes, which is what keeps
+	// the forwarded normalization same-file only.
+	normalizeHelpers map[*types.Func]normalizeForm
 	// modelsMathBits indicates an eligible import binding.
 	modelsMathBits bool
 	// bindsFmtImport indicates that this file's import specifications bind one
@@ -151,7 +161,9 @@ func newAnalyzer(file syntax.File, ev evidence, scalarLeaves, scanHelpers map[*t
 	// the checker's own field object, are taken from this file's own tree and
 	// never from another file of the selection. A result holding no tree binds
 	// nothing.
-	if parsed, err := fileTree(file); err == nil {
+	parsed, treeErr := fileTree(file)
+	hasTree := treeErr == nil
+	if hasTree {
 		a.bindsFmtImport = bindsImportSpec(parsed, fmtPath)
 		a.bindsStringsImport = bindsImportSpec(parsed, stringAffixPath)
 		a.bindsAtomicImport = bindsImportSpec(parsed, atomicPath)
@@ -161,6 +173,15 @@ func newAnalyzer(file syntax.File, ev evidence, scalarLeaves, scanHelpers map[*t
 	}
 	if candidates := a.index(file.Nodes); candidates > 0 {
 		a.results = make([]Result, 0, candidates)
+	}
+	// The normalization helper index is this file's alone and runs after the
+	// discovery index, because recognition refuses a declaration the checker
+	// reported a problem in and that refusal reads the records a.index wrote. A
+	// helper declared in another file of a selection is never indexed here, which
+	// is what keeps a forwarded normalization same-file only.
+	if hasTree && a.bindsStringsImport {
+		a.normalizeHelpers = map[*types.Func]normalizeForm{}
+		a.indexNormalizeHelpers(parsed)
 	}
 	return a
 }
