@@ -281,6 +281,31 @@ grouped parameter list or any other shape earns no bound. The declaration, state
 conditional `Θ(1)`, assuming a valid receiver, the standard imported signature and fixed work per
 pointer store, and making no guarantee about latency, synchronization or the size of the stored type.
 
+The element may also be one exported member of an imported package, spelled the same way on both
+sides. Save this example as `buffer.go`.
+
+```go
+package demo
+
+import (
+    "bytes"
+    "sync/atomic"
+)
+
+type Holder struct{ first, second atomic.Pointer[bytes.Buffer] }
+
+func (h *Holder) Set(v *bytes.Buffer) { h.second.Store(v) }
+```
+
+Both sides must be simple selectors over the same exported member, and the qualifier both sides spell
+must resolve to one recorded package binding. That binding is the checker's own import binding,
+compared by identity and never by a resolved type, because the unloaded import leaves the member with
+no type on either side. The import of the element's package must be the file's one unambiguous binding
+of that path, so a second alias of the package refuses even when both sides agree. The model assumes
+the imported member is a valid type and the store is well typed, on top of the assumptions above, and
+still makes no guarantee about latency, synchronization or the size of the stored type. A mixed
+spelling, a generic index, an unexported member or any other shape earns no bound.
+
 ## Returning a value
 
 ### Constant string returns

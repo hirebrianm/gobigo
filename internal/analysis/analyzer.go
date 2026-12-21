@@ -74,6 +74,13 @@ type analyzer struct {
 	// qualifier the source spells without guessing from a name. Only this file's
 	// own tree contributes, which is what keeps the rule same-file only.
 	atomicFields map[*types.Var]*ast.Field
+	// atomicFile is this file's own tree, kept alongside atomicFields for the
+	// store rule's imported element: bindsImportSpec reads this tree to refuse an
+	// ambiguous import of the element's package.
+	atomicFile *ast.File
+	// importBindings memoizes bindsImportSpec per path, so repeated store
+	// declarations in one file scan the import list once per path.
+	importBindings map[string]bool
 	// modeledOperation records whether any operation of an unloaded import
 	// contributed to a conditional bound, through the modeled operations or a
 	// formatted fallback.
@@ -172,6 +179,7 @@ func newAnalyzer(file syntax.File, ev evidence, scalarLeaves, scanHelpers map[*t
 		a.bindsUTF8Import = bindsImportSpec(parsed, utf8Path)
 		if a.bindsAtomicImport {
 			a.atomicFields = indexAtomicFields(parsed, a.evidence.defs)
+			a.atomicFile = parsed
 		}
 	}
 	if candidates := a.index(file.Nodes); candidates > 0 {

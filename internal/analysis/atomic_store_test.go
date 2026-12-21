@@ -255,3 +255,244 @@ func (h *Holder) Set(v *Other) { h.second.Store(v) }
 		t.Error("the report says a modeled operation was classified for a refused store")
 	}
 }
+
+// atomicStoreImportedExpectedAssumption is the store assumption with the one clause
+// the imported element form adds: the element's package is unloaded too, so the
+// model assumes the imported member is a valid type and the store is well typed.
+func atomicStoreImportedExpectedAssumption() string {
+	return atomicStoreExpectedAssumption() +
+		". Additionally, the import of the element's package was not loaded either, so the model assumes " +
+		"the imported member is a valid type and the store is well typed"
+}
+
+// wantAtomicImportedStoreChain is the store chain with the one assumption the
+// imported element form adds.
+func wantAtomicImportedStoreChain(t *testing.T, report analysis.Report, src, caller string) {
+	t.Helper()
+	if !report.ModeledOperation {
+		t.Error("the report does not say a modeled operation was classified")
+	}
+	declaration := wantResult(t, report, src, analysis.TargetFunction, "func (h *Holder) "+caller)
+	statement := wantResult(t, report, src, analysis.TargetStatement, "h.second.Store(v)")
+	// The statement and the call of a bare call statement start at one position.
+	call := atomicAddCallResult(t, report, src, "h.second.Store(v)")
+	for _, result := range []analysis.Result{declaration, statement, call} {
+		if got := describeBound(result); got != conditionalBound {
+			t.Errorf("%v: bound = %s, want %s\n  reason: %s", result.Kind, got, conditionalBound, result.Reason)
+		}
+		if got := result.Time.Assumptions; len(got) != 1 || got[0] != atomicStoreImportedExpectedAssumption() {
+			t.Errorf("%v: assumptions = %q, want the one imported-element assumption", result.Kind, got)
+		}
+		if result.Space != nil || result.Trips != nil || result.Cumulative != nil {
+			t.Errorf("%v reports a measure the model does not prove", result.Kind)
+		}
+	}
+}
+
+// The element may be one exported member of an imported package. The default
+// import form is read here; TestAtomicStoreImportedElementCoversAnAlias reads the
+// alias form. The evidence states what was checked — the one shared recorded
+// qualifier binding and the exported member name — and never claims a resolved
+// type, because the unloaded import leaves the member with none.
+func TestAtomicStoreReportWithAnImportedElement(t *testing.T) {
+	const src = `package demo
+
+import (
+	"bytes"
+	"sync/atomic"
+)
+
+type Holder struct{ first, second atomic.Pointer[bytes.Buffer] }
+
+func (h *Holder) Set(v *bytes.Buffer) { h.second.Store(v) }
+`
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("invalid fixture: %v", report.TypeErrors)
+	}
+	if !hasLimitation(report, "modeled operations contribute to conditional bounds") {
+		t.Errorf("the modeled report does not state the modeled case: %v", report.Limitations)
+	}
+	wantAtomicImportedStoreChain(t, report, src, "Set")
+	declaration := declarationOf(t, report, "Set")
+	for _, evidence := range []string{
+		"the field second is declared in this file as sync/atomic.Pointer[bytes.Buffer] behind the qualifier " +
+			"this file imports as sync/atomic",
+		"the one exported member of the package this file imports under the import path bytes that the " +
+			"field's atomic type names",
+		"matched by the one shared recorded qualifier binding and the exported member name rather than by a " +
+			"resolved type",
+	} {
+		if !contains(declaration.Time.Evidence, evidence) {
+			t.Errorf("the declaration's evidence does not state %q: %q", evidence, declaration.Time.Evidence)
+		}
+	}
+	if contains(declaration.Time.Evidence, "the one local non-generic struct the field's atomic type names") {
+		t.Errorf("the declaration's evidence claims a resolved local struct: %q", declaration.Time.Evidence)
+	}
+	call := atomicAddCallResult(t, report, src, "h.second.Store(v)")
+	for _, evidence := range []string{
+		"the checker bound the qualifier of the field's declared type to the package this file imports as " +
+			"sync/atomic",
+		"the same exported member of the package this file imports under the import path bytes",
+		"the field side's qualifier resolves to that same binding by identity",
+		"the import was never loaded, so no type was resolved for the member",
+	} {
+		if !contains(call.Time.Evidence, evidence) {
+			t.Errorf("the call's evidence does not state %q: %q", evidence, call.Time.Evidence)
+		}
+	}
+	if contains(call.Time.Evidence, "resolved by the checker to one type name") {
+		t.Errorf("the call's evidence claims a resolved type: %q", call.Time.Evidence)
+	}
+}
+
+func TestAtomicStoreImportedElementCoversAnAlias(t *testing.T) {
+	src := atomicLoadFile(`import (
+	a "sync/atomic"
+	buf "bytes"
+)`,
+		"type Holder struct{ first, second a.Pointer[buf.Buffer] }",
+		"func (h *Holder) Set(v *buf.Buffer) { h.second.Store(v) }")
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("invalid fixture: %v", report.TypeErrors)
+	}
+	wantAtomicImportedStoreChain(t, report, src, "Set")
+	declaration := declarationOf(t, report, "Set")
+	if !contains(declaration.Time.Evidence, "imports under the import path bytes") {
+		t.Errorf("the declaration's evidence does not name the element's package: %q", declaration.Time.Evidence)
+	}
+}
+
+// Two legal aliases of one package. Both programs compile, so each refusal is the
+// model's own: the file binds the element's package twice, which the one
+// unambiguous binding of the path refuses, and in the first fixture the two sides
+// also resolve through two different import specifications.
+func TestAtomicStoreImportedElementRefusesDuplicateImportAliases(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+	}{
+		{
+			// One alias per side: the two qualifiers are two different
+			// import specifications of one path.
+			name: "one alias on each side",
+			src: atomicLoadFile(`import (
+	a "sync/atomic"
+	buf "bytes"
+	b "bytes"
+)`,
+				"type Holder struct{ first, second a.Pointer[buf.Buffer] }",
+				"func (h *Holder) Set(v *b.Buffer) { h.second.Store(v) }"),
+		},
+		{
+			// The same alias on both sides, so the binding identity alone
+			// would pass: the duplicate specification of the path is what
+			// refuses.
+			name: "the same alias on both sides",
+			src: atomicLoadFile(`import (
+	a "sync/atomic"
+	buf "bytes"
+	b "bytes"
+)`,
+				"var _ *b.Buffer",
+				"type Holder struct{ first, second a.Pointer[buf.Buffer] }",
+				"func (h *Holder) Set(v *buf.Buffer) { h.second.Store(v) }"),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, tt.src)
+			if report.IllTyped {
+				t.Fatalf("the valid fixture is not well typed: %v", report.TypeErrors)
+			}
+			call := atomicAddCallResult(t, report, tt.src, "h.second.Store(v)")
+			wantUnknown(t, call, "not resolved to a supported operation")
+			wantUnknown(t, wantResult(t, report, tt.src, analysis.TargetFunction, "func (h "),
+				"is not a supported constant-time")
+			if report.ModeledOperation {
+				t.Error("the report says a modeled operation was classified for a refused store")
+			}
+		})
+	}
+}
+
+// None of these fixtures is valid Go: real compilation rejects each store, and
+// the isolated checker loads no signature to reject it against, so it may report
+// nothing here. Each refusal is the model's own check, kept apart from the near
+// misses above, which all compile.
+func TestAtomicStoreImportedElementRefusesInvalidPrograms(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+	}{
+		{
+			// The same member name from two different packages, so only the
+			// recorded binding objects tell the two apart.
+			name: "the same member name from different packages",
+			src: atomicLoadFile(`import (
+	"net/http"
+	"net/rpc"
+	"sync/atomic"
+)`,
+				"type Holder struct{ first, second atomic.Pointer[http.Client] }",
+				"func (h *Holder) Set(v *rpc.Client) { h.second.Store(v) }"),
+		},
+		{
+			// Two distinct types of one package.
+			name: "distinct types of one package",
+			src: atomicLoadFile(`import (
+	"bytes"
+	"sync/atomic"
+)`,
+				"type Holder struct{ first, second atomic.Pointer[bytes.Buffer] }",
+				"func (h *Holder) Set(v *bytes.Reader) { h.second.Store(v) }"),
+		},
+		{
+			// An unexported member is not reachable from another package.
+			name: "an unexported imported member",
+			src: atomicLoadFile(`import (
+	"bytes"
+	"sync/atomic"
+)`,
+				"type Holder struct{ first, second atomic.Pointer[bytes.buffer] }",
+				"func (h *Holder) Set(v *bytes.buffer) { h.second.Store(v) }"),
+		},
+		{
+			// A generic index over the member: the shape the model never
+			// admits, whether or not the member is generic.
+			name: "a generic element spelling",
+			src: atomicLoadFile(`import (
+	"bytes"
+	"sync/atomic"
+)`,
+				"type Holder struct{ first, second atomic.Pointer[bytes.Buffer[int]] }",
+				"func (h *Holder) Set(v *bytes.Buffer) { h.second.Store(v) }"),
+		},
+		{
+			// A mixed spelling: the field names a local struct and the
+			// parameter an imported member.
+			name: "a mixed spelling",
+			src: atomicLoadFile(`import (
+	"bytes"
+	a "sync/atomic"
+)`,
+				"type Item struct{ Name string }",
+				"type Holder struct{ first, second a.Pointer[Item] }",
+				"func (h *Holder) Set(v *bytes.Buffer) { h.second.Store(v) }"),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, tt.src)
+			call := atomicAddCallResult(t, report, tt.src, "h.second.Store(v)")
+			wantUnknown(t, call, "not resolved to a supported operation")
+			wantUnknown(t, wantResult(t, report, tt.src, analysis.TargetFunction, "func (h "),
+				"is not a supported constant-time")
+			if report.ModeledOperation {
+				t.Error("the report says a modeled operation was classified for a refused store")
+			}
+		})
+	}
+}
