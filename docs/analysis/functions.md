@@ -255,6 +255,32 @@ or any other shape earns no bound. The declaration, statement and call are condi
 assuming a valid receiver, the standard imported signature and fixed work per add, and making no
 guarantee about latency or synchronization.
 
+### A modeled atomic pointer store
+
+Save this example as `holder.go`.
+
+```go
+package demo
+
+import "sync/atomic"
+
+type Item struct{ Name string }
+
+type Holder struct{ first, second atomic.Pointer[Item] }
+
+func (h *Holder) Set(v *Item) { h.second.Store(v) }
+```
+
+The store rule mirrors the increment rule above: one pointer receiver on a local, non-generic struct, one
+named pointer parameter, no results, and a body of the single statement `h.second.Store(v)`, where the one
+argument is that parameter and the field is one direct, named, non-embedded field declared as
+`atomic.Pointer[T]`. The type the index names and the type the parameter points to must be one and the
+same local, non-generic struct this package declares, and the field itself must be one this file
+declares. A promoted field, a value receiver, an alias on either side, another object's field, a
+grouped parameter list or any other shape earns no bound. The declaration, statement and call are
+conditional `Θ(1)`, assuming a valid receiver, the standard imported signature and fixed work per
+pointer store, and making no guarantee about latency, synchronization or the size of the stored type.
+
 ## Returning a value
 
 ### Constant string returns

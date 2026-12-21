@@ -155,24 +155,11 @@ func (a *analyzer) atomicFieldLoad(selection *ast.SelectorExpr, structure *types
 	return field, true
 }
 
-// Match one selection against the checker's own field object at the checker's own
-// field index, then read the atomic type this file declares for it behind a
-// qualifier bound to sync/atomic. The load and increment rules read this one
-// match, so both agree on the object, the file, the qualifier and the index.
+// Match one selection against the checker's own field object, then read the atomic
+// type this file declares for it behind a qualifier bound to sync/atomic.
 func (a *analyzer) directAtomicField(selection *ast.SelectorExpr,
 	structure *types.Struct) (atomicLoadField, bool) {
-	recorded := a.evidence.selections[selection]
-	if recorded == nil || recorded.Kind() != types.FieldVal || len(recorded.Index()) != 1 {
-		return atomicLoadField{}, false
-	}
-	index := recorded.Index()[0]
-	field, ok := recorded.Obj().(*types.Var)
-	if !ok || field == nil || !field.IsField() ||
-		index < 0 || index >= structure.NumFields() ||
-		structure.Field(index) != field {
-		return atomicLoadField{}, false
-	}
-	declared, ok := a.atomicFields[field]
+	field, declared, ok := a.directAtomicFieldObject(selection, structure)
 	if !ok {
 		return atomicLoadField{}, false
 	}
@@ -189,6 +176,32 @@ func (a *analyzer) directAtomicField(selection *ast.SelectorExpr,
 		return atomicLoadField{}, false
 	}
 	return atomicLoadField{name: field.Name(), atomic: typ.Sel.Name, result: result}, true
+}
+
+// directAtomicFieldObject matches one selection against the checker's own field
+// object at the checker's own field index and returns that field together with the
+// declaration this file spells for it. The load, increment and store rules read this
+// one match, so all three agree on the object, the file and the index. A promoted
+// field has a longer index path, an embedded field declares no name of its own here,
+// and a field of another file is never indexed, so each of those misses.
+func (a *analyzer) directAtomicFieldObject(selection *ast.SelectorExpr,
+	structure *types.Struct) (*types.Var, *ast.Field, bool) {
+	recorded := a.evidence.selections[selection]
+	if recorded == nil || recorded.Kind() != types.FieldVal || len(recorded.Index()) != 1 {
+		return nil, nil, false
+	}
+	index := recorded.Index()[0]
+	field, ok := recorded.Obj().(*types.Var)
+	if !ok || field == nil || !field.IsField() ||
+		index < 0 || index >= structure.NumFields() ||
+		structure.Field(index) != field {
+		return nil, nil, false
+	}
+	declared, ok := a.atomicFields[field]
+	if !ok {
+		return nil, nil, false
+	}
+	return field, declared, true
 }
 
 func (a *analyzer) atomicQualifier(qualifier *ast.Ident) bool {
