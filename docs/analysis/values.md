@@ -403,15 +403,33 @@ progress, safety or space guarantee. The return statement alone establishes the
 constant field copy; the lock calls and the defer keep their ordinary
 classifications.
 
+For a read lock on a `sync.RWMutex`, replace the type and method above with
+the following definitions. The same conditional bound applies to this getter.
+
+```go
+type Counter struct {
+    cursor string
+    mu     sync.RWMutex
+}
+
+func (c *Counter) Cursor() string {
+    c.mu.RLock()
+    defer c.mu.RUnlock()
+    return c.cursor
+}
+```
+
 The method must be named, take no parameters and declare one unnamed result on
 a pointer receiver to a local non-generic struct. The body must be exactly the
-acquisition, the deferred release and the return, in that order, with both
-calls on the one `sync.Mutex` field of the receiver, declared behind a qualifier
-the file imports unambiguously as `sync`; an alias of that import is admitted.
-The returned expression must be another direct field of the same receiver whose
-checked type is the declared result. Promoted fields, a second mutex object,
-other lock types, guards, conversions and extra statements stay outside the
-rule.
+acquisition, the deferred release and the return, in that order. Both calls
+must use the same direct field. The rule accepts `Lock` with `Unlock` on
+`sync.Mutex` and `RLock` with `RUnlock` on `sync.RWMutex`. The import of
+`sync` must be unambiguous and may have an alias.
+
+The getter must return another direct field of the same receiver with a
+fixed-width scalar or descriptor type identical to the result type.
+Promoted fields, mismatched pairs, write locks on `sync.RWMutex`, wrappers,
+guards, conversions and extra statements stay outside the rule.
 
 ### Counting map entries
 

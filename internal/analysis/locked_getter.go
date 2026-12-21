@@ -38,17 +38,17 @@ func (a *analyzer) composeLockedGetter(declaration *ast.FuncDecl) (classificatio
 	if !ok || function == nil || function.Signature().Results().Len() != 1 {
 		return classification{}, false
 	}
-	lock, release, closing, ok := lockedGetterBody(declaration.Body.List)
+	lock, release, closing, mode, ok := lockedGetterBody(declaration.Body.List)
 	if !ok {
 		return classification{}, false
 	}
-	mutex, ok := a.lockedGetterMutexField(lock, receiver, structure)
+	mutex, ok := a.lockedGetterMutexField(lock, mode, receiver, structure)
 	if !ok {
 		return classification{}, false
 	}
 	// The release must run on the same mutex field by object identity: a second
 	// mutex, even one declared the same way, is not the field this proof holds.
-	other, ok := a.lockedGetterMutexField(release, receiver, structure)
+	other, ok := a.lockedGetterMutexField(release, mode, receiver, structure)
 	if !ok || other != mutex {
 		return classification{}, false
 	}
@@ -68,77 +68,116 @@ func (a *analyzer) composeLockedGetter(declaration *ast.FuncDecl) (classificatio
 	// records the modeled operation only once the whole proof holds.
 	a.statements[closing] = constant(lockedGetterReturnEvidence(), lockedGetterReturnReason)
 	return conditionalConstant(
-		lockedGetterDeclarationEvidence(declaration.Name.Name, mutex.Name(),
+		lockedGetterDeclarationEvidence(declaration.Name.Name, mutex.Name(), mode,
 			isFixedWidthScalar(function.Signature().Results().At(0).Type())),
-		[]string{lockedGetterAssumption},
-		lockedGetterDeclarationReason), true
+		[]string{lockedGetterAssumption(mode)},
+		lockedGetterDeclarationReason(mode)), true
+}
+
+// lockedGetterMode is one admitted lock shape: the sync member the mutex
+// field must declare and the zero-argument method pair that acquires and
+// releases it. The writer pair is the rule's original shape; the read pair is
+// the same proof over sync.RWMutex's read side.
+type lockedGetterMode struct {
+	member  string
+	lock    string
+	release string
+}
+
+var (
+	lockedGetterWriter = lockedGetterMode{member: "Mutex", lock: "Lock", release: "Unlock"}
+	lockedGetterReader = lockedGetterMode{member: "RWMutex", lock: "RLock", release: "RUnlock"}
+)
+
+// lockedGetterModeOf requires a matching acquisition and release. RWMutex
+// has all four methods, so even a mismatched pair can type-check. The field
+// check below also restricts Lock and Unlock to sync.Mutex.
+func lockedGetterModeOf(lockName, releaseName string) (lockedGetterMode, bool) {
+	if lockName == "RLock" && releaseName == "RUnlock" {
+		return lockedGetterReader, true
+	}
+	if lockName == "Lock" && releaseName == "Unlock" {
+		return lockedGetterWriter, true
+	}
+	return lockedGetterMode{}, false
 }
 
 // lockedGetterBody requires the whole body to be exactly the three statements
-// the rule admits, in order — one zero-argument Lock call, one deferred
-// zero-argument Unlock call and one single-result return — and returns the
-// nodes the proof reads.
-func lockedGetterBody(list []ast.Stmt) (*ast.CallExpr, *ast.CallExpr, *ast.ReturnStmt, bool) {
+// the rule admits, in order — one zero-argument acquisition call, one deferred
+// zero-argument release call and one single-result return — and returns the
+// nodes the proof reads together with the one coherent mode the pair names.
+func lockedGetterBody(list []ast.Stmt) (
+	*ast.CallExpr, *ast.CallExpr, *ast.ReturnStmt, lockedGetterMode, bool) {
 	if len(list) != 3 {
-		return nil, nil, nil, false
+		return nil, nil, nil, lockedGetterMode{}, false
 	}
-	lock, ok := lockedGetterLock(list[0])
+	lock, lockName, ok := lockedGetterLock(list[0])
 	if !ok {
-		return nil, nil, nil, false
+		return nil, nil, nil, lockedGetterMode{}, false
 	}
-	release, ok := lockedGetterRelease(list[1])
+	release, releaseName, ok := lockedGetterRelease(list[1])
 	if !ok {
-		return nil, nil, nil, false
+		return nil, nil, nil, lockedGetterMode{}, false
+	}
+	mode, ok := lockedGetterModeOf(lockName, releaseName)
+	if !ok {
+		return nil, nil, nil, lockedGetterMode{}, false
 	}
 	closing, ok := list[2].(*ast.ReturnStmt)
 	if !ok || len(closing.Results) != 1 {
-		return nil, nil, nil, false
+		return nil, nil, nil, lockedGetterMode{}, false
 	}
-	return lock, release, closing, true
+	return lock, release, closing, mode, true
 }
 
 // lockedGetterLock requires one expression statement whose one call is a
-// zero-argument Lock with no ellipsis.
-func lockedGetterLock(stmt ast.Stmt) (*ast.CallExpr, bool) {
+// zero-argument Lock or RLock with no ellipsis.
+func lockedGetterLock(stmt ast.Stmt) (*ast.CallExpr, string, bool) {
 	expr, ok := stmt.(*ast.ExprStmt)
 	if !ok {
-		return nil, false
+		return nil, "", false
 	}
-	return lockedGetterCall(expr.X, "Lock")
+	return lockedGetterCall(expr.X, "Lock", "RLock")
 }
 
 // lockedGetterRelease requires one defer statement whose one call is a
-// zero-argument Unlock with no ellipsis.
-func lockedGetterRelease(stmt ast.Stmt) (*ast.CallExpr, bool) {
+// zero-argument Unlock or RUnlock with no ellipsis.
+func lockedGetterRelease(stmt ast.Stmt) (*ast.CallExpr, string, bool) {
 	deferred, ok := stmt.(*ast.DeferStmt)
 	if !ok || deferred.Call == nil {
-		return nil, false
+		return nil, "", false
 	}
-	return lockedGetterCall(deferred.Call, "Unlock")
+	return lockedGetterCall(deferred.Call, "Unlock", "RUnlock")
 }
 
-// lockedGetterCall requires one call of the named method with no arguments and
-// no ellipsis, the one form the model admits.
-func lockedGetterCall(expr ast.Expr, name string) (*ast.CallExpr, bool) {
+// lockedGetterCall requires one call of one of the named methods with no
+// arguments and no ellipsis, the forms the model admits.
+func lockedGetterCall(expr ast.Expr, names ...string) (*ast.CallExpr, string, bool) {
 	call, ok := expr.(*ast.CallExpr)
 	if !ok || call.Ellipsis.IsValid() || len(call.Args) != 0 {
-		return nil, false
+		return nil, "", false
 	}
 	selector, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok || selector.Sel.Name != name {
-		return nil, false
+	if !ok {
+		return nil, "", false
 	}
-	return call, true
+	for _, name := range names {
+		if selector.Sel.Name == name {
+			return call, name, true
+		}
+	}
+	return nil, "", false
 }
 
 // lockedGetterMutexField matches one lock call against the checker's own
 // direct named field of the receiver — a promoted field, an embedded field and
 // a field of another file each miss the index — and requires the field's
-// declared type in this file to be exactly sync.Mutex: one qualifier bound to
-// the package this file imports unambiguously as sync, spelling the member
-// Mutex. An alias of the import is the same binding; any other qualifier,
-// member or spelling is not the mutex.
-func (a *analyzer) lockedGetterMutexField(call *ast.CallExpr, receiver *types.Var,
+// declared type in this file to be exactly the mode's sync member: one
+// qualifier bound to the package this file imports unambiguously as sync,
+// spelling Mutex for the writer pair and RWMutex for the read pair. An alias
+// of the import is the same binding; any other qualifier, member or spelling
+// is not the mutex.
+func (a *analyzer) lockedGetterMutexField(call *ast.CallExpr, mode lockedGetterMode, receiver *types.Var,
 	structure *types.Struct) (*types.Var, bool) {
 	selector, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok {
@@ -153,7 +192,7 @@ func (a *analyzer) lockedGetterMutexField(call *ast.CallExpr, receiver *types.Va
 		return nil, false
 	}
 	spell, ok := declared.Type.(*ast.SelectorExpr)
-	if !ok || spell.Sel.Name != "Mutex" {
+	if !ok || spell.Sel.Name != mode.member {
 		return nil, false
 	}
 	qualifier, ok := spell.X.(*ast.Ident)
@@ -195,15 +234,17 @@ func (a *analyzer) lockedGetterResult(function *types.Func, closing *ast.ReturnS
 }
 
 // lockedGetterAssumption states what the unloaded import forces on the getter:
-// the standard sync.Mutex signatures, a valid receiver and mutex, and constant
-// work per successful uncontended operation including the defer registration.
-// It excludes waiting, contention and scheduling, and claims no latency,
-// progress, safety or space guarantee.
-const lockedGetterAssumption = "the import of sync was not loaded, so the model assumes the standard " +
-	"zero-argument Lock and Unlock methods of sync.Mutex, a valid receiver and a valid mutex, and fixed " +
-	"Θ(1) work per successful uncontended acquisition, deferred registration, release and field copy, " +
-	"excluding waiting, contention and scheduling, and claiming no latency, no progress, no safety and " +
-	"no space guarantee"
+// the standard sync signatures of the admitted pair, a valid receiver and
+// mutex, and constant work per successful uncontended operation including the
+// defer registration. It excludes waiting, contention and scheduling, and
+// claims no latency, progress, safety or space guarantee.
+func lockedGetterAssumption(mode lockedGetterMode) string {
+	return "the import of sync was not loaded, so the model assumes the standard zero-argument " +
+		mode.lock + " and " + mode.release + " methods of sync." + mode.member + ", a valid receiver and a valid " +
+		"mutex, and fixed Θ(1) work per successful uncontended acquisition, deferred registration, release and " +
+		"field copy, excluding waiting, contention and scheduling, and claiming no latency, no progress, no " +
+		"safety and no space guarantee"
+}
 
 // lockedGetterDeclarationEvidence states the whole declaration's proof: the
 // shape, the one mutex field both calls run on, the deferred registration and
@@ -213,7 +254,7 @@ const lockedGetterAssumption = "the import of sync was not loaded, so the model 
 // classifications. The last entry names the result kind the checker resolved:
 // a fixed-width scalar and a descriptor are copied the same way, and the proof
 // says which one it read rather than claiming the wider of the two.
-func lockedGetterDeclarationEvidence(caller, mutex string, scalar bool) []string {
+func lockedGetterDeclarationEvidence(caller, mutex string, mode lockedGetterMode, scalar bool) []string {
 	result := "the returned field's checked type is identical to the one declared result, which is one " +
 		"fixed-width scalar copied as a single value"
 	if !scalar {
@@ -228,9 +269,11 @@ func lockedGetterDeclarationEvidence(caller, mutex string, scalar bool) []string
 		"the entire body is exactly three statements in order: one acquisition, one deferred registration and " +
 			"one return, and performs no other work",
 		"the field " + mutex + " is one direct named field of the receiver at the checker's own field index, " +
-			"declared in this file as sync.Mutex behind a qualifier this file imports unambiguously as " + syncPath,
-		"the acquisition is the zero-argument Lock call and the registration is the deferred zero-argument " +
-			"Unlock call, both on that one mutex field object, so one field is acquired once and released once",
+			"declared in this file as sync." + mode.member + " behind a qualifier this file imports unambiguously as " +
+			syncPath,
+		"the acquisition is the zero-argument " + mode.lock + " call and the registration is the deferred " +
+			"zero-argument " + mode.release + " call, both on that one mutex field object, so one field is " +
+			"acquired once and released once",
 		"the return hands back one other direct field of the receiver at the checker's own field index, read " +
 			"without conversion or boxing, so the copy is one fixed-size value performed before the deferred " +
 			"release runs",
@@ -256,6 +299,8 @@ func lockedGetterReturnEvidence() []string {
 const lockedGetterReturnReason = "the return copies one fixed-size field of its receiver and performs no " +
 	"other work"
 
-const lockedGetterDeclarationReason = "the method acquires one direct sync.Mutex field of its receiver, " +
-	"defers that mutex's release and returns one other direct field before the deferred release runs, so " +
-	"each invocation takes Θ(1) under the conditional locked getter model"
+func lockedGetterDeclarationReason(mode lockedGetterMode) string {
+	return "the method acquires one direct sync." + mode.member + " field of its receiver, " +
+		"defers that mutex's release and returns one other direct field before the deferred release runs, so " +
+		"each invocation takes Θ(1) under the conditional locked getter model"
+}
