@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"go/ast"
+	"go/token"
 	"go/types"
 )
 
@@ -11,7 +12,8 @@ import (
 // against the one pointer parameter before assuming a signature.
 
 // A blank name provides no callable binding. The method must store its one parameter
-// into one field and do nothing else.
+// into one field and do nothing else: either the bare single statement, or that
+// statement behind a nil guard on the receiver itself.
 func (a *analyzer) composeAtomicStore(declaration *ast.FuncDecl) (classification, bool) {
 	if declaration == nil || declaration.Body == nil || declaration.Name.Name == "_" ||
 		!a.bindsAtomicImport || declaration.Type.TypeParams != nil || declaration.Recv == nil ||
@@ -33,9 +35,21 @@ func (a *analyzer) composeAtomicStore(declaration *ast.FuncDecl) (classification
 	if !ok {
 		return classification{}, false
 	}
-	stmt, call, selector, ok := atomicStoreBody(declaration.Body)
+	stmt, call, selector, ok := atomicStoreBody(declaration.Body.List)
+	guarded := false
 	if !ok {
-		return classification{}, false
+		// The body is not the bare shape. The two nil-guarded receiver shapes
+		// guard the same one store statement: the guard proves the receiver test
+		// and the statement matcher proves the store.
+		var guardStmt ast.Stmt
+		if guardStmt, ok = a.atomicStoreGuard(declaration.Body.List, receiver); !ok {
+			return classification{}, false
+		}
+		stmt, call, selector, ok = atomicStoreCallStmt(guardStmt)
+		if !ok {
+			return classification{}, false
+		}
+		guarded = true
 	}
 	target, ok := selector.X.(*ast.SelectorExpr)
 	if !ok || a.objectOf(target.X) != receiver {
@@ -60,33 +74,55 @@ func (a *analyzer) composeAtomicStore(declaration *ast.FuncDecl) (classification
 	// alone. Each target still gets its own classification, so no evidence slice,
 	// assumption slice or reason is shared between the declaration, the statement
 	// and the call. The walk visits the statement and the call after the
-	// declaration, so both memos are written here.
+	// declaration, so both memos are written here. The call's proof is the one
+	// store wherever the body places it, so it carries the store assumption alone
+	// under both shapes.
 	a.expressions[call] = conditionalConstant(
 		atomicStoreCallEvidence(declaration.Name.Name, stored),
 		atomicStoreAssumptions(stored),
 		atomicStoreCallReason(stored))
+	if guarded {
+		// The guarded statement carries the store assumption alone as well: the
+		// nil assumption qualifies the declaration's bound, not the one store the
+		// guard admits.
+		a.statements[stmt] = conditionalConstant(
+			atomicStoreStatementEvidence(stored, true),
+			atomicStoreAssumptions(stored),
+			atomicStoreStatementReason)
+		return conditionalConstant(
+			atomicStoreDeclarationEvidence(declaration.Name.Name, stored, true),
+			append([]string{nilShadowAssumption}, atomicStoreAssumptions(stored)...),
+			atomicStoreGuardedDeclarationReason), true
+	}
 	a.statements[stmt] = conditionalConstant(
-		atomicStoreStatementEvidence(stored),
+		atomicStoreStatementEvidence(stored, false),
 		atomicStoreAssumptions(stored),
 		atomicStoreStatementReason)
 	return conditionalConstant(
-		atomicStoreDeclarationEvidence(declaration.Name.Name, stored),
+		atomicStoreDeclarationEvidence(declaration.Name.Name, stored, false),
 		atomicStoreAssumptions(stored),
 		atomicStoreDeclarationReason), true
 }
 
-// atomicStoreBody requires the whole body to be one expression statement whose one
-// call is a Store of one argument, and returns the nodes the report and the memos
-// name.
-func atomicStoreBody(body *ast.BlockStmt) (*ast.ExprStmt, *ast.CallExpr, *ast.SelectorExpr, bool) {
-	if body == nil || len(body.List) != 1 {
+// atomicStoreBody requires the whole body to be the bare shape: one expression
+// statement whose one call is a Store of one argument, and returns the nodes the
+// report and the memos name. The guarded shapes read the same statement matcher
+// through atomicStoreGuard.
+func atomicStoreBody(list []ast.Stmt) (*ast.ExprStmt, *ast.CallExpr, *ast.SelectorExpr, bool) {
+	if len(list) != 1 {
 		return nil, nil, nil, false
 	}
-	stmt, ok := body.List[0].(*ast.ExprStmt)
+	return atomicStoreCallStmt(list[0])
+}
+
+// atomicStoreCallStmt requires one expression statement whose one call is a Store
+// of one argument, and returns the nodes the report and the memos name.
+func atomicStoreCallStmt(stmt ast.Stmt) (*ast.ExprStmt, *ast.CallExpr, *ast.SelectorExpr, bool) {
+	expr, ok := stmt.(*ast.ExprStmt)
 	if !ok {
 		return nil, nil, nil, false
 	}
-	call, ok := stmt.X.(*ast.CallExpr)
+	call, ok := expr.X.(*ast.CallExpr)
 	if !ok || call.Ellipsis.IsValid() || len(call.Args) != 1 {
 		return nil, nil, nil, false
 	}
@@ -94,7 +130,55 @@ func atomicStoreBody(body *ast.BlockStmt) (*ast.ExprStmt, *ast.CallExpr, *ast.Se
 	if !ok || selector.Sel.Name != "Store" {
 		return nil, nil, nil, false
 	}
-	return stmt, call, selector, true
+	return expr, call, selector, true
+}
+
+// atomicStoreGuard proves one of the two nil-guarded receiver shapes of the store
+// rule: the store guarded by a positive test, "if h != nil { store }", or the
+// store that follows an early exit, "if h == nil { bare return }; store". Both
+// test the receiver itself against the predeclared nil, with nil on either side,
+// and the test must pass the general nil comparison rule. The proof is
+// conditional: it rests on nil retaining its predeclared meaning, which this file
+// alone cannot state. A guard with an initializer, an else arm, a wrong comparison
+// direction, a test of any object but the receiver, or any other statement in the
+// body is refused. It returns the statement holding the store.
+func (a *analyzer) atomicStoreGuard(list []ast.Stmt, receiver *types.Var) (ast.Stmt, bool) {
+	if len(list) == 0 {
+		return nil, false
+	}
+	branch, ok := list[0].(*ast.IfStmt)
+	if !ok || branch.Init != nil || branch.Else != nil ||
+		branch.Body == nil || len(branch.Body.List) != 1 {
+		return nil, false
+	}
+	binary, ok := branch.Cond.(*ast.BinaryExpr)
+	if !ok {
+		return nil, false
+	}
+	// Exactly one operand is the predeclared nil; the other must be the receiver
+	// itself by object identity, so a parameter, a foreign variable, a field and a
+	// declaration that shadows nil all refuse.
+	tested, ok := a.nilTestOperand(binary)
+	if !ok || a.objectOf(ast.Unparen(tested)) != receiver {
+		return nil, false
+	}
+	if _, ok := a.classifyNilCompare(binary); !ok {
+		return nil, false
+	}
+	if binary.Op == token.NEQ {
+		// The store is the guarded statement, and nothing may follow it.
+		if len(list) != 1 {
+			return nil, false
+		}
+		return branch.Body.List[0], true
+	}
+	// An equal-to-nil test must exit bare; the store runs on the
+	// fall-through path.
+	exit, _ := branch.Body.List[0].(*ast.ReturnStmt)
+	if exit == nil || len(exit.Results) != 0 || len(list) != 2 {
+		return nil, false
+	}
+	return list[1], true
 }
 
 // atomicStoreParameter returns the one parameter object of a field and the element
@@ -346,18 +430,32 @@ func atomicStoreAssumptions(field atomicStoreField) []string {
 	return []string{atomicStoreAssumption}
 }
 
-func atomicStoreDeclarationEvidence(caller string, field atomicStoreField) []string {
-	return []string{
+// atomicStoreDeclarationEvidence states the declaration's facts under either
+// body shape: the guarded shape swaps the bare body fact for the nil test and
+// the one store it admits and adds the constant-time fact the guard forces,
+// while every other fact is identical.
+func atomicStoreDeclarationEvidence(caller string, field atomicStoreField, guarded bool) []string {
+	evidence := []string{
 		"the declaration of " + caller + " is a non-generic method with one pointer receiver on a local struct " +
 			"this file declares, one named pointer parameter and no results",
 		"the receiver is a pointer to the local non-generic named struct, resolved by the checker to the method's " +
 			"own signature receiver",
-		"the entire body is this one statement storing the parameter, on one direct named field of that struct at " +
-			"the checker's own field index",
-		"the field " + field.name + " is declared in this file as " + atomicPath + ".Pointer[" + field.element +
-			"] behind the qualifier this file imports as " + atomicPath,
-		atomicStoreParameterEvidence(field),
 	}
+	if guarded {
+		evidence = append(evidence,
+			"the entire body is one nil test of the receiver itself and at most one store of the parameter, on one "+
+				"direct named field of that struct at the checker's own field index, and performs no other work",
+			"the comparison runs once and the store runs at most once, so even the path that stores nothing costs "+
+				"constant time")
+	} else {
+		evidence = append(evidence,
+			"the entire body is this one statement storing the parameter, on one direct named field of that struct at "+
+				"the checker's own field index")
+	}
+	return append(evidence,
+		"the field "+field.name+" is declared in this file as "+atomicPath+".Pointer["+field.element+
+			"] behind the qualifier this file imports as "+atomicPath,
+		atomicStoreParameterEvidence(field))
 }
 
 // atomicStoreParameterEvidence states the parameter's element match. The imported
@@ -375,9 +473,17 @@ func atomicStoreParameterEvidence(field atomicStoreField) string {
 		"type names, and the one argument is that parameter itself"
 }
 
-func atomicStoreStatementEvidence(field atomicStoreField) []string {
+// atomicStoreStatementEvidence states the statement's facts under either body
+// shape: the guarded shape swaps the whole-body fact for the one the guard
+// admits and claims nothing about the body the guard sits in, while every other
+// fact is identical.
+func atomicStoreStatementEvidence(field atomicStoreField, guarded bool) []string {
+	body := "the entire body is this one statement and performs no other work"
+	if guarded {
+		body = "the nil guard admits this one statement, so the store runs at most once per invocation"
+	}
 	return []string{
-		"the entire body is this one statement and performs no other work",
+		body,
 		"the call is the Store method of the receiver's direct named field " + field.name +
 			", at the checker's own field index",
 		"the receiver and the field are the checker's own objects, so no promoted, nested or foreign field is " +
@@ -419,6 +525,10 @@ func atomicStoreElementEvidence(field atomicStoreField) string {
 
 const atomicStoreDeclarationReason = "the method stores one pointer into one direct atomic field of its " +
 	"receiver in a single statement, so each invocation takes Θ(1) under the conditional atomic store model"
+
+const atomicStoreGuardedDeclarationReason = "the method nil-tests its receiver once and stores one pointer " +
+	"into one direct atomic field of its receiver at most once, so each invocation takes Θ(1) under the " +
+	"conditional atomic store model"
 
 const atomicStoreStatementReason = "the statement stores one pointer into the receiver's own direct atomic " +
 	"field and performs no other work"

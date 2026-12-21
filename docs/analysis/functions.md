@@ -306,6 +306,36 @@ the imported member is a valid type and the store is well typed, on top of the a
 still makes no guarantee about latency, synchronization or the size of the stored type. A mixed
 spelling, a generic index, an unexported member or any other shape earns no bound.
 
+The store rule also reads the two nil-guarded receiver shapes, which guard the same one store with a
+test of the receiver itself against the predeclared nil. Save this example as `guarded.go`.
+
+```go
+package demo
+
+import "sync/atomic"
+
+type Item struct{ Name string }
+
+type Holder struct{ first, second atomic.Pointer[Item] }
+
+func (h *Holder) Set(v *Item) {
+    if h != nil {
+        h.second.Store(v)
+    }
+}
+```
+
+Either `if h != nil { h.second.Store(v) }` or `if h == nil { return }; h.second.Store(v)` qualifies,
+with nil on either side of the test, and the test passes the general nil comparison rule. The tested
+operand must be the receiver itself: a parameter, a foreign variable or a declaration named `nil`
+that shadows the predeclared identifier earns no bound. A guard with an initializer, an else arm, a
+wrong comparison direction, extra work or any other statement earns no bound. The declaration is
+conditional `Θ(1)` under the store assumption plus the one assumption the nil test carries, that the
+predeclared nil is not shadowed by a declaration in another file of the same package; the statement
+and the call carry the store assumption alone. The comparison runs once and the store runs at most
+once, so even the path that stores nothing takes constant time. The imported element form reads the
+same way.
+
 ## Returning a value
 
 ### Constant string returns

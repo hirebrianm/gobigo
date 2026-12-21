@@ -1,6 +1,7 @@
 package analysis_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/hirebrianm/gobigo/internal/analysis"
@@ -495,4 +496,237 @@ func TestAtomicStoreImportedElementRefusesInvalidPrograms(t *testing.T) {
 			}
 		})
 	}
+}
+
+// atomicStoreNilGuardAssumption is the one assumption the nil-guarded shapes add
+// to the store assumption: the predeclared nil is not shadowed by a declaration
+// in another file of the same package, which this analysis cannot read.
+func atomicStoreNilGuardAssumption() string {
+	return "the predeclared nil is not shadowed by a declaration in another file of the " +
+		"same package, which this analysis cannot read"
+}
+
+// wantAtomicStoreGuardedChain is the store chain with the nil assumption the
+// guarded receiver shapes add to the declaration's bound. The statement and the
+// call carry the store assumption alone: the nil assumption qualifies the
+// declaration's bound, not the one store.
+func wantAtomicStoreGuardedChain(t *testing.T, report analysis.Report, src, caller, storeAssumption string) {
+	t.Helper()
+	if !report.ModeledOperation {
+		t.Error("the report does not say a modeled operation was classified")
+	}
+	declaration := wantResult(t, report, src, analysis.TargetFunction, "func (h *Holder) "+caller)
+	statement := wantResult(t, report, src, analysis.TargetStatement, "h.second.Store(v)")
+	// The statement and the call of a bare call statement start at one position.
+	call := atomicAddCallResult(t, report, src, "h.second.Store(v)")
+	if got := describeBound(declaration); got != conditionalBound {
+		t.Errorf("function: bound = %s, want %s\n  reason: %s", got, conditionalBound, declaration.Reason)
+	}
+	want := []string{atomicStoreNilGuardAssumption(), storeAssumption}
+	if got := declaration.Time.Assumptions; !slices.Equal(got, want) {
+		t.Errorf("function: assumptions = %q, want %q", got, want)
+	}
+	for _, result := range []analysis.Result{statement, call} {
+		if got := describeBound(result); got != conditionalBound {
+			t.Errorf("%v: bound = %s, want %s\n  reason: %s", result.Kind, got, conditionalBound, result.Reason)
+		}
+		if got := result.Time.Assumptions; len(got) != 1 || got[0] != storeAssumption {
+			t.Errorf("%v: assumptions = %q, want the store assumption alone", result.Kind, got)
+		}
+	}
+	for _, result := range []analysis.Result{declaration, statement, call} {
+		if result.Space != nil || result.Trips != nil || result.Cumulative != nil {
+			t.Errorf("%v reports a measure the model does not prove", result.Kind)
+		}
+	}
+}
+
+// The two guarded receiver shapes earn the same conditional bound as the bare
+// shape, plus the one assumption the nil test carries. Both spellings of each
+// test are read here: the receiver on the left of the comparison and nil on the
+// right, and the reverse. The if statement keeps the classification the general
+// rules give it.
+func TestAtomicStoreNilGuardedReceiver(t *testing.T) {
+	tests := []struct {
+		name   string
+		method string
+	}{
+		{
+			name:   "a positive test guards the store",
+			method: "func (h *Holder) Set(v *Item) { if h != nil { h.second.Store(v) } }",
+		},
+		{
+			name:   "a reversed positive test guards the store",
+			method: "func (h *Holder) Set(v *Item) { if nil != h { h.second.Store(v) } }",
+		},
+		{
+			name:   "a bare exit leaves the store on the fall-through path",
+			method: "func (h *Holder) Set(v *Item) { if h == nil { return }; h.second.Store(v) }",
+		},
+		{
+			name:   "a reversed bare exit leaves the store on the fall-through path",
+			method: "func (h *Holder) Set(v *Item) { if nil == h { return }; h.second.Store(v) }",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			src := storeFile(tt.method)
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped {
+				t.Fatalf("invalid fixture: %v", report.TypeErrors)
+			}
+			wantAtomicStoreGuardedChain(t, report, src, "Set", atomicStoreExpectedAssumption())
+			declaration := declarationOf(t, report, "Set")
+			for _, evidence := range []string{
+				"the entire body is one nil test of the receiver itself",
+				"the comparison runs once and the store runs at most once",
+			} {
+				if !contains(declaration.Time.Evidence, evidence) {
+					t.Errorf("the declaration's evidence does not state %q: %q", evidence, declaration.Time.Evidence)
+				}
+			}
+			statement := wantResult(t, report, src, analysis.TargetStatement, "h.second.Store(v)")
+			if contains(statement.Time.Evidence, "the entire body is this one statement") {
+				t.Errorf("the statement's evidence claims the whole method is one statement: %q",
+					statement.Time.Evidence)
+			}
+			if !contains(statement.Time.Evidence, "the nil guard admits this one statement") {
+				t.Errorf("the statement's evidence does not state the guard: %q", statement.Time.Evidence)
+			}
+			branch := wantResult(t, report, src, analysis.TargetStatement, "if ")
+			wantUnknown(t, branch, "combines branch costs")
+		})
+	}
+}
+
+// The guarded shapes read an imported element the same way the bare shape does,
+// under both aliases: the store assumption gains the one clause the unloaded
+// import of the element's package forces, and the nil assumption is added on
+// top of it.
+func TestAtomicStoreNilGuardedImportedElement(t *testing.T) {
+	src := atomicLoadFile(`import (
+	a "sync/atomic"
+	buf "bytes"
+)`,
+		"type Holder struct{ first, second a.Pointer[buf.Buffer] }",
+		"func (h *Holder) Set(v *buf.Buffer) { if h != nil { h.second.Store(v) } }")
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("invalid fixture: %v", report.TypeErrors)
+	}
+	wantAtomicStoreGuardedChain(t, report, src, "Set", atomicStoreImportedExpectedAssumption())
+}
+
+// Every one of these fixtures compiles, so each refusal is the model's own.
+// None tests the receiver itself against the predeclared nil in the one
+// direction and shape the guard admits: a parameter or a foreign variable
+// guards instead, an initializer or an else arm accompanies the test, extra
+// work or a following statement joins the body, or the test points the wrong
+// way. Every method declares its receiver as h, so that anchor is the
+// declaration whose bound the model refused.
+func TestAtomicStoreNilGuardedRefusals(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "a parameter guards instead of the receiver",
+			src:  storeFile("func (h *Holder) Set(v *Item) { if v != nil { h.second.Store(v) } }"),
+		},
+		{
+			// The test passes the general nil rule, but it is no test of the
+			// receiver at all.
+			name: "a foreign variable guards instead of the receiver",
+			src: atomicLoadFile(`import a "sync/atomic"`,
+				"type Item struct{ Name string }",
+				"type Holder struct{ first, second a.Pointer[Item] }",
+				"var probe *Item",
+				"func (h *Holder) Set(v *Item) { if probe != nil { h.second.Store(v) } }"),
+		},
+		{
+			name: "an initializer accompanies the test",
+			src:  storeFile("func (h *Holder) Set(v *Item) { if x := h; x != nil { h.second.Store(v) } }"),
+		},
+		{
+			name: "an else arm accompanies the positive test",
+			src:  storeFile("func (h *Holder) Set(v *Item) { if h != nil { h.second.Store(v) } else { h.first.Store(v) } }"),
+		},
+		{
+			name: "a second statement follows the positive test",
+			src:  storeFile("func (h *Holder) Set(v *Item) { if h != nil { h.second.Store(v) }; h.first.Store(v) }"),
+		},
+		{
+			name: "the guarded body performs extra work",
+			src:  storeFile("func (h *Holder) Set(v *Item) { if h != nil { h.second.Store(v); h.first.Store(v) } }"),
+		},
+		{
+			// The equal test must exit bare; storing inside the guard runs the
+			// store on the nil path the test refuses.
+			name: "an equal test stores inside the guard",
+			src:  storeFile("func (h *Holder) Set(v *Item) { if h == nil { h.second.Store(v) } }"),
+		},
+		{
+			// The positive test must guard the store; an early exit followed by
+			// the store is the other shape.
+			name: "a positive test exits bare before the store",
+			src:  storeFile("func (h *Holder) Set(v *Item) { if h != nil { return }; h.second.Store(v) }"),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, tt.src)
+			if report.IllTyped {
+				t.Fatalf("the valid fixture is not well typed: %v", report.TypeErrors)
+			}
+			call := atomicAddCallResult(t, report, tt.src, "h.second.Store(v)")
+			wantUnknown(t, call, "not resolved to a supported operation")
+			wantUnknown(t, wantResult(t, report, tt.src, analysis.TargetFunction, "func (h "),
+				"is not a supported constant-time")
+			if report.ModeledOperation {
+				t.Error("the report says a modeled operation was classified for a refused store")
+			}
+		})
+	}
+}
+
+// A method parameter may be named nil — a legal declaration — so the test
+// compares the receiver against that parameter and not against the predeclared
+// nil. The fixture compiles, so the refusal is the model's own: only the
+// predeclared nil passes the test.
+func TestAtomicStoreNilGuardedRefusesAShadowedNil(t *testing.T) {
+	src := atomicLoadFile(`import a "sync/atomic"`,
+		"type H struct{ y a.Pointer[H] }",
+		"func (h *H) Set(nil *H) { if h != nil { h.y.Store(nil) } }")
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("the valid fixture is not well typed: %v", report.TypeErrors)
+	}
+	call := atomicAddCallResult(t, report, src, "h.y.Store(nil)")
+	wantUnknown(t, call, "not resolved to a supported operation")
+	wantUnknown(t, wantResult(t, report, src, analysis.TargetFunction, "func (h "),
+		"is not a supported constant-time")
+	if report.ModeledOperation {
+		t.Error("the report says a modeled operation was classified for a refused store")
+	}
+}
+
+// A mixed source: the guarded method and the refused method share one file, so
+// neither fate becomes a report-wide verdict. The guarded method earns its
+// bound, the refused method keeps its own unknown results, and the report-wide
+// flag states the one modeled operation.
+func TestAtomicStoreNilGuardedMixedSource(t *testing.T) {
+	src := atomicLoadFile(`import a "sync/atomic"`,
+		"type Item struct{ Name string }",
+		"type Holder struct{ first, second a.Pointer[Item] }",
+		"func (h *Holder) Set(v *Item) { if h != nil { h.second.Store(v) } }",
+		"func (h *Holder) Reset(v *Item) { if h == nil { h.first.Store(v) } }")
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("invalid fixture: %v", report.TypeErrors)
+	}
+	wantAtomicStoreGuardedChain(t, report, src, "Set", atomicStoreExpectedAssumption())
+	call := atomicAddCallResult(t, report, src, "h.first.Store(v)")
+	wantUnknown(t, call, "not resolved to a supported operation")
+	wantUnknown(t, wantResult(t, report, src, analysis.TargetFunction, "func (h *Holder) Reset"),
+		"is not a supported constant-time")
 }
