@@ -581,7 +581,7 @@ constant work. GoBigO assumes the standard signatures of the unloaded
 `strings` package and successful calls with representable results. It
 makes no prediction about allocation or storage reuse.
 
-The rule requires the exact sequence above in a non-generic free function
+The suffix form requires the exact sequence above in a non-generic free function
 with one named `string` parameter and one unnamed `string` result. Both
 assignments must read and write that parameter. An import alias is fine.
 The [fixed suffix](#trimming-a-fixed-prefix-or-suffix) can be a string
@@ -589,3 +589,14 @@ literal or a qualifying named constant. Changing the call order, using a
 variable suffix or shadowing the import falls outside the rule.
 A [constant-time budget](../check.md) stays inconclusive because the
 bound depends on the scan model.
+
+The same scan model applies if the function returns the lowercased text
+directly.
+
+```go
+func lower(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
+```
+
+The function and its return each take **conditional Θ(1 + n)** time.
+The two calls retain their individual unknown bounds. As with `clean`,
+the model makes no prediction about allocation.
