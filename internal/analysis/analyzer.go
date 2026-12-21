@@ -54,6 +54,10 @@ type analyzer struct {
 	// unambiguous qualifier to the path "sync/atomic", which the atomic load rule
 	// needs.
 	bindsAtomicImport bool
+	// bindsUTF8Import indicates that this file's import specifications bind one
+	// unambiguous qualifier to the path "unicode/utf8", which the bounded byte
+	// validator's optional validity rejection needs.
+	bindsUTF8Import bool
 	// atomicFields maps the checker's own field object of every field this file's
 	// struct declarations name to that field's declaration, resolved through the
 	// definition of each field's name, so the atomic load rule can read the
@@ -145,16 +149,15 @@ func newAnalyzer(file syntax.File, ev evidence, scalarLeaves, scanHelpers map[*t
 		cumulative:   map[ast.Node]*Cumulative{},
 	}
 	a.problems = indexProblems(ev)
-	// Both single-file and package analysis build their analyzer here, so the
-	// per-file import bindings the formatted fallback, the fixed affix rule and
-	// the atomic load rule read, and the field index the atomic load rule keys by
-	// the checker's own field object, are taken from this file's own tree and
+	// Import bindings and the field index, keyed by the
+	// checker's own field object, are taken from this file's own tree and
 	// never from another file of the selection. A result holding no tree binds
 	// nothing.
 	if parsed, err := fileTree(file); err == nil {
 		a.bindsFmtImport = bindsImportSpec(parsed, fmtPath)
 		a.bindsStringsImport = bindsImportSpec(parsed, stringAffixPath)
 		a.bindsAtomicImport = bindsImportSpec(parsed, atomicPath)
+		a.bindsUTF8Import = bindsImportSpec(parsed, utf8Path)
 		if a.bindsAtomicImport {
 			a.atomicFields = indexAtomicFields(parsed, a.evidence.defs)
 		}
