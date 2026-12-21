@@ -1,0 +1,247 @@
+package analysis_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/hirebrianm/gobigo/internal/analysis"
+)
+
+// appendCloneBuiltIn is the assumption every append-clone bound carries: the
+// call the shape spells is the language's own append.
+const appendCloneBuiltIn = "append resolves to the built-in"
+
+// TestAppendCloneIsConditionalLinear checks the supported shape in all three
+// scopes the rule records: the declaration, its sole return and the append call
+// each report an independent conditional Θ(1 + symbol) bound over the parameter's
+// byte length, with the dimension the QA byte-length check admits. Both
+// destination forms are covered, including the parameter named n that reserves
+// the first symbol of the closed byte-length set. Every fixture is type-checked
+// before its bound is asserted, no result claims space or any other foreign
+// fact, the report claims no modeled operation, and no reason, evidence slice or
+// assumption slice is shared between the three targets. The nil form's
+// destination conversion is its own expression target and keeps its unknown
+// cost, while the literal form has no extra expression target at all.
+func TestAppendCloneIsConditionalLinear(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		function  string
+		parameter string
+		symbol    string
+		source    string
+		call      string
+		inner     string
+	}{
+		{
+			name: "nil conversion", function: "Snapshot", parameter: "data", symbol: "n",
+			source: "func Snapshot(data []byte) []byte { return append([]byte(nil), data...) }",
+			call:   "append([]byte(nil), data...)", inner: "[]byte(nil)",
+		},
+		{
+			name: "empty literal", function: "Seed", parameter: "data", symbol: "n",
+			source: "func Seed(data []byte) []byte { return append([]byte{}, data...) }",
+			call:   "append([]byte{}, data...)",
+		},
+		{
+			name: "parameter owns n", function: "OwnsN", parameter: "n", symbol: "m",
+			source: "func OwnsN(n []byte) []byte { return append([]byte(nil), n...) }",
+			call:   "append([]byte(nil), n...)", inner: "[]byte(nil)",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := decl(tc.source)
+			checkFixtureClean(t, src)
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped {
+				t.Fatalf("unexpected type errors: %v", report.TypeErrors)
+			}
+			if report.ModeledOperation {
+				t.Error("the report claims a modeled operation")
+			}
+			want := "Θ(1 + " + tc.symbol + ")/conditional"
+			dim := analysis.Dimension{Name: tc.parameter, Symbol: tc.symbol,
+				Definition: tc.symbol + " = len(" + tc.parameter + ") in bytes"}
+			reasons := map[string]bool{}
+			evidence := map[*string]bool{}
+			assumptions := map[*string]bool{}
+			for _, anchor := range []string{"func " + tc.function, "return append", tc.call} {
+				result := resultAt(t, report, src, anchor)
+				b := result.Time
+				if describeBound(result) != want || b.Growth != analysis.GrowthLinear ||
+					b.Dimension != dim || carriesAForeignFact(result) || result.Reason == "" {
+					t.Fatalf("unexpected bound for %q:\n%s", anchor, dumpResults(report))
+				}
+				text := strings.Join(b.Evidence, " ")
+				for _, phrase := range []string{"zero length and zero capacity", "byte-copy model",
+					"still pays the constant setup", dim.Definition} {
+					if !strings.Contains(text, phrase) {
+						t.Fatalf("missing evidence %q for %q:\n%s", phrase, anchor, dumpResults(report))
+					}
+				}
+				joined := strings.Join(b.Assumptions, " | ")
+				for _, phrase := range []string{appendCloneBuiltIn, "predeclared type byte",
+					"completes successfully", "byte-copy cost model"} {
+					if !strings.Contains(joined, phrase) {
+						t.Fatalf("assumptions do not state %q for %q:\n%s", phrase, anchor, dumpResults(report))
+					}
+				}
+				if tc.inner == "" {
+					if len(b.Assumptions) != 3 || strings.Contains(joined, "predeclared nil") {
+						t.Fatalf("the literal form must not carry the nil shadow at %q:\n%s",
+							anchor, dumpResults(report))
+					}
+				} else if len(b.Assumptions) != 4 || !strings.Contains(joined, "predeclared nil") {
+					t.Fatalf("the nil form must carry the nil shadow at %q:\n%s",
+						anchor, dumpResults(report))
+				}
+				if reasons[result.Reason] || evidence[&b.Evidence[0]] || assumptions[&b.Assumptions[0]] {
+					t.Errorf("scope or mutable proof data shared at %q", anchor)
+				}
+				reasons[result.Reason] = true
+				evidence[&b.Evidence[0]] = true
+				assumptions[&b.Assumptions[0]] = true
+			}
+			if tc.inner != "" {
+				inner := resultAt(t, report, src, tc.inner)
+				if inner.Kind != analysis.TargetExpression {
+					t.Errorf("the destination conversion kind = %v, want expression", inner.Kind)
+				}
+				if got := describeBound(inner); got != boundUnknown {
+					t.Errorf("the destination conversion reports %s, want it to stay unknown:\n%s",
+						got, dumpResults(report))
+				}
+			}
+		})
+	}
+}
+
+// checkAppendCloneRefusal asserts the well-typed refusal: the fixture type-checks
+// cleanly, the named declaration reports an unknown cost, and no result anywhere
+// carries the append proof. The clean fixture is what pins each refusal to the
+// rule's own check and not to a type error, and the report-wide scan shows the
+// bound never appears for a shape the rule refuses.
+func checkAppendCloneRefusal(t *testing.T, src, function string) {
+	t.Helper()
+	checkFixtureClean(t, src)
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("fixture should be well typed, but is not: %v", report.TypeErrors)
+	}
+	result := declarationOf(t, report, function)
+	if got := describeBound(result); got != boundUnknown {
+		t.Errorf("%s reports %s, want %s\n  reason: %s", function, got, boundUnknown, result.Reason)
+	}
+	for _, r := range report.Results {
+		if strings.Contains(strings.Join(r.Time.Assumptions, " | "), appendCloneBuiltIn) {
+			t.Errorf("the %s result %q carries the append proof:\n%s", r.Kind, r.Name, dumpResults(report))
+		}
+	}
+}
+
+// TestAppendCloneRefusals covers the well-typed boundaries the rule refuses:
+// each fixture keeps the supported shape except for the one edit named, the
+// checker reports no problem, and the declaration keeps its unknown cost.
+func TestAppendCloneRefusals(t *testing.T) {
+	for _, tc := range []struct{ name, src string }{
+		{"prefilled literal", decl("func F(data []byte) []byte { return append([]byte{0xff}, data...) }")},
+		{"different source", decl("var fallback []byte",
+			"func F(data []byte) []byte { return append([]byte(nil), fallback...) }")},
+		{"conversion of data", decl("func F(data []byte) []byte { return append([]byte(nil), []byte(data)...) }")},
+		{"existing destination", decl("func F(data []byte) []byte { return append(data, data...) }")},
+		{"defined parameter", decl("type Bytes []byte",
+			"func F(data Bytes) []byte { return append([]byte(nil), data...) }")},
+		{"aliased parameter", decl("type Alias = []byte",
+			"func F(data Alias) []byte { return append([]byte(nil), data...) }")},
+		{"defined result", decl("type Bytes []byte",
+			"func F(data []byte) Bytes { return append([]byte(nil), data...) }")},
+		{"rune slice", decl("func F(data []rune) []rune { return append([]rune(nil), data...) }")},
+		{"uint8 result", decl("func F(data []byte) []uint8 { return append([]byte(nil), data...) }")},
+		{"extra work", decl("func F(data []byte) []byte { _ = data; return append([]byte(nil), data...) }")},
+		{"two parameters", decl("func F(data, more []byte) []byte { return append([]byte(nil), data...) }")},
+		{"named result", decl("func F(data []byte) (out []byte) { return append([]byte(nil), data...) }")},
+		{"method receiver", decl("func (d Data) F(data []byte) []byte { return append([]byte(nil), data...) }",
+			"type Data struct{}")},
+		// A string parameter is refused by the parameter's own spelling and
+		// resolution, before the append call is ever read.
+		{"string parameter", decl("func F(s string) []byte { return append([]byte(nil), s...) }")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkAppendCloneRefusal(t, tc.src, "F")
+		})
+	}
+}
+
+// TestAppendCloneBlankFunction refuses the blank declaration name even though
+// the body holds the supported shape.
+func TestAppendCloneBlankFunction(t *testing.T) {
+	checkAppendCloneRefusal(t, decl("func _(data []byte) []byte { return append([]byte(nil), data...) }"), "_")
+}
+
+// TestAppendCloneRealShadowAppend keeps the builtin claim on the checker's
+// object and never on the spelling: a valid variadic function declared as
+// append in the same file shadows the built-in, the call stays well typed, and
+// the rule refuses it instead of trusting the name.
+func TestAppendCloneRealShadowAppend(t *testing.T) {
+	const src = `package demo
+
+func append(dst []byte, src ...byte) []byte { return dst }
+
+func F(data []byte) []byte { return append([]byte(nil), data...) }
+`
+	checkAppendCloneRefusal(t, src, "F")
+}
+
+// TestAppendCloneShadowedNil keeps the nil claim on the predeclared object: a
+// package-level var named nil shadows the predeclared nil, the conversion
+// []byte(nil) stays well typed, and the nil form is refused.
+func TestAppendCloneShadowedNil(t *testing.T) {
+	const src = `package demo
+
+var nil []byte
+
+func F(data []byte) []byte { return append([]byte(nil), data...) }
+`
+	checkAppendCloneRefusal(t, src, "F")
+}
+
+// TestAppendCloneSameBodyControl keeps the claims on the declaration: the file
+// holds one supported declaration and two refusals whose bodies are the
+// identical text, so only what the declaration says decides the bound. The
+// blank name and the defined parameter keep their unknown costs, and the
+// supported sibling keeps its conditional linear bound.
+func TestAppendCloneSameBodyControl(t *testing.T) {
+	const body = "return append([]byte(nil), data...)"
+	src := decl(
+		"type Bytes []byte",
+		"func Snapshot(data []byte) []byte { "+body+" }",
+		"func _(data []byte) []byte { "+body+" }",
+		"func Shaped(data Bytes) []byte { "+body+" }",
+	)
+	checkFixtureClean(t, src)
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("unexpected type errors: %v", report.TypeErrors)
+	}
+	supported := declarationOf(t, report, "Snapshot")
+	if got := describeBound(supported); got != "Θ(1 + n)/conditional" {
+		t.Errorf("Snapshot reports %s, want the conditional linear bound\n  reason: %s", got, supported.Reason)
+	}
+	if dim := supported.Time.Dimension; dim != (analysis.Dimension{
+		Name: "data", Symbol: "n", Definition: "n = len(data) in bytes",
+	}) {
+		t.Errorf("Snapshot dimension = %+v, want the parameter's byte length", dim)
+	}
+	for _, name := range []string{"_", "Shaped"} {
+		if got := describeBound(declarationOf(t, report, name)); got != boundUnknown {
+			t.Errorf("%s reports %s, want %s", name, got, boundUnknown)
+		}
+	}
+}
+
+// TestAppendCloneRefusesIllTyped isolates the malformed input: the operand of
+// the spread is undefined, so the checker reports a problem and the declaration
+// keeps its unknown cost even though the rest of the shape alone looks
+// supported.
+func TestAppendCloneRefusesIllTyped(t *testing.T) {
+	checkGuardIllTyped(t, decl("func F(data []byte) []byte { return append([]byte(nil), missing...) }"), "F")
+}

@@ -542,6 +542,38 @@ For `func Bytes(s string) []byte { return []byte(s) }`, GoBigO reports
 **conditional Θ(1 + n)** with `n = len(s)` in bytes. The same assumptions
 and restrictions apply, including the exact spellings `string` and `[]byte`.
 
+### Copying a byte slice with append
+
+Save this example as `snapshot.go` and run `gobigo explain snapshot.go`.
+
+```go
+package demo
+
+func Snapshot(data []byte) []byte { return append([]byte(nil), data...) }
+func Seed(data []byte) []byte     { return append([]byte{}, data...) }
+```
+
+The idiom copies the whole parameter into a fresh slice. Both destination
+spellings start at zero length and zero capacity, so the `append` writes every
+input byte into the storage it builds and returns that slice.
+
+GoBigO reports **conditional Θ(1 + n)** for the function, the return and the
+`append` call, where `n = len(data)` in bytes. The model assumes `append`
+resolves to the built-in, that no unchecked file shadows `byte`, that the append
+completes successfully with a representable result, and that the byte-copy
+model charges the allocation and copy work linear in the bytes copied. The nil
+form also assumes no unchecked file shadows `nil`. A nil or empty parameter
+still pays the fixed setup. The bound claims no exact capacity, no allocation
+count, no space and no promise about whether the result is nil.
+
+This rule covers a non-generic free function whose one statement returns one
+`append` with exactly two arguments: the spread of its one named plain `[]byte`
+parameter, matched by the checker's own object, and either the conversion
+`[]byte(nil)` of the predeclared nil or the empty literal `[]byte{}`. A
+preexisting destination, a named or aliased slice, a conversion of the
+parameter, a string parameter, extra work and a shadowed `append` stay outside
+this rule.
+
 ### Returning a fixed list literal
 
 Many helpers return a source-fixed list of strings. Save this example as `words.go`
