@@ -50,6 +50,16 @@ type analyzer struct {
 	// bindsStringsImport indicates that this file's import specifications bind one
 	// unambiguous qualifier to the path "strings", which the fixed affix rule needs.
 	bindsStringsImport bool
+	// bindsAtomicImport indicates that this file's import specifications bind one
+	// unambiguous qualifier to the path "sync/atomic", which the atomic load rule
+	// needs.
+	bindsAtomicImport bool
+	// atomicFields maps the checker's own field object of every field this file's
+	// struct declarations name to that field's declaration, resolved through the
+	// definition of each field's name, so the atomic load rule can read the
+	// qualifier the source spells without guessing from a name. Only this file's
+	// own tree contributes, which is what keeps the rule same-file only.
+	atomicFields map[*types.Var]*ast.Field
 	// modeledOperation records whether any operation of an unloaded import
 	// contributed to a conditional bound, through the modeled operations or a
 	// formatted fallback.
@@ -136,17 +146,54 @@ func newAnalyzer(file syntax.File, ev evidence, scalarLeaves, scanHelpers map[*t
 	}
 	a.problems = indexProblems(ev)
 	// Both single-file and package analysis build their analyzer here, so the
-	// per-file import bindings the formatted fallback and the fixed affix rule
-	// read are taken from this file's own tree and never from another file of the
-	// selection. A result holding no tree binds nothing.
+	// per-file import bindings the formatted fallback, the fixed affix rule and
+	// the atomic load rule read, and the field index the atomic load rule keys by
+	// the checker's own field object, are taken from this file's own tree and
+	// never from another file of the selection. A result holding no tree binds
+	// nothing.
 	if parsed, err := fileTree(file); err == nil {
 		a.bindsFmtImport = bindsImportSpec(parsed, fmtPath)
 		a.bindsStringsImport = bindsImportSpec(parsed, stringAffixPath)
+		a.bindsAtomicImport = bindsImportSpec(parsed, atomicPath)
+		if a.bindsAtomicImport {
+			a.atomicFields = indexAtomicFields(parsed, a.evidence.defs)
+		}
 	}
 	if candidates := a.index(file.Nodes); candidates > 0 {
 		a.results = make([]Result, 0, candidates)
 	}
 	return a
+}
+
+// indexAtomicFields maps the checker's own field object of every field this
+// file's struct declarations name to that field's declaration. Each name is
+// resolved through the checker's definition, so the key is the field a selection
+// denotes and never that name's spelling: the names of one grouped declaration
+// each resolve to their own field object, all holding that one declaration. A
+// blank or embedded name declares no keyed object, and a struct in another file
+// of the selection contributes nothing, which is what keeps the atomic load rule
+// same-file only.
+func indexAtomicFields(parsed *ast.File, defs map[*ast.Ident]types.Object) map[*types.Var]*ast.Field {
+	index := map[*types.Var]*ast.Field{}
+	ast.Inspect(parsed, func(n ast.Node) bool {
+		structure, ok := n.(*ast.StructType)
+		if !ok || structure == nil || structure.Fields == nil {
+			return true
+		}
+		for _, field := range structure.Fields.List {
+			for _, name := range field.Names {
+				if name.Name == "_" {
+					continue
+				}
+				object, ok := defs[name].(*types.Var)
+				if ok && object != nil {
+					index[object] = field
+				}
+			}
+		}
+		return true
+	})
+	return index
 }
 
 // fileTree returns the file's own *ast.File from its discovery result.
