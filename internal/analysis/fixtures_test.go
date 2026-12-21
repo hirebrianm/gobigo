@@ -178,8 +178,13 @@ func Shadowed(xs []int) int {
 	})
 }
 
-// Comparing two variable strings may scan their contents. Concatenation
-// can copy both strings. Neither operation has a fixed literal bound here.
+// Comparing two variable strings may scan their contents, so it carries no
+// fixed bound here. A bare join of two string parameters is a different matter:
+// both inputs occur, the source fixes the joins, and the full-materialization
+// assumption charges the result even when an input is empty, so the declaration
+// and its return take conditional Θ(1 + n + m) over the two byte lengths in
+// parameter order. The + tree itself carries no bound of the rule's own and
+// keeps the ordinary unknown outcome.
 func TestStringWorkIsConservative(t *testing.T) {
 	const src = `package demo
 
@@ -200,9 +205,11 @@ func Join(s, t string) string {
 		{kind: analysis.TargetExpression, anchor: "s == t",
 			bound: boundUnknown, reason: "s is not a resolved fixed-width scalar"},
 		{kind: analysis.TargetFunction, name: "Join", anchor: "func Join",
-			bound: boundUnknown, reason: "not a supported constant-time function"},
+			bound: "Θ(1 + n + m)/conditional", certainty: analysis.CertaintyConditional,
+			assumptions: 3, reason: "joins both string parameters"},
 		{kind: analysis.TargetStatement, anchor: "return s + t",
-			bound: boundUnknown, reason: "s is not a resolved fixed-width scalar"},
+			bound: "Θ(1 + n + m)/conditional", certainty: analysis.CertaintyConditional,
+			assumptions: 3, reason: "hands back the concatenation"},
 		{kind: analysis.TargetExpression, anchor: "s + t",
 			bound: boundUnknown, reason: "s is not a resolved fixed-width scalar"},
 	})

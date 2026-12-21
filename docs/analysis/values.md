@@ -544,6 +544,28 @@ at least one constant part must be nonempty. Parentheses can group joins
 on either side. The rule excludes `s + ""`, mutable variables, calls and
 conversions.
 
+The same model covers joins with two string parameters. Save the
+following example as `join.go` and run `gobigo explain join.go`.
+
+```go
+package demo
+
+func Join(n, m string) string { return m + "." + n }
+func Dynamic(s, t string) string { return s + t + s }
+```
+
+`Join` and its return take **conditional Θ(1 + p + q)** time. The sizes
+follow parameter order, so `p = len(n)` and `q = len(m)` in bytes.
+`Dynamic` repeats `s` and produces `2n + m` bytes for `n = len(s)` and
+`m = len(t)`. Its time is **conditional Θ(1 + n + m)**.
+
+Both parameters must appear at least once. They can be declared together
+or separately. Every input byte contributes to the result, and the source
+fixes the number of occurrences and the depth of the joins. The model
+assumes the full result is copied even for `s + t` when one input is
+empty. Two empty inputs still incur constant setup work. Calls, conversions,
+mutable variables, a third parameter and named results fall outside the rule.
+
 GoBigO makes no prediction about allocation or storage reuse. A
 [constant-time budget](../check.md) stays inconclusive because the time
 bound depends on the byte-copy model.
