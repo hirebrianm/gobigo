@@ -325,6 +325,33 @@ For `func Bytes(s string) []byte { return []byte(s) }`, GoBigO reports
 **conditional Θ(1 + n)** with `n = len(s)` in bytes. The same assumptions
 and restrictions apply, including the exact spellings `string` and `[]byte`.
 
+### Returning a fixed list literal
+
+Many helpers return a source-fixed list of strings. Save this example as `words.go`
+and run `gobigo explain words.go`.
+
+```go
+package demo
+
+func words() []string { return []string{"a", "b"} }
+```
+
+GoBigO reports **conditional Θ(1)** for the function and its return. The literal
+is fixed by the source: every element is a checked string literal, a checked string
+constant or one of the function's own `string` parameters, and the construction
+copies one fixed-size string descriptor per element without scanning the string's
+bytes. The constant term also covers the setup an empty literal pays, so
+`return []string{}` carries the same bound.
+
+The bound assumes the construction succeeds and that an explicit cost model charges
+at most constant work per element plus the setup. It claims no promise about how
+Go allocates or grows storage.
+
+The rule reads the exact spellings `string` and `[]string` for the parameters and
+the single unnamed result, and it admits zero or more named parameters. Methods,
+generic functions, aliased or defined spellings, keyed literal elements, calls,
+conversions, global variables and computed elements stay outside this rule.
+
 ### Direct returns of existing values
 
 Returning a slice passes its descriptor. The number of elements makes no difference to
