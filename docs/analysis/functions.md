@@ -233,6 +233,66 @@ The call, return and declaration are conditional `Θ(1)`. The model assumes a va
 standard imported signature and fixed work per load. It makes no guarantee about latency or
 synchronization.
 
+### A modeled atomic pointer load
+
+Save this example as `holder.go`.
+
+```go
+package demo
+
+import "sync/atomic"
+
+type Item struct{ Name string }
+
+type Holder struct{ first, second atomic.Pointer[Item] }
+
+func (h *Holder) Get() *Item { return h.second.Load() }
+```
+
+The pointer load rule mirrors the load rule above: one pointer receiver on a local, non-generic struct, no
+parameters, one unnamed pointer result, and a body of the single return of `Load`, with no arguments, on
+one direct, named, non-embedded field declared as `atomic.Pointer[T]`. The type the index names must be one
+and the same as the type the result points to, spelled the same way on both sides: either one local,
+non-generic struct or one exported member of an imported package, the latter matched through the checker's
+own recorded import binding and the exported member name, since the unloaded import leaves the member with
+no resolvable type. Import aliases are allowed. A local type alias on either side, a promoted field,
+a value receiver or another object's field falls outside this rule.
+
+The declaration, return and call are conditional `Θ(1)`, assuming a valid receiver, the standard
+imported signature and fixed work per pointer load. For an imported pointee, the model also assumes
+that the member is a valid type and the load type-checks. The bound makes no guarantee about
+latency, synchronization or the size of the pointee.
+
+The pointer load rule also reads one nil-guarded receiver shape, which exits on a nil receiver and
+loads on the fall-through path. Save this example as `guarded.go`.
+
+```go
+package demo
+
+import "sync/atomic"
+
+type Item struct{ Name string }
+
+type Holder struct{ first, second atomic.Pointer[Item] }
+
+func (h *Holder) Get() *Item {
+    if h == nil {
+        return nil
+    }
+    return h.second.Load()
+}
+```
+
+The guard must test the receiver itself against the predeclared nil, with nil on either side, and
+must pass the general nil comparison rule. Its body must be the one `return nil`. An initializer, an
+else arm, the opposite comparison direction, a bare return, another pointer or a declaration named
+`nil` that shadows the predeclared identifier earns no bound, and neither does the shape behind a
+scalar result, which cannot return the predeclared nil. The declaration is conditional `Θ(1)` under
+the load assumption plus the one assumption the nil test carries, that the predeclared nil is not
+shadowed by a declaration in another file of the same package. The final return and call carry the
+load assumption alone. The comparison runs once and at most one load runs, so even the path that
+loads nothing takes constant time.
+
 ### A modeled atomic increment
 
 Save this example as `counter.go`.
@@ -254,6 +314,87 @@ method. A promoted field, a value receiver, an ambiguous import, another delta, 
 or any other shape earns no bound. The declaration, statement and call are conditional `Θ(1)`,
 assuming a valid receiver, the standard imported signature and fixed work per add, and making no
 guarantee about latency or synchronization.
+
+### A modeled atomic pointer store
+
+Save this example as `holder.go`.
+
+```go
+package demo
+
+import "sync/atomic"
+
+type Item struct{ Name string }
+
+type Holder struct{ first, second atomic.Pointer[Item] }
+
+func (h *Holder) Set(v *Item) { h.second.Store(v) }
+```
+
+The store rule mirrors the increment rule above: one pointer receiver on a local, non-generic struct, one
+named pointer parameter, no results, and a body of the single statement `h.second.Store(v)`, where the one
+argument is that parameter and the field is one direct, named, non-embedded field declared as
+`atomic.Pointer[T]`. The type the index names and the type the parameter points to must be one and the
+same local, non-generic struct this package declares, and the field itself must be one this file
+declares. A promoted field, a value receiver, an alias on either side, another object's field, a
+grouped parameter list or any other shape earns no bound. The declaration, statement and call are
+conditional `Θ(1)`, assuming a valid receiver, the standard imported signature and fixed work per
+pointer store, and making no guarantee about latency, synchronization or the size of the stored type.
+
+The element may also be one exported member of an imported package, spelled the same way on both
+sides. Save this example as `buffer.go`.
+
+```go
+package demo
+
+import (
+    "bytes"
+    "sync/atomic"
+)
+
+type Holder struct{ first, second atomic.Pointer[bytes.Buffer] }
+
+func (h *Holder) Set(v *bytes.Buffer) { h.second.Store(v) }
+```
+
+Both sides must be simple selectors over the same exported member, and the qualifier both sides spell
+must resolve to one recorded package binding. That binding is the checker's own import binding,
+compared by identity and never by a resolved type, because the unloaded import leaves the member with
+no type on either side. The import of the element's package must be the file's one unambiguous binding
+of that path, so a second alias of the package refuses even when both sides agree. The model assumes
+the imported member is a valid type and the store is well typed, on top of the assumptions above, and
+still makes no guarantee about latency, synchronization or the size of the stored type. A mixed
+spelling, a generic index, an unexported member or any other shape earns no bound.
+
+The store rule also reads the two nil-guarded receiver shapes, which guard the same one store with a
+test of the receiver itself against the predeclared nil. Save this example as `guarded.go`.
+
+```go
+package demo
+
+import "sync/atomic"
+
+type Item struct{ Name string }
+
+type Holder struct{ first, second atomic.Pointer[Item] }
+
+func (h *Holder) Set(v *Item) {
+    if h != nil {
+        h.second.Store(v)
+    }
+}
+```
+
+Either `if h != nil { h.second.Store(v) }` or `if h == nil { return }; h.second.Store(v)` qualifies,
+with nil on either side of the test, and the test passes the general nil comparison rule. The tested
+operand must be the receiver itself: a parameter, a foreign variable or a declaration named `nil`
+that shadows the predeclared identifier earns no bound. A guard with an initializer, an else arm, a
+wrong comparison direction, extra work or any other statement earns no bound. The declaration is
+conditional `Θ(1)` under the store assumption plus the one assumption the nil test carries, that the
+predeclared nil is not shadowed by a declaration in another file of the same package; the statement
+and the call carry the store assumption alone. The comparison runs once and the store runs at most
+once, so even the path that stores nothing takes constant time. The imported element form reads the
+same way.
 
 ## Returning a value
 
