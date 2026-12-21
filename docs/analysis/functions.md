@@ -459,6 +459,60 @@ take **Θ(1)** time, conditional on `string` referring to the predeclared type.
 The same rule covers a function with one string parameter and the same direct
 return.
 
+### Formatting bytes as hex
+
+Save this example as `hex.go` and run `gobigo explain hex.go`.
+
+```go
+package demo
+
+import "fmt"
+
+func Hex(h [32]byte) string { return fmt.Sprintf("%x", h) }
+func Encode(b []byte) string { return fmt.Sprintf("%X", b) }
+func Tag(s string) string { return fmt.Sprintf("%x", s) }
+```
+
+GoBigO reports **conditional Θ(1)** for the function, the return and the call
+of the array form. The length is any nonnegative integer literal fixed in the
+source, including `0`, and the format must decode to exactly `%x` or `%X`. The
+literal length fixes the number of bytes the call reads, each byte contributes
+exactly two hex digits, and the per-byte work and the setup are bounded, so the
+total work is constant. Passing the parameter copies a fixed-size array and
+returning the result copies a fixed-size string descriptor, and the call pays
+its setup even for a zero-length array.
+
+The same rule covers one plain `[]byte` or one predeclared `string` parameter,
+whose length no source literal fixes. `Encode` and `Tag` each report
+**conditional Θ(1 + n)** for the function, the return and the call, where `n`
+is `len(b)` or `len(s)` in bytes. Each input byte produces two hex digits,
+so writing the output takes at least linear work. For example, a three-byte
+rune contributes six digits. The model charges
+bounded work per input byte and per output digit, and a nil slice or an empty
+string still pays the call's setup, so the constant term covers the empty case.
+
+Both bounds assume the standard `fmt.Sprintf` behavior for this exact format,
+even though `fmt` is not loaded, and that the call completes successfully and
+materializes a result that fits the string representation. All three forms
+assume no unchecked file shadows `string`. The array and slice forms also
+assume no unchecked file shadows `byte`. These bounds make no allocation
+or space guarantee.
+
+The formatting rule covers a non-generic free function whose one statement returns one
+direct `fmt.Sprintf` call with the exact format and the parameter itself.
+The checker must resolve the names in `[K]byte`, `[]byte` or `string` to
+their predeclared meanings. Methods, user-defined types and aliases, lengths
+written as named constants, conversions, other values, other verbs and any
+extra work stay outside this rule.
+
+For a plain `[]byte` parameter, the same **conditional Θ(1 + n)** bound
+applies to `func Hex(b []byte) string { return hex.EncodeToString(b) }`,
+its return and the call. The qualifier must refer to `encoding/hex`.
+The analyzer assumes the standard behavior of this unloaded package,
+successful materialization of a representable result, and no shadowing of
+`byte` or `string` in unchecked files. Each input byte produces two hex
+digits at bounded cost per digit. Even a nil slice pays the fixed setup.
+
 ### Converting a byte slice to a string
 
 Save this example as `text.go` and run `gobigo explain text.go`.

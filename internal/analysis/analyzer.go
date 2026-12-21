@@ -68,6 +68,10 @@ type analyzer struct {
 	// unambiguous qualifier to the path "unicode/utf8", which the bounded byte
 	// validator's optional validity rejection needs.
 	bindsUTF8Import bool
+	// bindsHexImport indicates that this file's import specifications bind one
+	// unambiguous qualifier to the path "encoding/hex", which the hex encode
+	// wrapper needs.
+	bindsHexImport bool
 	// atomicFields maps the checker's own field object of every field this file's
 	// struct declarations name to that field's declaration, resolved through the
 	// definition of each field's name, so the atomic load rule can read the
@@ -177,6 +181,7 @@ func newAnalyzer(file syntax.File, ev evidence, scalarLeaves, scanHelpers map[*t
 		a.bindsStringsImport = bindsImportSpec(parsed, stringAffixPath)
 		a.bindsAtomicImport = bindsImportSpec(parsed, atomicPath)
 		a.bindsUTF8Import = bindsImportSpec(parsed, utf8Path)
+		a.bindsHexImport = bindsImportSpec(parsed, hexEncodePath)
 		if a.bindsAtomicImport {
 			a.atomicFields = indexAtomicFields(parsed, a.evidence.defs)
 			a.atomicFile = parsed
