@@ -34,6 +34,16 @@ func (a *analyzer) composeValueReturn(declaration *ast.FuncDecl) (classification
 	if len(closing.Results) != 1 {
 		return classification{}, false
 	}
+	// The imported pointer getter returns one direct field of its receiver that
+	// declares a pointer to one exported member of an imported package. No
+	// import is ever loaded, so the member has no type on either side: the proof
+	// matches the one shared recorded qualifier binding and the exported member
+	// name, never a resolved type, and the bound is conditional. The proof
+	// records its own return memo, so it lands only on success. See
+	// importedPointerGetterProof.
+	if proof, ok := a.importedPointerGetterProof(declaration, function, closing); ok {
+		return proof, true
+	}
 	// The empty literal is the zero-value construction: the sole return of a
 	// parameterless free function, T{} or &T{}, with T the exact local named
 	// struct the single unnamed result declares. The proof runs before the
@@ -97,6 +107,119 @@ func (a *analyzer) composeValueReturn(declaration *ast.FuncDecl) (classification
 	a.statements[closing] = proof
 	return proof, true
 }
+
+// importedPointerGetterProof proves one single return of one direct field that
+// declares a pointer to one exported member of an imported package: a named
+// nonblank method on a named nonblank pointer receiver of a local non-generic
+// struct, zero arguments, one unnamed result, reading the field off the
+// receiver object itself. No import is ever loaded, so the member has no type
+// on either side and no go/types component is read or compared: the match is
+// the one shared recorded qualifier binding and the exported member name, on
+// the result's and the same-file field's own star-over-selector spelling. The
+// bound is conditional: the model assumes the member is a valid type and the
+// return is well typed, and claims no resolved type. Each target gets its own
+// assumption slice, and the report records the modeled operation only once the
+// whole proof holds.
+func (a *analyzer) importedPointerGetterProof(declaration *ast.FuncDecl, function *types.Func,
+	closing *ast.ReturnStmt) (classification, bool) {
+	if declaration.Recv == nil || len(declaration.Recv.List) != 1 || declaration.Name.Name == "_" {
+		return classification{}, false
+	}
+	if function.Signature().Params().Len() != 0 {
+		return classification{}, false
+	}
+	results := declaration.Type.Results
+	if results == nil || len(results.List) != 1 || len(results.List[0].Names) != 0 {
+		return classification{}, false
+	}
+	selector, ok := starOperand(results.List[0].Type)
+	if !ok {
+		return classification{}, false
+	}
+	element, ok := a.atomicStoreImportedElement(selector)
+	if !ok {
+		return classification{}, false
+	}
+	receiver, structure, ok := a.atomicReceiver(declaration)
+	if !ok {
+		return classification{}, false
+	}
+	field, ok := closing.Results[0].(*ast.SelectorExpr)
+	if !ok {
+		return classification{}, false
+	}
+	base, ok := field.X.(*ast.Ident)
+	if !ok || a.objectOf(base) != receiver {
+		return classification{}, false
+	}
+	member, declared, ok := a.directAtomicFieldObject(field, structure)
+	if !ok {
+		return classification{}, false
+	}
+	spell, ok := starOperand(declared.Type)
+	if !ok {
+		return classification{}, false
+	}
+	if !a.atomicImportedFieldElement(spell, element) {
+		return classification{}, false
+	}
+	a.modeledOperation = true
+	match := importedPointerField{name: member.Name(), member: element.member, path: element.path}
+	a.statements[closing] = conditionalConstant(importedPointerGetterReturnEvidence(match),
+		[]string{importedPointerGetterAssumption}, importedPointerGetterReturnReason)
+	return conditionalConstant(importedPointerGetterDeclarationEvidence(match),
+		[]string{importedPointerGetterAssumption}, importedPointerGetterDeclarationReason), true
+}
+
+// importedPointerGetterAssumption states what the one unloaded import forces on
+// the getter: the member has no resolvable type on either side, so the model
+// assumes the member is a valid type and the return is well typed, copying one
+// fixed-size pointer without traversing the value the pointer refers to. It
+// claims no resolved type for the member.
+const importedPointerGetterAssumption = "the import of the pointer's package was not loaded, so the model assumes " +
+	"the exported member is a valid type and the return is well typed, copying one fixed-size pointer and " +
+	"traversing nothing the pointer refers to, and claims no resolved type for the member"
+
+// importedPointerGetterDeclarationEvidence states the declaration's facts: the
+// shape, the direct field it reads and the one match both sides share. The
+// match entry states what was checked — the one shared recorded qualifier
+// binding and the exported member name — and never claims a resolved type,
+// which the unloaded import leaves unestablished.
+func importedPointerGetterDeclarationEvidence(pointer importedPointerField) []string {
+	return []string{
+		"the entire body is one return and performs no other work",
+		"the receiver is a pointer to a non-generic struct this package declares, the method takes no " +
+			"arguments and declares one unnamed result",
+		"the returned expression is one direct field of that struct at the checker's own field index, read " +
+			"off the receiver object itself",
+		"the field " + pointer.name + " is declared in this file as a pointer to " + pointer.member +
+			", the one exported member of the package this file imports under the import path " + pointer.path,
+		"the result and the field declare the same one exported member, matched by the one shared recorded " +
+			"qualifier binding and the exported member name rather than by a resolved type",
+		"the return copies one fixed-size pointer and traverses nothing the pointer refers to",
+	}
+}
+
+// importedPointerGetterReturnEvidence states the return's own facts: the one
+// read it performs, the direct field it reads and the one match it rests on.
+func importedPointerGetterReturnEvidence(pointer importedPointerField) []string {
+	return []string{
+		"the entire body is this one return and performs no other work",
+		"the returned expression is one direct field of the receiver at the checker's own field index, so " +
+			"no promoted, nested or foreign field is read",
+		"the field declares the same one exported member " + pointer.member + " of the package this file " +
+			"imports under the import path " + pointer.path + ", matched by the one shared recorded qualifier " +
+			"binding and the exported member name rather than by a resolved type",
+		"the return copies one fixed-size pointer and traverses nothing the pointer refers to",
+	}
+}
+
+const importedPointerGetterDeclarationReason = "the method returns one pointer to an exported member of an " +
+	"imported package from one direct field of its receiver in a single return, so each invocation takes " +
+	"Θ(1) under the conditional imported pointer getter model"
+
+const importedPointerGetterReturnReason = "the statement returns one pointer to an exported member of an " +
+	"imported package from the receiver's own direct field and performs no other work"
 
 // elementReturnProof proves one single return of an element of an existing
 // slice. The slot validation the guard rule and the fixed-list rule share runs

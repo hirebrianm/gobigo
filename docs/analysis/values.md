@@ -229,6 +229,19 @@ and the assignment is well typed. This rule requires a named method with
 one assignment. It excludes promoted fields, pointer aliases, guards,
 returned receivers and duplicate imports of the same package.
 
+The getter form reads the same field back. Add this to `reader.go`:
+
+```go
+func (h *Holder) Get() *s.Reader { return h.second }
+```
+
+`Get` and its return take **conditional Θ(1)** time. The return copies one
+pointer regardless of the size of the value it points to, and GoBigO matches
+the import binding and exported name on both sides under the same assumption.
+The body must be exactly that one return of the direct field: a nil-guarded
+getter, a value receiver, a foreign base, a promoted field and any extra
+argument or statement stay outside the rule.
+
 A setter can also store a callback in a direct field of the same function
 type. Save this as `callback.go` and run `gobigo explain callback.go`.
 
