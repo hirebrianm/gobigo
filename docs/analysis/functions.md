@@ -207,6 +207,32 @@ bits.go
     imports were not loaded: math/bits
 ```
 
+### A modeled atomic load
+
+Save this example as `counter.go`.
+
+```go
+package demo
+
+import "sync/atomic"
+
+type Counter struct{ x, y atomic.Uint64 }
+
+func (c *Counter) Count() uint64 { return c.y.Load() }
+```
+
+The file must import `sync/atomic` once, in the default or an explicit alias form. The method must
+have a pointer receiver on a local, non-generic struct declared in this file, take no parameters and
+return one unnamed predeclared type matching the field's atomic type. The whole body must be the
+single return of `Load`, with no arguments, on one direct, named, non-embedded field the source
+declares as `atomic.Bool`, `atomic.Int32`, `atomic.Int64`, `atomic.Uint32`, `atomic.Uint64` or
+`atomic.Uintptr`. A promoted field, a value receiver, an ambiguous import or any other shape earns
+no bound.
+
+The call, return and declaration are conditional `Θ(1)`. The model assumes a valid receiver, the
+standard imported signature and fixed work per load. It makes no guarantee about latency or
+synchronization.
+
 ## Returning a value
 
 ### Constant string returns
