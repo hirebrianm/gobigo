@@ -150,7 +150,7 @@ func (a *analyzer) classifyDeclaration(funcDecl *ast.FuncDecl) classification {
 		a.composeBoundedBytes, a.composeStringConst, a.composeStringAffixLogic, a.composeValueReturn,
 		a.composeStringConversion, a.composeForwardedScan, a.composeStringRange,
 		a.composeIntervalSearch, a.composeStringConcat, a.composeStringTrim,
-		a.composeStringNormalize, a.composeAtomicLoad}
+		a.composeStringNormalize, a.composeStringSplit, a.composeAtomicLoad}
 	for _, lift := range lifts {
 		if lifted, ok := lift(funcDecl); ok {
 			return lifted

@@ -600,3 +600,37 @@ func lower(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 The function and its return each take **conditional Θ(1 + n)** time.
 The two calls retain their individual unknown bounds. As with `clean`,
 the model makes no prediction about allocation.
+
+### Splitting a string
+
+A wrapper that returns one `strings.Split` call over a source-fixed nonempty
+separator takes conditional **Θ(1 + n)** time for the function and its
+return.
+
+```go
+package demo
+
+import "strings"
+
+func Fields(s string) []string { return strings.Split(s, ",") }
+```
+
+Save this as `split.go` and run `gobigo explain split.go`. For `"a,b,c"`,
+`Fields` returns three pieces. Empty input produces one empty piece, and
+adjacent separators leave an empty piece between them. For `n = len(s)` bytes the result holds
+at most `n + 1` pieces. GoBigO assumes the standard signature of the unloaded
+`strings` package, a successful call with a representable result, a scan of
+the input with bounded work per byte for the fixed separator and bounded work
+per piece. The call keeps its own unknown bound, and the model makes no
+prediction about allocation, storage reuse or how the pieces are held.
+
+The rule covers a non-generic free function with one named `string` parameter
+and one unnamed `[]string` result whose only statement returns the call. The
+first argument must be the parameter itself. The separator must be a string
+literal or a constant of untyped `string`, `string` or an alias of `string`,
+and it must be nonempty. A variable, a computed or converted argument, an
+empty constant and a constant of another type stay unknown. A named result,
+a defined slice type, a receiver, type parameters, a variadic or grouped
+parameter and extra work fall outside the rule. A
+[constant-time budget](../check.md) stays inconclusive because the bound
+depends on the scan model.
