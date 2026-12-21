@@ -115,7 +115,7 @@ type Fact struct {
 // Supported requires an established bound, a recognized growth class and
 // nonblank evidence. [FactOf] checks the original expression and dimensions.
 func (f Fact) Supported() bool {
-	if !f.Established || !hasEvidence(f.Evidence) {
+	if !f.Established || !nonblankEntries(f.Evidence) {
 		return false
 	}
 	switch f.Growth {
@@ -396,7 +396,7 @@ func factOf(bound analysis.Bound) Fact {
 	}
 	// An empty evidence list names nothing behind the bound, and a blank entry
 	// names no rule. This is the whole of the evidence test.
-	if !hasEvidence(bound.Evidence) {
+	if !nonblankEntries(bound.Evidence) {
 		return Fact{}
 	}
 	// Outstanding assumptions prevent a conclusive verdict.
@@ -467,17 +467,19 @@ func factOf(bound analysis.Bound) Fact {
 		}
 	case analysis.GrowthSequentialRanges:
 		// A sum of two complete traversals is compared as linear, and both sizes
-		// still travel on the fact unchanged.
-		if !sequentialDimensionConsistent(bound) {
-			return Fact{}
+		// still travel on the fact unchanged. The same sum also admits two byte
+		// lengths, but only conditionally, so the assumptions that form rests on
+		// keep it from ever being established and no budget decides on it.
+		if sequentialDimensionConsistent(bound) {
+			return Fact{
+				Growth:         GrowthLinear,
+				Established:    established,
+				Evidence:       bound.Evidence,
+				Dimension:      bound.Dimension,
+				InnerDimension: bound.InnerDimension,
+			}
 		}
-		return Fact{
-			Growth:         GrowthLinear,
-			Established:    established,
-			Evidence:       bound.Evidence,
-			Dimension:      bound.Dimension,
-			InnerDimension: bound.InnerDimension,
-		}
+		return Fact{}
 	default:
 		return Fact{}
 	}
@@ -485,18 +487,27 @@ func factOf(bound analysis.Bound) Fact {
 
 // twoLengthsConsistent checks the two sizes both two-size classes state and never
 // the formula. Each parameter is a real identifier, the symbols are the ones the
-// shared selection picks for that pair, and each definition is built from its own
-// parameter. The caller checks the expression.
+// shared selection picks for that pair, and each definition is the slice length of
+// its own parameter. The caller checks the expression.
 func twoLengthsConsistent(bound analysis.Bound) bool {
+	if !twoLengthNamesConsistent(bound) {
+		return false
+	}
 	outer, inner := bound.Dimension, bound.InnerDimension
-	if outer.Name == inner.Name {
+	return sliceLengthConsistent(outer) && sliceLengthConsistent(inner)
+}
+
+// twoLengthNamesConsistent checks the name and symbol half that every two-size
+// form shares: two distinct parameters, each a real non-blank Go identifier,
+// carrying the first two symbols the shared selection picks for the pair. The
+// caller checks each definition.
+func twoLengthNamesConsistent(bound analysis.Bound) bool {
+	outer, inner := bound.Dimension, bound.InnerDimension
+	if !namedSize(outer.Name) || !namedSize(inner.Name) || outer.Name == inner.Name {
 		return false
 	}
 	chosen := analysis.NestedSymbols(outer.Name, inner.Name)
-	if outer.Symbol != chosen[0] || inner.Symbol != chosen[1] {
-		return false
-	}
-	return lengthDimensionConsistent(outer) && lengthDimensionConsistent(inner)
+	return outer.Symbol == chosen[0] && inner.Symbol == chosen[1]
 }
 
 // nestedDimensionConsistent checks both lengths, their order and the full product
@@ -509,22 +520,50 @@ func nestedDimensionConsistent(bound analysis.Bound) bool {
 	return bound.Expression == analysis.NestedExpression(outer.Symbol, inner.Symbol)
 }
 
-// sequentialDimensionConsistent checks both lengths, their order, and the full
-// sum formula, so a product over the same two parameters is refused here.
+// sequentialDimensionConsistent checks the pair's names and symbols once and the
+// full sum formula once, so a product over the same two parameters is refused
+// here. Both sizes then state either their slice length or their byte length, and
+// a slice length beside a byte length fails both definitions, so the two sizes
+// never mix. The byte form is admitted only under the conditional certainty and
+// the stated assumptions that keep it from ever being established.
 func sequentialDimensionConsistent(bound analysis.Bound) bool {
-	if !twoLengthsConsistent(bound) {
+	outer, inner := bound.Dimension, bound.InnerDimension
+	if !twoLengthNamesConsistent(bound) {
 		return false
 	}
-	return bound.Expression == analysis.SequentialExpression(bound.Dimension.Symbol, bound.InnerDimension.Symbol)
+	if bound.Expression != analysis.SequentialExpression(outer.Symbol, inner.Symbol) {
+		return false
+	}
+	sliceOuter, sliceInner := lengthDefinition(outer), lengthDefinition(inner)
+	if outer.Definition == sliceOuter && inner.Definition == sliceInner {
+		return true
+	}
+	return bound.Certainty == analysis.CertaintyConditional && nonblankEntries(bound.Assumptions) &&
+		outer.Definition == sliceOuter+byteDefinitionSuffix && inner.Definition == sliceInner+byteDefinitionSuffix
 }
+
+// sliceLengthConsistent reports the exact slice-length definition a dimension
+// states for its own parameter. The caller has already verified the name, so this
+// checks the definition alone and the byte form is that same definition plus its
+// suffix rather than a second spelling of it.
+func sliceLengthConsistent(dimension analysis.Dimension) bool {
+	return dimension.Definition == lengthDefinition(dimension)
+}
+
+// lengthDefinition is the exact definition a slice length over the dimension's own
+// parameter states.
+func lengthDefinition(dimension analysis.Dimension) string {
+	return dimension.Symbol + " = len(" + dimension.Name + ")"
+}
+
+// byteDefinitionSuffix is what a byte-length definition adds to the slice-length
+// definition of the same parameter.
+const byteDefinitionSuffix = " in bytes"
 
 // lengthDimensionConsistent checks the name and definition. The caller
 // checks the symbol because a nested pair reserves both parameter names.
 func lengthDimensionConsistent(dimension analysis.Dimension) bool {
-	if dimension.Name == "" || dimension.Name == "_" || !token.IsIdentifier(dimension.Name) {
-		return false
-	}
-	return dimension.Definition == dimension.Symbol+" = len("+dimension.Name+")"
+	return namedSize(dimension.Name) && sliceLengthConsistent(dimension)
 }
 
 // Single linear bounds use a slice length, a nonnegative integer size, or the one
@@ -592,12 +631,13 @@ func logarithmicDimensionConsistent(dimension analysis.Dimension) bool {
 	return dimension.Definition == dimension.Symbol+" = max(1, "+dimension.Name+")"
 }
 
-// hasEvidence reports whether an evidence list is non-empty and no entry is blank.
-func hasEvidence(evidence []string) bool {
-	if len(evidence) == 0 {
+// nonblankEntries reports whether a list is non-empty and no entry is blank, the
+// one test both the evidence list and the assumption list are held to.
+func nonblankEntries(entries []string) bool {
+	if len(entries) == 0 {
 		return false
 	}
-	for _, entry := range evidence {
+	for _, entry := range entries {
 		if strings.TrimSpace(entry) == "" {
 			return false
 		}

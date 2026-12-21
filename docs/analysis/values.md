@@ -544,9 +544,59 @@ at least one constant part must be nonempty. Parentheses can group joins
 on either side. The rule excludes `s + ""`, mutable variables, calls and
 conversions.
 
+The same model covers joins with two string parameters. Save the
+following example as `join.go` and run `gobigo explain join.go`.
+
+```go
+package demo
+
+func Join(n, m string) string { return m + "." + n }
+func Dynamic(s, t string) string { return s + t + s }
+```
+
+`Join` and its return take **conditional Θ(1 + p + q)** time. The sizes
+follow parameter order, so `p = len(n)` and `q = len(m)` in bytes.
+`Dynamic` repeats `s` and produces `2n + m` bytes for `n = len(s)` and
+`m = len(t)`. Its time is **conditional Θ(1 + n + m)**.
+
+Both parameters must appear at least once. They can be declared together
+or separately. Every input byte contributes to the result, and the source
+fixes the number of occurrences and the depth of the joins. The model
+assumes the full result is copied even for `s + t` when one input is
+empty. Two empty inputs still incur constant setup work. Calls, conversions,
+mutable variables, a third parameter and named results fall outside the rule.
+
 GoBigO makes no prediction about allocation or storage reuse. A
 [constant-time budget](../check.md) stays inconclusive because the time
 bound depends on the byte-copy model.
+
+One operand can call a normalization helper in the same file. Save this
+example as `joinclean.go` and run `gobigo explain joinclean.go`.
+
+```go
+package demo
+
+import st "strings"
+
+func Join(id, suffix string) string { return id + "." + clean(suffix) }
+
+func clean(s string) string {
+    s = st.ToLower(st.TrimSpace(s))
+    s = st.TrimSuffix(s, ".")
+    return s
+}
+```
+
+`Join` and its return take **conditional Θ(1 + n + m)** time for
+`n = len(id)` and `m = len(suffix)` in bytes. The model charges for
+copying `id` and scanning all of `suffix`, including any bytes removed
+during normalization. Lowercasing can change the byte length, but the
+output length grows at most linearly. The call on its own stays unknown.
+
+The expression can contain one direct call to a
+[normalization helper](#normalizing-a-string). Pass one parameter unchanged
+and include the other directly in the join. Indirect calls, forwarding
+chains, transformed arguments and helpers in another file are excluded.
 
 ### Normalizing a string
 
@@ -589,6 +639,14 @@ literal or a qualifying named constant. Changing the call order, using a
 variable suffix or shadowing the import falls outside the rule.
 A [constant-time budget](../check.md) stays inconclusive because the
 bound depends on the scan model.
+
+A wrapper can pass its only string parameter unchanged to a modeled
+normalization helper in the same file. For example, given `clean` above,
+`func Wrap(n string) string { return clean(n) }` gives the function and
+its return **conditional Θ(1 + m)** time for `m = len(n)` in bytes. The
+wrapper inherits the helper's assumptions. The call expression stays
+unknown in isolation. Methods, indirect calls, forwarding chains and
+transformed arguments fall outside this rule.
 
 The same scan model applies if the function returns the lowercased text
 directly.

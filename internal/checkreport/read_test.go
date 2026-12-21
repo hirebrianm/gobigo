@@ -109,8 +109,9 @@ func TestDecodeRoundTrip(t *testing.T) {
 
 // TestDecodeGeneratedReports covers the generated reports the decoder must
 // preserve: an empty run, a bare-budget run, a file-mode run with a type gap,
-// a partial with zero assessed statements, and the logarithmic and sequential
-// growth classes.
+// a partial with zero assessed statements, the logarithmic and sequential
+// growth classes, and a conditional byte-length pair whose saved sizes the
+// decoder validates and a malformed definition refuses.
 func TestDecodeGeneratedReports(t *testing.T) {
 	t.Run("empty run", func(t *testing.T) {
 		report := checkreport.New(run(t, selectedBudget(), nil, 0, 0), false, nil)
@@ -171,6 +172,40 @@ func TestDecodeGeneratedReports(t *testing.T) {
 			t.Fatalf("growth classes = %+v", report.Findings)
 		}
 		roundTrip(t, marshal(t, report), report)
+	})
+	t.Run("conditional byte-length pair", func(t *testing.T) {
+		bytePair := analysis.Bound{
+			Kind:       analysis.Theta,
+			Expression: "1 + n + m",
+			Growth:     analysis.GrowthSequentialRanges,
+			Dimension: analysis.Dimension{
+				Name: "text", Symbol: "n", Definition: "n = len(text) in bytes",
+			},
+			InnerDimension: analysis.Dimension{
+				Name: "data", Symbol: "m", Definition: "m = len(data) in bytes",
+			},
+			Certainty:   analysis.CertaintyConditional,
+			Assumptions: []string{"each scan takes constant time per byte"},
+			Evidence:    []string{"each string is scanned once in sequence"},
+		}
+		report := checkreport.New(run(t, selectedBudget(), []complexityqa.Declaration{
+			{File: "a.go", Line: 9, Name: "Scan", Bound: bytePair},
+		}, 0, 0), false, []checkreport.File{{Path: "a.go", Selected: true}})
+		if report.Findings[0].Time.Growth != "sequential" || report.Findings[0].Verdict != "inconclusive" {
+			t.Fatalf("byte-length pair finding = %+v", report.Findings[0])
+		}
+		roundTrip(t, marshal(t, report), report)
+
+		// The same document with one definition malformed: the sizes no longer
+		// agree with the growth class, so the decoder refuses the bound.
+		full := marshal(t, report)
+		malformed := strings.Replace(full, `"definition":"n = len(text) in bytes"`, `"definition":"n = length(text) in bytes"`, 1)
+		if malformed == full {
+			t.Fatalf("the byte-length definition is not in the document: %s", full)
+		}
+		if got, err := checkreport.Decode([]byte(malformed)); err == nil {
+			t.Fatalf("Decode accepted a malformed byte-length definition: %+v", got)
+		}
 	})
 }
 

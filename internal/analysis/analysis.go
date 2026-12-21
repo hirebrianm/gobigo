@@ -148,8 +148,8 @@ type Bound struct {
 	Growth Growth
 	// Dimension identifies the input size of a growing bound. A constant has none.
 	Dimension Dimension
-	// InnerDimension is the second slice for GrowthNestedRanges and GrowthSequentialRanges,
-	// in the order their constructs run. It is zero for every other growth class.
+	// InnerDimension is the second size of a nested product or a sequential
+	// sum. It is zero for every other growth class.
 	InnerDimension Dimension
 	// Certainty is how much evidence supports the bound.
 	Certainty Certainty

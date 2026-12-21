@@ -163,7 +163,8 @@ func TestStringConcatLeavesExpressionsUnknown(t *testing.T) {
 
 // Group repeats n across nested joins with an empty constant. Both targets
 // must use m for the byte length and account for intermediate copies.
-// A mutable operand, a slice expression or a second input prevents the proof.
+// A mutable operand or a slice expression prevents the proof; the two-input
+// repeat now proves under the pair rule in TestStringConcatPairJoinsBothInputs.
 func TestStringConcatRepeatedBoundaries(t *testing.T) {
 	const repeatedFile = `package demo
 
@@ -174,7 +175,6 @@ var dynamic string
 func Group(n string) string { return (n + empty) + (n + n) }
 func Extra(s string) string { return s + s + dynamic }
 func Slice(s string) string { return s + s[:] + s }
-func Dynamic(s, t string) string { return s+t+s }
 `
 	report, _ := analyzeSource(t, repeatedFile)
 	if report.IllTyped {
@@ -216,7 +216,116 @@ func Dynamic(s, t string) string { return s+t+s }
 			t.Errorf("Group: the proof claims a positive constant part for a repeat:\n%s", proof)
 		}
 	}
-	for _, name := range []string{"Extra", "Slice", "Dynamic"} {
+	for _, name := range []string{"Extra", "Slice"} {
+		result := declarationOf(t, report, name)
+		if got := describeBound(result); got != boundUnknown {
+			t.Errorf("%s: declaration reports %s, want it to stay unknown\n  reason: %s",
+				name, got, result.Reason)
+		}
+	}
+}
+
+// TestStringConcatPairJoinsBothInputs covers the two-input form: a declaration
+// that joins exactly two named string parameters, each held by the + tree at
+// least once, proves a conditional Θ(1 + first + second) over both byte lengths
+// in parameter order, on the declaration and its sole return. The symbols are
+// the pair NestedSymbols picks for the two parameter names, in declaration
+// order: Join owns n and m, so it proves over p and q, while Separate and
+// Dynamic take n and m. Dynamic is the two-input repeat moved here from the
+// repeated-boundary test: one input joined twice still proves over both byte
+// lengths, and a bare sum of the two inputs needs no fixed part at all, which
+// TestStringWorkIsConservative pins.
+//
+// The refusals keep the admitted signature and change one part at a time: a
+// call, a conversion, a mutable variable, a third input and a named result are
+// each refused, and an input the tree never holds is refused by the tree
+// (Second and TwoParams pin that in TestStringConcatRefusalsStayUnknown).
+// Every refusal is asserted by name, so the supported fixtures in the same
+// report are never claimed unknown, and each admitted + expression keeps the
+// ordinary rules' unknown outcome: the rule adds no bound of its own to a tree.
+func TestStringConcatPairJoinsBothInputs(t *testing.T) {
+	const pairFile = `package demo
+
+var held = "!"
+
+func Join(n, m string) string { return m + "." + n }
+func Separate(p string, q string) string { return p + "." + q }
+func Dynamic(s, t string) string { return s+t+s }
+
+func Called(s, t string) string { return s + t + Wrap(s) }
+func Converted(s, t string) string { return s + t + string(rune(65)) }
+func Mutable(s, t string) string { return s + t + held }
+func Three(s, t, u string) string { return s + "." + t }
+func NamedResult(s, t string) (out string) { return s + "." + t }
+
+func Wrap(s string) string { return "[" + s + "]" }
+`
+	report, _ := analyzeSource(t, pairFile)
+	if report.IllTyped {
+		t.Fatalf("unexpected type errors: %v", report.TypeErrors)
+	}
+	for _, tc := range []struct{ name, first, second, firstSymbol, secondSymbol, closing string }{
+		{"Join", "n", "m", "p", "q", `return m + "." + n`},
+		{"Separate", "p", "q", "n", "m", `return p + "." + q`},
+		{"Dynamic", "s", "t", "n", "m", "return s+t+s"},
+	} {
+		first := analysis.Dimension{Name: tc.first, Symbol: tc.firstSymbol,
+			Definition: tc.firstSymbol + " = len(" + tc.first + ") in bytes"}
+		second := analysis.Dimension{Name: tc.second, Symbol: tc.secondSymbol,
+			Definition: tc.secondSymbol + " = len(" + tc.second + ") in bytes"}
+		declaration := declarationOf(t, report, tc.name)
+		closing := wantResult(t, report, pairFile, analysis.TargetStatement, tc.closing)
+		for _, result := range []analysis.Result{declaration, closing} {
+			want := "Θ(1 + " + tc.firstSymbol + " + " + tc.secondSymbol + ")/conditional"
+			if got := describeBound(result); got != want {
+				t.Errorf("%s: bound = %s, want %s\n  reason: %s", tc.name, got, want, result.Reason)
+				continue
+			}
+			if result.Time.Growth != analysis.GrowthSequentialRanges ||
+				result.Time.Dimension != first || result.Time.InnerDimension != second {
+				t.Errorf("%s: growth or dimensions = %v %+v %+v, want sequential %+v %+v",
+					tc.name, result.Time.Growth, result.Time.Dimension, result.Time.InnerDimension,
+					first, second)
+			}
+			assumptions := strings.Join(result.Time.Assumptions, " | ")
+			if len(result.Time.Assumptions) != 3 ||
+				!strings.Contains(assumptions, "completes successfully") ||
+				!strings.Contains(assumptions, "byte-copy cost model") ||
+				!strings.Contains(assumptions, "materializes the full result") {
+				t.Errorf("%s: assumptions do not pair the build with the cost model and the full copy: %v",
+					tc.name, result.Time.Assumptions)
+			}
+			if result.Space != nil || carriesAForeignFact(result) {
+				t.Errorf("%s: unexpected space or foreign facts", tc.name)
+			}
+			proof := result.Reason + " " + strings.Join(result.Time.Evidence, " ")
+			for _, phrase := range []string{"source-fixed", "byte-copy", "matched from below",
+				"empty input still pays", "at least once", "multiplicity"} {
+				if !strings.Contains(proof, phrase) {
+					t.Errorf("%s: the proof lacks %q:\n%s", tc.name, phrase, proof)
+				}
+			}
+		}
+		if len(declaration.Time.Assumptions) == 3 && len(closing.Time.Assumptions) == 3 &&
+			&declaration.Time.Assumptions[0] == &closing.Time.Assumptions[0] {
+			t.Errorf("%s: declaration and return share the assumption slice", tc.name)
+		}
+		if len(declaration.Time.Evidence) > 0 && len(closing.Time.Evidence) > 0 &&
+			&declaration.Time.Evidence[0] == &closing.Time.Evidence[0] {
+			t.Errorf("%s: declaration and return share the evidence slice", tc.name)
+		}
+		// The rule adds no bound of its own to the tree, so the + expression the
+		// return hands back keeps the ordinary rules' outcome. The check is anchored
+		// on that expression and not on every expression in the report: a refusal
+		// fixture holds unrelated scalar work the ordinary rules do support.
+		expression := wantResult(t, report, pairFile, analysis.TargetExpression,
+			strings.TrimPrefix(tc.closing, "return "))
+		if expression.Time.Supported() {
+			t.Errorf("%s: the + expression reports %s, want unknown\n  reason: %s",
+				tc.name, describeBound(expression), expression.Reason)
+		}
+	}
+	for _, name := range []string{"Called", "Converted", "Mutable", "Three", "NamedResult"} {
 		result := declarationOf(t, report, name)
 		if got := describeBound(result); got != boundUnknown {
 			t.Errorf("%s: declaration reports %s, want it to stay unknown\n  reason: %s",
@@ -248,6 +357,7 @@ func Hidden(s string) string { x := "["; return x + s + "]" }
 func (r Rank) Quote(s string) string { return "[" + s + "]" }
 func Generic[T any](s string) string { return "[" + s + "]" }
 func Blank(_ string) string { return "[]" }
+func Unnamed(string, string) string { return "[]" }
 func NamedResult(s string) (out string) { return "[" + s + "]" }
 func Second(s, t string) string { return "[" + s + "]" }
 func TwoParams(s string, t string) string { return "[" + s + "]" }
@@ -267,8 +377,8 @@ func TestStringConcatRefusalsStayUnknown(t *testing.T) {
 	}
 	for _, name := range []string{
 		"NoOp", "NoOpLeft", "Global", "Called", "Converted", "Hidden",
-		"Quote", "Generic", "Blank", "NamedResult", "Second", "TwoParams", "Vargs",
-		"AliasedResult", "AliasedParam",
+		"Quote", "Generic", "Blank", "Unnamed", "NamedResult", "Second",
+		"TwoParams", "Vargs", "AliasedResult", "AliasedParam",
 	} {
 		result := declarationOf(t, report, name)
 		if got := describeBound(result); got != boundUnknown {
