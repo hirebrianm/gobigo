@@ -125,6 +125,50 @@ whole-declaration verdicts and growth classes. It does not rank growth formulas,
 count a changed line number as a regression. Counts can overlap, so a newly added function that exceeds the budget
 counts as both added and newly over budget.
 
+### Adopt the comparison in CI
+
+This POSIX shell snippet runs from the repository root in a clean CI workspace and sets `set -e` itself. Assume a
+trusted baseline report exists at a separate path, produced for the baseline revision by the same installed binary,
+from the same working directory, with the same targets and flags. Plain `mkdir` creates the dedicated
+`complexity-report` directory and fails when it already exists, so a run never reuses a stale directory. The
+snippet deletes nothing and keeps every artifact for review.
+
+```bash
+set -e
+
+baseline=before.json           # trusted report for the baseline revision
+run=complexity-report          # dedicated run directory, created fresh below
+after=$run/after.json
+diag=$run/after.stderr
+
+mkdir "$run" || exit 1
+
+status=0
+gobigo check --package --json --max-time=constant ./... >"$after" 2>"$diag" || status=$?
+case $status in
+    0 | 2 | 3) ;;              # every documented report-producing exit
+    *) printf 'check exited %s; diagnostics in %s\n' "$status" "$diag" >&2; exit "$status" ;;
+esac
+
+# A failed redirection can leave no report behind even when the status looks usable.
+[ -s "$after" ] || { printf 'no report written to %s\n' "$after" >&2; exit 1; }
+
+# Runs directly, so this job's status is compare's own status, 3 included.
+gobigo compare "$baseline" "$after"
+```
+
+Read the exit as a statement about the two reports. `2` proves a new violation for a declaration that was not over
+budget before, and it wins even while other declarations are still incomplete. A declaration whose bound stayed
+unclear in both reports only adds to the incomplete count, so with no new violation proved the comparison exits `3`
+and needs a reviewer. `1` is an operational failure, such as an unreadable or incompatible report, and says nothing
+about budgets. `0` proves no new violation, and declarations that were already over budget can remain over budget.
+A nonzero exit normally fails the CI job. Configure CI-specific advisory handling separately if you want the job to
+continue anyway.
+
+Roll the step out under monitoring. Keep the usual build and test jobs and record the comparison result for every
+run. Treat `3` as visible manual review. Unresolved imports can leave type gaps even in a package that builds, so
+an early `3` is expected. The comparison weighs only the two reports it reads.
+
 ## How the check decides
 
 Place `--max-time=constant` before or after your targets. This is the only budget.
