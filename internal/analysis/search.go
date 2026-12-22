@@ -60,6 +60,55 @@ func (r Result) Cases() *SearchCases {
 	return r.Search
 }
 
+// FirstMatchWork returns the conditional statement counts of one proved first-match
+// indexed scan, or nil when the result carries none.
+//
+// The counts belong to the three statement nodes of the scan — its loop, its
+// single equality test and the match return inside it — and to no other target.
+// The gate revalidates the whole claim before it reads: the result must be a
+// statement whose target is the very loop node the proof recorded, the pair the
+// work links must still be a valid SearchScan proof of the very size the counts
+// state, and the three recorded statements must still form the proved shape. A
+// result assembled outside the analyzer, a zero Result, a retargeted copy and a
+// record whose parent evidence was retargeted or corrupted all read nil. The
+// assumptions are restated from the linked pair on every read, so the package
+// scoping of the pair's wording reaches the counts with it.
+func (r Result) FirstMatchWork() *FirstMatchWork {
+	work := r.firstMatch
+	if work == nil || work.cases == nil {
+		return nil
+	}
+	if r.Kind != TargetStatement || r.Target == nil || r.Target.Node != work.statement {
+		return nil
+	}
+	if work.cases.Strategy != SearchScan || !work.cases.Valid() || !work.proved() {
+		return nil
+	}
+	if work.Size != work.cases.Size {
+		return nil
+	}
+	counts := *work
+	counts.Assumptions = slices.Clone(work.cases.Assumptions)
+	return &counts
+}
+
+// proved checks that the three recorded statements still form the shape the counts
+// were proved for: the loop whose body is the single if whose body is the single
+// return, each the very node the proof recorded.
+func (w *FirstMatchWork) proved() bool {
+	loop, ok := w.nodes[0].(*ast.ForStmt)
+	if !ok || loop == nil || loop.Body == nil || len(loop.Body.List) != 1 {
+		return false
+	}
+	guard, ok := loop.Body.List[0].(*ast.IfStmt)
+	if !ok || guard != w.nodes[1] || guard.Init != nil || guard.Else != nil ||
+		guard.Body == nil || len(guard.Body.List) != 1 {
+		return false
+	}
+	match, ok := guard.Body.List[0].(*ast.ReturnStmt)
+	return ok && match == w.nodes[2]
+}
+
 // Valid checks the size, bounds and evidence together. Each strategy determines
 // the worst growth and whether the cases require the built-in len assumption.
 func (f SearchCases) Valid() bool {
@@ -184,7 +233,105 @@ func (a *analyzer) searchFacts(declaration *ast.FuncDecl) (SearchCases, bool) {
 	// A string parameter reads its bytes, and the evidence has to name that.
 	fromString := types.Unalias(values.Type()) == types.Typ[types.String]
 	symbol := searchSymbolFor(values.Name(), target.Name(), index.Name())
-	return searchScanCases(values, strategy, fromString, match == index, symbol), true
+	fact := searchScanCases(values, strategy, fromString, match == index, symbol)
+	// The statement counts describe one narrower shape than the pair: the int pair
+	// handing back its index, over a loop body that is exactly the one if. The
+	// record is keyed by the declaration, and add indexes the counts when it
+	// appends this declaration's result.
+	if strategy == SearchScan && match == index {
+		if shape, ok := firstMatchBody(loop); ok {
+			if a.scanShapes == nil {
+				a.scanShapes = map[*ast.FuncDecl]firstMatchShape{}
+			}
+			a.scanShapes[declaration] = shape
+		}
+	}
+	return fact, true
+}
+
+// firstMatchShape is the proved shape the conditional statement counts describe:
+// the scan's loop, the single if guarding the match and the return handing the
+// index back from inside it.
+type firstMatchShape struct {
+	loop  *ast.ForStmt
+	guard *ast.IfStmt
+	match *ast.ReturnStmt
+}
+
+// firstMatchBody is the shape the statement counts describe: a loop body that is
+// exactly one if with no initializer or else, and an if body that is exactly one
+// return. The skip form with continue, a second statement and any initializer or
+// else fall outside it.
+func firstMatchBody(loop *ast.ForStmt) (firstMatchShape, bool) {
+	if loop == nil || loop.Body == nil || len(loop.Body.List) != 1 {
+		return firstMatchShape{}, false
+	}
+	guard, ok := loop.Body.List[0].(*ast.IfStmt)
+	if !ok || guard.Init != nil || guard.Else != nil || guard.Body == nil ||
+		len(guard.Body.List) != 1 {
+		return firstMatchShape{}, false
+	}
+	match, ok := guard.Body.List[0].(*ast.ReturnStmt)
+	if !ok || len(match.Results) != 1 {
+		return firstMatchShape{}, false
+	}
+	return firstMatchShape{loop: loop, guard: guard, match: match}, true
+}
+
+// indexFirstMatch builds the conditional statement counts of one proved indexed
+// scan and indexes them under each of its three statement nodes, so the results
+// for exactly those nodes carry them and no other node does. The work links the
+// pair itself, which is what lets the package scoping restate the pair's
+// assumptions while the counts still read them. A declaration whose narrower
+// shape was never recorded indexes nothing.
+func (a *analyzer) indexFirstMatch(declaration ast.Node, cases *SearchCases) {
+	decl, ok := declaration.(*ast.FuncDecl)
+	if !ok || cases == nil {
+		return
+	}
+	shape, ok := a.scanShapes[decl]
+	if !ok {
+		return
+	}
+	if a.firstMatch == nil {
+		a.firstMatch = map[ast.Node]*FirstMatchWork{}
+	}
+	symbol := cases.Size.Symbol
+	upper := BigO.String() + "(" + symbol + ")"
+	perEntry := "0 if " + symbol + " = 0, otherwise 1 to " + symbol
+	nodes := [3]ast.Node{shape.loop, shape.guard, shape.match}
+	works := [3]*FirstMatchWork{
+		{
+			Size:        cases.Size,
+			Certainty:   cases.Certainty,
+			Iterations:  perEntry,
+			Evaluations: "1 to " + symbol + " + 1",
+			cases:       cases,
+			statement:   shape.loop,
+			nodes:       nodes,
+		},
+		{
+			Size:           cases.Size,
+			Certainty:      cases.Certainty,
+			Evaluations:    perEntry,
+			CumulativeTime: upper,
+			cases:          cases,
+			statement:      shape.guard,
+			nodes:          nodes,
+		},
+		{
+			Size:           cases.Size,
+			Certainty:      cases.Certainty,
+			Executions:     "0 if " + symbol + " = 0, otherwise 0 or 1",
+			CumulativeTime: BigO.String() + "(" + searchUnit + ")",
+			cases:          cases,
+			statement:      shape.match,
+			nodes:          nodes,
+		},
+	}
+	for index, node := range nodes {
+		a.firstMatch[node] = works[index]
+	}
 }
 
 // searchHeader checks the indexed scan's own header by object identity and

@@ -75,6 +75,8 @@
 package analysis
 
 import (
+	"go/ast"
+
 	"github.com/hirebrianm/gobigo/internal/syntax"
 )
 
@@ -252,6 +254,11 @@ type Result struct {
 	Optimization *Optimization
 	// Space holds per-invocation logical storage. Nil means unknown.
 	Space *Space
+	// firstMatch carries the conditional statement counts of one proved first-match
+	// indexed scan for its three statement nodes. It is unexported and filled only
+	// by the analyzer, so a Result assembled elsewhere holds none. FirstMatchWork
+	// reads it and refuses anything it cannot revalidate.
+	firstMatch *FirstMatchWork
 }
 
 // IndexedPair records frequencies separately from the proof of inclusive time.
@@ -523,6 +530,54 @@ type SearchCase struct {
 	Evidence []string
 	// Reason states briefly what the case covers and what it costs.
 	Reason string
+}
+
+// FirstMatchWork states the conditional statement counts of one proved first-match
+// indexed scan: the loop, its single equality test and the match return inside it.
+// Every count is measured over one entry into the scan's loop, which for this shape
+// is one invocation of the declaration. The counts qualify the two cases the
+// declaration's Search record states; they state no cost, add no work to any bound
+// and are never read by a budget. Only the three statement nodes of the proved scan
+// carry them, and only for the canonical shape: the int pair handing back its index
+// over a loop body that is exactly the one if.
+type FirstMatchWork struct {
+	// Size counts the elements of the searched slice at entry, the very record the
+	// declaration's pair carries, so one letter names one size everywhere.
+	Size Dimension
+	// Assumptions lists the preconditions the counts depend on, restated from the
+	// linked pair on every read: the built-in len, which a sibling file could
+	// shadow.
+	Assumptions []string
+	// Certainty is how much evidence supports the counts, and it is conditional for
+	// the same reason the pair is.
+	Certainty Certainty
+	// Iterations counts the loop body entries per entry into the loop, which the
+	// data decides: zero for an empty slice and one to the size otherwise. Only the
+	// loop's record states it.
+	Iterations string
+	// Evaluations counts condition evaluations per entry into the loop. The loop's
+	// record states its guard, which also runs once when it fails, and the equality
+	// test's record states the comparisons themselves. Only those two records state
+	// it.
+	Evaluations string
+	// Executions counts the match return's executions per entry into the loop, which
+	// the data decides: zero or one. Only the return's record states it.
+	Executions string
+	// CumulativeTime bounds the statement's work over one entry into the loop in the
+	// pair's size symbol, written as O(1) for the match return. It is an upper bound
+	// for presentation and never a budget input.
+	CumulativeTime string
+	// cases links the pair the counts were derived from, so a read refuses a record
+	// whose proof was retargeted or corrupted, and the package scoping of the
+	// pair's assumption wording reaches the counts with it.
+	cases *SearchCases
+	// statement is the statement this record counts, the very node the proof
+	// recorded. A read checks the result's target against it, so the counts never
+	// render from a copy or a reparse of the source.
+	statement ast.Node
+	// nodes are the three proved statements in order: the loop, its single if and
+	// the return inside it, which a read revalidates as the proved shape.
+	nodes [3]ast.Node
 }
 
 // Dimension is one input size, the parameter it is derived from, the symbol it is stated

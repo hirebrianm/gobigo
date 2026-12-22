@@ -97,6 +97,17 @@ type analyzer struct {
 	// condition's own expression node. Every node belongs to at most one loop body,
 	// so one key holds one fact.
 	cumulative map[ast.Node]*Cumulative
+	// scanShapes records the three statement nodes of each proved first-match
+	// indexed scan whose body is exactly the one if handing back its index, keyed
+	// by the declaration the scan belongs to. add reads the record when it appends
+	// that declaration's result, so a scan whose narrower shape was never proved
+	// indexes no counts.
+	scanShapes map[*ast.FuncDecl]firstMatchShape
+	// firstMatch indexes the conditional statement counts of one proved scan under
+	// each of its three statement nodes, so the results for exactly those nodes
+	// carry the counts. It is built lazily, only when a proved scan is added, and
+	// never for any other node.
+	firstMatch map[ast.Node]*FirstMatchWork
 	// results accumulates the report's results in discovery order.
 	results []Result
 	// packageMode reports that the evidence came from one go/types run over a
@@ -309,6 +320,12 @@ func (a *analyzer) add(node *syntax.Node, kind TargetKind, name string, class cl
 		class = unknown("the operation is inside a subtree the type checker reported a problem for, so " +
 			"its cost is not classified")
 	}
+	// The statement counts of a proved scan hang on its three statement nodes, so
+	// they are indexed when the declaration's result is appended, before the walk
+	// reaches them.
+	if class.search != nil && kind == TargetFunction {
+		a.indexFirstMatch(node.Node, class.search)
+	}
 	a.results = append(a.results, Result{
 		Target:       node,
 		Kind:         kind,
@@ -325,6 +342,7 @@ func (a *analyzer) add(node *syntax.Node, kind TargetKind, name string, class cl
 		Amortized:    class.amortized,
 		Optimization: class.optimization,
 		Space:        class.space,
+		firstMatch:   a.firstMatch[node.Node],
 	})
 }
 

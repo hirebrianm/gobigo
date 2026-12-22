@@ -151,6 +151,40 @@ GoBigO checks the parameter types, the unit increment and the exact index
 used for each comparison. Named results, user-defined aliases and extra
 work inside the loop fall outside this rule.
 
+### Statement counts for the indexed scan
+
+For the canonical indexed scan — an `int` slice and an `int` target, a
+zero-based `for` over `len(values)`, an `if` equality returning the index and
+a final `return -1` — the analysis also records conditional statement counts
+for the three statements of the scan. The target may appear on either side of
+`==`. Every count is measured per entry into the loop, which for this shape is
+one invocation of the declaration.
+
+| Statement | Count | Per entry into the loop |
+| --- | --- | --- |
+| The loop | iterations | `0 if n = 0, otherwise 1 to n` |
+| The loop | guard evaluations | `1 to n + 1` |
+| The `if` | equality evaluations | `0 if n = 0, otherwise 1 to n` |
+| The `return` inside the loop | executions | `0 if n = 0, otherwise 0 or 1` |
+
+An empty slice enters the body zero times and still evaluates the guard once.
+A first match at index `k` evaluates the guard and the equality `k + 1` times
+and returns once. A miss evaluates the guard `n + 1` times, compares `n`
+times and never returns from inside the loop. The counts carry the pair's own
+size symbol, so a parameter that owns `n` moves the counts to `m` the same way
+it moves the cases. They are conditional on the same `len` assumption as the
+two cases. The comparison test and the match return carry cumulative upper
+bounds of `O(n)` and `O(1)`; the loop carries no time bound, because an
+inclusive loop pays its setup and its guard even at `n = 0`, so its counts
+grant no bound on its time.
+
+These counts are implementation-level facts the analysis package exposes for
+consumers. The CLI does not render them yet. They qualify the two cases of the
+declaration and add no cost to any bound, so no budget reads them. The counts
+stay with the canonical shape: the `continue` skip form, membership tests,
+byte and string inputs, range scans and binary searches state no statement
+counts, and neither does a scan whose evidence does not type check.
+
 ### Finding a rune
 
 A string range yields a byte offset and a decoded rune. Save this as
