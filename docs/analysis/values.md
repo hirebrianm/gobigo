@@ -420,16 +420,48 @@ func (c *Counter) Cursor() string {
 ```
 
 The method must be named, take no parameters and declare one unnamed result on
-a pointer receiver to a local non-generic struct. The body must be exactly the
-acquisition, the deferred release and the return, in that order. Both calls
+a pointer receiver to a local non-generic struct. After an optional nil guard,
+the body must contain only the acquisition, deferred release and return. Both calls
 must use the same direct field. The rule accepts `Lock` with `Unlock` on
 `sync.Mutex` and `RLock` with `RUnlock` on `sync.RWMutex`. The import of
 `sync` must be unambiguous and may have an alias.
 
 The getter must return another direct field of the same receiver with a
 fixed-width scalar or descriptor type identical to the result type.
+
+A getter can also lead with one nil guard on the receiver, when the result can
+hold the predeclared `nil`. Add these definitions to the same file.
+
+```go
+type PeerSource interface{ Dial() string }
+
+type Engine struct {
+    peer PeerSource
+    mu   sync.Mutex
+}
+
+func (e *Engine) Peer() PeerSource {
+    if e == nil {
+        return nil
+    }
+    e.mu.Lock()
+    defer e.mu.Unlock()
+    return e.peer
+}
+```
+
+`Peer` takes **conditional Θ(1)** time. The lock assumption applies only
+when the receiver is non-nil. The comparison and the early return each assume
+that no unchecked file shadows [`nil`](branches.md#comparisons-with-nil).
+The early return skips the lock entirely. The final field copy retains its
+established bound. Supported results for this guard include pointers,
+interfaces, slices, maps and channels.
+
 Promoted fields, mismatched pairs, write locks on `sync.RWMutex`, wrappers,
-guards, conversions and extra statements stay outside the rule.
+conversions and extra statements stay outside the rule, and the guard must be
+exactly this leading nil return: a statement before it, a fallback value other
+than the predeclared `nil`, a shadowed `nil` or any other guard stays outside
+the rule.
 
 ### Writing a field under a mutex
 

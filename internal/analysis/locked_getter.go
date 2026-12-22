@@ -16,7 +16,8 @@ const syncPath = "sync"
 // A blank name provides no callable binding. The method must acquire the one
 // mutex of its receiver, register that same mutex's release through a defer and
 // return one other direct field, in that order, with no other statement, guard
-// or work.
+// or work. The one admitted exception is the leading nil guard the pointer load
+// rule already proves, ahead of the same three statements.
 func (a *analyzer) composeLockedGetter(declaration *ast.FuncDecl) (classification, bool) {
 	if declaration == nil || declaration.Body == nil || declaration.Name.Name == "_" ||
 		declaration.Recv == nil || len(declaration.Recv.List) != 1 ||
@@ -39,8 +40,22 @@ func (a *analyzer) composeLockedGetter(declaration *ast.FuncDecl) (classificatio
 		return classification{}, false
 	}
 	lock, release, closing, mode, ok := lockedGetterBody(declaration.Body.List)
+	guarded := false
+	var guardExit *ast.ReturnStmt
 	if !ok {
-		return classification{}, false
+		// The body is not the bare three statements. Only the one four-statement
+		// shape reads the leading nil guard ahead of them: the guard must pass the
+		// pointer load rule's own proof, and the three statements that follow it
+		// must already match the bare proof.
+		guardExit, ok = a.lockedGetterGuard(declaration.Body.List, receiver)
+		if !ok {
+			return classification{}, false
+		}
+		lock, release, closing, mode, ok = lockedGetterBody(declaration.Body.List[1:])
+		if !ok {
+			return classification{}, false
+		}
+		guarded = true
 	}
 	mutex, ok := a.lockedGetterMutexField(lock, mode, receiver, structure)
 	if !ok {
@@ -55,6 +70,21 @@ func (a *analyzer) composeLockedGetter(declaration *ast.FuncDecl) (classificatio
 	if !a.lockedGetterResult(function, closing, receiver, structure) {
 		return classification{}, false
 	}
+	// The guard hands the predeclared nil back as the result, so the result must
+	// be one the nil test admits: a nil-comparable descriptor, never a scalar.
+	// The guard's own return then carries the nil comparison's conditional bound
+	// and nothing else; it runs only on the nil path and acquires nothing, so no
+	// part of the lock model reaches it.
+	var guardClass classification
+	if guarded {
+		if !nilComparable(function.Signature().Results().At(0).Type()) {
+			return classification{}, false
+		}
+		guardClass, ok = a.valueReturnProof(function.Signature(), guardExit.Results[0])
+		if !ok {
+			return classification{}, false
+		}
+	}
 	if a.declarationHasProblems(declaration) {
 		return classification{}, false
 	}
@@ -67,11 +97,44 @@ func (a *analyzer) composeLockedGetter(declaration *ast.FuncDecl) (classificatio
 	// them. Only the whole declaration carries the modeled bound, and the report
 	// records the modeled operation only once the whole proof holds.
 	a.statements[closing] = constant(lockedGetterReturnEvidence(), lockedGetterReturnReason)
+	if guarded {
+		a.statements[guardExit] = guardClass
+		return conditionalConstant(
+			lockedGetterDeclarationEvidence(declaration.Name.Name, mutex.Name(), mode,
+				isFixedWidthScalar(function.Signature().Results().At(0).Type()), true),
+			[]string{nilShadowAssumption, lockedGetterGuardedAssumption(mode)},
+			lockedGetterGuardedDeclarationReason(mode)), true
+	}
 	return conditionalConstant(
 		lockedGetterDeclarationEvidence(declaration.Name.Name, mutex.Name(), mode,
-			isFixedWidthScalar(function.Signature().Results().At(0).Type())),
+			isFixedWidthScalar(function.Signature().Results().At(0).Type()), false),
 		[]string{lockedGetterAssumption(mode)},
 		lockedGetterDeclarationReason(mode)), true
+}
+
+// lockedGetterGuard accepts the one leading nil-guard shape ahead of the three
+// admitted statements and returns the guard's own nil return node. The whole
+// body must hold exactly four statements: the guard the pointer load rule
+// already proves — one equality test of the receiver itself against the
+// predeclared nil, in either order, and one return of the predeclared nil
+// itself — and then the three statements the bare proof matches. A statement
+// before the guard, a guard anywhere else in the body, or any other near miss
+// refuses.
+func (a *analyzer) lockedGetterGuard(list []ast.Stmt, receiver *types.Var) (*ast.ReturnStmt, bool) {
+	if len(list) != 4 || !a.atomicLoadGuard(list[:2], receiver) {
+		return nil, false
+	}
+	// atomicLoadGuard has proved the branch's exact shape, so these assertions
+	// cannot miss.
+	branch, ok := list[0].(*ast.IfStmt)
+	if !ok || len(branch.Body.List) != 1 {
+		return nil, false
+	}
+	exit, ok := branch.Body.List[0].(*ast.ReturnStmt)
+	if !ok {
+		return nil, false
+	}
+	return exit, true
 }
 
 // lockedGetterMode is one admitted lock shape: the sync member the mutex
@@ -246,6 +309,19 @@ func lockedGetterAssumption(mode lockedGetterMode) string {
 		"safety and no space guarantee"
 }
 
+// lockedGetterGuardedAssumption scopes the same lock model to the non-nil path:
+// on the nil path the method returns before it acquires anything, so the model
+// charges the acquisition, the deferred registration, the release and the field
+// copy to the non-nil path alone. The nil test's own shadow assumption qualifies
+// the declaration beside it, exactly once.
+func lockedGetterGuardedAssumption(mode lockedGetterMode) string {
+	return "the import of sync was not loaded, so the model assumes the standard zero-argument " +
+		mode.lock + " and " + mode.release + " methods of sync." + mode.member + ", a valid receiver and a valid " +
+		"mutex, and fixed Θ(1) work per successful uncontended acquisition, deferred registration, release and " +
+		"field copy on the non-nil receiver path only, excluding waiting, contention and scheduling, and claiming " +
+		"no latency, no progress, no safety and no space guarantee"
+}
+
 // lockedGetterDeclarationEvidence states the whole declaration's proof: the
 // shape, the one mutex field both calls run on, the deferred registration and
 // the one fixed-size copy the return performs before that deferred release
@@ -253,32 +329,46 @@ func lockedGetterAssumption(mode lockedGetterMode) string {
 // the rule claims nothing about the lock calls' and the defer's own
 // classifications. The last entry names the result kind the checker resolved:
 // a fixed-width scalar and a descriptor are copied the same way, and the proof
-// says which one it read rather than claiming the wider of the two.
-func lockedGetterDeclarationEvidence(caller, mutex string, mode lockedGetterMode, scalar bool) []string {
+// says which one it read rather than claiming the wider of the two. A guarded
+// method makes no whole-body three-statement claim: the guard returns early on
+// the nil path without acquiring anything, and only the non-nil path is the
+// bare three statements.
+func lockedGetterDeclarationEvidence(caller, mutex string, mode lockedGetterMode, scalar, guarded bool) []string {
 	result := "the returned field's checked type is identical to the one declared result, which is one " +
 		"fixed-width scalar copied as a single value"
 	if !scalar {
 		result = "the returned field's checked type is identical to the one declared result, which is a " +
 			"valid descriptor value"
 	}
-	return []string{
+	evidence := []string{
 		"the declaration of " + caller + " is a non-generic method with one pointer receiver on a local struct " +
 			"this file declares, no parameters and one unnamed result",
 		"the receiver is a pointer to the local non-generic named struct, resolved by the checker to the method's " +
 			"own signature receiver",
-		"the entire body is exactly three statements in order: one acquisition, one deferred registration and " +
-			"one return, and performs no other work",
-		"the field " + mutex + " is one direct named field of the receiver at the checker's own field index, " +
-			"declared in this file as sync." + mode.member + " behind a qualifier this file imports unambiguously as " +
-			syncPath,
-		"the acquisition is the zero-argument " + mode.lock + " call and the registration is the deferred " +
-			"zero-argument " + mode.release + " call, both on that one mutex field object, so one field is " +
-			"acquired once and released once",
-		"the return hands back one other direct field of the receiver at the checker's own field index, read " +
-			"without conversion or boxing, so the copy is one fixed-size value performed before the deferred " +
-			"release runs",
-		result,
 	}
+	if guarded {
+		evidence = append(evidence,
+			"the body leads with one guard: an equality test of the receiver itself against the predeclared nil "+
+				"that the general nil comparison rule admits, and one statement, a return of the predeclared nil "+
+				"itself, so the nil path returns early and acquires nothing",
+			"after the guard the body is exactly three statements in order: one acquisition, one deferred "+
+				"registration and one return, and performs no other work, so only the non-nil path acquires")
+	} else {
+		evidence = append(evidence,
+			"the entire body is exactly three statements in order: one acquisition, one deferred registration and "+
+				"one return, and performs no other work")
+	}
+	return append(evidence,
+		"the field "+mutex+" is one direct named field of the receiver at the checker's own field index, "+
+			"declared in this file as sync."+mode.member+" behind a qualifier this file imports unambiguously as "+
+			syncPath,
+		"the acquisition is the zero-argument "+mode.lock+" call and the registration is the deferred "+
+			"zero-argument "+mode.release+" call, both on that one mutex field object, so one field is "+
+			"acquired once and released once",
+		"the return hands back one other direct field of the receiver at the checker's own field index, read "+
+			"without conversion or boxing, so the copy is one fixed-size value performed before the deferred "+
+			"release runs",
+		result)
 }
 
 // lockedGetterReturnEvidence states the return statement's own facts: the one
@@ -303,4 +393,14 @@ func lockedGetterDeclarationReason(mode lockedGetterMode) string {
 	return "the method acquires one direct sync." + mode.member + " field of its receiver, " +
 		"defers that mutex's release and returns one other direct field before the deferred release runs, so " +
 		"each invocation takes Θ(1) under the conditional locked getter model"
+}
+
+// lockedGetterGuardedDeclarationReason states the guarded bound the same way
+// the bare reason states its own: the nil path is the early return that
+// acquires nothing, and the lock model is charged to the non-nil path alone.
+func lockedGetterGuardedDeclarationReason(mode lockedGetterMode) string {
+	return "the method returns the predeclared nil without acquiring anything when its receiver is nil, and " +
+		"otherwise acquires one direct sync." + mode.member + " field of its receiver, defers that mutex's release " +
+		"and returns one other direct field before the deferred release runs, so each invocation takes Θ(1) under " +
+		"the conditional guarded locked getter model"
 }

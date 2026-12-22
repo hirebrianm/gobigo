@@ -365,6 +365,251 @@ func TestLockedGetterRefusesReadModeNearMisses(t *testing.T) {
 	}
 }
 
+// lockedGetterNilGuardAssumption is the one assumption the guarded shape adds
+// to the lock model: the predeclared nil is not shadowed by a declaration in
+// another file of the same package, which this analysis cannot read.
+func lockedGetterNilGuardAssumption() string {
+	return "the predeclared nil is not shadowed by a declaration in another file of the " +
+		"same package, which this analysis cannot read"
+}
+
+// lockedGetterGuardedExpectedAssumption states the modeled assumption the
+// guarded shape earns beside the nil assumption: the mode's lock model scoped
+// to the non-nil receiver path only.
+func lockedGetterGuardedExpectedAssumption(member, lock, release string) string {
+	return "the import of sync was not loaded, so the model assumes the standard zero-argument " + lock +
+		" and " + release + " methods of sync." + member + ", a valid receiver and a valid mutex, and fixed Θ(1) " +
+		"work per successful uncontended acquisition, deferred registration, release and field copy on the " +
+		"non-nil receiver path only, excluding waiting, contention and scheduling, and claiming no latency, no " +
+		"progress, no safety and no space guarantee"
+}
+
+// TestLockedGetterNilGuardedReceiver covers the one guarded shape the rule
+// admits: "if e == nil { return nil }" ahead of the same three statements. Both
+// orientations of the nil test, both lock modes and both admitted result kinds
+// are read here. The declaration takes the conditional bound under the nil
+// shadow assumption and the lock model scoped to the non-nil path only; the
+// guard's own return takes the nil comparison's conditional bound and no lock
+// assumption; the final return keeps the established copy; and the lock calls
+// and the defer keep the classifications the general rules already give them.
+func TestLockedGetterNilGuardedReceiver(t *testing.T) {
+	tests := []struct {
+		name        string
+		src         string
+		declaration string
+		lock        string
+		release     string
+		returned    string
+		assumption  string
+		member      string
+	}{
+		{
+			name: "the writer lock under a nil exit, receiver tested first",
+			src: atomicLoadFile(`import "sync"`,
+				"type Guard interface{ Ready() bool }",
+				"type Counter struct{ guard Guard; mu sync.Mutex }",
+				"func (c *Counter) Guard() Guard { if c == nil { return nil }; c.mu.Lock(); defer c.mu.Unlock(); return c.guard }"),
+			declaration: "func (c *Counter) Guard",
+			lock:        "c.mu.Lock()",
+			release:     "defer c.mu.Unlock()",
+			returned:    "return c.guard",
+			assumption:  lockedGetterGuardedExpectedAssumption("Mutex", "Lock", "Unlock"),
+			member:      "sync.Mutex",
+		},
+		{
+			name: "the writer lock under a nil exit, nil tested first",
+			src: atomicLoadFile(`import "sync"`,
+				"type Guard interface{ Ready() bool }",
+				"type Counter struct{ guard Guard; mu sync.Mutex }",
+				"func (c *Counter) Guard() Guard { if nil == c { return nil }; c.mu.Lock(); defer c.mu.Unlock(); return c.guard }"),
+			declaration: "func (c *Counter) Guard",
+			lock:        "c.mu.Lock()",
+			release:     "defer c.mu.Unlock()",
+			returned:    "return c.guard",
+			assumption:  lockedGetterGuardedExpectedAssumption("Mutex", "Lock", "Unlock"),
+			member:      "sync.Mutex",
+		},
+		{
+			name: "the read lock under a nil exit, receiver tested first",
+			src: atomicLoadFile(`import "sync"`,
+				"type Item struct{ name string }",
+				"type Counter struct{ item *Item; mu sync.RWMutex }",
+				"func (c *Counter) Item() *Item { if c == nil { return nil }; c.mu.RLock(); defer c.mu.RUnlock(); return c.item }"),
+			declaration: "func (c *Counter) Item",
+			lock:        "c.mu.RLock()",
+			release:     "defer c.mu.RUnlock()",
+			returned:    "return c.item",
+			assumption:  lockedGetterGuardedExpectedAssumption("RWMutex", "RLock", "RUnlock"),
+			member:      "sync.RWMutex",
+		},
+		{
+			name: "the read lock under a nil exit, nil tested first",
+			src: atomicLoadFile(`import "sync"`,
+				"type Item struct{ name string }",
+				"type Counter struct{ item *Item; mu sync.RWMutex }",
+				"func (c *Counter) Item() *Item { if nil == c { return nil }; c.mu.RLock(); defer c.mu.RUnlock(); return c.item }"),
+			declaration: "func (c *Counter) Item",
+			lock:        "c.mu.RLock()",
+			release:     "defer c.mu.RUnlock()",
+			returned:    "return c.item",
+			assumption:  lockedGetterGuardedExpectedAssumption("RWMutex", "RLock", "RUnlock"),
+			member:      "sync.RWMutex",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			checkFixtureClean(t, tt.src)
+			report, _ := analyzeSource(t, tt.src)
+			if report.IllTyped {
+				t.Fatalf("invalid fixture: %v", report.TypeErrors)
+			}
+			if !report.ModeledOperation {
+				t.Error("the report does not say a modeled operation was classified")
+			}
+			if !hasLimitation(report, "modeled operations contribute to conditional bounds") {
+				t.Errorf("the modeled report does not state the modeled case: %v", report.Limitations)
+			}
+			declaration := wantResult(t, report, tt.src, analysis.TargetFunction, tt.declaration)
+			if got := describeBound(declaration); got != conditionalBound {
+				t.Errorf("function: bound = %s, want %s\n  reason: %s", got, conditionalBound, declaration.Reason)
+			}
+			if declaration.Time.Certainty != analysis.CertaintyConditional {
+				t.Errorf("function: certainty = %v, want conditional", declaration.Time.Certainty)
+			}
+			want := []string{lockedGetterNilGuardAssumption(), tt.assumption}
+			if got := declaration.Time.Assumptions; len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+				t.Errorf("function: assumptions = %q, want %q", got, want)
+			}
+			for _, evidence := range []string{
+				"the body leads with one guard",
+				"the nil path returns early and acquires nothing",
+				"after the guard the body is exactly three statements",
+				"only the non-nil path acquires",
+				"the field mu is one direct named field",
+				"declared in this file as " + tt.member,
+				"identical to the one declared result",
+			} {
+				if !contains(declaration.Time.Evidence, evidence) {
+					t.Errorf("the declaration's evidence does not state %q: %q", evidence, declaration.Time.Evidence)
+				}
+			}
+			// The guarded method makes no whole-body three-statement claim, and its
+			// reason distinguishes the early nil return from the non-nil path.
+			if contains(declaration.Time.Evidence, "the entire body is exactly three statements") {
+				t.Errorf("the guarded declaration claims the whole body is three statements: %q",
+					declaration.Time.Evidence)
+			}
+			if !strings.Contains(declaration.Reason, "without acquiring anything when its receiver is nil") ||
+				!strings.Contains(declaration.Reason, "otherwise acquires") {
+				t.Errorf("the guarded declaration's reason does not distinguish the two paths: %q",
+					declaration.Reason)
+			}
+			if declaration.Space != nil || declaration.Trips != nil || declaration.Cumulative != nil {
+				t.Error("the declaration reports a measure the model does not prove")
+			}
+			// The guard's own return runs only on the nil path and acquires nothing:
+			// the nil comparison's conditional bound and no lock assumption.
+			guard := wantResult(t, report, tt.src, analysis.TargetStatement, "return nil")
+			if got := describeBound(guard); got != conditionalBound {
+				t.Errorf("guard return: bound = %s, want %s\n  reason: %s", got, conditionalBound, guard.Reason)
+			}
+			if guard.Time.Certainty != analysis.CertaintyConditional {
+				t.Errorf("guard return: certainty = %v, want conditional", guard.Time.Certainty)
+			}
+			if got := guard.Time.Assumptions; len(got) != 1 || got[0] != lockedGetterNilGuardAssumption() {
+				t.Errorf("guard return: assumptions = %q, want the one nil assumption and no lock assumption", got)
+			}
+			if !contains(guard.Time.Evidence, "the checker resolved the returned expression to the predeclared nil") {
+				t.Errorf("the guard return's evidence does not state the nil resolution: %q", guard.Time.Evidence)
+			}
+			// The lock calls and the defer keep the classifications the general
+			// rules already give them; no lock assumption reaches any statement.
+			wantUnknown(t, wantResult(t, report, tt.src, analysis.TargetStatement, tt.lock),
+				"not resolved to a supported operation")
+			wantUnknown(t, wantResult(t, report, tt.src, analysis.TargetStatement, tt.release),
+				"a defer statement's cost depends on when the deferred call runs")
+			returned := wantResult(t, report, tt.src, analysis.TargetStatement, tt.returned)
+			wantLockedGetterReturn(t, declaration, returned)
+		})
+	}
+}
+
+// TestLockedGetterNilGuardedRefusals lists the guard near misses, each isolated
+// on the one shape that would otherwise qualify. Every fixture compiles against
+// real sync — including the shadowed nil, whose result type keeps the guard's
+// return well typed — so each refusal is the model's own: the declaration keeps
+// its unknown bound, and the report-wide modeled flag is checked apart from the
+// target assertions.
+func TestLockedGetterNilGuardedRefusals(t *testing.T) {
+	tests := []struct {
+		name   string
+		src    string
+		anchor string
+	}{
+		{
+			// The guard tests the receiver and returns nil exactly as the rule
+			// admits, but nil is a package variable of the receiver's own type, so
+			// neither side of the test is the predeclared nil and the guard's
+			// return denotes that variable's storage.
+			name: "a shadowed nil",
+			src: atomicLoadFile(`import "sync"`,
+				"type Item struct{ name string; next *Item; mu sync.Mutex }",
+				"var nil *Item",
+				"func (i *Item) Next() *Item { if i == nil { return nil }; i.mu.Lock(); defer i.mu.Unlock(); return i.next }"),
+			anchor: "func (i *Item) Next",
+		},
+		{
+			// The test passes the general nil rule, but it is no test of the
+			// receiver at all.
+			name: "another receiver guards instead of the receiver",
+			src: atomicLoadFile(`import "sync"`,
+				"type Item struct{ name string }",
+				"type Counter struct{ item *Item; mu sync.Mutex }",
+				"var probe *Counter",
+				"func (c *Counter) Item() *Item { if probe == nil { return nil }; c.mu.Lock(); defer c.mu.Unlock(); return c.item }"),
+			anchor: "func (c *Counter) Item",
+		},
+		{
+			// The guard's exit hands back another pointer instead of the
+			// predeclared nil.
+			name: "the guard returns a nonnil fallback",
+			src: atomicLoadFile(`import "sync"`,
+				"type Item struct{ name string }",
+				"type Counter struct{ item *Item; mu sync.Mutex }",
+				"var spare *Item",
+				"func (c *Counter) Item() *Item { if c == nil { return spare }; c.mu.Lock(); defer c.mu.Unlock(); return c.item }"),
+			anchor: "func (c *Counter) Item",
+		},
+		{
+			// The guard holds more than the one return, so it is no longer the
+			// shape the pointer load rule proves.
+			name: "the guard performs extra work",
+			src: atomicLoadFile(`import "sync"`,
+				"type Item struct{ name string }",
+				"type Counter struct{ item *Item; mu sync.Mutex }",
+				"func (c *Counter) Item() *Item { if c == nil { _ = 1; return nil }; c.mu.Lock(); defer c.mu.Unlock(); return c.item }"),
+			anchor: "func (c *Counter) Item",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			checkFixtureClean(t, tt.src)
+			report, _ := analyzeSource(t, tt.src)
+			if report.IllTyped {
+				t.Fatalf("the valid fixture is not well typed: %v", report.TypeErrors)
+			}
+			if report.ModeledOperation {
+				t.Error("the report says a modeled operation was classified for a refused getter")
+			}
+			if hasLimitation(report, "modeled operations contribute to conditional bounds") {
+				t.Errorf("the limitation claims a modeled exception for a refused getter: %v", report.Limitations)
+			}
+			wantUnknown(t, wantResult(t, report, tt.src, analysis.TargetFunction, tt.anchor),
+				"is not a supported constant-time")
+		})
+	}
+}
+
 // TestLockedGetterRefusesShapesOutsideTheModel lists the near misses. Every
 // one compiles against real sync, so each refusal is the model's own: the
 // declaration keeps its unknown bound, and the report-wide modeled flag is
