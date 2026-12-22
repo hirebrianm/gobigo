@@ -15,6 +15,12 @@ import (
 // carries it: the assignment keeps its own store-only proof, and the lock calls
 // and the defer keep the classifications the general rules already give them.
 //
+// The rule also covers one callback parameter: an already-created function
+// value stored into one direct field of the same signature. The declaration
+// then carries the copy assumption beside the lock assumption, and the
+// assignment carries the copy assumption alone; nothing runs the callback.
+// See functionCopyAssumption.
+//
 // Only the exclusive Lock and Unlock pair is admitted, over either member; the
 // read pair RLock and RUnlock over sync.RWMutex has no setter shape.
 
@@ -48,9 +54,14 @@ func (a *analyzer) composeLockedSetter(declaration *ast.FuncDecl) (classificatio
 	if !ok {
 		return classification{}, false
 	}
-	// The locked form admits the descriptor parameter alone: no callback, no
+	// The locked form admits a descriptor or an already-created callback: no
 	// fixed-width scalar and no unverified imported spelling.
-	if !validDescriptorType(param.Type()) {
+	callback := false
+	switch {
+	case validDescriptorType(param.Type()):
+	case callbackSignatureOf(param):
+		callback = true
+	default:
 		return classification{}, false
 	}
 	list := declaration.Body.List
@@ -81,18 +92,24 @@ func (a *analyzer) composeLockedSetter(declaration *ast.FuncDecl) (classificatio
 		return classification{}, false
 	}
 	a.modeledOperation = true
-	// The assignment's own proof rests on the store alone, so it records
-	// independently of the mutex model; the declaration carries the conditional
-	// bound under the one modeled assumption.
-	a.recordSetterAssignment(assign, false)
+	// The assignment records its own proof independently of the mutex model:
+	// the store alone for a descriptor, and the store under the copy assumption
+	// for a callback. The declaration carries the conditional bound under the
+	// modeled lock assumption, and under the copy assumption as well when it
+	// stores a callback.
+	a.recordSetterAssignment(assign, callback)
 	// The exclusive Unlock of a read/write mutex can wake many waiting readers
 	// at once, so that mode carries the waiting clause the shared wording lacks.
 	assumption := lockedGetterAssumption(mode)
 	if mode == lockedSetterRWMutexExclusive {
 		assumption = lockedSetterRWExclusiveAssumption()
 	}
-	return conditionalConstant(lockedSetterDeclarationEvidence(declaration.Name.Name, mutex.Name(), mode),
-		[]string{assumption}, lockedSetterDeclarationReason(mode)), true
+	assumptions := []string{assumption}
+	if callback {
+		assumptions = append(assumptions, functionCopyAssumption)
+	}
+	return conditionalConstant(lockedSetterDeclarationEvidence(declaration.Name.Name, mutex.Name(), mode, callback),
+		assumptions, lockedSetterDeclarationReason(mode, callback)), true
 }
 
 // lockedSetterMutex matches the lock call and the deferred release against the
@@ -135,11 +152,20 @@ func lockedSetterRWExclusiveAssumption() string {
 
 // lockedSetterDeclarationEvidence states the whole declaration's proof: the
 // shape, the one mutex field both calls run on, the deferred registration and
-// the one fixed-size store the assignment performs before that deferred release
-// runs. The member named is the mode's own: sync.Mutex or sync.RWMutex. The
-// evidence is specific to the store: it claims no copy-out and says nothing
-// about any getter.
-func lockedSetterDeclarationEvidence(caller, mutex string, mode lockedGetterMode) []string {
+// the one store the assignment performs before that deferred release runs. The
+// member named is the mode's own: sync.Mutex or sync.RWMutex. The evidence is
+// specific to the store: it claims no copy-out and says nothing about any
+// getter, and for a callback it states the copy of the existing value and
+// claims no descriptor and no invocation.
+func lockedSetterDeclarationEvidence(caller, mutex string, mode lockedGetterMode, callback bool) []string {
+	parameter := "descriptor parameter"
+	store := "the store copies one fixed-size descriptor and traverses none of the data the stored value refers to, " +
+		"performed before the deferred release runs"
+	if callback {
+		parameter = "callback parameter"
+		store = "the store copies the existing function value itself and never invokes it, so the data the value " +
+			"captures is not traversed, performed before the deferred release runs"
+	}
 	return []string{
 		"the declaration of " + caller + " is a non-generic method with one pointer receiver on a local struct " +
 			"this file declares, one named parameter and no results",
@@ -152,16 +178,19 @@ func lockedSetterDeclarationEvidence(caller, mutex string, mode lockedGetterMode
 			syncPath,
 		"the acquisition is the zero-argument Lock call and the registration is the deferred zero-argument " +
 			"Unlock call, both on that one mutex field object, so one field is acquired once and released once",
-		"the assignment stores the method's own descriptor parameter into one other direct field of the receiver " +
+		"the assignment stores the method's own " + parameter + " into one other direct field of the receiver " +
 			"at the checker's own field index, the field and the parameter sharing one type and the store reading " +
 			"the parameter itself without conversion or boxing",
-		"the store copies one fixed-size descriptor and traverses none of the data the stored value refers to, " +
-			"performed before the deferred release runs",
+		store,
 	}
 }
 
-func lockedSetterDeclarationReason(mode lockedGetterMode) string {
+func lockedSetterDeclarationReason(mode lockedGetterMode, callback bool) string {
+	stored := "one descriptor parameter"
+	if callback {
+		stored = "one callback parameter"
+	}
 	return "the method acquires one direct sync." + mode.member + " field of its receiver, defers that mutex's release and " +
-		"stores one descriptor parameter into one other direct field before the deferred release runs, so each " +
+		"stores " + stored + " into one other direct field before the deferred release runs, so each " +
 		"invocation takes Θ(1) under the conditional locked setter model"
 }

@@ -472,17 +472,49 @@ same conditional bound applies, with one further assumption: an exclusive
 and no writer is waiting through the release, and it excludes the wakeups along
 with waiting, contention and scheduling.
 
+The shape also admits a callback: an already-created function value stored into
+one direct field of the same signature. Save this as `hook.go` and run
+`gobigo explain hook.go`.
+
+```go
+package demo
+
+import "sync"
+
+type Machine struct {
+    hook func(prev, next, reason string)
+    mu   sync.RWMutex
+}
+
+func (m *Machine) SetTransitionHook(hook func(prev, next, reason string)) {
+    m.mu.Lock()
+    defer m.mu.Unlock()
+    m.hook = hook
+}
+```
+
+`SetTransitionHook` and its assignment take **conditional Θ(1)**. The
+declaration rests on the mutex assumption above — including the waiting clause
+of the exclusive pair — beside the function copy assumption, and the
+assignment rests on the copy assumption alone. The store copies the existing
+value and never invokes it, so nothing runs the callback and the bound claims
+no synchronization guarantee beyond the lock. The callback can be named or
+anonymous, and its signature must meet the callback setter's restrictions: no
+receiver, type parameters or variadic parameter, and every parameter and result
+a fixed-width scalar or descriptor. A call in place of the store stays outside
+the rule.
+
 The method must be named and take exactly one named parameter and no results,
 on a pointer receiver to a local non-generic struct. The parameter must be a
 descriptor type — a named interface, string, slice, pointer, map or channel —
-and the destination must be one other direct field of the same receiver, of an
-identical type. The body must be exactly the acquisition, the deferred release
-and the assignment, in that order, with both calls on the same direct mutex
-field, declared as `sync.Mutex` or `sync.RWMutex`. The import of `sync` must be
-unambiguous and may have an alias. Callbacks, scalars, unverified imported
-types, promoted fields, mismatched mutex objects, the read pair `RLock` with
-`RUnlock`, a mutex of another object and any extra statement stay outside the
-rule.
+or one callback, and the destination must be one other direct field of the
+same receiver, of an identical type. The body must be exactly the acquisition,
+the deferred release and the assignment, in that order, with both calls on the
+same direct mutex field, declared as `sync.Mutex` or `sync.RWMutex`. The import
+of `sync` must be unambiguous and may have an alias. Scalars, unverified
+imported types, promoted fields, mismatched mutex objects, the read pair
+`RLock` with `RUnlock`, a mutex of another object and any extra statement stay
+outside the rule.
 
 ### Counting map entries
 

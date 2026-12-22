@@ -289,11 +289,155 @@ func TestLockedSetterWritesUnderRWMutex(t *testing.T) {
 	})
 }
 
+// wantLockedSetterCallbackDeclaration asserts what a callback declaration
+// earns: the conditional bound under the mode's lock assumption beside the
+// function-copy assumption, in that order, with no descriptor claim and no
+// measure the model does not prove. The lock assumption is the mode's own,
+// passed by the caller, because the writer and the exclusive read/write pair
+// word it differently.
+func wantLockedSetterCallbackDeclaration(t *testing.T, report analysis.Report, src, anchor,
+	lockAssumption string) analysis.Result {
+	t.Helper()
+	declaration := wantResult(t, report, src, analysis.TargetFunction, anchor)
+	if got := describeBound(declaration); got != conditionalBound {
+		t.Errorf("function: bound = %s, want %s\n  reason: %s", got, conditionalBound, declaration.Reason)
+	}
+	if declaration.Time.Certainty != analysis.CertaintyConditional {
+		t.Errorf("function: certainty = %v, want conditional", declaration.Time.Certainty)
+	}
+	if got := declaration.Time.Assumptions; len(got) != 2 || got[0] != lockAssumption ||
+		got[1] != importedCallbackCopyAssumption() {
+		t.Errorf("function: assumptions = %q, want the lock assumption beside the copy assumption", got)
+	}
+	if declaration.Space != nil || declaration.Trips != nil || declaration.Cumulative != nil {
+		t.Error("the declaration reports a measure the model does not prove")
+	}
+	for _, evidence := range declaration.Time.Evidence {
+		if strings.Contains(evidence, "descriptor") {
+			t.Errorf("the declaration's evidence makes a descriptor claim on a callback: %q", evidence)
+		}
+	}
+	if !strings.Contains(declaration.Reason, "stores one callback parameter") ||
+		strings.Contains(declaration.Reason, "descriptor") {
+		t.Errorf("the declaration's reason does not state the callback store: %q", declaration.Reason)
+	}
+	return declaration
+}
+
+// wantLockedSetterCallbackAssignment asserts what a callback assignment earns
+// on its own: the conditional bound under the copy assumption alone, since the
+// store's own proof never rests on the mutex model. The evidence states the
+// copy, never an invocation, and names neither the mutex nor the unloaded
+// import.
+func wantLockedSetterCallbackAssignment(t *testing.T, report analysis.Report, src, anchor string) {
+	t.Helper()
+	assign := wantResult(t, report, src, analysis.TargetStatement, anchor)
+	if got := describeBound(assign); got != conditionalBound {
+		t.Errorf("assignment: bound = %s, want %s\n  reason: %s", got, conditionalBound, assign.Reason)
+	}
+	if assign.Time.Certainty != analysis.CertaintyConditional {
+		t.Errorf("assignment: certainty = %v, want conditional", assign.Time.Certainty)
+	}
+	if got := assign.Time.Assumptions; len(got) != 1 || got[0] != importedCallbackCopyAssumption() {
+		t.Errorf("assignment: assumptions = %q, want the copy assumption alone", got)
+	}
+	for _, evidence := range assign.Time.Evidence {
+		if strings.Contains(evidence, "sync") || strings.Contains(evidence, "the field mu") {
+			t.Errorf("the assignment's evidence rests on the mutex the model assumes: %q", evidence)
+		}
+		if strings.Contains(evidence, "descriptor") {
+			t.Errorf("the assignment's evidence makes a descriptor claim on a callback: %q", evidence)
+		}
+	}
+	if !contains(assign.Time.Evidence, "the store copies the existing function value itself and never invokes it") {
+		t.Errorf("the assignment's evidence does not state the copy: %q", assign.Time.Evidence)
+	}
+}
+
+// TestLockedSetterStoresCallbacks covers the callback form: an
+// already-created function value stored into one direct field of the same
+// signature under the exclusive lock. The declaration carries the mode's lock
+// assumption beside the copy assumption, and the assignment carries the copy
+// assumption alone; neither claims an invocation, a synchronization guarantee
+// beyond the lock, or a descriptor copy. Both fixtures compile against real
+// sync.
+func TestLockedSetterStoresCallbacks(t *testing.T) {
+	t.Run("a grouped callback parameter over an exclusive RWMutex lock", func(t *testing.T) {
+		src := atomicLoadFile(`import "sync"`,
+			"type Machine struct{ hook func(prev, next, reason string); mu sync.RWMutex }",
+			"func (m *Machine) SetTransitionHook(hook func(prev, next, reason string)) { m.mu.Lock(); defer m.mu.Unlock(); m.hook = hook }")
+		checkFixtureClean(t, src)
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped {
+			t.Fatalf("invalid fixture: %v", report.TypeErrors)
+		}
+		if !report.ModeledOperation {
+			t.Error("the report does not say a modeled operation was classified")
+		}
+		if !hasLimitation(report, "modeled operations contribute to conditional bounds") {
+			t.Errorf("the modeled report does not state the modeled case: %v", report.Limitations)
+		}
+		declaration := wantLockedSetterCallbackDeclaration(t, report, src,
+			"func (m *Machine) SetTransitionHook", lockedSetterRWExclusiveExpectedAssumption())
+		for _, evidence := range []string{
+			"the entire body is exactly three statements",
+			"the field mu is one direct named field of the receiver",
+			"declared in this file as sync.RWMutex",
+			"the acquisition is the zero-argument Lock call",
+			"the registration is the deferred zero-argument Unlock call",
+			"the assignment stores the method's own callback parameter into one other direct field of the receiver",
+			"the store copies the existing function value itself and never invokes it",
+			"performed before the deferred release runs",
+		} {
+			if !contains(declaration.Time.Evidence, evidence) {
+				t.Errorf("the declaration's evidence does not state %q: %q", evidence, declaration.Time.Evidence)
+			}
+		}
+		// The proof names the exclusive pair and the RWMutex field, and never
+		// the writer's member.
+		for _, evidence := range declaration.Time.Evidence {
+			if strings.Contains(evidence, "sync.Mutex") {
+				t.Errorf("the declaration's evidence calls the RWMutex field a sync.Mutex: %q", evidence)
+			}
+		}
+		// The lock calls and the defer keep the classifications the general
+		// rules already give them; this rule claims nothing about them.
+		lock := wantResult(t, report, src, analysis.TargetStatement, "m.mu.Lock()")
+		wantUnknown(t, lock, "not resolved to a supported operation")
+		release := wantResult(t, report, src, analysis.TargetStatement, "defer m.mu.Unlock()")
+		wantUnknown(t, release, "a defer statement's cost depends on when the deferred call runs")
+		wantLockedSetterCallbackAssignment(t, report, src, "m.hook = hook")
+	})
+	t.Run("a named callback type over a sync.Mutex", func(t *testing.T) {
+		src := atomicLoadFile(`import "sync"`,
+			"type Hook func(int) bool",
+			"type Engine struct{ hook Hook; mu sync.Mutex }",
+			"func (e *Engine) SetHook(h Hook) { e.mu.Lock(); defer e.mu.Unlock(); e.hook = h }")
+		checkFixtureClean(t, src)
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped {
+			t.Fatalf("invalid fixture: %v", report.TypeErrors)
+		}
+		if !report.ModeledOperation {
+			t.Error("the report does not say a modeled operation was classified")
+		}
+		declaration := wantLockedSetterCallbackDeclaration(t, report, src,
+			"func (e *Engine) SetHook", lockedGetterExpectedAssumption())
+		if !contains(declaration.Time.Evidence, "the field mu is one direct named field") {
+			t.Errorf("the declaration's evidence does not name the mutex field: %q", declaration.Time.Evidence)
+		}
+		if !contains(declaration.Time.Evidence, "declared in this file as sync.Mutex") {
+			t.Errorf("the declaration's evidence does not name the mutex member: %q", declaration.Time.Evidence)
+		}
+		wantLockedSetterCallbackAssignment(t, report, src, "e.hook = h")
+	})
+}
+
 // TestLockedSetterRefusesNearMisses lists the near misses. Every one compiles
-// against real sync, so each refusal is the model's own: the declaration keeps
-// its unknown bound, and the report-wide modeled flag is checked apart from the
-// target assertions. Every fixture holds exactly one method, so the flag speaks
-// only for this rule.
+// against the real standard library, so each refusal is the model's own: the
+// declaration keeps its unknown bound, and the report-wide modeled flag is
+// checked apart from the target assertions. Every fixture holds exactly one
+// method, so the flag speaks only for this rule.
 func TestLockedSetterRefusesNearMisses(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -399,12 +543,51 @@ func TestLockedSetterRefusesNearMisses(t *testing.T) {
 				"func (e *Engine) SetPeerSource(p PeerSource) { other.mu.Lock(); defer other.mu.Unlock(); e.peers = p }"),
 		},
 		{
-			// A callback is not a descriptor: the store would copy a function
-			// value, which this rule does not admit.
-			name: "a callback parameter",
+			// A variadic callback is well typed, but the ellipsis leaves the
+			// call unsettled, so the signature is not one the copy proof
+			// covers.
+			name: "a variadic callback",
+			src: atomicLoadFile(`import "sync"`,
+				"type Engine struct{ hook func(string, ...string); mu sync.Mutex }",
+				"func (e *Engine) SetHook(hook func(string, ...string)) { e.mu.Lock(); defer e.mu.Unlock(); e.hook = hook }"),
+		},
+		{
+			// The fixture compiles against the real strings package, but the
+			// isolated checker loads no import, so the result member keeps no
+			// type and the signature is not one the copy proof covers.
+			name: "a callback whose result the checker cannot resolve",
+			src: atomicLoadFile("import (\n\t\"strings\"\n\t\"sync\"\n)",
+				"type Engine struct{ now func() strings.Reader; mu sync.Mutex }",
+				"func (e *Engine) SetClock(r func() strings.Reader) { e.mu.Lock(); defer e.mu.Unlock(); e.now = r }"),
+		},
+		{
+			// The store reads the result of a call, not the parameter
+			// itself: the field and the parameter are one type and the lock
+			// is right, so the only defect is the run, which this rule does
+			// not admit.
+			name: "a call instead of the store",
 			src: atomicLoadFile(`import "sync"`,
 				"type Engine struct{ hook func() string; mu sync.Mutex }",
-				"func (e *Engine) SetHook(f func() string) { e.mu.Lock(); defer e.mu.Unlock(); e.hook = f }"),
+				"func fallback() func() string { return nil }",
+				"func (e *Engine) SetHook(hook func() string) { e.mu.Lock(); defer e.mu.Unlock(); e.hook = fallback() }"),
+		},
+		{
+			// The read pair is valid Go on a sync.RWMutex and the callback is
+			// well typed, but the setter admits only the exclusive pair.
+			name: "a callback under a read pair",
+			src: atomicLoadFile(`import "sync"`,
+				"type Engine struct{ hook func() string; mu sync.RWMutex }",
+				"func (e *Engine) SetHook(hook func() string) { e.mu.RLock(); defer e.mu.RUnlock(); e.hook = hook }"),
+		},
+		{
+			// The store writes another object's field: the destination is
+			// no direct field of this method's receiver, even though the
+			// field, the parameter and the lock are all right.
+			name: "a mismatched field object",
+			src: atomicLoadFile(`import "sync"`,
+				"type Engine struct{ hook func() string; mu sync.Mutex }",
+				"var other Engine",
+				"func (e *Engine) SetHook(hook func() string) { e.mu.Lock(); defer e.mu.Unlock(); other.hook = hook }"),
 		},
 	}
 	for _, tt := range tests {
