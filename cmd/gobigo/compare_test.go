@@ -149,6 +149,20 @@ func Total(values []int) int {
 }
 `
 
+// pkgContextClean supplies a well-typed declaration in an unselected sibling.
+const pkgContextClean = `package demo
+
+// X is a clean sibling declaration.
+var X int = 1
+`
+
+// pkgContextGapped deliberately tries to initialize an int with a string.
+const pkgContextGapped = `package demo
+
+// X cannot hold a string.
+var X int = "bad"
+`
+
 // revision writes source to one file of the workspace, runs a constant-budget
 // check over that file, and saves the JSON report under name in the workspace
 // root. It returns the check's own exit status, which is 0, 2 or 3 for every
@@ -490,6 +504,117 @@ func TestComparePackageRegression(t *testing.T) {
 		"1 incomplete",
 		"0 new over budget",
 		"outcome: inconclusive",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("the report does not state %q:\n%s", want, stdout)
+		}
+	}
+
+	// compare reads the saved reports and nothing else.
+	requireTreeUnchanged(t, root, before)
+}
+
+// TestComparePackageUnselectedTypeGap isolates a gap in an unselected file.
+// It prevents a pass even when every selected declaration has a verdict.
+// A proven violation in the selected file still takes precedence.
+func TestComparePackageUnselectedTypeGap(t *testing.T) {
+	root := workspace(t, map[string]string{
+		"total.go":   pkgTotalFixed,
+		"context.go": pkgContextClean,
+	})
+
+	// save rewrites the two stable package files, runs one package check over the
+	// selected total.go alone, and saves and decodes the report under name.
+	save := func(name, sibling, total string, want int) checkreport.Report {
+		t.Helper()
+		write(t, filepath.Join(root, "context.go"), sibling)
+		write(t, filepath.Join(root, "total.go"), total)
+		stdout, stderr, code := execute(t, "check", "--json", "--package",
+			"--max-time="+budgetToken, "total.go")
+		if code != want {
+			t.Fatalf("check --json --package %s: code=%d, want %d (stderr %q)", name, code, want, stderr)
+		}
+		write(t, filepath.Join(root, name), stdout)
+		return decodeCheckJSON(t, stdout)
+	}
+	clean := save("clean-fixed.json", pkgContextClean, pkgTotalFixed, exitSuccess)
+	gapped := save("gapped-fixed.json", pkgContextGapped, pkgTotalFixed, checkInconclusive)
+	over := save("gapped-sum.json", pkgContextGapped, pkgTotalSum, checkNeedsImprovement)
+
+	// The gap is the unselected sibling's alone: the clean run carries none, each
+	// gapped run carries one, and in each gapped report the flagged file is the
+	// unselected context.go while the selected total.go is clean.
+	if clean.TypeGaps != 0 || gapped.TypeGaps != 1 || over.TypeGaps != 1 {
+		t.Errorf("type_gaps = %d, %d and %d, want 0, 1 and 1",
+			clean.TypeGaps, gapped.TypeGaps, over.TypeGaps)
+	}
+	for name, doc := range map[string]checkreport.Report{"gapped fixed": gapped, "gapped sum": over} {
+		files := filesByPath(doc)
+		sibling, ok := files["context.go"]
+		if !ok {
+			t.Fatalf("the %s report does not list the sibling context file", name)
+		}
+		if sibling.Selected || !sibling.TypeGap {
+			t.Errorf("the %s context.go entry = %+v, want the unselected file that carries the gap", name, sibling)
+		}
+		if selected := files["total.go"]; !selected.Selected || selected.TypeGap {
+			t.Errorf("the %s total.go entry = %+v, want the selected file that does not", name, selected)
+		}
+	}
+
+	before := snapshotTree(t, root)
+
+	// Each fixed-cost direction matches the one conclusive declaration unchanged,
+	// states no change, and stays inconclusive on the strength of the gap alone.
+	cases := []struct {
+		before, after string
+		gaps          string
+	}{
+		{"clean-fixed.json", "gapped-fixed.json", "0 type gaps before, 1 after"},
+		{"gapped-fixed.json", "clean-fixed.json", "1 type gaps before, 0 after"},
+	}
+	for _, testCase := range cases {
+		stdout, stderr, code := execute(t, "compare", testCase.before, testCase.after)
+		if code != checkInconclusive {
+			t.Fatalf("compare %s %s: code=%d, want %d (stderr %q)",
+				testCase.before, testCase.after, code, checkInconclusive, stderr)
+		}
+		flat := flatten(stdout)
+		for _, want := range []string{
+			"mode: package",
+			"Changes: none",
+			"1 matched, 1 of them unchanged",
+			"0 added", "0 removed", "0 ambiguous", "0 incomplete",
+			"0 new over budget", "0 resolved",
+			testCase.gaps,
+			"Type-checking gaps limit the comparison.",
+			"outcome: inconclusive",
+		} {
+			if !strings.Contains(flat, want) {
+				t.Errorf("compare %s %s does not state %q:\n%s",
+					testCase.before, testCase.after, want, stdout)
+			}
+		}
+	}
+
+	// The same gap now carries a real crossing: the selected declaration is over
+	// on one side, the single new violation is attributed to it, and the gap
+	// caution stands with the new-violations outcome.
+	stdout, stderr, code := execute(t, "compare", "clean-fixed.json", "gapped-sum.json")
+	if code != checkNeedsImprovement {
+		t.Fatalf("compare clean-fixed.json gapped-sum.json: code=%d, want %d (stderr %q)",
+			code, checkNeedsImprovement, stderr)
+	}
+	flat := flatten(stdout)
+	for _, want := range []string{
+		"total.go: func Total,",
+		"new violation, within/constant → over/linear",
+		"1 matched, 0 of them unchanged",
+		"0 incomplete",
+		"1 new over budget",
+		"0 type gaps before, 1 after",
+		"Type-checking gaps limit the comparison.",
+		"outcome: new violations",
 	} {
 		if !strings.Contains(flat, want) {
 			t.Errorf("the report does not state %q:\n%s", want, stdout)
