@@ -35,6 +35,13 @@ const hexFormatDynamicMaterializeAssumption = "the call completes successfully a
 // hexEncodePath is the one import path the encoding/hex wrapper models.
 const hexEncodePath = "encoding/hex"
 
+// hexEncodeMember and hexDecodeMember name the one encoding/hex member each
+// wrapper calls.
+const (
+	hexEncodeMember = "EncodeToString"
+	hexDecodeMember = "DecodeString"
+)
+
 // hexEncodeAssumption states what the model assumes about encoding/hex, which
 // this analysis does not load: the standard encoding/hex.EncodeToString
 // behavior for one plain []byte parameter whose names the checker verified as
@@ -43,8 +50,37 @@ const hexEncodeAssumption = "encoding/hex was not loaded, so the model assumes s
 	"encoding/hex.EncodeToString behavior for one plain []byte parameter whose names the checker " +
 	"verified as predeclared"
 
-// composeHexFormat proves one of two bounds for a standard wrapper that formats
-// its whole parameter as hex and returns the result:
+// hexDecodeAssumption states what the model assumes about encoding/hex for the
+// decoding wrapper: the standard encoding/hex.DecodeString behavior for one
+// plain string parameter whose names the checker verified as predeclared.
+const hexDecodeAssumption = "encoding/hex was not loaded, so the model assumes standard " +
+	"encoding/hex.DecodeString behavior for one plain string parameter whose names the checker " +
+	"verified as predeclared"
+
+// hexDecodeErrorShadow states the shadow precondition the decoding wrapper adds
+// over the encoding one: its second result spells error, so no unchecked file
+// may redeclare that name.
+const hexDecodeErrorShadow = "no unchecked source shadows the predeclared type error"
+
+// hexDecodeDestinationAssumption returns the cost precondition the decoding
+// bound's Θ term rests on, which no check in one file establishes for every
+// input: the model assumes the standard DecodeString successfully prepares a
+// representable destination of floor(n/2) bytes before it validates any of the
+// input, and charges a constant positive amount of work per destination byte
+// over those floor(n/2) bytes even when invalid or odd input stops the call
+// early. It states a modeling assumption, not a runtime guarantee, and it
+// requires no success from the decoding itself.
+func hexDecodeDestinationAssumption(symbol string) string {
+	return "the model assumes the standard DecodeString successfully prepares a representable " +
+		"destination of floor(" + symbol + "/2) bytes before it validates any of the input, and " +
+		"charges a constant positive amount of work per destination byte over those floor(" + symbol +
+		"/2) bytes even when invalid or odd input stops the call early with a partial result and an " +
+		"error; this is a modeling assumption, not a runtime guarantee, and it requires no success " +
+		"from the decoding itself"
+}
+
+// composeHexFormat proves one of three bounds for a standard wrapper that
+// turns its whole parameter into hex and returns it:
 //
 //	func Hex(h [32]byte) string { return fmt.Sprintf("%x", h) }
 //	func Hex(b []byte) string   { return fmt.Sprintf("%X", b) }
@@ -72,14 +108,34 @@ const hexEncodeAssumption = "encoding/hex was not loaded, so the model assumes s
 // conditional Θ(1 + n) over the parameter's byte length, under the standard
 // encoding/hex behavior the model assumes.
 //
+// The decoding form is the one whose declaration states two unnamed results, a
+// plain []byte and the universe's error, over one named nonblank non-variadic
+// predeclared string parameter:
+//
+//	func Decode(s string) ([]byte, error) { return hex.DecodeString(s) }
+//
+// Its one proven call is the one-argument encoding/hex.DecodeString call over
+// the parameter itself, dispatched on the declaration's result list before the
+// single-result signature check and bounded by classifyHexDecode in the same
+// conditional Θ(1 + n) over the parameter's byte length. The declaration
+// passes its whole parameter string to DecodeString; it claims no scan of
+// every input byte. The Θ term rests on the stated cost assumption that the
+// standard DecodeString successfully prepares a representable destination of
+// floor(n/2) bytes before it validates any of the input and that the model
+// charges a constant positive amount of work per destination byte over those
+// floor(n/2) bytes even when invalid or odd input stops the call early with a
+// partial result and an error. That assumption is not a runtime guarantee and
+// requires no success from the decoding itself, so the bound also claims no
+// value for the result.
+//
 // The declaration, the sole return and the call each get their own
 // classification, so no evidence slice, assumption slice or reason is shared
-// between them. Both bounds are conditional on the standard behavior the
-// model assumes for the import it does not load, on the call completing
-// successfully and materializing a result that fits the string representation,
-// and on the predeclared types the source spells not being shadowed in a file
-// this analysis does not check. They claim no allocation, no space and no budget
-// certification.
+// between them. Every bound is conditional on the standard behavior the model
+// assumes for the import it does not load, and on the predeclared types the
+// source spells not being shadowed in a file this analysis does not check. The
+// two fmt forms add the condition that the call completes successfully and
+// materializes a result that fits the string representation. They claim no
+// allocation, no space and no budget certification.
 func (a *analyzer) composeHexFormat(declaration *ast.FuncDecl) (classification, bool) {
 	if declaration.Body == nil || len(declaration.Body.List) != 1 ||
 		declaration.Recv != nil || declaration.Name.Name == "_" {
@@ -94,14 +150,23 @@ func (a *analyzer) composeHexFormat(declaration *ast.FuncDecl) (classification, 
 		return classification{}, false
 	}
 	call, ok := closing.Results[0].(*ast.CallExpr)
-	if !ok || !a.hexFormatSignature(declaration, function) {
+	if !ok {
 		return classification{}, false
 	}
-	// Only the parameter's type syntax picks the form, and nothing is classified
-	// until one of them is settled, so no shape is half-proved.
+	// The declaration's own result list picks the form, and nothing is
+	// classified until one of them is settled, so no shape is half-proved: two
+	// unnamed results are the decoding wrapper, and the single-result signature
+	// check below never sees it.
+	if declaration.Type.Results != nil && len(declaration.Type.Results.List) == 2 {
+		return a.classifyHexDecode(declaration, function, closing, call)
+	}
+	if !a.hexFormatSignature(declaration, function) {
+		return classification{}, false
+	}
+	// Only the parameter's type syntax picks the form.
 	parameter := declaration.Type.Params.List[0]
 	slice := a.isPlainByteSlice(parameter.Type)
-	if slice && a.hexEncodeCall(function, call) {
+	if slice && a.hexMemberCall(function, call, hexEncodeMember) {
 		return a.classifyHexEncode(closing, call, function)
 	}
 	if !a.hexFormatCall(function, call) {
@@ -144,6 +209,35 @@ func (a *analyzer) hexFormatSignature(declaration *ast.FuncDecl, function *types
 	return a.isPredeclared(results.List[0].Type, types.Typ[types.String])
 }
 
+// hexDecodeSignature checks the free-function shape the decoding wrapper states:
+// non-generic, non-variadic, one named nonblank predeclared string parameter,
+// and two unnamed results — a plain []byte and the universe's error.
+// Every name is read through the checker's own object, so an alias, a defined
+// type, a blank name and a shadowed spelling all stay out.
+func (a *analyzer) hexDecodeSignature(declaration *ast.FuncDecl, function *types.Func) bool {
+	signature := function.Signature()
+	params, results := declaration.Type.Params, declaration.Type.Results
+	if signature.TypeParams().Len() != 0 || signature.Variadic() || signature.Recv() != nil ||
+		signature.Params().Len() != 1 || signature.Results().Len() != 2 ||
+		params == nil || len(params.List) != 1 ||
+		len(params.List[0].Names) != 1 || params.List[0].Names[0].Name == "_" ||
+		results == nil || len(results.List) != 2 ||
+		len(results.List[0].Names) != 0 || len(results.List[1].Names) != 0 {
+		return false
+	}
+	return a.isPredeclared(params.List[0].Type, types.Typ[types.String]) &&
+		a.isPlainByteSlice(results.List[0].Type) && a.isPredeclaredError(results.List[1].Type)
+}
+
+// isPredeclaredError requires both the error spelling and the checker's
+// resolution of that spelling to the universe's own error object, the same two
+// halves isPlainByte reads for byte, so a package-level alias of the name is
+// refused as not the predeclared object at all.
+func (a *analyzer) isPredeclaredError(expr ast.Expr) bool {
+	ident, ok := expr.(*ast.Ident)
+	return ok && ident.Name == "error" && a.evidence.object(ident) == types.Universe.Lookup("error")
+}
+
 // hexFormatCall checks the one call: fmt.Sprintf through one unambiguous fmt
 // binding, a format literal decoding to exactly %x or %X, no ellipsis,
 // exactly two arguments, and the parameter itself as the second argument by
@@ -163,15 +257,17 @@ func (a *analyzer) hexFormatCall(function *types.Func, call *ast.CallExpr) bool 
 	return a.objectOf(call.Args[1]) == function.Signature().Params().At(0)
 }
 
-// hexEncodeCall checks the one call: encoding/hex.EncodeToString through one
-// unambiguous encoding/hex binding, exactly one argument, no ellipsis, and the
-// parameter itself as the argument by the checker's own object.
-func (a *analyzer) hexEncodeCall(function *types.Func, call *ast.CallExpr) bool {
+// hexMemberCall checks the one call either wrapper may make: one direct member
+// of the encoding/hex package this file binds unambiguously, exactly one
+// argument, no ellipsis, and the parameter itself as the argument by the
+// checker's own object. The member name is the only thing the two wrappers
+// differ in, so neither gets a check of its own here.
+func (a *analyzer) hexMemberCall(function *types.Func, call *ast.CallExpr, member string) bool {
 	if !a.bindsHexImport || call.Ellipsis.IsValid() || len(call.Args) != 1 {
 		return false
 	}
 	selector, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok || selector.Sel.Name != "EncodeToString" {
+	if !ok || selector.Sel.Name != member {
 		return false
 	}
 	qualifier, ok := selector.X.(*ast.Ident)
@@ -300,6 +396,81 @@ func (a *analyzer) classifyHexEncode(closing *ast.ReturnStmt, call *ast.CallExpr
 	a.expressions[call] = classify("the call writes the hex digits of every one of the " + dimension.Symbol +
 		" input bytes, Θ(1 + " + dimension.Symbol + ") under the standard encoding/hex model")
 	return class, true
+}
+
+// classifyHexDecode records the conditional Θ(1 + n) bound of the one-argument
+// encoding/hex.DecodeString wrapper over a plain string parameter, whose byte
+// length no source literal fixes. The declaration, the sole return and the call
+// each get their own conditional Θ(1 + n), so no evidence slice, assumption
+// slice or reason is shared between them. The Θ term rests on the destination
+// cost assumption, which no check in one file establishes for every input.
+func (a *analyzer) classifyHexDecode(declaration *ast.FuncDecl, function *types.Func,
+	closing *ast.ReturnStmt, call *ast.CallExpr) (classification, bool) {
+	if !a.hexDecodeSignature(declaration, function) || !a.hexMemberCall(function, call, hexDecodeMember) {
+		return classification{}, false
+	}
+	dimension := bytesToStringDimension(function.Signature().Params().At(0))
+	classify := func(reason string) classification {
+		return conditionalLinear(hexDecodeEvidence(dimension), hexDecodeAssumptions(dimension), dimension, reason)
+	}
+	a.modeledOperation = true
+	class := classify("the declaration passes its whole parameter string to encoding/hex.DecodeString and " +
+		"returns the bytes and the error the call produced, so each invocation takes Θ(1 + " +
+		dimension.Symbol + ") under the standard encoding/hex model")
+	// The walk visits the return and the call after the declaration.
+	a.statements[closing] = classify("the return hands back the decoded bytes and the error the call built, Θ(1 + " +
+		dimension.Symbol + ") under the standard encoding/hex model")
+	a.expressions[call] = classify("the call prepares its destination and reads at most the " + dimension.Symbol +
+		" input bytes, Θ(1 + " + dimension.Symbol + ") under the standard encoding/hex model")
+	return class, true
+}
+
+// hexDecodeAssumptions returns the preconditions of the decoding bound as a
+// fresh slice, so the declaration, its return and the call never share one. The
+// byte shadow is stated because the first result spells []byte, the string
+// shadow because the parameter and the size are spelled string, and the error
+// shadow because the second result spells error. The destination assumption
+// states the cost the Θ term charges over the prepared destination even when
+// the call stops early, which no check in one file establishes.
+func hexDecodeAssumptions(dimension Dimension) []string {
+	return []string{
+		hexDecodeAssumption,
+		byteConversionShadow,
+		stringConversionShadow,
+		hexDecodeErrorShadow,
+		hexDecodeDestinationAssumption(dimension.Symbol),
+	}
+}
+
+// hexDecodeEvidence names what the decoding bound rests on: the parameter's byte
+// length as the one size the call reads, the checker's verification of the
+// predeclared names and of the qualifier binding, the destination the standard
+// DecodeString prepares before it validates anything and the bounded work the
+// model charges per prepared destination byte and per consumed input byte, the
+// early stop an invalid or odd input allows, and the setup a call over an empty
+// or one-byte string still pays. It claims no scan of every input byte, no value
+// for the result, and no allocation, latency or space. It builds a fresh slice
+// per call.
+func hexDecodeEvidence(dimension Dimension) []string {
+	return []string{
+		"the parameter is one plain string whose length no source literal fixes, so the size the call reads " +
+			"is " + dimension.Definition,
+		"the checker verified the predeclared names in that spelling of the parameter type and of the two " +
+			"results, the plain []byte and the universe's error",
+		"the checker bound the qualifier of this selector to the package this file imports as " + hexEncodePath,
+		"the call is one direct " + hexEncodePath + "." + hexDecodeMember + " call with exactly one argument, no " +
+			"ellipsis, and the parameter itself by the checker's own object",
+		"the standard DecodeString prepares a destination of floor(" + dimension.Symbol + "/2) bytes before it " +
+			"validates any of the input, so the model charges that preparation over the full destination " +
+			"length even when the call stops early",
+		"the call consumes at most the " + dimension.Symbol + " input bytes and does bounded work per pair of " +
+			"them, and it may stop early with a partial result and an error for invalid or odd input, so the " +
+			"bound claims no scan of every input byte and no value for the result",
+		"the model charges bounded work per prepared destination byte and per consumed input byte, so the total " +
+			"work is linear in " + dimension.Symbol + " plus a fixed setup",
+		"a call over an empty or a one-byte string still pays the call's setup, so the constant term covers the " +
+			"empty case",
+	}
 }
 
 // hexEncodeAssumptions returns the preconditions of the encoding/hex bound as a
