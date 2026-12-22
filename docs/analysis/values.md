@@ -457,10 +457,38 @@ The early return skips the lock entirely. The final field copy retains its
 established bound. Supported results for this guard include pointers,
 interfaces, slices, maps and channels.
 
-Promoted fields, mismatched pairs, write locks on `sync.RWMutex`, wrappers,
-conversions and extra statements stay outside the rule, and the guard must be
-exactly this leading nil return: a statement before it, a fallback value other
-than the predeclared `nil`, a shadowed `nil` or any other guard stays outside
+For a boolean result, the same receiver guard can return the predeclared
+`true` or `false`. Add these definitions to the same file.
+
+```go
+type Tracker struct {
+    complete bool
+    mu       sync.Mutex
+}
+
+func (t *Tracker) Complete() bool {
+    if t == nil {
+        return true
+    }
+    t.mu.Lock()
+    defer t.mu.Unlock()
+    return t.complete
+}
+```
+
+`Complete` takes **conditional Θ(1)** time. The lock assumption applies only
+when the receiver is non-nil. The early return assumes that no unchecked file
+shadows the predeclared `true` it hands back, and the comparison still assumes
+that no unchecked file shadows [`nil`](branches.md#comparisons-with-nil).
+The early return skips the lock entirely. The final field copy retains its
+established bound. The declared result must be a boolean — a named boolean
+type counts — and the returned field must carry that same type.
+
+The optional guard must be the first statement. Its single return must use
+the predeclared name appropriate for the result type. A shadowing declaration
+such as `const true = false`, a named constant or another expression prevents
+the proof. Promoted fields, mismatched lock pairs, write locks on
+`sync.RWMutex`, wrappers, conversions and extra statements also stay outside
 the rule.
 
 ### Writing a field under a mutex

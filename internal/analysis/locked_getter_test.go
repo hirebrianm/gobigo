@@ -610,6 +610,272 @@ func TestLockedGetterNilGuardedRefusals(t *testing.T) {
 	}
 }
 
+// lockedGetterBoolGuardAssumption is the one assumption a boolean guard adds
+// beside the nil assumption: the predeclared boolean the early return hands
+// back is not shadowed by a declaration in another file of the same package,
+// which this analysis cannot read.
+func lockedGetterBoolGuardAssumption(name string) string {
+	return "the predeclared " + name + " is not shadowed by a declaration in another file of the " +
+		"same package, which this analysis cannot read"
+}
+
+// TestLockedGetterBoolGuardedReceiver covers the boolean fallback beside the
+// nil exit: "if e == nil { return true }" — or false — ahead of the same three
+// statements, over a boolean result. Both predeclared values, both orientations
+// of the nil test, both lock modes and a named boolean result are read here.
+// The declaration takes the conditional bound under the nil shadow assumption,
+// the lock model scoped to the non-nil path only and the shadow assumption of
+// the one name the early return uses; the early return takes the conditional
+// bound under that one assumption alone; the final return keeps the established
+// copy; and the lock calls and the defer keep the classifications the general
+// rules already give them.
+func TestLockedGetterBoolGuardedReceiver(t *testing.T) {
+	tests := []struct {
+		name        string
+		src         string
+		declaration string
+		lock        string
+		release     string
+		exit        string
+		returned    string
+		assumption  string
+		member      string
+		fallback    string
+	}{
+		{
+			name: "a writer lock under a true fallback, receiver tested first",
+			src: atomicLoadFile(`import "sync"`,
+				"type Tracker struct{ complete bool; mu sync.Mutex }",
+				"func (t *Tracker) Complete() bool { if t == nil { return true }; t.mu.Lock(); defer t.mu.Unlock(); return t.complete }"),
+			declaration: "func (t *Tracker) Complete",
+			lock:        "t.mu.Lock()",
+			release:     "defer t.mu.Unlock()",
+			exit:        "return true",
+			returned:    "return t.complete",
+			assumption:  lockedGetterGuardedExpectedAssumption("Mutex", "Lock", "Unlock"),
+			member:      "sync.Mutex",
+			fallback:    "true",
+		},
+		{
+			name: "a writer lock under a false fallback, nil tested first",
+			src: atomicLoadFile(`import "sync"`,
+				"type Tracker struct{ complete bool; mu sync.Mutex }",
+				"func (t *Tracker) Complete() bool { if nil == t { return false }; t.mu.Lock(); defer t.mu.Unlock(); return t.complete }"),
+			declaration: "func (t *Tracker) Complete",
+			lock:        "t.mu.Lock()",
+			release:     "defer t.mu.Unlock()",
+			exit:        "return false",
+			returned:    "return t.complete",
+			assumption:  lockedGetterGuardedExpectedAssumption("Mutex", "Lock", "Unlock"),
+			member:      "sync.Mutex",
+			fallback:    "false",
+		},
+		{
+			name: "a read lock under a true fallback, receiver tested first",
+			src: atomicLoadFile(`import "sync"`,
+				"type Tracker struct{ complete bool; mu sync.RWMutex }",
+				"func (t *Tracker) Complete() bool { if t == nil { return true }; t.mu.RLock(); defer t.mu.RUnlock(); return t.complete }"),
+			declaration: "func (t *Tracker) Complete",
+			lock:        "t.mu.RLock()",
+			release:     "defer t.mu.RUnlock()",
+			exit:        "return true",
+			returned:    "return t.complete",
+			assumption:  lockedGetterGuardedExpectedAssumption("RWMutex", "RLock", "RUnlock"),
+			member:      "sync.RWMutex",
+			fallback:    "true",
+		},
+		{
+			name: "a read lock under a false fallback, nil tested first",
+			src: atomicLoadFile(`import "sync"`,
+				"type Tracker struct{ complete bool; mu sync.RWMutex }",
+				"func (t *Tracker) Complete() bool { if nil == t { return false }; t.mu.RLock(); defer t.mu.RUnlock(); return t.complete }"),
+			declaration: "func (t *Tracker) Complete",
+			lock:        "t.mu.RLock()",
+			release:     "defer t.mu.RUnlock()",
+			exit:        "return false",
+			returned:    "return t.complete",
+			assumption:  lockedGetterGuardedExpectedAssumption("RWMutex", "RLock", "RUnlock"),
+			member:      "sync.RWMutex",
+			fallback:    "false",
+		},
+		{
+			// The result is a named boolean, so the fallback is still the
+			// predeclared true and the field carries the named type.
+			name: "a named boolean result",
+			src: atomicLoadFile(`import "sync"`,
+				"type Done bool",
+				"type Tracker struct{ complete Done; mu sync.Mutex }",
+				"func (t *Tracker) Complete() Done { if t == nil { return true }; t.mu.Lock(); defer t.mu.Unlock(); return t.complete }"),
+			declaration: "func (t *Tracker) Complete",
+			lock:        "t.mu.Lock()",
+			release:     "defer t.mu.Unlock()",
+			exit:        "return true",
+			returned:    "return t.complete",
+			assumption:  lockedGetterGuardedExpectedAssumption("Mutex", "Lock", "Unlock"),
+			member:      "sync.Mutex",
+			fallback:    "true",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			checkFixtureClean(t, tt.src)
+			report, _ := analyzeSource(t, tt.src)
+			if report.IllTyped {
+				t.Fatalf("invalid fixture: %v", report.TypeErrors)
+			}
+			if !report.ModeledOperation {
+				t.Error("the report does not say a modeled operation was classified")
+			}
+			if !hasLimitation(report, "modeled operations contribute to conditional bounds") {
+				t.Errorf("the modeled report does not state the modeled case: %v", report.Limitations)
+			}
+			declaration := wantResult(t, report, tt.src, analysis.TargetFunction, tt.declaration)
+			if got := describeBound(declaration); got != conditionalBound {
+				t.Errorf("function: bound = %s, want %s\n  reason: %s", got, conditionalBound, declaration.Reason)
+			}
+			if declaration.Time.Certainty != analysis.CertaintyConditional {
+				t.Errorf("function: certainty = %v, want conditional", declaration.Time.Certainty)
+			}
+			want := []string{lockedGetterNilGuardAssumption(), tt.assumption,
+				lockedGetterBoolGuardAssumption(tt.fallback)}
+			if got := declaration.Time.Assumptions; len(got) != 3 || got[0] != want[0] || got[1] != want[1] ||
+				got[2] != want[2] {
+				t.Errorf("function: assumptions = %q, want %q", got, want)
+			}
+			for _, evidence := range []string{
+				"the body leads with one guard",
+				"the nil path returns early and acquires nothing",
+				"after the guard the body is exactly three statements",
+				"only the non-nil path acquires",
+				"the field mu is one direct named field",
+				"declared in this file as " + tt.member,
+				"identical to the one declared result",
+			} {
+				if !contains(declaration.Time.Evidence, evidence) {
+					t.Errorf("the declaration's evidence does not state %q: %q", evidence, declaration.Time.Evidence)
+				}
+			}
+			// The guard's evidence names the one predeclared boolean the early
+			// return hands back, and the declaration claims no whole-body
+			// three-statement shape.
+			if !contains(declaration.Time.Evidence, "a return of the predeclared "+tt.fallback+" itself") {
+				t.Errorf("the declaration's evidence does not name the fallback: %q", declaration.Time.Evidence)
+			}
+			if contains(declaration.Time.Evidence, "the entire body is exactly three statements") {
+				t.Errorf("the guarded declaration claims the whole body is three statements: %q",
+					declaration.Time.Evidence)
+			}
+			// The reason distinguishes the nil test from the boolean fallback:
+			// the early return hands back the predeclared boolean, not nil.
+			if !strings.Contains(declaration.Reason,
+				"the method returns the predeclared "+tt.fallback+
+					" without acquiring anything when its receiver is nil") ||
+				!strings.Contains(declaration.Reason, "otherwise acquires") {
+				t.Errorf("the guarded declaration's reason does not distinguish the two paths: %q",
+					declaration.Reason)
+			}
+			if declaration.Space != nil || declaration.Trips != nil || declaration.Cumulative != nil {
+				t.Error("the declaration reports a measure the model does not prove")
+			}
+			// The early return runs only on the nil path and acquires nothing:
+			// the conditional bound under the one shadow assumption of the name
+			// it uses, with no nil claim and no lock assumption.
+			guard := wantResult(t, report, tt.src, analysis.TargetStatement, tt.exit)
+			if got := describeBound(guard); got != conditionalBound {
+				t.Errorf("guard return: bound = %s, want %s\n  reason: %s", got, conditionalBound, guard.Reason)
+			}
+			if guard.Time.Certainty != analysis.CertaintyConditional {
+				t.Errorf("guard return: certainty = %v, want conditional", guard.Time.Certainty)
+			}
+			if got := guard.Time.Assumptions; len(got) != 1 ||
+				got[0] != lockedGetterBoolGuardAssumption(tt.fallback) {
+				t.Errorf("guard return: assumptions = %q, want the one boolean shadow assumption", got)
+			}
+			if !contains(guard.Time.Evidence,
+				"the checker resolved the returned expression to the predeclared "+tt.fallback) {
+				t.Errorf("the guard return's evidence does not state the resolution: %q", guard.Time.Evidence)
+			}
+			if contains(guard.Time.Evidence, "the checker resolved the returned expression to the predeclared nil") {
+				t.Errorf("the boolean guard return claims the nil path's resolution: %q", guard.Time.Evidence)
+			}
+			// The lock calls and the defer keep the classifications the general
+			// rules already give them; no lock assumption reaches any statement.
+			wantUnknown(t, wantResult(t, report, tt.src, analysis.TargetStatement, tt.lock),
+				"not resolved to a supported operation")
+			wantUnknown(t, wantResult(t, report, tt.src, analysis.TargetStatement, tt.release),
+				"a defer statement's cost depends on when the deferred call runs")
+			returned := wantResult(t, report, tt.src, analysis.TargetStatement, tt.returned)
+			wantLockedGetterReturn(t, declaration, returned)
+		})
+	}
+}
+
+// TestLockedGetterBoolGuardedRefusals lists the boolean guard's near misses,
+// each isolated on the one shape that would otherwise qualify. Every fixture
+// compiles against real sync — including the shadowed constant, whose spelling
+// keeps the guard's return well typed — so each refusal is the model's own:
+// the declaration keeps its unknown bound, and the report-wide modeled flag is
+// checked apart from the target assertions.
+func TestLockedGetterBoolGuardedRefusals(t *testing.T) {
+	tests := []struct {
+		name   string
+		src    string
+		anchor string
+	}{
+		{
+			// The guard tests the receiver and returns a boolean exactly as
+			// the rule admits, but the package declares its own true, so the
+			// return denotes that constant's storage and not the predeclared
+			// boolean. The clean test reads the same body without this
+			// declaration: it is the control for this refusal.
+			name: "a shadowed true",
+			src: atomicLoadFile(`import "sync"`,
+				"const true = false",
+				"type Tracker struct{ complete bool; mu sync.Mutex }",
+				"func (t *Tracker) Complete() bool { if t == nil { return true }; t.mu.Lock(); defer t.mu.Unlock(); return t.complete }"),
+			anchor: "func (t *Tracker) Complete",
+		},
+		{
+			// The test passes the general nil rule, but it is no test of the
+			// receiver at all.
+			name: "another receiver guards instead of the receiver",
+			src: atomicLoadFile(`import "sync"`,
+				"type Tracker struct{ complete bool; mu sync.Mutex }",
+				"var probe *Tracker",
+				"func (t *Tracker) Complete() bool { if probe == nil { return true }; t.mu.Lock(); defer t.mu.Unlock(); return t.complete }"),
+			anchor: "func (t *Tracker) Complete",
+		},
+		{
+			// The guard's exit hands back a named constant whose value is
+			// true, so it denotes that constant's storage and not the
+			// predeclared boolean: no constant expression qualifies by value.
+			name: "a named constant instead of the predeclared one",
+			src: atomicLoadFile(`import "sync"`,
+				"const ready = true",
+				"type Tracker struct{ complete bool; mu sync.Mutex }",
+				"func (t *Tracker) Complete() bool { if t == nil { return ready }; t.mu.Lock(); defer t.mu.Unlock(); return t.complete }"),
+			anchor: "func (t *Tracker) Complete",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			checkFixtureClean(t, tt.src)
+			report, _ := analyzeSource(t, tt.src)
+			if report.IllTyped {
+				t.Fatalf("the valid fixture is not well typed: %v", report.TypeErrors)
+			}
+			if report.ModeledOperation {
+				t.Error("the report says a modeled operation was classified for a refused getter")
+			}
+			if hasLimitation(report, "modeled operations contribute to conditional bounds") {
+				t.Errorf("the limitation claims a modeled exception for a refused getter: %v", report.Limitations)
+			}
+			wantUnknown(t, wantResult(t, report, tt.src, analysis.TargetFunction, tt.anchor),
+				"is not a supported constant-time")
+		})
+	}
+}
+
 // TestLockedGetterRefusesShapesOutsideTheModel lists the near misses. Every
 // one compiles against real sync, so each refusal is the model's own: the
 // declaration keeps its unknown bound, and the report-wide modeled flag is
