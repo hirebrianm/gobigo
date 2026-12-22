@@ -513,6 +513,32 @@ successful materialization of a representable result, and no shadowing of
 `byte` or `string` in unchecked files. Each input byte produces two hex
 digits at bounded cost per digit. Even a nil slice pays the fixed setup.
 
+The decoding wrapper states two unnamed results, a plain `[]byte` and the
+predeclared `error`, over one named non-variadic predeclared `string`
+parameter:
+
+```go
+func Decode(s string) ([]byte, error) { return hex.DecodeString(s) }
+```
+
+GoBigO reports **conditional Θ(1 + n)** for the function, the return and the
+call, where `n = len(s)` in bytes. The declaration passes its whole parameter
+string to `DecodeString`; it does not claim to decode every byte. The standard
+`DecodeString` prepares a destination of `floor(n/2)` bytes before it validates
+any of the input, and the model charges that preparation over the full
+destination length even when the call stops early with a partial result and an
+error. The Θ term rests on the stated assumption that a representable
+destination is prepared successfully before any validation and that the model
+charges a constant positive amount of work per destination byte over those
+`floor(n/2)` bytes even when invalid or odd input stops the call early; the
+assumption is not a runtime guarantee and requires no success from the
+decoding itself. The call consumes at most `n` bytes at bounded work per pair,
+so the bound claims no scan of every input byte and no value for the result.
+The analyzer assumes the standard behavior of this unloaded package and no
+shadowing of `byte`, `string` or `error` in unchecked files. An empty or
+one-byte string still pays the fixed setup, and the bound makes no allocation,
+latency or space guarantee.
+
 ### Converting a byte slice to a string
 
 Save this example as `text.go` and run `gobigo explain text.go`.
