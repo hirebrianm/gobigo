@@ -268,13 +268,32 @@ func TestScanIsInconclusiveUnderTheConstantBudget(t *testing.T) {
 	}
 }
 
+// scanCounts states what one detail level reports for the scan's counted
+// statements: how many targets are counted, and how many fields of each label
+// the whole file then states. The summary level counts no statement, the blocks
+// level the loop and its equality test, and the three wider levels the match
+// return too. The final miss return is not one of the three, so no level states
+// a count it carries.
+func scanCounts(detail string) (targets, iterations, evaluations, executions, cumulative int) {
+	switch detail {
+	case "summary":
+	case "blocks":
+		targets, iterations, evaluations, cumulative = 2, 1, 2, 1
+	default:
+		targets, iterations, evaluations, executions, cumulative = 3, 1, 2, 1, 2
+	}
+	return targets, iterations, evaluations, executions, cumulative
+}
+
 // TestScanAnnotationsAtEveryDetail covers the generated annotations at each of the five
 // detail levels and the reversibility of the bytes under the version 1 grammar.
 //
 // Reasoning: the two cases are a fact about the declaration alone, so they sit in its one
 // summary block and nowhere else, and the level adds targets and content elsewhere without
 // changing what that block states. The block carries the two labelled cases and no
-// unqualified time, because the analysis proved two bounds and no single one. Annotating
+// unqualified time, because the analysis proved two bounds and no single one. The level
+// also decides which of the scan's three statements are counted at all, and each counted
+// statement states its own relevant counts and never those of another. Annotating
 // twice changes nothing, and stripping removes exactly what annotate inserted.
 func TestScanAnnotationsAtEveryDetail(t *testing.T) {
 	for _, detail := range detailLevels {
@@ -311,8 +330,7 @@ func TestScanAnnotationsAtEveryDetail(t *testing.T) {
 			}
 
 			// The cases belong to the declaration alone, so no target inside the body gains
-			// one, and no case becomes a count, a cumulative figure or an input size of its
-			// own.
+			// one, and no case becomes a count of its own.
 			for _, unwanted := range []string{
 				"// gobigo| Time (best):", "// gobigo| Time (worst):",
 			} {
@@ -321,13 +339,55 @@ func TestScanAnnotationsAtEveryDetail(t *testing.T) {
 						count, unwanted, annotated)
 				}
 			}
-			if count := strings.Count(annotated, "// gobigo| Input size: n = len(values)"); count != 1 {
+			// The declaration states the shared size once, and every counted statement
+			// states the very same size dated at loop entry. The final miss return is
+			// not a counted statement, so it carries no size, count or assumption.
+			if count := strings.Count(annotated, "// gobigo| Input size: n = len(values)\n"); count != 1 {
 				t.Errorf("the shared size is stated %d times, want once:\n%s", count, annotated)
 			}
-			for _, label := range []string{"Iterations:", "Evaluations:", "Executions:", "Cumulative time:"} {
-				if strings.Contains(annotated, "// gobigo| "+label) {
-					t.Errorf("the file gained a %s field the scan does not annotate:\n%s", label, annotated)
+			targets, iterations, evaluations, executions, cumulative := scanCounts(detail)
+			for label, want := range map[string]int{
+				"Iterations:": iterations, "Evaluations:": evaluations,
+				"Executions:": executions, "Cumulative time:": cumulative,
+			} {
+				if count := strings.Count(annotated, "// gobigo| "+label); count != want {
+					t.Errorf("the file states %d %s fields at the %s level, want %d:\n%s",
+						count, label, detail, want, annotated)
 				}
+			}
+			// Every count is a conditional frequency or upper bound scoped to one entry
+			// into the loop, the two equality figures stay apart, and no unqualified
+			// total appears anywhere in the file. The summary level counts no statement,
+			// so it states none of these values at all.
+			if targets > 0 {
+				for _, once := range []string{
+					"Iterations: 0 if n = 0, otherwise 1 to n (per execution)",
+					"Evaluations: 1 to n + 1 (per execution)",
+					"Evaluations: 0 if n = 0, otherwise 1 to n (per execution)",
+					"Cumulative time: O(n) (conditional)",
+				} {
+					if count := strings.Count(annotated, once); count != 1 {
+						t.Errorf("%q appears %d times, want once:\n%s", once, count, annotated)
+					}
+				}
+			}
+			if strings.Contains(annotated, "(total)") {
+				t.Errorf("the file states an unqualified total the scan does not report:\n%s", annotated)
+			}
+			if executions == 1 {
+				if count := strings.Count(annotated,
+					"Executions: 0 if n = 0, otherwise 0 or 1 (per execution)"); count != 1 {
+					t.Errorf("the match return's execution count appears %d times, want once:\n%s", count, annotated)
+				}
+				if count := strings.Count(annotated, "Cumulative time: O(1) (conditional)"); count != 1 {
+					t.Errorf("the match return's cumulative bound appears %d times, want once:\n%s", count, annotated)
+				}
+			}
+			// The shared assumption travels with each counted statement, once per
+			// target, beside the declaration's own once.
+			if count := strings.Count(annotated, "// gobigo| Assumptions:"); count != 1+targets {
+				t.Errorf("the Assumptions field appears %d times, want one per counted statement:\n%s",
+					count, annotated)
 			}
 
 			// A second run recognizes what it inserted and changes no byte. A dry run with
@@ -408,8 +468,8 @@ func FindFirst(xs []int, wanted int) int {
 // TestScanHelpDescribesTheTwoCases covers what the usage text claims about the scan.
 //
 // Reasoning: the usage text is a claim about what the analysis reports today, so it has to
-// name both cases, the one precondition they share, and the fact that no unqualified time
-// and no iteration annotation exists for this shape.
+// name both cases, the one precondition they share, the fact that no unqualified time is
+// reported, and the conditional counts the scan's statements carry at the wider levels.
 func TestScanHelpDescribesTheTwoCases(t *testing.T) {
 	// The usage text is wrapped to a column budget, so a phrase is matched past the breaks
 	// it happens to fall across.
@@ -418,7 +478,7 @@ func TestScanHelpDescribesTheTwoCases(t *testing.T) {
 		"first-match scan", "Θ(1)", "Θ(1 + n)", "two tight conditional cases",
 		"An empty slice performs the one guard that fails and no comparison",
 		"the size n = len(values) at entry", "no unqualified time is reported",
-		"No iteration annotation exists for this shape yet",
+		"the match return each carry conditional counts over one entry into the loop",
 		"constant budget stays inconclusive",
 	} {
 		if !strings.Contains(text, want) {

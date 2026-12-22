@@ -185,6 +185,10 @@ func foldsExpressions(level Detail) bool { return level.width() >= widthExpressi
 //     definition and assumption. The counts leave each time bound intact.
 //   - A recognized search reports best and worst times over one size. Only
 //     searches that read the built-in len need an Assumptions field.
+//   - A counted statement of a proved first-match scan. The loop, its equality
+//     test and the match return each carry the conditional counts the scan proved
+//     for them over one entry into the loop, beside the size taken at loop entry
+//     and the shared len assumption, so the annotation is a block.
 //   - One justified amortized average. The inner loop of the carry-counting shape
 //     states `Time (amortized)` beside the `Time` that stays unknown, and names in
 //     `Assumptions` the sequence that average is taken over, because an average over
@@ -228,16 +232,26 @@ func annotationFor(result analysis.Result, kind target, counts *triangularCounts
 	// entry into it. Its own size is the enclosing loop's, not the operation's Θ(1)
 	// bound's, which carries none.
 	cumulative := cumulativeWork(result)
+	// work is the conditional statement counts of one proved first-match indexed
+	// scan, present only on the loop, its single equality test and the match return
+	// inside it. The counts qualify the declaration's two cases, state no cost of
+	// their own and never replace the target's bound.
+	work := result.FirstMatchWork()
 	// space is the validated storage record for this declaration, if any, and
 	// conditionalSpace supplies the shared dimensions and assumptions.
 	space, conditionalSpace := declarationSpace(result)
 
 	annotation := annotate.Annotation{Block: kind == targetDecl || conditional || growing || cumulative != nil ||
-		halving != nil || counts != nil || cases != nil || amortized != nil}
+		halving != nil || counts != nil || cases != nil || amortized != nil || work != nil}
 	if label, name := symbolLabel(result); label != "" {
 		annotation.Fields = append(annotation.Fields, annotate.Field{Label: label, Value: name})
 	}
 	switch {
+	case work != nil:
+		// The scan's statements state the declaration's own size, taken at loop
+		// entry the way every other count of the shape is dated.
+		annotation.Fields = append(annotation.Fields,
+			annotate.Field{Label: "Input size", Value: work.Size.Definition + " at loop entry"})
 	case halving != nil:
 		// The size a halving count is stated in is the value the loop's integer
 		// parameter held when it was entered, clamped from below at one, so the field
@@ -294,6 +308,30 @@ func annotationFor(result analysis.Result, kind target, counts *triangularCounts
 					Certainty:  amortized.Certainty,
 				})})
 	}
+	if work != nil {
+		// The counts this statement carries over one entry into the scan's loop,
+		// which for this shape is one invocation of the declaration. Each count is
+		// a conditional frequency the data decides rather than a bound, and the
+		// mandatory scope qualifier closes it; the cumulative figure is an upper
+		// bound over the same entry and never a budget input. Only the record's
+		// relevant nonempty figures are inserted, in the canonical order.
+		if work.CumulativeTime != "" {
+			annotation.Fields = append(annotation.Fields,
+				annotate.Field{Label: "Cumulative time", Value: work.CumulativeTime + " (conditional)"})
+		}
+		if work.Iterations != "" {
+			annotation.Fields = append(annotation.Fields,
+				annotate.Field{Label: "Iterations", Value: work.Iterations + " (per execution)"})
+		}
+		if work.Evaluations != "" {
+			annotation.Fields = append(annotation.Fields,
+				annotate.Field{Label: "Evaluations", Value: work.Evaluations + " (per execution)"})
+		}
+		if work.Executions != "" {
+			annotation.Fields = append(annotation.Fields,
+				annotate.Field{Label: "Executions", Value: work.Executions + " (per execution)"})
+		}
+	}
 	if halving != nil {
 		// The two exact counts of this very loop, each scoped to one entry into it and
 		// each a frequency rather than a bound. Only the loop's own annotation carries
@@ -339,6 +377,11 @@ func annotationFor(result analysis.Result, kind target, counts *triangularCounts
 		annotation.Fields = append(annotation.Fields, fields...)
 	}
 	switch {
+	case work != nil:
+		// The one precondition the scan's counts share, restated once per counted
+		// target and never duplicated beside a bound that rests on the same one.
+		annotation.Fields = append(annotation.Fields,
+			annotate.Field{Label: "Assumptions", Value: join(work.Assumptions)})
 	case conditional:
 		annotation.Fields = append(annotation.Fields,
 			annotate.Field{Label: "Assumptions", Value: join(bound.Assumptions)})

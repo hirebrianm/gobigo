@@ -154,10 +154,15 @@ use the same two time fields. Neither loop calls `len`, so the summary omits the
 qualifiers and the `Assumptions` field. A [rune search](../analysis/search.md#finding-a-rune)
 measures input size in bytes. The budget stays inconclusive for all these searches.
 
-**Planned statement counts.** The loop and equality test would each report a total of zero
-for an empty slice and one to `n` for a nonempty slice. The return inside the loop would
-report zero or one execution in total. These counts are separate from the existing
-per-execution costs and are not emitted for this shape yet.
+**Statement counts.** At the `blocks` level the loop states `Iterations: 0 if n = 0,
+otherwise 1 to n (per execution)` and its guard `Evaluations: 1 to n + 1 (per execution)`,
+and the equality test states its comparisons `0 if n = 0, otherwise 1 to n` with
+`Cumulative time: O(n) (conditional)` for the comparison work. From the `statements` level
+the match return joins them with `Executions: 0 if n = 0, otherwise 0 or 1 (per execution)`
+and `Cumulative time: O(1) (conditional)`. Each counted statement names the size
+`n = len(values)` at loop entry and the shared `len` assumption once. The counts qualify
+the two cases, state no cost of their own, and never reach a budget. The final miss return
+carries none of them.
 
 ## 7.4 Logarithmic iteration
 
