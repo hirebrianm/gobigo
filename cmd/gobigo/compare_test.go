@@ -114,6 +114,55 @@ func Sum(values []int) int {
 }
 `
 
+// pkgOpaque is the one declaration neither package revision changes: it runs a
+// callback whose cost nothing can establish, so both reports carry it without
+// a conclusive verdict.
+const pkgOpaque = `package demo
+
+// Opaque runs a callback the rules cannot bound.
+func Opaque(f func()) {
+	f()
+}
+`
+
+// pkgTotalFixed is the older revision of the second package file: Total
+// returns a fixed cost, well within the constant budget.
+const pkgTotalFixed = `package demo
+
+// Total returns a fixed cost.
+func Total(values []int) int {
+	return 0
+}
+`
+
+// pkgTotalSum is the newer revision: the same name and file, now an
+// established traversal the constant budget proves over.
+const pkgTotalSum = `package demo
+
+// Total sums a slice.
+func Total(values []int) int {
+	total := 0
+	for _, value := range values {
+		total += value
+	}
+	return total
+}
+`
+
+// pkgContextClean supplies a well-typed declaration in an unselected sibling.
+const pkgContextClean = `package demo
+
+// X is a clean sibling declaration.
+var X int = 1
+`
+
+// pkgContextGapped deliberately tries to initialize an int with a string.
+const pkgContextGapped = `package demo
+
+// X cannot hold a string.
+var X int = "bad"
+`
+
 // revision writes source to one file of the workspace, runs a constant-budget
 // check over that file, and saves the JSON report under name in the workspace
 // root. It returns the check's own exit status, which is 0, 2 or 3 for every
@@ -138,6 +187,23 @@ func readReport(t *testing.T, root, name string) string {
 		t.Fatalf("read %s: %v", name, err)
 	}
 	return string(data)
+}
+
+// packageRevision rewrites the two package demo files with the given Total
+// source, runs a constant-budget package check over both, and saves the JSON
+// report under name in the workspace root. It returns the check's own exit
+// status, which is 0, 2 or 3 for every report a comparison accepts.
+func packageRevision(t *testing.T, root, name, total string) int {
+	t.Helper()
+	write(t, filepath.Join(root, "opaque.go"), pkgOpaque)
+	write(t, filepath.Join(root, "total.go"), total)
+	stdout, stderr, code := execute(t, "check", "--json", "--package",
+		"--max-time="+budgetToken, "opaque.go", "total.go")
+	if code != exitSuccess && code != checkNeedsImprovement && code != checkInconclusive {
+		t.Fatalf("check --json --package: code=%d stderr=%q", code, stderr)
+	}
+	write(t, filepath.Join(root, name), stdout)
+	return code
 }
 
 func TestCompareHelp(t *testing.T) {
@@ -361,6 +427,201 @@ func TestCompareLossOfCoverage(t *testing.T) {
 			}
 		})
 	}
+	requireTreeUnchanged(t, root, before)
+}
+
+// TestComparePackageRegression compares two real package-mode reports that
+// carry one established and one undecided declaration: the undecided one keeps
+// both self-comparisons inconclusive, and a new traversal is the only new
+// violation even while the comparison stays incomplete.
+func TestComparePackageRegression(t *testing.T) {
+	root := workspace(t, map[string]string{
+		"opaque.go": pkgOpaque,
+		"total.go":  pkgTotalFixed,
+	})
+	if code := packageRevision(t, root, "before.json", pkgTotalFixed); code != checkInconclusive {
+		t.Fatalf("baseline check: code=%d, want %d", code, checkInconclusive)
+	}
+	if code := packageRevision(t, root, "after.json", pkgTotalSum); code != checkNeedsImprovement {
+		t.Fatalf("after check: code=%d, want %d", code, checkNeedsImprovement)
+	}
+	before := snapshotTree(t, root)
+
+	// A report against itself is never a success while anything is undecided.
+	stdout, stderr, code := execute(t, "compare", "before.json", "before.json")
+	if code != checkInconclusive {
+		t.Fatalf("baseline vs itself: code=%d, want %d (stderr %q)", code, checkInconclusive, stderr)
+	}
+	flat := flatten(stdout)
+	for _, want := range []string{
+		"mode: package",
+		"2 matched, 2 of them unchanged",
+		"1 incomplete",
+		"0 new over budget",
+		"Some declarations lack a conclusive verdict in one or both reports.",
+		"outcome: inconclusive",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("the report does not state %q:\n%s", want, stdout)
+		}
+	}
+
+	// The new traversal exceeds the budget even though Opaque remains inconclusive.
+	stdout, stderr, code = execute(t, "compare", "before.json", "after.json")
+	if code != checkNeedsImprovement {
+		t.Fatalf("before vs after: code=%d, want %d (stderr %q)", code, checkNeedsImprovement, stderr)
+	}
+	flat = flatten(stdout)
+	for _, want := range []string{
+		"mode: package",
+		"total.go: func Total,",
+		"new violation, within/constant → over/linear",
+		"2 matched, 1 of them unchanged",
+		"0 added", "0 removed", "0 ambiguous",
+		"1 incomplete",
+		"1 new over budget",
+		"0 resolved",
+		"Some declarations lack a conclusive verdict in one or both reports.",
+		"outcome: new violations",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("the report does not state %q:\n%s", want, stdout)
+		}
+	}
+	if strings.Contains(flat, "func Opaque") {
+		t.Errorf("the unchanged undecided declaration was reported as changed:\n%s", stdout)
+	}
+
+	// The over Total now carries on both sides is an existing violation, not a
+	// new one, and the undecided declaration still keeps the run inconclusive.
+	stdout, stderr, code = execute(t, "compare", "after.json", "after.json")
+	if code != checkInconclusive {
+		t.Fatalf("after vs itself: code=%d, want %d (stderr %q)", code, checkInconclusive, stderr)
+	}
+	flat = flatten(stdout)
+	for _, want := range []string{
+		"2 matched, 2 of them unchanged",
+		"1 incomplete",
+		"0 new over budget",
+		"outcome: inconclusive",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("the report does not state %q:\n%s", want, stdout)
+		}
+	}
+
+	// compare reads the saved reports and nothing else.
+	requireTreeUnchanged(t, root, before)
+}
+
+// TestComparePackageUnselectedTypeGap isolates a gap in an unselected file.
+// It prevents a pass even when every selected declaration has a verdict.
+// A proven violation in the selected file still takes precedence.
+func TestComparePackageUnselectedTypeGap(t *testing.T) {
+	root := workspace(t, map[string]string{
+		"total.go":   pkgTotalFixed,
+		"context.go": pkgContextClean,
+	})
+
+	// save rewrites the two stable package files, runs one package check over the
+	// selected total.go alone, and saves and decodes the report under name.
+	save := func(name, sibling, total string, want int) checkreport.Report {
+		t.Helper()
+		write(t, filepath.Join(root, "context.go"), sibling)
+		write(t, filepath.Join(root, "total.go"), total)
+		stdout, stderr, code := execute(t, "check", "--json", "--package",
+			"--max-time="+budgetToken, "total.go")
+		if code != want {
+			t.Fatalf("check --json --package %s: code=%d, want %d (stderr %q)", name, code, want, stderr)
+		}
+		write(t, filepath.Join(root, name), stdout)
+		return decodeCheckJSON(t, stdout)
+	}
+	clean := save("clean-fixed.json", pkgContextClean, pkgTotalFixed, exitSuccess)
+	gapped := save("gapped-fixed.json", pkgContextGapped, pkgTotalFixed, checkInconclusive)
+	over := save("gapped-sum.json", pkgContextGapped, pkgTotalSum, checkNeedsImprovement)
+
+	// The gap is the unselected sibling's alone: the clean run carries none, each
+	// gapped run carries one, and in each gapped report the flagged file is the
+	// unselected context.go while the selected total.go is clean.
+	if clean.TypeGaps != 0 || gapped.TypeGaps != 1 || over.TypeGaps != 1 {
+		t.Errorf("type_gaps = %d, %d and %d, want 0, 1 and 1",
+			clean.TypeGaps, gapped.TypeGaps, over.TypeGaps)
+	}
+	for name, doc := range map[string]checkreport.Report{"gapped fixed": gapped, "gapped sum": over} {
+		files := filesByPath(doc)
+		sibling, ok := files["context.go"]
+		if !ok {
+			t.Fatalf("the %s report does not list the sibling context file", name)
+		}
+		if sibling.Selected || !sibling.TypeGap {
+			t.Errorf("the %s context.go entry = %+v, want the unselected file that carries the gap", name, sibling)
+		}
+		if selected := files["total.go"]; !selected.Selected || selected.TypeGap {
+			t.Errorf("the %s total.go entry = %+v, want the selected file that does not", name, selected)
+		}
+	}
+
+	before := snapshotTree(t, root)
+
+	// Each fixed-cost direction matches the one conclusive declaration unchanged,
+	// states no change, and stays inconclusive on the strength of the gap alone.
+	cases := []struct {
+		before, after string
+		gaps          string
+	}{
+		{"clean-fixed.json", "gapped-fixed.json", "0 type gaps before, 1 after"},
+		{"gapped-fixed.json", "clean-fixed.json", "1 type gaps before, 0 after"},
+	}
+	for _, testCase := range cases {
+		stdout, stderr, code := execute(t, "compare", testCase.before, testCase.after)
+		if code != checkInconclusive {
+			t.Fatalf("compare %s %s: code=%d, want %d (stderr %q)",
+				testCase.before, testCase.after, code, checkInconclusive, stderr)
+		}
+		flat := flatten(stdout)
+		for _, want := range []string{
+			"mode: package",
+			"Changes: none",
+			"1 matched, 1 of them unchanged",
+			"0 added", "0 removed", "0 ambiguous", "0 incomplete",
+			"0 new over budget", "0 resolved",
+			testCase.gaps,
+			"Type-checking gaps limit the comparison.",
+			"outcome: inconclusive",
+		} {
+			if !strings.Contains(flat, want) {
+				t.Errorf("compare %s %s does not state %q:\n%s",
+					testCase.before, testCase.after, want, stdout)
+			}
+		}
+	}
+
+	// The same gap now carries a real crossing: the selected declaration is over
+	// on one side, the single new violation is attributed to it, and the gap
+	// caution stands with the new-violations outcome.
+	stdout, stderr, code := execute(t, "compare", "clean-fixed.json", "gapped-sum.json")
+	if code != checkNeedsImprovement {
+		t.Fatalf("compare clean-fixed.json gapped-sum.json: code=%d, want %d (stderr %q)",
+			code, checkNeedsImprovement, stderr)
+	}
+	flat := flatten(stdout)
+	for _, want := range []string{
+		"total.go: func Total,",
+		"new violation, within/constant → over/linear",
+		"1 matched, 0 of them unchanged",
+		"0 incomplete",
+		"1 new over budget",
+		"0 type gaps before, 1 after",
+		"Type-checking gaps limit the comparison.",
+		"outcome: new violations",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("the report does not state %q:\n%s", want, stdout)
+		}
+	}
+
+	// compare reads the saved reports and nothing else.
 	requireTreeUnchanged(t, root, before)
 }
 
