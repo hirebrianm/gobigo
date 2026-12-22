@@ -178,12 +178,12 @@ bounds of `O(n)` and `O(1)`; the loop carries no time bound, because an
 inclusive loop pays its setup and its guard even at `n = 0`, so its counts
 grant no bound on its time.
 
-These counts are implementation-level facts the analysis package exposes for
-consumers. The CLI does not render them yet. They qualify the two cases of the
-declaration and add no cost to any bound, so no budget reads them. The counts
-stay with the canonical shape: the `continue` skip form, membership tests,
-byte and string inputs, range scans and binary searches state no statement
-counts, and neither does a scan whose evidence does not type check.
+`gobigo explain` states these counts and `gobigo analyze` prints none of them.
+Each count is per entry into the loop. They stay conditional on the built-in
+`len` assumption, count no cost twice and change no budget. The counts stay
+with the canonical shape. The `continue` skip form, membership tests, byte and
+string inputs, range scans and binary searches state no statement counts, and
+neither does a scan whose evidence does not type check.
 
 ### Finding a rune
 
