@@ -17,8 +17,10 @@ func lockedSetterBase(imports string) string {
 }
 
 // wantLockedSetterDeclaration asserts what the declaration earns: the one
-// conditional bound under the one modeled assumption, with no measure the
-// model does not prove.
+// conditional bound under the one modeled assumption the writer's sync.Mutex
+// field carries, with no measure the model does not prove. The exclusive pair
+// over sync.RWMutex carries a wider assumption and checks it inline, beside
+// the getter's read-mode test.
 func wantLockedSetterDeclaration(t *testing.T, report analysis.Report, src, anchor string) analysis.Result {
 	t.Helper()
 	declaration := wantResult(t, report, src, analysis.TargetFunction, anchor)
@@ -179,6 +181,114 @@ func TestLockedSetterCoversDescriptorAndFieldForms(t *testing.T) {
 	}
 }
 
+// lockedSetterRWExclusiveExpectedAssumption states the one modeled assumption
+// the exclusive pair over sync.RWMutex earns: the writer's wording over
+// RWMutex's Lock and Unlock, plus the explicit waiting clause, because an
+// exclusive Unlock can wake many waiting readers at once.
+func lockedSetterRWExclusiveExpectedAssumption() string {
+	return "the import of sync was not loaded, so the model assumes the standard zero-argument Lock and " +
+		"Unlock methods of sync.RWMutex, a valid receiver and a valid mutex, no reader and no writer waiting " +
+		"through the release, although an exclusive Unlock can wake many readers at once, and fixed Θ(1) work " +
+		"per successful uncontended acquisition, deferred registration, release and field store, excluding " +
+		"wakeup, waiting, contention and scheduling, and claiming no latency, no progress, no safety and no " +
+		"space guarantee"
+}
+
+// TestLockedSetterWritesUnderRWMutex covers the exclusive pair over a
+// sync.RWMutex field beside the writer's: one Lock, one deferred Unlock and
+// one store of a named interface parameter. Both fixtures compile against real
+// sync, both earn the conditional bound and the read/write-mode assumption,
+// the lock calls and the defer keep the classifications the general rules
+// already give them, and the assignment earns the established bound on its own
+// store-only proof.
+func TestLockedSetterWritesUnderRWMutex(t *testing.T) {
+	t.Run("an interface parameter over an exclusive lock", func(t *testing.T) {
+		src := atomicLoadFile(`import "sync"`,
+			"type PeerSource interface{ Dial() string }",
+			"type Engine struct{ peers PeerSource; mu sync.RWMutex }",
+			"func (e *Engine) SetPeerSource(p PeerSource) { e.mu.Lock(); defer e.mu.Unlock(); e.peers = p }")
+		checkFixtureClean(t, src)
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped {
+			t.Fatalf("invalid fixture: %v", report.TypeErrors)
+		}
+		if !report.ModeledOperation {
+			t.Error("the report does not say a modeled operation was classified")
+		}
+		declaration := wantResult(t, report, src, analysis.TargetFunction, "func (e *Engine) SetPeerSource")
+		if got := describeBound(declaration); got != conditionalBound {
+			t.Errorf("function: bound = %s, want %s\n  reason: %s", got, conditionalBound, declaration.Reason)
+		}
+		if declaration.Time.Certainty != analysis.CertaintyConditional {
+			t.Errorf("function: certainty = %v, want conditional", declaration.Time.Certainty)
+		}
+		if got := declaration.Time.Assumptions; len(got) != 1 ||
+			got[0] != lockedSetterRWExclusiveExpectedAssumption() {
+			t.Errorf("function: assumptions = %q, want the one read/write-mode assumption", got)
+		}
+		if declaration.Space != nil || declaration.Trips != nil || declaration.Cumulative != nil {
+			t.Error("the declaration reports a measure the model does not prove")
+		}
+		// The proof names the exclusive pair and the RWMutex field, and never
+		// the writer's member.
+		for _, evidence := range declaration.Time.Evidence {
+			if strings.Contains(evidence, "sync.Mutex") {
+				t.Errorf("the declaration's evidence calls the RWMutex field a sync.Mutex: %q", evidence)
+			}
+		}
+		for _, evidence := range []string{
+			"the field mu is one direct named field of the receiver",
+			"declared in this file as sync.RWMutex",
+			"the acquisition is the zero-argument Lock call",
+			"the registration is the deferred zero-argument Unlock call",
+			"performed before the deferred release runs",
+		} {
+			if !contains(declaration.Time.Evidence, evidence) {
+				t.Errorf("the declaration's evidence does not state %q: %q", evidence, declaration.Time.Evidence)
+			}
+		}
+		// The lock calls and the defer keep the classifications the general
+		// rules already give them; this rule claims nothing about them.
+		lock := wantResult(t, report, src, analysis.TargetStatement, "e.mu.Lock()")
+		wantUnknown(t, lock, "not resolved to a supported operation")
+		release := wantResult(t, report, src, analysis.TargetStatement, "defer e.mu.Unlock()")
+		wantUnknown(t, release, "a defer statement's cost depends on when the deferred call runs")
+		wantLockedSetterAssignment(t, report, src, "e.peers = p")
+	})
+	t.Run("a grouped second field under an aliased import", func(t *testing.T) {
+		src := atomicLoadFile(`import sm "sync"`,
+			"type PeerSource interface{ Dial() string }",
+			"type Engine struct {\n\tpeers PeerSource\n\tpad, mu sm.RWMutex\n}",
+			"func (e *Engine) SetPeerSource(p PeerSource) { e.mu.Lock(); defer e.mu.Unlock(); e.peers = p }")
+		checkFixtureClean(t, src)
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped {
+			t.Fatalf("invalid fixture: %v", report.TypeErrors)
+		}
+		if !report.ModeledOperation {
+			t.Error("the report does not say a modeled operation was classified")
+		}
+		declaration := wantResult(t, report, src, analysis.TargetFunction, "func (e *Engine) SetPeerSource")
+		if got := describeBound(declaration); got != conditionalBound {
+			t.Errorf("function: bound = %s, want %s\n  reason: %s", got, conditionalBound, declaration.Reason)
+		}
+		if got := declaration.Time.Assumptions; len(got) != 1 ||
+			got[0] != lockedSetterRWExclusiveExpectedAssumption() {
+			t.Errorf("function: assumptions = %q, want the one read/write-mode assumption", got)
+		}
+		if !contains(declaration.Time.Evidence, "the field mu is one direct named field") {
+			t.Errorf("the declaration's evidence does not name the mutex field: %q",
+				declaration.Time.Evidence)
+		}
+		for _, evidence := range declaration.Time.Evidence {
+			if strings.Contains(evidence, "sync.Mutex") {
+				t.Errorf("the declaration's evidence calls the RWMutex field a sync.Mutex: %q", evidence)
+			}
+		}
+		wantLockedSetterAssignment(t, report, src, "e.peers = p")
+	})
+}
+
 // TestLockedSetterRefusesNearMisses lists the near misses. Every one compiles
 // against real sync, so each refusal is the model's own: the declaration keeps
 // its unknown bound, and the report-wide modeled flag is checked apart from the
@@ -227,12 +337,55 @@ func TestLockedSetterRefusesNearMisses(t *testing.T) {
 				"func (e *Engine) _(p PeerSource) { e.mu.Lock(); defer e.mu.Unlock(); e.peers = p }"),
 		},
 		{
-			// The writer pair is coherent, but the field declares
-			// sync.RWMutex: no setter shape admits the read mutex yet.
-			name: "an RWMutex field",
+			// The read pair is valid Go on a sync.RWMutex and the store is
+			// well formed, but the setter admits only the exclusive Lock and
+			// Unlock pair.
+			name: "a read pair over an RWMutex",
 			src: atomicLoadFile(`import "sync"`,
 				"type PeerSource interface{ Dial() string }",
 				"type Engine struct{ peers PeerSource; mu sync.RWMutex }",
+				"func (e *Engine) SetPeerSource(p PeerSource) { e.mu.RLock(); defer e.mu.RUnlock(); e.peers = p }"),
+		},
+		{
+			// All four methods exist on sync.RWMutex, but releasing an
+			// exclusive lock with RUnlock is not the pair this proof holds.
+			name: "a mixed method pair",
+			src: atomicLoadFile(`import "sync"`,
+				"type PeerSource interface{ Dial() string }",
+				"type Engine struct{ peers PeerSource; mu sync.RWMutex }",
+				"func (e *Engine) SetPeerSource(p PeerSource) { e.mu.Lock(); defer e.mu.RUnlock(); e.peers = p }"),
+		},
+		{
+			// Both fields are sync.RWMutex, but the release runs on the
+			// second one: the two calls do not name one mutex object.
+			name: "mismatched read mutex objects",
+			src: atomicLoadFile(`import "sync"`,
+				"type PeerSource interface{ Dial() string }",
+				"type Engine struct{ peers PeerSource; first, second sync.RWMutex }",
+				"func (e *Engine) SetPeerSource(p PeerSource) { e.first.Lock(); defer e.second.Unlock(); e.peers = p }"),
+		},
+		{
+			// Two aliases of one import are not one unambiguous binding,
+			// even though both compile and both are used.
+			name: "a duplicated sync import",
+			src: atomicLoadFile("import (\n\tsm \"sync\"\n\tsync2 \"sync\"\n)",
+				"type PeerSource interface{ Dial() string }",
+				"type Engine struct{ peers PeerSource; mu sync2.RWMutex }",
+				"var fallback sm.Mutex",
+				"func (e *Engine) SetPeerSource(p PeerSource) { e.mu.Lock(); defer e.mu.Unlock(); e.peers = p }"),
+		},
+		{
+			// The lookalike compiles for real: the local type declares its
+			// own Lock and Unlock, so the refusal is the field's declared
+			// type, which is no sync member.
+			name: "a fake lock",
+			src: atomicLoadFile(`import "sync"`,
+				"type PeerSource interface{ Dial() string }",
+				"type fakeMutex struct{}",
+				"func (m *fakeMutex) Lock() {}",
+				"func (m *fakeMutex) Unlock() {}",
+				"var pool sync.Mutex",
+				"type Engine struct{ peers PeerSource; mu fakeMutex }",
 				"func (e *Engine) SetPeerSource(p PeerSource) { e.mu.Lock(); defer e.mu.Unlock(); e.peers = p }"),
 		},
 		{

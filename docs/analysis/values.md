@@ -433,9 +433,9 @@ guards, conversions and extra statements stay outside the rule.
 
 ### Writing a field under a mutex
 
-A setter can acquire one `sync.Mutex` field of its receiver, defer that mutex's
-release and store its parameter into another field. Save this as `source.go`
-and run `gobigo explain source.go`.
+A setter can acquire one `sync.Mutex` or `sync.RWMutex` field of its receiver,
+defer that mutex's release and store its parameter into another field. Save
+this as `source.go` and run `gobigo explain source.go`.
 
 ```go
 package demo
@@ -465,16 +465,24 @@ progress, safety or space guarantee. The assignment statement earns **Θ(1)** on
 its own store-only proof; the lock calls and the defer keep their ordinary
 classifications.
 
+The same shape admits an exclusive write lock on a `sync.RWMutex`: declare the
+field as `mu sync.RWMutex` and keep the same `Lock` and `Unlock` calls. The
+same conditional bound applies, with one further assumption: an exclusive
+`Unlock` can wake many waiting readers at once, so the model assumes no reader
+and no writer is waiting through the release, and it excludes the wakeups along
+with waiting, contention and scheduling.
+
 The method must be named and take exactly one named parameter and no results,
 on a pointer receiver to a local non-generic struct. The parameter must be a
 descriptor type — a named interface, string, slice, pointer, map or channel —
 and the destination must be one other direct field of the same receiver, of an
 identical type. The body must be exactly the acquisition, the deferred release
-and the assignment, in that order, with both calls on the same direct
-`sync.Mutex` field. The import of `sync` must be unambiguous and may have an
-alias. Callbacks, scalars, unverified imported types, promoted fields,
-mismatched mutex objects, `sync.RWMutex`, a mutex of another object and any
-extra statement stay outside the rule.
+and the assignment, in that order, with both calls on the same direct mutex
+field, declared as `sync.Mutex` or `sync.RWMutex`. The import of `sync` must be
+unambiguous and may have an alias. Callbacks, scalars, unverified imported
+types, promoted fields, mismatched mutex objects, the read pair `RLock` with
+`RUnlock`, a mutex of another object and any extra statement stay outside the
+rule.
 
 ### Counting map entries
 
