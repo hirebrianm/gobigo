@@ -10,10 +10,21 @@ sequence of increments need different arguments.
 ### Halving an integer
 
 For `for n > 1 { n /= 2 }`, GoBigO counts body entries and guard evaluations separately.
-Writing `n = n / 2` gives the same result. Both references must resolve to the same fixed-width
-integer parameter. The loop must appear directly inside a non-generic function or method, with no
-initializer or post statement. A shift, a different divisor, a local copy or a different guard
-falls outside this rule.
+Writing `n = n / 2` gives the same result, and so do `n >>= 1` and `n = n >> 1`. Every reference
+to the parameter — the guard's operand, the assignment's destination and the halving's source —
+must resolve to the same fixed-width integer object, matched by the checker's own identity rather
+than by name, and the halving must use the integer literal 2 or the integer literal 1 as its
+divisor or shift count; a name that denotes one of those values is not the literal and falls
+outside this rule. The loop must appear directly inside a non-generic function or method, with no
+initializer or post statement. A left shift, a shift by any other count, a different divisor, a
+local copy or a different guard falls outside this rule too.
+
+The guard admits only values of at least two, so every operand the shift acts on is positive
+there, and on positive values a right shift of one place is the floor of half of it and agrees
+with integer division by two. Every executed shift therefore yields a value of at least one that
+is strictly smaller and reaches one where the guard fails. The counts are the same for all four
+spellings, and the evidence names the right shift the source performs instead of a division it
+does not carry.
 
 The size uses the value at loop entry. Earlier work might have changed the parameter.
 `N = max(1, n)` keeps the logarithm defined even for nonpositive inputs. GoBigO uses `M` if the
@@ -43,7 +54,8 @@ three times. The guard runs four times. At `n <= 1` only the initial guard runs 
 
 The counter form requires a non-generic function with one `int` parameter and one unnamed `int`
 result. A fresh counter starts at zero, advances once after each halving and is returned directly.
-Other work or a different order of operations prevents this proof.
+The halving step accepts the same four spellings. Other work or a different order of operations
+prevents this proof.
 
 | Operation | Exact count per loop entry | Cumulative time |
 | --- | --- | --- |
