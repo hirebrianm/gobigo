@@ -431,6 +431,51 @@ fixed-width scalar or descriptor type identical to the result type.
 Promoted fields, mismatched pairs, write locks on `sync.RWMutex`, wrappers,
 guards, conversions and extra statements stay outside the rule.
 
+### Writing a field under a mutex
+
+A setter can acquire one `sync.Mutex` field of its receiver, defer that mutex's
+release and store its parameter into another field. Save this as `source.go`
+and run `gobigo explain source.go`.
+
+```go
+package demo
+
+import "sync"
+
+type PeerSource interface{ Dial() string }
+
+type Engine struct {
+    peers PeerSource
+    mu    sync.Mutex
+}
+
+func (e *Engine) SetPeerSource(p PeerSource) {
+    e.mu.Lock()
+    defer e.mu.Unlock()
+    e.peers = p
+}
+```
+
+`SetPeerSource` takes **conditional Θ(1)** time. The model charges one
+acquisition, one deferred registration, one release and the fixed-size store
+constant work each. It assumes the unloaded standard `sync` signatures, a valid
+receiver and mutex, and successful uncontended operations, including the defer.
+The bound excludes waiting, contention and scheduling, and claims no latency,
+progress, safety or space guarantee. The assignment statement earns **Θ(1)** on
+its own store-only proof; the lock calls and the defer keep their ordinary
+classifications.
+
+The method must be named and take exactly one named parameter and no results,
+on a pointer receiver to a local non-generic struct. The parameter must be a
+descriptor type — a named interface, string, slice, pointer, map or channel —
+and the destination must be one other direct field of the same receiver, of an
+identical type. The body must be exactly the acquisition, the deferred release
+and the assignment, in that order, with both calls on the same direct
+`sync.Mutex` field. The import of `sync` must be unambiguous and may have an
+alias. Callbacks, scalars, unverified imported types, promoted fields,
+mismatched mutex objects, `sync.RWMutex`, a mutex of another object and any
+extra statement stay outside the rule.
+
 ### Counting map entries
 
 `len` counts keys. Updating an existing key leaves the count unchanged,

@@ -570,8 +570,10 @@ func (a *analyzer) rootedVariable(expr ast.Expr) *types.Var {
 	}
 }
 
-// Reject invalid direct component types left by checker recovery.
-// Do not walk reachable values or recursively inspect type graphs.
+// Reject invalid direct component types left by checker recovery. Values are
+// never walked, and a component's type is walked only through its own
+// anonymous structure: a defined named type stops the walk at its settled
+// identity.
 func validDescriptorType(typ types.Type) bool {
 	if typ == nil {
 		return false
@@ -594,6 +596,16 @@ func validDescriptorType(typ types.Type) bool {
 				return false
 			}
 		}
+		// The anonymous form owes its method set the walk the embeds get:
+		// no import is loaded, so a method component spelling an unloaded
+		// member reads as Invalid, and two distinct spellings then read as
+		// one type. A named interface stops at its own identity even when a
+		// method references an unloaded import.
+		if _, named := types.Unalias(typ).(*types.Named); !named {
+			if !validDescriptorMethods(stored, map[types.Type]struct{}{}) {
+				return false
+			}
+		}
 		return stored.IsMethodSet()
 	default:
 		return false
@@ -604,8 +616,102 @@ func validDescriptorValue(typ types.Type) bool {
 	return isFixedWidthScalar(typ) || validDescriptorType(typ)
 }
 
+// validDescriptorComponent rejects an invalid placeholder anywhere in a
+// component's structural identity, not only at its outermost layer. The
+// checker loads no import, so a component spelling an unloaded import member
+// keeps the Invalid type, and two distinct members then collapse into one
+// shape that the setter and return proofs would accept as identical. The walk
+// follows every anonymous shape a component can take — aliases, slices,
+// pointers, channels, arrays, maps, function parameters and results, anonymous
+// interfaces with their embeds and method set, and struct fields — and checks
+// a defined named type's instantiation arguments before stopping: a named
+// type's identity is settled even when it references an import, so the
+// underlying fields and methods of a named object are never descended into.
+// A type already walked is not re-entered, so no shape can loop.
 func validDescriptorComponent(typ types.Type) bool {
-	return typ != nil && underlyingOf(typ) != types.Typ[types.Invalid]
+	return validDescriptorIdentity(typ, map[types.Type]struct{}{})
+}
+
+func validDescriptorIdentity(typ types.Type, walked map[types.Type]struct{}) bool {
+	if typ == nil {
+		return false
+	}
+	typ = types.Unalias(typ)
+	if underlyingOf(typ) == types.Typ[types.Invalid] {
+		return false
+	}
+	if _, done := walked[typ]; done {
+		return true
+	}
+	walked[typ] = struct{}{}
+	switch stored := typ.(type) {
+	case *types.Named:
+		args := stored.TypeArgs()
+		for index := 0; index < args.Len(); index++ {
+			if !validDescriptorIdentity(args.At(index), walked) {
+				return false
+			}
+		}
+		return true
+	case *types.Signature:
+		// A method receiver is not a component a caller supplies, so the
+		// walk covers the parameters and results alone.
+		params := stored.Params()
+		for index := 0; index < params.Len(); index++ {
+			if !validDescriptorIdentity(params.At(index).Type(), walked) {
+				return false
+			}
+		}
+		results := stored.Results()
+		for index := 0; index < results.Len(); index++ {
+			if !validDescriptorIdentity(results.At(index).Type(), walked) {
+				return false
+			}
+		}
+		return true
+	case *types.Interface:
+		for index := 0; index < stored.NumEmbeddeds(); index++ {
+			if !validDescriptorIdentity(stored.EmbeddedType(index), walked) {
+				return false
+			}
+		}
+		return validDescriptorMethods(stored, walked)
+	case *types.Struct:
+		for index := 0; index < stored.NumFields(); index++ {
+			if !validDescriptorIdentity(stored.Field(index).Type(), walked) {
+				return false
+			}
+		}
+		return true
+	case *types.Slice:
+		return validDescriptorIdentity(stored.Elem(), walked)
+	case *types.Pointer:
+		return validDescriptorIdentity(stored.Elem(), walked)
+	case *types.Chan:
+		return validDescriptorIdentity(stored.Elem(), walked)
+	case *types.Array:
+		return validDescriptorIdentity(stored.Elem(), walked)
+	case *types.Map:
+		return validDescriptorIdentity(stored.Key(), walked) &&
+			validDescriptorIdentity(stored.Elem(), walked)
+	default:
+		// A basic type other than Invalid — rejected above — and any other
+		// shape the rules never walk owe no further structure.
+		return true
+	}
+}
+
+// validDescriptorMethods walks one interface's method set: every method
+// signature owes its parameters and results the same structural walk.
+func validDescriptorMethods(stored *types.Interface, walked map[types.Type]struct{}) bool {
+	methods := types.NewMethodSet(stored)
+	for index := 0; index < methods.Len(); index++ {
+		method := methods.At(index).Obj()
+		if method == nil || !validDescriptorIdentity(method.Type(), walked) {
+			return false
+		}
+	}
+	return true
 }
 
 // channelNarrowing reports whether one channel type legally narrows to another.
