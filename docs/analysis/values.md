@@ -207,6 +207,41 @@ Promoted fields, nested selectors, conversions and extra work stay
 outside the rule. The proof gives no guarantee about pointer validity,
 concurrency or how long the referenced data remains live.
 
+The setter also accepts one pointer to an exported member of an imported
+package, stored into one direct field declared the same way. Save this as
+`reader.go` and run `gobigo explain reader.go`.
+
+```go
+package demo
+
+import s "strings"
+
+type Holder struct{ first, second *s.Reader }
+
+func (h *Holder) Set(v *s.Reader) { h.second = v }
+```
+
+`Set` and its assignment take **conditional Θ(1)** time. The assignment
+copies one pointer regardless of the size of the value it points to.
+GoBigO matches the import binding and exported name on both sides. Since
+it leaves imports unloaded, it assumes the member denotes a valid type
+and the assignment is well typed. This rule requires a named method with
+one assignment. It excludes promoted fields, pointer aliases, guards,
+returned receivers and duplicate imports of the same package.
+
+The getter form reads the same field back. Add this to `reader.go`:
+
+```go
+func (h *Holder) Get() *s.Reader { return h.second }
+```
+
+`Get` and its return take **conditional Θ(1)** time. The return copies one
+pointer regardless of the size of the value it points to, and GoBigO matches
+the import binding and exported name on both sides under the same assumption.
+The body must be exactly that one return of the direct field: a nil-guarded
+getter, a value receiver, a foreign base, a promoted field and any extra
+argument or statement stay outside the rule.
+
 A setter can also store a callback in a direct field of the same function
 type. Save this as `callback.go` and run `gobigo explain callback.go`.
 
@@ -289,6 +324,35 @@ conversion, a boxed value, a value receiver, a promoted field, a guard and any
 further statement stay outside the rule. A method that stores into `c.Next` and
 then returns that other pointer keeps its unknown bound.
 
+A fluent setter can also store a callback whose declared type in this file is
+a zero-parameter function returning one exported member of an imported
+package, into one direct field declared the same way:
+
+```go
+package demo
+
+import s "strings"
+
+type C struct{ now func() s.Reader }
+
+func (c *C) WithClock(f func() s.Reader) *C {
+    c.now = f
+    return c
+}
+```
+
+`WithClock` and its assignment take **conditional Θ(1)** time; the return of
+the receiver takes **Θ(1)** on its own. The store copies one function value
+and never invokes it. As with the imported pointer setter, no import is
+loaded, so GoBigO matches the recorded import binding and the exported member
+name on both sides, assumes the member denotes a valid type and the assignment
+is well typed, and claims no resolved type for the member. The method must be
+named, the field and the parameter must both spell a zero-parameter function
+over the one exported member, and the body must be one store of the parameter
+itself followed by one return of the receiver. A named callback type or an
+alias, a callback carrying parameters or a named result, a promoted field, a
+guard and any further statement stay outside the rule.
+
 A fluent setter can also store a fixed-width numeric or boolean parameter,
 including one of a named type.
 
@@ -306,6 +370,211 @@ rule accounts for copying one fixed-width value. The return copies one
 pointer. The field and parameter must have identical types. Computing a
 different value to store or returning another pointer falls outside this
 rule. Scalar setters with no result keep their ordinary assignment analysis.
+
+### Reading a field under a mutex
+
+A getter can acquire one `sync.Mutex` field of its receiver, defer that mutex's
+release and return another field. Save this as `cursor.go` and run
+`gobigo explain cursor.go`.
+
+```go
+package demo
+
+import "sync"
+
+type Counter struct {
+    cursor string
+    mu     sync.Mutex
+}
+
+func (c *Counter) Cursor() string {
+    c.mu.Lock()
+    defer c.mu.Unlock()
+    return c.cursor
+}
+```
+
+`Cursor` takes **conditional Θ(1)** time. The model charges one acquisition,
+one deferred registration, one release and the fixed-size field copy constant
+work each. It assumes the unloaded standard `sync` signatures, a valid receiver
+and mutex, and successful uncontended operations, including the defer. The
+bound excludes waiting, contention and scheduling, and claims no latency,
+progress, safety or space guarantee. The return statement alone establishes the
+constant field copy; the lock calls and the defer keep their ordinary
+classifications.
+
+For a read lock on a `sync.RWMutex`, replace the type and method above with
+the following definitions. The same conditional bound applies to this getter.
+
+```go
+type Counter struct {
+    cursor string
+    mu     sync.RWMutex
+}
+
+func (c *Counter) Cursor() string {
+    c.mu.RLock()
+    defer c.mu.RUnlock()
+    return c.cursor
+}
+```
+
+The method must be named, take no parameters and declare one unnamed result on
+a pointer receiver to a local non-generic struct. After an optional nil guard,
+the body must contain only the acquisition, deferred release and return. Both calls
+must use the same direct field. The rule accepts `Lock` with `Unlock` on
+`sync.Mutex` and `RLock` with `RUnlock` on `sync.RWMutex`. The import of
+`sync` must be unambiguous and may have an alias.
+
+The getter must return another direct field of the same receiver with a
+fixed-width scalar or descriptor type identical to the result type.
+
+A getter can also lead with one nil guard on the receiver, when the result can
+hold the predeclared `nil`. Add these definitions to the same file.
+
+```go
+type PeerSource interface{ Dial() string }
+
+type Engine struct {
+    peer PeerSource
+    mu   sync.Mutex
+}
+
+func (e *Engine) Peer() PeerSource {
+    if e == nil {
+        return nil
+    }
+    e.mu.Lock()
+    defer e.mu.Unlock()
+    return e.peer
+}
+```
+
+`Peer` takes **conditional Θ(1)** time. The lock assumption applies only
+when the receiver is non-nil. The comparison and the early return each assume
+that no unchecked file shadows [`nil`](branches.md#comparisons-with-nil).
+The early return skips the lock entirely. The final field copy retains its
+established bound. Supported results for this guard include pointers,
+interfaces, slices, maps and channels.
+
+For a boolean result, the same receiver guard can return the predeclared
+`true` or `false`. Add these definitions to the same file.
+
+```go
+type Tracker struct {
+    complete bool
+    mu       sync.Mutex
+}
+
+func (t *Tracker) Complete() bool {
+    if t == nil {
+        return true
+    }
+    t.mu.Lock()
+    defer t.mu.Unlock()
+    return t.complete
+}
+```
+
+`Complete` takes **conditional Θ(1)** time. The lock assumption applies only
+when the receiver is non-nil. The early return assumes that no unchecked file
+shadows the predeclared `true` it hands back, and the comparison still assumes
+that no unchecked file shadows [`nil`](branches.md#comparisons-with-nil).
+The early return skips the lock entirely. The final field copy retains its
+established bound. The declared result must be a boolean — a named boolean
+type counts — and the returned field must carry that same type.
+
+The optional guard must be the first statement. Its single return must use
+the predeclared name appropriate for the result type. A shadowing declaration
+such as `const true = false`, a named constant or another expression prevents
+the proof. Promoted fields, mismatched lock pairs, write locks on
+`sync.RWMutex`, wrappers, conversions and extra statements also stay outside
+the rule.
+
+### Writing a field under a mutex
+
+A setter can acquire one `sync.Mutex` or `sync.RWMutex` field of its receiver,
+defer that mutex's release and store its parameter into another field. Save
+this as `source.go` and run `gobigo explain source.go`.
+
+```go
+package demo
+
+import "sync"
+
+type PeerSource interface{ Dial() string }
+
+type Engine struct {
+    peers PeerSource
+    mu    sync.Mutex
+}
+
+func (e *Engine) SetPeerSource(p PeerSource) {
+    e.mu.Lock()
+    defer e.mu.Unlock()
+    e.peers = p
+}
+```
+
+`SetPeerSource` takes **conditional Θ(1)** time. The model charges one
+acquisition, one deferred registration, one release and the fixed-size store
+constant work each. It assumes the unloaded standard `sync` signatures, a valid
+receiver and mutex, and successful uncontended operations, including the defer.
+The bound excludes waiting, contention and scheduling, and claims no latency,
+progress, safety or space guarantee. The assignment statement earns **Θ(1)** on
+its own store-only proof; the lock calls and the defer keep their ordinary
+classifications.
+
+The same shape admits an exclusive write lock on a `sync.RWMutex`: declare the
+field as `mu sync.RWMutex` and keep the same `Lock` and `Unlock` calls. The
+same conditional bound applies, with one further assumption: an exclusive
+`Unlock` can wake many waiting readers at once, so the model assumes no reader
+and no writer is waiting through the release, and it excludes the wakeups along
+with waiting, contention and scheduling.
+
+The shape also admits a callback: an already-created function value stored into
+one direct field of the same signature. Save this as `hook.go` and run
+`gobigo explain hook.go`.
+
+```go
+package demo
+
+import "sync"
+
+type Machine struct {
+    hook func(prev, next, reason string)
+    mu   sync.RWMutex
+}
+
+func (m *Machine) SetTransitionHook(hook func(prev, next, reason string)) {
+    m.mu.Lock()
+    defer m.mu.Unlock()
+    m.hook = hook
+}
+```
+
+`SetTransitionHook` and its assignment take **conditional Θ(1)**. The
+declaration rests on the mutex assumption above — including the waiting clause
+of the exclusive pair — beside the function copy assumption, and the
+assignment rests on the copy assumption alone. The store copies the existing
+value and never invokes it, so nothing runs the callback and the bound claims
+no synchronization guarantee beyond the lock. The callback can be named or
+anonymous, and its signature must meet the callback setter's restrictions: no
+receiver, type parameters or variadic parameter, and every parameter and result
+a fixed-width scalar or descriptor. A call in place of the store stays outside
+the rule.
+
+The method must be named and take exactly one named parameter and no results,
+on a pointer receiver to a local non-generic struct. The parameter must be a
+descriptor type — a named interface, string, slice, pointer, map or channel —
+or one callback, and the destination must be one other direct field of the
+same receiver, of an identical type. The body must be exactly the acquisition,
+the deferred release and the assignment, in that order, with both calls on the
+same direct mutex field, declared as `sync.Mutex` or `sync.RWMutex`. The import
+of `sync` must be unambiguous and may have an alias. Scalars, unverified
+imported types, promoted fields, mismatched mutex objects, the read pair
+`RLock` with `RUnlock`, a mutex of another object and any extra statement stay
+outside the rule.
 
 ### Counting map entries
 

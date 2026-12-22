@@ -10,6 +10,12 @@ import (
 // The time bound assumes fixed-cost storage without predicting escape behavior.
 const constructorStorageAssumption = "obtaining storage for this one fixed-size value succeeds and takes constant time, which this analysis cannot observe"
 
+// An admitted empty map literal states its own precondition beside the storage
+// one: the two cover different work, so the count carries both wordings and
+// neither stands for the other. The evidence names this assumed cost instead of
+// asserting the success the assumption covers.
+const constructorEmptyMapAssumption = "initializing each empty map literal succeeds and takes constant time, which this analysis cannot observe"
+
 // The declaration and its return carry independent wording for the same proof,
 // the way the address rule words its two targets. Each shape keeps its own
 // wording: a positional literal carries no key and omits no field, so its
@@ -76,21 +82,33 @@ func zeroValueReasons(pointer bool) (declarationReason, returnReason string) {
 //
 // A method must store its own receiver in at least one field. Use the
 // receiver object so a different pointer of the same type cannot qualify.
+// The nil-guarded constructor reads this form, so it keeps the empty-map
+// literal out: only the dispatch entry admits them.
 func (a *analyzer) structConstructorProof(function *types.Func, closing *ast.ReturnStmt) (positional, ok bool) {
+	positional, _, ok = a.structConstructorProofFor(function, closing, false)
+	return positional, ok
+}
+
+// structConstructorProofFor runs the constructor shape check. allowEmptyMaps
+// additionally admits one or more keyed element values that are explicit empty
+// map literals, and only for a named, non-blank, non-generic free function:
+// the count it reports tells the dispatch which wording the proof carries.
+func (a *analyzer) structConstructorProofFor(function *types.Func, closing *ast.ReturnStmt,
+	allowEmptyMaps bool) (positional bool, emptyMaps int, ok bool) {
 	// The shape check runs first, ahead of any map building: the one return
 	// must be &T{...}; the element count belongs to the shared literal check.
 	address, ok := closing.Results[0].(*ast.UnaryExpr)
 	if !ok || address.Op != token.AND {
-		return false, false
+		return false, 0, false
 	}
 	literal, ok := address.X.(*ast.CompositeLit)
 	if !ok {
-		return false, false
+		return false, 0, false
 	}
 	signature := function.Signature()
 	parameters, ok := namedParameters(signature)
 	if !ok {
-		return false, false
+		return false, 0, false
 	}
 	// The method copies a pointer. Fields behind it need no cost proof,
 	// but the receiver type itself must be valid.
@@ -99,49 +117,88 @@ func (a *analyzer) structConstructorProof(function *types.Func, closing *ast.Ret
 	if receiver != nil {
 		if function.Name() == "" || function.Name() == "_" ||
 			receiver.Name() == "" || receiver.Name() == "_" {
-			return false, false
+			return false, 0, false
 		}
 		if _, isPointer := types.Unalias(receiver.Type()).(*types.Pointer); !isPointer {
-			return false, false
+			return false, 0, false
 		}
 		named := receiverNamedType(receiver.Type())
 		if named == nil {
-			return false, false
+			return false, 0, false
 		}
 		received, isStruct := underlyingOf(named).(*types.Struct)
 		if !isStruct || a.evidence.brokenStructs[received] {
-			return false, false
+			return false, 0, false
 		}
 		parameters[receiver] = true
 	}
 	pointer, ok := types.Unalias(signature.Results().At(0).Type()).(*types.Pointer)
 	if !ok {
-		return false, false
+		return false, 0, false
 	}
 	named, ok := types.Unalias(a.evidence.typeOf(literal)).(*types.Named)
 	if !ok || !a.isLocalNamedStruct(named, function) {
-		return false, false
+		return false, 0, false
 	}
 	if !types.Identical(pointer.Elem(), named) {
-		return false, false
+		return false, 0, false
 	}
 	structure, ok := underlyingOf(named).(*types.Struct)
 	if !ok {
-		return false, false
+		return false, 0, false
 	}
+	// The empty-map extension stays inside the free function's own scope, and
+	// the keyed shape alone carries it: literalElements reads the first element
+	// the same way to pick its branch.
+	freeFunction := receiver == nil && function.Name() != "" && function.Name() != "_" &&
+		signature.TypeParams().Len() == 0
+	keyed := len(literal.Elts) > 0
+	if keyed {
+		_, keyed = literal.Elts[0].(*ast.KeyValueExpr)
+	}
+	// The named return emptyMaps starts at zero and counts the admitted
+	// empty map literals the charge callback accepts.
 	elements, admitted := a.literalElements(literal, structure, func(field *types.Var, value ast.Expr) bool {
-		if !a.constructorValue(value, field, parameters) {
-			return false
+		if a.constructorValue(value, field, parameters) {
+			if receiver != nil && a.objectOf(value) == receiver {
+				reads = true
+			}
+			return true
 		}
-		if receiver != nil && a.objectOf(value) == receiver {
-			reads = true
+		if allowEmptyMaps && keyed && freeFunction && a.emptyMapLiteral(value, field) {
+			emptyMaps++
+			return true
 		}
-		return true
+		return false
 	})
 	if !admitted || !reads {
-		return false, false
+		return false, 0, false
 	}
-	return elements, true
+	return elements, emptyMaps, true
+}
+
+// emptyMapLiteral admits one keyed element value that is an explicit empty map
+// literal: map[K]V{} written with the map's own type syntax, no entries, and
+// the field's exact map type by identity. The descriptor walk over the map
+// refuses any Invalid component a recovery left behind, so two broken
+// spellings never compare equal. An elided literal and a named map type stay
+// outside: the literal must spell the *ast.MapType itself.
+func (a *analyzer) emptyMapLiteral(value ast.Expr, field *types.Var) bool {
+	literal, ok := value.(*ast.CompositeLit)
+	if !ok || len(literal.Elts) != 0 {
+		return false
+	}
+	if _, isMap := literal.Type.(*ast.MapType); !isMap {
+		return false
+	}
+	if !a.evidence.resolved(literal) {
+		return false
+	}
+	stored, ok := types.Unalias(a.evidence.typeOf(literal)).(*types.Map)
+	if !ok || !types.Identical(stored, types.Unalias(field.Type())) {
+		return false
+	}
+	return validDescriptorType(stored)
 }
 
 // structProjectionProof handles a single keyed or positional struct returned
@@ -422,7 +479,10 @@ func (a *analyzer) projectionFieldRead(value ast.Expr, field *types.Var, paramet
 // cost. The positional literal carries no key and omits no field, so its
 // evidence says declaration order and claims neither an explicit key nor a
 // zero value. A method copies its receiver pointer without following it.
-func structConstructorCost(positional, method bool, reason string) classification {
+// An empty map literal joins the value enumeration as one initialization of
+// zero entries, and a count above zero adds a second assumption beside the
+// storage one for the constant work each such initialization is charged.
+func structConstructorCost(positional, method bool, emptyMaps int, reason string) classification {
 	elements := "every element names one direct field of the type by an explicit key"
 	shape := "one struct literal"
 	if positional {
@@ -433,9 +493,19 @@ func structConstructorCost(positional, method bool, reason string) classificatio
 	if method {
 		sources = "one of the parameters, or the receiver, of the field's exact type"
 	}
+	values := sources + ", a basic literal or a signed integer literal of a non-interface field, or the predeclared true or false"
+	if emptyMaps > 0 {
+		values = sources + ", a basic literal or a signed integer literal of a non-interface field, " +
+			"the predeclared true or false, or one explicit empty map literal of the field's own type"
+	}
 	evidence := []string{
 		"the entire body is one return of the address of " + shape + " and performs no other work",
-		elements + ", and every value is " + sources + ", a basic literal or a signed integer literal of a non-interface field, or the predeclared true or false",
+		elements + ", and every value is " + values,
+	}
+	if emptyMaps > 0 {
+		evidence = append(evidence, "the source fixes the number of empty map literals, each one "+
+			"initializes zero entries and performs no insertion, and each initialization is charged "+
+			"the constant cost this proof assumes")
 	}
 	if method {
 		evidence = append(evidence, "the literal stores the receiver as one value of the field's own type, "+
@@ -444,10 +514,16 @@ func structConstructorCost(positional, method bool, reason string) classificatio
 	if !positional {
 		evidence = append(evidence, "a field the literal does not name keeps its zero value, which the same fixed initialization writes")
 	}
+	// The storage assumption is the constructor's alone. An admitted empty map
+	// literal adds one of its own, so the two wordings stay independent.
+	assumptions := []string{constructorStorageAssumption}
+	if emptyMaps > 0 {
+		assumptions = append(assumptions, constructorEmptyMapAssumption)
+	}
 	return conditionalConstant(append(evidence,
 		"the type fixes how many fields there are, and every field is a fixed-size scalar or descriptor, so the literal performs a fixed number of copies and traverses none of the data a field refers to",
 		"the result is one fixed-size pointer, so the return copies one pointer and does not copy the pointed-to value",
-	), []string{constructorStorageAssumption}, reason)
+	), assumptions, reason)
 }
 
 // The time bound covers the by-value result and all its inputs. The positional

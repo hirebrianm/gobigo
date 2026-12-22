@@ -952,6 +952,44 @@ declares, and the literal must store it in at least one field. A method that
 ignores its receiver, a value receiver, a generic receiver and a receiver read
 through a selector stay outside this rule.
 
+### Constructors with empty map fields
+
+Save this as `examples.go` and run `gobigo explain examples.go`.
+
+```go
+package demo
+
+// Examples tracks one limit and the keys already seen.
+type Examples struct {
+    limit int
+    seen  map[string]bool
+}
+
+// New builds one Examples value with an empty seen set.
+func New(limit int) *Examples {
+    return &Examples{limit: limit, seen: map[string]bool{}}
+}
+```
+
+GoBigO reports **conditional Θ(1)** for both `New` and its return statement.
+The literal copies an integer and one map descriptor, then returns one pointer.
+Each empty map literal initializes zero entries: the source fixes the number of
+such literals, each initialization is charged the constant cost the proof
+assumes, and the function performs no insertion.
+
+Two assumptions carry the bound, one per kind of work the analysis cannot
+observe: obtaining storage for this one fixed-size value succeeds and takes
+constant time, and initializing each empty map literal succeeds and takes
+constant time. The evidence refers to that assumed cost instead of claiming the
+initialization succeeded. A constructor whose literal holds no empty map keeps
+the storage assumption alone. The budget check remains inconclusive.
+
+The extension applies only to a named, non-blank, non-generic free function
+returning `&T{...}` with keyed elements. Each map literal must spell
+`map[K]V{}` with no entries and carry the field's exact type. Populated
+literals, `make` calls, elided and named map literals, boxing values, methods
+and the positional, guarded and by-value constructors stay outside this rule.
+
 ### Nil-guarded constructors
 
 Save this as `handle.go` and run `gobigo explain handle.go`.

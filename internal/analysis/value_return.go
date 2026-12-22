@@ -34,6 +34,16 @@ func (a *analyzer) composeValueReturn(declaration *ast.FuncDecl) (classification
 	if len(closing.Results) != 1 {
 		return classification{}, false
 	}
+	// The imported pointer getter returns one direct field of its receiver that
+	// declares a pointer to one exported member of an imported package. No
+	// import is ever loaded, so the member has no type on either side: the proof
+	// matches the one shared recorded qualifier binding and the exported member
+	// name, never a resolved type, and the bound is conditional. The proof
+	// records its own return memo, so it lands only on success. See
+	// importedPointerGetterProof.
+	if proof, ok := a.importedPointerGetterProof(declaration, function, closing); ok {
+		return proof, true
+	}
 	// The empty literal is the zero-value construction: the sole return of a
 	// parameterless free function, T{} or &T{}, with T the exact local named
 	// struct the single unnamed result declares. The proof runs before the
@@ -71,13 +81,15 @@ func (a *analyzer) composeValueReturn(declaration *ast.FuncDecl) (classification
 	}
 	// A keyed or positional struct literal constructs one value of fixed cost;
 	// the constructor rule charges its initialization and its one-pointer
-	// return. Everything the constructor rule refuses falls through to the
-	// address branch unchanged.
-	if positional, ok := a.structConstructorProof(function, closing); ok {
+	// return. This dispatch entry admits the empty map literals the free
+	// function form allows; the nil-guarded constructor keeps them out.
+	// Everything the constructor rule refuses falls through to the address
+	// branch unchanged.
+	if positional, emptyMaps, ok := a.structConstructorProofFor(function, closing, true); ok {
 		declarationReason, returnReason := structConstructorReasons(positional)
 		method := function.Signature().Recv() != nil
-		a.statements[closing] = structConstructorCost(positional, method, returnReason)
-		return structConstructorCost(positional, method, declarationReason), true
+		a.statements[closing] = structConstructorCost(positional, method, emptyMaps, returnReason)
+		return structConstructorCost(positional, method, emptyMaps, declarationReason), true
 	}
 	if address, isAddress := closing.Results[0].(*ast.UnaryExpr); isAddress && address.Op == token.AND {
 		if !a.addressReturnProof(function.Signature().Results().At(0).Type(), address) {
@@ -97,6 +109,119 @@ func (a *analyzer) composeValueReturn(declaration *ast.FuncDecl) (classification
 	a.statements[closing] = proof
 	return proof, true
 }
+
+// importedPointerGetterProof proves one single return of one direct field that
+// declares a pointer to one exported member of an imported package: a named
+// nonblank method on a named nonblank pointer receiver of a local non-generic
+// struct, zero arguments, one unnamed result, reading the field off the
+// receiver object itself. No import is ever loaded, so the member has no type
+// on either side and no go/types component is read or compared: the match is
+// the one shared recorded qualifier binding and the exported member name, on
+// the result's and the same-file field's own star-over-selector spelling. The
+// bound is conditional: the model assumes the member is a valid type and the
+// return is well typed, and claims no resolved type. Each target gets its own
+// assumption slice, and the report records the modeled operation only once the
+// whole proof holds.
+func (a *analyzer) importedPointerGetterProof(declaration *ast.FuncDecl, function *types.Func,
+	closing *ast.ReturnStmt) (classification, bool) {
+	if declaration.Recv == nil || len(declaration.Recv.List) != 1 || declaration.Name.Name == "_" {
+		return classification{}, false
+	}
+	if function.Signature().Params().Len() != 0 {
+		return classification{}, false
+	}
+	results := declaration.Type.Results
+	if results == nil || len(results.List) != 1 || len(results.List[0].Names) != 0 {
+		return classification{}, false
+	}
+	selector, ok := starOperand(results.List[0].Type)
+	if !ok {
+		return classification{}, false
+	}
+	element, ok := a.atomicStoreImportedElement(selector)
+	if !ok {
+		return classification{}, false
+	}
+	receiver, structure, ok := a.atomicReceiver(declaration)
+	if !ok {
+		return classification{}, false
+	}
+	field, ok := closing.Results[0].(*ast.SelectorExpr)
+	if !ok {
+		return classification{}, false
+	}
+	base, ok := field.X.(*ast.Ident)
+	if !ok || a.objectOf(base) != receiver {
+		return classification{}, false
+	}
+	member, declared, ok := a.directAtomicFieldObject(field, structure)
+	if !ok {
+		return classification{}, false
+	}
+	spell, ok := starOperand(declared.Type)
+	if !ok {
+		return classification{}, false
+	}
+	if !a.atomicImportedFieldElement(spell, element) {
+		return classification{}, false
+	}
+	a.modeledOperation = true
+	match := importedPointerField{name: member.Name(), member: element.member, path: element.path}
+	a.statements[closing] = conditionalConstant(importedPointerGetterReturnEvidence(match),
+		[]string{importedPointerGetterAssumption}, importedPointerGetterReturnReason)
+	return conditionalConstant(importedPointerGetterDeclarationEvidence(match),
+		[]string{importedPointerGetterAssumption}, importedPointerGetterDeclarationReason), true
+}
+
+// importedPointerGetterAssumption states what the one unloaded import forces on
+// the getter: the member has no resolvable type on either side, so the model
+// assumes the member is a valid type and the return is well typed, copying one
+// fixed-size pointer without traversing the value the pointer refers to. It
+// claims no resolved type for the member.
+const importedPointerGetterAssumption = "the import of the pointer's package was not loaded, so the model assumes " +
+	"the exported member is a valid type and the return is well typed, copying one fixed-size pointer and " +
+	"traversing nothing the pointer refers to, and claims no resolved type for the member"
+
+// importedPointerGetterDeclarationEvidence states the declaration's facts: the
+// shape, the direct field it reads and the one match both sides share. The
+// match entry states what was checked — the one shared recorded qualifier
+// binding and the exported member name — and never claims a resolved type,
+// which the unloaded import leaves unestablished.
+func importedPointerGetterDeclarationEvidence(pointer importedPointerField) []string {
+	return []string{
+		"the entire body is one return and performs no other work",
+		"the receiver is a pointer to a non-generic struct this package declares, the method takes no " +
+			"arguments and declares one unnamed result",
+		"the returned expression is one direct field of that struct at the checker's own field index, read " +
+			"off the receiver object itself",
+		"the field " + pointer.name + " is declared in this file as a pointer to " + pointer.member +
+			", the one exported member of the package this file imports under the import path " + pointer.path,
+		"the result and the field declare the same one exported member, matched by the one shared recorded " +
+			"qualifier binding and the exported member name rather than by a resolved type",
+		"the return copies one fixed-size pointer and traverses nothing the pointer refers to",
+	}
+}
+
+// importedPointerGetterReturnEvidence states the return's own facts: the one
+// read it performs, the direct field it reads and the one match it rests on.
+func importedPointerGetterReturnEvidence(pointer importedPointerField) []string {
+	return []string{
+		"the entire body is this one return and performs no other work",
+		"the returned expression is one direct field of the receiver at the checker's own field index, so " +
+			"no promoted, nested or foreign field is read",
+		"the field declares the same one exported member " + pointer.member + " of the package this file " +
+			"imports under the import path " + pointer.path + ", matched by the one shared recorded qualifier " +
+			"binding and the exported member name rather than by a resolved type",
+		"the return copies one fixed-size pointer and traverses nothing the pointer refers to",
+	}
+}
+
+const importedPointerGetterDeclarationReason = "the method returns one pointer to an exported member of an " +
+	"imported package from one direct field of its receiver in a single return, so each invocation takes " +
+	"Θ(1) under the conditional imported pointer getter model"
+
+const importedPointerGetterReturnReason = "the statement returns one pointer to an exported member of an " +
+	"imported package from the receiver's own direct field and performs no other work"
 
 // elementReturnProof proves one single return of an element of an existing
 // slice. The slot validation the guard rule and the fixed-list rule share runs
@@ -447,8 +572,10 @@ func (a *analyzer) rootedVariable(expr ast.Expr) *types.Var {
 	}
 }
 
-// Reject invalid direct component types left by checker recovery.
-// Do not walk reachable values or recursively inspect type graphs.
+// Reject invalid direct component types left by checker recovery. Values are
+// never walked, and a component's type is walked only through its own
+// anonymous structure: a defined named type stops the walk at its settled
+// identity.
 func validDescriptorType(typ types.Type) bool {
 	if typ == nil {
 		return false
@@ -471,6 +598,16 @@ func validDescriptorType(typ types.Type) bool {
 				return false
 			}
 		}
+		// The anonymous form owes its method set the walk the embeds get:
+		// no import is loaded, so a method component spelling an unloaded
+		// member reads as Invalid, and two distinct spellings then read as
+		// one type. A named interface stops at its own identity even when a
+		// method references an unloaded import.
+		if _, named := types.Unalias(typ).(*types.Named); !named {
+			if !validDescriptorMethods(stored, map[types.Type]struct{}{}) {
+				return false
+			}
+		}
 		return stored.IsMethodSet()
 	default:
 		return false
@@ -481,8 +618,102 @@ func validDescriptorValue(typ types.Type) bool {
 	return isFixedWidthScalar(typ) || validDescriptorType(typ)
 }
 
+// validDescriptorComponent rejects an invalid placeholder anywhere in a
+// component's structural identity, not only at its outermost layer. The
+// checker loads no import, so a component spelling an unloaded import member
+// keeps the Invalid type, and two distinct members then collapse into one
+// shape that the setter and return proofs would accept as identical. The walk
+// follows every anonymous shape a component can take — aliases, slices,
+// pointers, channels, arrays, maps, function parameters and results, anonymous
+// interfaces with their embeds and method set, and struct fields — and checks
+// a defined named type's instantiation arguments before stopping: a named
+// type's identity is settled even when it references an import, so the
+// underlying fields and methods of a named object are never descended into.
+// A type already walked is not re-entered, so no shape can loop.
 func validDescriptorComponent(typ types.Type) bool {
-	return typ != nil && underlyingOf(typ) != types.Typ[types.Invalid]
+	return validDescriptorIdentity(typ, map[types.Type]struct{}{})
+}
+
+func validDescriptorIdentity(typ types.Type, walked map[types.Type]struct{}) bool {
+	if typ == nil {
+		return false
+	}
+	typ = types.Unalias(typ)
+	if underlyingOf(typ) == types.Typ[types.Invalid] {
+		return false
+	}
+	if _, done := walked[typ]; done {
+		return true
+	}
+	walked[typ] = struct{}{}
+	switch stored := typ.(type) {
+	case *types.Named:
+		args := stored.TypeArgs()
+		for index := 0; index < args.Len(); index++ {
+			if !validDescriptorIdentity(args.At(index), walked) {
+				return false
+			}
+		}
+		return true
+	case *types.Signature:
+		// A method receiver is not a component a caller supplies, so the
+		// walk covers the parameters and results alone.
+		params := stored.Params()
+		for index := 0; index < params.Len(); index++ {
+			if !validDescriptorIdentity(params.At(index).Type(), walked) {
+				return false
+			}
+		}
+		results := stored.Results()
+		for index := 0; index < results.Len(); index++ {
+			if !validDescriptorIdentity(results.At(index).Type(), walked) {
+				return false
+			}
+		}
+		return true
+	case *types.Interface:
+		for index := 0; index < stored.NumEmbeddeds(); index++ {
+			if !validDescriptorIdentity(stored.EmbeddedType(index), walked) {
+				return false
+			}
+		}
+		return validDescriptorMethods(stored, walked)
+	case *types.Struct:
+		for index := 0; index < stored.NumFields(); index++ {
+			if !validDescriptorIdentity(stored.Field(index).Type(), walked) {
+				return false
+			}
+		}
+		return true
+	case *types.Slice:
+		return validDescriptorIdentity(stored.Elem(), walked)
+	case *types.Pointer:
+		return validDescriptorIdentity(stored.Elem(), walked)
+	case *types.Chan:
+		return validDescriptorIdentity(stored.Elem(), walked)
+	case *types.Array:
+		return validDescriptorIdentity(stored.Elem(), walked)
+	case *types.Map:
+		return validDescriptorIdentity(stored.Key(), walked) &&
+			validDescriptorIdentity(stored.Elem(), walked)
+	default:
+		// A basic type other than Invalid — rejected above — and any other
+		// shape the rules never walk owe no further structure.
+		return true
+	}
+}
+
+// validDescriptorMethods walks one interface's method set: every method
+// signature owes its parameters and results the same structural walk.
+func validDescriptorMethods(stored *types.Interface, walked map[types.Type]struct{}) bool {
+	methods := types.NewMethodSet(stored)
+	for index := 0; index < methods.Len(); index++ {
+		method := methods.At(index).Obj()
+		if method == nil || !validDescriptorIdentity(method.Type(), walked) {
+			return false
+		}
+	}
+	return true
 }
 
 // channelNarrowing reports whether one channel type legally narrows to another.

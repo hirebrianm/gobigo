@@ -17,11 +17,12 @@ import (
 // restricted fixture checker admits before it loads anything: the imports the
 // current fixture set holds, and nothing else. A C import, a local path, or any
 // other standard-library path is refused, so the checker reads no signatures
-// past these three packages.
+// past these four packages.
 var fixtureAllowedImports = map[string]bool{
 	"encoding/hex": true,
 	"fmt":          true,
 	"strings":      true,
+	"sync":         true,
 }
 
 // fixtureDiagnostic is one compiler diagnostic with its physical position

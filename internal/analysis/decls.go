@@ -143,7 +143,8 @@ func (a *analyzer) classifyDeclaration(funcDecl *ast.FuncDecl) classification {
 			funcDecl.Name.Name))
 	}
 	lifts := []func(*ast.FuncDecl) (classification, bool){a.composeDescriptorSetter, a.composeAtomicAdd,
-		a.composeAtomicStore, a.composeLoop, a.composeSequentialRanges,
+		a.composeAtomicStore, a.composeLockedGetter, a.composeLockedSetter, a.composeLoop,
+		a.composeSequentialRanges,
 		a.composeHalving, a.composeCounterHalving, a.composeDigitLoop, a.composePower,
 		a.composeRecursion, a.composeIndexed, a.composeIndexedSum, a.composeIntegerTraversal,
 		a.composeTriangular, a.composeSort, a.composeSwitch, a.composeGuard,
