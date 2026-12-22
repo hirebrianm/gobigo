@@ -1022,3 +1022,160 @@ func Copied(rounds, values []int) int {
 		t.Errorf("round trip =\n%q\nwant\n%q", got, original)
 	}
 }
+
+// TestFirstMatchCountsStayWithTheRightStatements is the regression for counts that
+// follow a first-match scan through detail transitions: each count must sit on the
+// statement it describes, a downgrade must remove the match return's counts without
+// leaving stale ones, and the cycle must end on the bytes it started with.
+//
+// Reasoning: the fixture is chosen so every count has a different home — the loop
+// carries the iteration and evaluation counts, the guard carries only the guard's
+// evaluations, the match return carries only its executions, and the final return is
+// miss-only and carries no derived count. File-wide label counts cannot tell a
+// count placed on the wrong statement from one placed correctly, so the assertions
+// anchor each annotation to the exact statement line it was placed above.
+func TestFirstMatchCountsStayWithTheRightStatements(t *testing.T) {
+	const fixture = "package demo\r\n" +
+		"\r\n" +
+		"// First returns the index of target in n, or -1 when n does not hold it.\r\n" +
+		"func First(n []int, target int) int {\r\n" +
+		"\t// Keep the scan order stable for the caller.\r\n" +
+		"\tfor i := 0; i < len(n); i++ {\r\n" +
+		"\t\tif n[i] == target {\r\n" +
+		"\t\t\treturn i\r\n" +
+		"\t\t}\r\n" +
+		"\t}\r\n" +
+		"\treturn -1\r\n" +
+		"}\r\n"
+
+	dir := physicalDir(t)
+	path := put(t, dir, "first.go", fixture)
+
+	// annotationAbove returns the gobigo comment lines published directly above the
+	// first line whose trimmed text is target, joined for substring checks. It fails
+	// when the target line is not there, and returns the empty string when the target
+	// carries no annotation, so "no annotation" stays distinguishable from "the file
+	// does not hold the line at all".
+	annotationAbove := func(published, target string) string {
+		lines := strings.Split(published, "\r\n")
+		for i, line := range lines {
+			if strings.TrimSpace(line) != target {
+				continue
+			}
+			j := i
+			for j > 0 && strings.HasPrefix(strings.TrimSpace(lines[j-1]), "// gobigo") {
+				j--
+			}
+			return strings.Join(lines[j:i], "\n")
+		}
+		t.Fatalf("the published file does not hold the line %q:\n%s", target, published)
+		return ""
+	}
+
+	// checkCounts verifies the gobigo comment above one statement line: include
+	// lists the substrings the comment must state and exclude those it must not.
+	// Checking values as well as labels catches a count borrowed from a
+	// neighbouring statement even when every label is present somewhere.
+	checkCounts := func(published, target string, include, exclude []string) {
+		got := annotationAbove(published, target)
+		for _, s := range include {
+			if !strings.Contains(got, s) {
+				t.Errorf("the annotation above %q does not state %q:\n%s\npublished:\n%s", target, s, got, published)
+			}
+		}
+		for _, s := range exclude {
+			if strings.Contains(got, s) {
+				t.Errorf("the annotation above %q states %q:\n%s\npublished:\n%s", target, s, got, published)
+			}
+		}
+	}
+
+	// The loop carries the trip count and its own guard evaluations, both per
+	// execution, plus the shared size and assumption records. Its Evaluations is
+	// the loop guard i < len(n), 1 to m + 1, distinct from the if condition
+	// n[i] == target, which is evaluated once per body entry, including zero
+	// times for an empty slice. Only the comparison has a cumulative bound here.
+	loopTarget := "for i := 0; i < len(n); i++ {"
+	guardTarget := "if n[i] == target {"
+	loopInclude := []string{
+		"Input size: m = len(n)",
+		"Iterations: 0 if m = 0, otherwise 1 to m (per execution)",
+		"Evaluations: 1 to m + 1 (per execution)",
+		"Assumptions:",
+	}
+	loopExclude := []string{"Executions", "Cumulative"}
+	guardInclude := []string{
+		"Input size: m = len(n)",
+		"Evaluations: 0 if m = 0, otherwise 1 to m (per execution)",
+		"Cumulative time: O(m) (conditional)",
+		"Assumptions:",
+	}
+	guardExclude := []string{"Iterations", "Executions"}
+	statements := runAnnotate(t, dir, "first.go", annotationplan.Statements, false)
+	requireClean(t, statements)
+	published := get(t, path)
+	checkCounts(published, loopTarget, loopInclude, loopExclude)
+	checkCounts(published, guardTarget, guardInclude, guardExclude)
+	for _, target := range []string{loopTarget, guardTarget} {
+		if got := strings.Count(annotationAbove(published, target), "Assumptions:"); got != 1 {
+			t.Errorf("the annotation above %q carries %d Assumptions fields, want 1:\n%s", target, got, published)
+		}
+	}
+
+	// In statements mode the match return carries only its execution count, and
+	// the miss-only final return may carry its own time but no derived count.
+	checkCounts(published, "return i",
+		[]string{"Input size: m = len(n)", "Executions: 0 if m = 0, otherwise 0 or 1 (per execution)", "Cumulative time: O(1) (conditional)", "Assumptions:"},
+		[]string{"Iterations", "Evaluations"},
+	)
+	checkCounts(published, "return -1", nil,
+		[]string{"Iterations", "Evaluations", "Executions", "Cumulative", "(per execution)"},
+	)
+
+	// Downgrading to blocks drops the match return's counts and keeps the loop and
+	// the guard with the same values statements mode gave them.
+	blocks := runAnnotate(t, dir, "first.go", annotationplan.Blocks, false)
+	requireClean(t, blocks)
+	blockPublished := get(t, path)
+	if got := annotationAbove(blockPublished, "return i"); got != "" {
+		t.Errorf("the downgrade left the match return annotated:\n%s\npublished:\n%s", got, blockPublished)
+	}
+	checkCounts(blockPublished, loopTarget, loopInclude, loopExclude)
+	checkCounts(blockPublished, guardTarget, guardInclude, guardExclude)
+
+	// The summary drops every count from the body and keeps only the declaration
+	// block above the documented declaration.
+	summary := runAnnotate(t, dir, "first.go", annotationplan.Summary, false)
+	requireClean(t, summary)
+	summaryPublished := get(t, path)
+	for _, count := range []string{"Iterations", "Evaluations", "Executions", "(per execution)", "Cumulative"} {
+		if strings.Contains(summaryPublished, count) {
+			t.Errorf("the summary still carries %q:\n%s", count, summaryPublished)
+		}
+	}
+	for _, label := range []string{"Time (best)", "Time (worst)"} {
+		if !strings.Contains(summaryPublished, label) {
+			t.Errorf("the summary dropped %q:\n%s", label, summaryPublished)
+		}
+	}
+	if !strings.Contains(summaryPublished, "// gobigo:begin") {
+		t.Errorf("the summary dropped the declaration block:\n%s", summaryPublished)
+	}
+
+	// Restoring statements reproduces the first run's bytes exactly, so no stale
+	// count survived the transitions and no placement drifted.
+	restored := runAnnotate(t, dir, "first.go", annotationplan.Statements, false)
+	requireClean(t, restored)
+	if got := get(t, path); got != published {
+		t.Errorf("the restored statements file =\n%q\nwant\n%q", got, published)
+	}
+
+	stripped, err := workflow.Strip(dir, []string{"first.go"}, false)
+	if err != nil {
+		t.Fatalf("Strip: %v", err)
+	}
+	requireClean(t, stripped)
+	if got := get(t, path); got != fixture {
+		t.Errorf("the round trip =\n%q\nwant\n%q", got, fixture)
+	}
+}

@@ -334,6 +334,9 @@ func (r *runner) result(res analysis.Result, depth int) {
 	if res.Cumulative != nil {
 		text += block(body, "cumulative work", []string{cumulativeWork(res)})
 	}
+	if work := res.FirstMatchWork(); work != nil && r.detail {
+		text += block(body, "statement counts", firstMatchLines(work))
+	}
 	if res.Supported() && r.detail {
 		text += block(body, "because", res.Time.Evidence)
 	}
@@ -818,6 +821,29 @@ func halvingCumulativeWork(target ast.Node, cumulative *analysis.Cumulative,
 	}
 	return head + fmt.Sprintf("This %s costs Θ(1) per execution and runs exactly %s times. It does no work "+
 		"when %s starts at one or below.", operation, cumulative.Count, dimension.Name)
+}
+
+// firstMatchLines states the conditional statement counts one counted statement of a
+// proved first-match indexed scan carries, and only for explain.
+func firstMatchLines(work *analysis.FirstMatchWork) []string {
+	lines := []string{
+		work.Certainty.String() + " counts per loop entry (one invocation)",
+		"size: " + work.Size.Definition,
+	}
+	switch {
+	case work.Iterations != "":
+		lines = append(lines, "body entries: "+work.Iterations, "guard evaluations: "+work.Evaluations)
+	case work.Executions != "":
+		lines = append(lines, "executions: "+work.Executions,
+			"cumulative work of the match return: "+work.CumulativeTime)
+	default:
+		lines = append(lines, "equality evaluations: "+work.Evaluations,
+			"cumulative work of the comparison test: "+work.CumulativeTime)
+	}
+	for _, assumption := range work.Assumptions {
+		lines = append(lines, "assuming: "+assumption)
+	}
+	return lines
 }
 
 // label names the construct a result describes. A declaration is named by its

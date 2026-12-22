@@ -2,6 +2,7 @@ package analysis_test
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strings"
 	"testing"
@@ -51,6 +52,30 @@ func Halve(n int) int {
 func Halve(n int) int {
 	for n > 1 {
 		n /= 2
+	}
+	return n
+}
+`,
+			loop: "for n > 1 {", name: "n", symbol: "N",
+		},
+		"the shift spelling": {
+			src: `package demo
+
+func Halve(n int) int {
+	for n > 1 {
+		n = n >> 1
+	}
+	return n
+}
+`,
+			loop: "for n > 1 {", name: "n", symbol: "N",
+		},
+		"the shift-assign spelling": {
+			src: `package demo
+
+func Halve(n int) int {
+	for n > 1 {
+		n >>= 1
 	}
 	return n
 }
@@ -204,11 +229,11 @@ func Halve(n int) int {
 	return n
 }
 `,
-		"a shift instead of a division": `package demo
+		"a left shift instead of a halving": `package demo
 
 func Halve(n int) int {
 	for n > 1 {
-		n >>= 1
+		n <<= 1
 	}
 	return n
 }
@@ -500,22 +525,28 @@ func Halve(n int) int {
 }
 
 // TestTheCountsMatchTheLoopTheyDescribe checks the arithmetic the rule asserts by
-// hand, over the values a reader would reason about: zero, one, the neighbours of a
-// power of two, and the extremes of an integer width.
+// hand, over the values a reader would reason about: the extremes of an integer
+// width, the values at or below one, the neighbours of a power of two.
 //
 // Reasoning: N is the maximum of one and the value at loop entry. Running the
 // canonical loop over that value counts its body entries with integer division alone,
 // and that count is the number of halvings until the value reaches one, which is
-// ⌊log₂ N⌋. The guard runs once before every entry and once more when it fails, so
-// it runs exactly one more time than the body did — including at zero and one, where
-// the body never runs and the guard still runs once. No floating-point logarithm is
-// involved on either side.
+// ⌊log₂ N⌋. The guarded right shift is counted the same way over the original entry
+// value: the guard admits only values above one, so on every value it admits the
+// shift is the floor of half of it and the two operations count alike, while every
+// entry at or below one never enters the body under either. The guard runs once
+// before every entry and once more when it fails, so it runs exactly one more time
+// than the body did — including at zero and one, where the body never runs and the
+// guard still runs once. No floating-point logarithm is involved on either side.
 func TestTheCountsMatchTheLoopTheyDescribe(t *testing.T) {
 	cases := []struct {
 		entry  int64
 		body   int
 		guards int
 	}{
+		{entry: math.MinInt64, body: 0, guards: 1},
+		{entry: -8, body: 0, guards: 1},
+		{entry: -1, body: 0, guards: 1},
 		{entry: 0, body: 0, guards: 1},
 		{entry: 1, body: 0, guards: 1},
 		{entry: 2, body: 1, guards: 2},
@@ -528,6 +559,7 @@ func TestTheCountsMatchTheLoopTheyDescribe(t *testing.T) {
 		{entry: 1023, body: 9, guards: 10},
 		{entry: 1024, body: 10, guards: 11},
 		{entry: 1 << 62, body: 62, guards: 63},
+		{entry: math.MaxInt64, body: 62, guards: 63},
 	}
 	for _, testCase := range cases {
 		remaining := testCase.entry
@@ -544,6 +576,19 @@ func TestTheCountsMatchTheLoopTheyDescribe(t *testing.T) {
 		}
 		if guards := body + 1; guards != testCase.guards {
 			t.Errorf("entry %d evaluates its guard %d times, want %d", testCase.entry, guards, testCase.guards)
+		}
+		shifted := testCase.entry
+		shiftBody := 0
+		for shifted > 1 {
+			shifted >>= 1
+			shiftBody++
+		}
+		if shiftBody != testCase.body {
+			t.Errorf("entry %d shifts %d times, want %d", testCase.entry, shiftBody, testCase.body)
+		}
+		if guards := shiftBody + 1; guards != testCase.guards {
+			t.Errorf("entry %d evaluates its guard %d times while shifting, want %d", testCase.entry, guards,
+				testCase.guards)
 		}
 	}
 }
@@ -581,6 +626,30 @@ func Halve(n int) int {
 func Halve(n int) int {
 	for n > 1 {
 		n = n / 2
+	}
+	return n
+}
+`,
+			name: "n", symbol: "N",
+		},
+		"the shift spelling": {
+			src: `package demo
+
+func Halve(n int) int {
+	for n > 1 {
+		n = n >> 1
+	}
+	return n
+}
+`,
+			name: "n", symbol: "N",
+		},
+		"the shift-assign spelling": {
+			src: `package demo
+
+func Halve(n int) int {
+	for n > 1 {
+		n >>= 1
 	}
 	return n
 }
@@ -968,6 +1037,30 @@ func Halve(n int) int {
 `,
 			guard: "n > 1", body: "n = n / 2", loop: "for n > 1 {", name: "n", symbol: "N",
 		},
+		"the shift-assign spelling": {
+			src: `package demo
+
+func Halve(n int) int {
+	for n > 1 {
+		n >>= 1
+	}
+	return n
+}
+`,
+			guard: "n > 1", body: "n >>= 1", loop: "for n > 1 {", name: "n", symbol: "N",
+		},
+		"the shift spelling": {
+			src: `package demo
+
+func Halve(n int) int {
+	for n > 1 {
+		n = n >> 1
+	}
+	return n
+}
+`,
+			guard: "n > 1", body: "n = n >> 1", loop: "for n > 1 {", name: "n", symbol: "N",
+		},
 		"a method": {
 			src: `package demo
 
@@ -1086,11 +1179,11 @@ func Halve(n int) int {
 	return n
 }
 `,
-		"a shift instead of a division": `package demo
+		"a shift by a different count": `package demo
 
 func Halve(n int) int {
 	for n > 1 {
-		n >>= 1
+		n >>= 2
 	}
 	return n
 }
@@ -1329,6 +1422,34 @@ func Depth(n int) int {
 }
 `,
 			body: "n = n / 2", name: "n", symbol: "N",
+		},
+		"the shift-assign spelling": {
+			src: `package demo
+
+func Depth(n int) int {
+	count := 0
+	for n > 1 {
+		n >>= 1
+		count++
+	}
+	return count
+}
+`,
+			body: "n >>= 1", name: "n", symbol: "N",
+		},
+		"the shift spelling": {
+			src: `package demo
+
+func Depth(n int) int {
+	count := 0
+	for n > 1 {
+		n = n >> 1
+		count++
+	}
+	return count
+}
+`,
+			body: "n = n >> 1", name: "n", symbol: "N",
 		},
 		"a parameter that already owns the symbol": {
 			src: `package demo
@@ -1577,5 +1698,276 @@ func Halve(n int) int {
 		if loop.Time.Evidence[index] != clause {
 			t.Errorf("time evidence %d =\n%q\nwant\n%q", index, loop.Time.Evidence[index], clause)
 		}
+	}
+}
+
+// TestHalvingEvidenceNamesTheOperationItPerforms covers the one thing the halving
+// spellings differ in: the wording of the evidence. The loop's counts and its bound
+// each name the operation the source really performs — the division by the integer
+// literal two, or the right shift by one place — and neither names the other, because
+// a halving loop carries only one of them.
+//
+// Reasoning: the guard admits only values at least two, and on such a value a right
+// shift of one place is the floor of half of it: still at least one, strictly smaller,
+// and reaching one where the guard fails. So the loop performs the same ⌊log₂ N⌋ body
+// entries and one guard evaluation more whatever the spelling, and the same declaration
+// lift follows the operation the loop proved. The counts, lift, children and counter
+// tables above already assert those facts for every spelling, so this table asserts
+// only the wording each kind of evidence carries, and pins the established loop and
+// declaration growth for the unsigned and named-type widths too.
+func TestHalvingEvidenceNamesTheOperationItPerforms(t *testing.T) {
+	cases := map[string]struct {
+		src   string
+		shift bool
+	}{
+		"a plain division": {
+			src: `package demo
+
+func Halve(n int) int {
+	for n > 1 {
+		n /= 2
+	}
+	return n
+}
+`,
+		},
+		"a plain right shift": {
+			src: `package demo
+
+func Halve(n int) int {
+	for n > 1 {
+		n >>= 1
+	}
+	return n
+}
+`,
+			shift: true,
+		},
+		"a counter division": {
+			src: `package demo
+
+func Depth(n int) int {
+	count := 0
+	for n > 1 {
+		n /= 2
+		count++
+	}
+	return count
+}
+`,
+		},
+		"a counter right shift": {
+			src: `package demo
+
+func Depth(n int) int {
+	count := 0
+	for n > 1 {
+		n >>= 1
+		count++
+	}
+	return count
+}
+`,
+			shift: true,
+		},
+		"an unsigned width, shifted into an assignment": {
+			src: `package demo
+
+func Halve(n uint8) uint8 {
+	for n > 1 {
+		n = n >> 1
+	}
+	return n
+}
+`,
+			shift: true,
+		},
+		"a named integer type, shifted": {
+			src: `package demo
+
+type count int
+
+func Halve(n count) count {
+	for n > 1 {
+		n >>= 1
+	}
+	return n
+}
+`,
+			shift: true,
+		},
+	}
+	for name, testCase := range cases {
+		t.Run(name, func(t *testing.T) {
+			report, _ := analyzeSource(t, testCase.src)
+			loop := findResult(t, report, testCase.src, analysis.TargetStatement, "for n > 1 {")
+			if loop == nil {
+				t.Fatal("no statement result begins with the loop")
+			}
+			checkHalving(t, *loop, "n", "N")
+			if loop.Time.Growth != analysis.GrowthLogarithmic {
+				t.Fatalf("the loop reports growth %d (%s)", loop.Time.Growth, describeBound(*loop))
+			}
+			if want := "1 + log₂ N"; loop.Time.Expression != want {
+				t.Errorf("expression = %q, want %q", loop.Time.Expression, want)
+			}
+			// The counts' evidence and the bound's evidence each name the operation
+			// the source performs, and neither names the other operation.
+			by, performs, other := "by the integer literal 2", "division", "right shift"
+			if testCase.shift {
+				by, performs, other = "by a right shift of 1 place", "right shift", "division"
+			}
+			counts := strings.Join(loop.Halving.Evidence, "\n")
+			if !strings.Contains(counts, by) {
+				t.Errorf("the counts' evidence does not name the halving: %s", counts)
+			}
+			if stated := strings.ToLower(counts); strings.Contains(stated, other) {
+				t.Errorf("the counts' evidence names a %s the loop does not perform: %s", other, counts)
+			}
+			bound := strings.Join(loop.Time.Evidence, "\n")
+			if !strings.Contains(bound, performs) {
+				t.Errorf("the bound's evidence does not name the %s: %s", performs, bound)
+			}
+			if stated := strings.ToLower(bound); strings.Contains(stated, other) {
+				t.Errorf("the bound's evidence names a %s the loop does not perform: %s", other, bound)
+			}
+			// The lift is a claim about the loop's bound, so it follows the operation
+			// the loop proved and not the spelling or the width it was written with.
+			declaration := onlyFunction(t, report)
+			if declaration.Time.Growth != analysis.GrowthLogarithmic {
+				t.Errorf("%s does not lift a logarithmic bound: %s", name, describeBound(*declaration))
+			}
+		})
+	}
+}
+
+// TestHalvingShiftRefusals covers the near misses the shift spellings leave.
+//
+// Reasoning: the shift form is admitted on exactly the facts the division form rests on —
+// a direct statement of one non-generic declaration's own body, a guard above the literal
+// one over the declaration's own fixed-width integer parameter, and a body whose single
+// statement shifts that same parameter right by the literal one. Each fixture breaks one
+// of those. A left shift grows the value; a shift by zero, two or a variable does not
+// halve it; a shift of or into another variable, and a shift of a shadowed parameter,
+// count a different quantity; a name that denotes one is not the literal token; a
+// non-integer or ill-typed parameter states no width the counts could follow from; and
+// an increment before the shift in the counter form describes a different order of
+// operations. Each fixture refuses the loop itself, so the loop and the declaration both
+// stay unknown rather than reporting some other growth.
+func TestHalvingShiftRefusals(t *testing.T) {
+	const plain = `package demo
+
+func Halve(n int) int {
+	for n > 1 {
+		n >>= 1
+	}
+	return n
+}
+`
+	const counted = `package demo
+
+func Depth(n int) int {
+	count := 0
+	for n > 1 {
+		n >>= 1
+		count++
+	}
+	return count
+}
+`
+	change := func(fixture, old, replacement string) string {
+		t.Helper()
+		if strings.Count(fixture, old) != 1 {
+			t.Fatalf("invalid fixture replacement %q", old)
+		}
+		return strings.Replace(fixture, old, replacement, 1)
+	}
+	cases := map[string]string{
+		"a left shift":              change(plain, "n >>= 1", "n <<= 1"),
+		"an assigned left shift":    change(plain, "n >>= 1", "n = n << 1"),
+		"a shift by zero":           change(plain, "n >>= 1", "n >>= 0"),
+		"a shift by two":            change(plain, "n >>= 1", "n >>= 2"),
+		"an assigned shift by two":  change(plain, "n >>= 1", "n = n >> 2"),
+		"a guard on zero":           change(plain, "n > 1", "n > 0"),
+		"a guard that is not above": change(plain, "n > 1", "n >= 1"),
+		"a non-integer parameter":   change(plain, "n int) int", "n float64) float64"),
+		"an ill-typed declaration":  change(plain, "return n", "return n + undefinedName"),
+		"a shift by a variable": `package demo
+
+func Halve(n int, places int) int {
+	for n > 1 {
+		n >>= places
+	}
+	return n
+}
+`,
+		"a shift by a name that denotes one": `package demo
+
+const places = 1
+
+func Halve(n int) int {
+	for n > 1 {
+		n >>= places
+	}
+	return n
+}
+`,
+		"a shift of another parameter": `package demo
+
+func Halve(n int, m int) int {
+	for n > 1 {
+		n = m >> 1
+	}
+	return n
+}
+`,
+		"a shift into another variable": `package demo
+
+func Halve(n int, m int) int {
+	for n > 1 {
+		m >>= 1
+	}
+	return n + m
+}
+`,
+		"a shadowed parameter": `package demo
+
+func Halve(n int) int {
+	for n := n; n > 1; {
+		n >>= 1
+	}
+	return n
+}
+`,
+		"a counter shifted the wrong way": change(counted, "n >>= 1", "n <<= 1"),
+		"a counter shift by two":          change(counted, "n >>= 1", "n >>= 2"),
+		"a counter guard on zero":         change(counted, "n > 1", "n > 0"),
+		"a counter's operations reversed": change(counted, "n >>= 1\n\t\tcount++", "count++\n\t\tn >>= 1"),
+	}
+	for name, src := range cases {
+		t.Run(name, func(t *testing.T) {
+			report, _ := analyzeSource(t, src)
+			for i, result := range report.Results {
+				if result.Halving != nil {
+					t.Errorf("result %d (%s line %d) carries counts: %+v", i, result.Kind,
+						result.Target.Range.Start.Line, *result.Halving)
+				}
+				if result.Cumulative != nil {
+					t.Errorf("result %d (%s line %d) carries a cumulative record: %+v", i, result.Kind,
+						result.Target.Range.Start.Line, *result.Cumulative)
+				}
+			}
+			// The rule refuses the loop itself, so the loop and the declaration both
+			// stay unknown rather than reporting some other growth class.
+			if loop := findResult(t, report, src, analysis.TargetStatement, "for "); loop == nil {
+				t.Error("no statement result begins with the loop")
+			} else if loop.Time.Growth != analysis.GrowthNone {
+				t.Errorf("%s: the loop reports growth %d (%s)", name, loop.Time.Growth, describeBound(*loop))
+			}
+			if declaration := onlyFunction(t, report); declaration.Time.Growth != analysis.GrowthNone {
+				t.Errorf("%s: the declaration reports growth %d (%s)", name, declaration.Time.Growth,
+					describeBound(*declaration))
+			}
+		})
 	}
 }

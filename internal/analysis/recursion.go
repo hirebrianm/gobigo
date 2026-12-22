@@ -18,6 +18,9 @@ type recursionFacts struct {
 	parameter *types.Var
 	growth    Growth
 	dimension Dimension
+	// shift names the operation the source carries, so the evidence describes a right
+	// shift as a right shift and never as a division.
+	shift bool
 }
 
 // recursionShape verifies a single shrinking self-call and all surrounding work.
@@ -34,9 +37,14 @@ func (a *analyzer) recursionShape(declaration *ast.FuncDecl) (recursionFacts, bo
 	}
 	parameter, function, ok := a.recursionSignature(declaration)
 	if !ok {
-		return recursionFacts{}, false
+		// A uint recursion is admissible here only through the right shift, since the
+		// division and decrement steps stay signed.
+		parameter, function, ok = a.recursionSignatureFor(declaration, types.Typ[types.Uint])
+		if !ok {
+			return recursionFacts{}, false
+		}
 	}
-	growth, ok := a.recursionGrowth(body[1], function, parameter)
+	growth, shift, ok := a.recursionGrowth(body[1], function, parameter)
 	if !ok {
 		return recursionFacts{}, false
 	}
@@ -46,11 +54,14 @@ func (a *analyzer) recursionShape(declaration *ast.FuncDecl) (recursionFacts, bo
 			dimension = integerDimension(parameter)
 		}
 		return recursionFacts{function: function, parameter: parameter, growth: growth,
-			dimension: dimension}, true
+			dimension: dimension, shift: shift}, true
 	}
 	// A decrementing step is never a signed form: a parameter decreased by one does not
 	// head to zero for a negative input.
-	if growth == GrowthLogarithmic && declaration.Recv == nil && declaration.Type.TypeParams == nil &&
+	// A zero guard is never a shift form either: repeated arithmetic shifts of a negative
+	// int converge to -1, and -1 >> 1 is -1, so a value below the guard never reaches one.
+	// The fallback keeps division as the only halving it can prove.
+	if growth == GrowthLogarithmic && !shift && declaration.Recv == nil && declaration.Type.TypeParams == nil &&
 		a.signedZeroGuard(body[0], parameter, recursionBase) {
 		return recursionFacts{function: function, parameter: parameter, growth: GrowthLogarithmic,
 			dimension: signedHalvingDimension(parameter)}, true
@@ -73,11 +84,19 @@ func (a *analyzer) composeRecursion(declaration *ast.FuncDecl) (classification, 
 	if facts.growth == GrowthLinear {
 		return linear(decrementEvidence(dimension, name, facts.function.Name()), dimension, reason), true
 	}
-	return logarithmic(recursionEvidence(dimension, name, facts.function.Name()), dimension, reason), true
+	return logarithmic(recursionEvidence(dimension, name, facts.function.Name(), facts.shift),
+		dimension, reason), true
 }
 
-// recursionSignature requires one named parameter and one unnamed result, both predeclared int.
+// recursionSignature requires one named parameter and one unnamed result, both the same
+// predeclared int. Amortized facts share this int-only contract.
 func (a *analyzer) recursionSignature(declaration *ast.FuncDecl) (*types.Var, *types.Func, bool) {
+	return a.recursionSignatureFor(declaration, types.Typ[types.Int])
+}
+
+// recursionSignatureFor applies the same signature rule to one predeclared wanted type.
+func (a *analyzer) recursionSignatureFor(declaration *ast.FuncDecl,
+	wanted *types.Basic) (*types.Var, *types.Func, bool) {
 	function, ok := a.evidence.defs[declaration.Name].(*types.Func)
 	if !ok || !scalarResult(function) {
 		return nil, nil, false
@@ -92,12 +111,12 @@ func (a *analyzer) recursionSignature(declaration *ast.FuncDecl) (*types.Var, *t
 	if len(field.Names) != 1 || field.Names[0].Name == "" || field.Names[0].Name == "_" {
 		return nil, nil, false
 	}
-	integer := types.Typ[types.Int]
-	if !a.isPredeclared(field.Type, integer) || !a.isPredeclared(signature.Results.List[0].Type, integer) {
+	parameter, ok := a.evidence.defs[field.Names[0]].(*types.Var)
+	if !ok || parameter.Type() != wanted {
 		return nil, nil, false
 	}
-	parameter, ok := a.evidence.defs[field.Names[0]].(*types.Var)
-	if !ok || parameter.Type() != integer {
+	// The result must carry the parameter's own predeclared type, so no mixed signature passes.
+	if !a.isPredeclared(field.Type, wanted) || !a.isPredeclared(signature.Results.List[0].Type, wanted) {
 		return nil, nil, false
 	}
 	return parameter, function, true
@@ -123,48 +142,56 @@ func (a *analyzer) recursionGuardReturns(statement ast.Stmt, parameter *types.Va
 		(growth == GrowthLinear && isIntegerLiteral(closing.Results[0], recursionOne))
 }
 
-// recursionGrowth checks a direct self-call on the same parameter by object identity.
+// recursionGrowth checks a direct self-call on the same parameter by object identity and
+// reports whether the argument shrinks by a one-bit right shift.
 func (a *analyzer) recursionGrowth(statement ast.Stmt, function *types.Func,
-	parameter *types.Var) (Growth, bool) {
+	parameter *types.Var) (Growth, bool, bool) {
 	closing, ok := statement.(*ast.ReturnStmt)
 	if !ok || len(closing.Results) != 1 {
-		return GrowthNone, false
+		return GrowthNone, false, false
 	}
 	operation, ok := closing.Results[0].(*ast.BinaryExpr)
 	if !ok {
-		return GrowthNone, false
+		return GrowthNone, false, false
 	}
 	call, ok := operation.Y.(*ast.CallExpr)
 	if !ok || len(call.Args) != 1 || call.Ellipsis.IsValid() {
-		return GrowthNone, false
+		return GrowthNone, false, false
 	}
 
 	ident, ok := call.Fun.(*ast.Ident)
 	if !ok {
-		return GrowthNone, false
+		return GrowthNone, false, false
 	}
 	if callee, ok := a.evidence.object(ident).(*types.Func); !ok || callee != function {
-		return GrowthNone, false
+		return GrowthNone, false, false
 	}
 
 	argument, ok := call.Args[0].(*ast.BinaryExpr)
 	if !ok || a.objectOf(argument.X) != parameter {
-		return GrowthNone, false
+		return GrowthNone, false, false
 	}
+	// Go defines division and decrement for uint as well, but this proof keeps them signed,
+	// so a uint parameter shrinks only by shift.
+	signed := parameter.Type() == types.Typ[types.Int]
 	switch {
-	case argument.Op == token.QUO && isIntegerLiteral(argument.Y, halvingDivisor):
+	case argument.Op == token.QUO && signed && isIntegerLiteral(argument.Y, halvingDivisor):
 
 		if operation.Op == token.ADD && isIntegerLiteral(operation.X, halvingGuard) {
-			return GrowthLogarithmic, true
+			return GrowthLogarithmic, false, true
 		}
-	case argument.Op == token.SUB && isIntegerLiteral(argument.Y, recursionOne) &&
+	case argument.Op == token.SHR && isIntegerLiteral(argument.Y, recursionOne) &&
+		operation.Op == token.ADD && isIntegerLiteral(operation.X, halvingGuard):
+
+		return GrowthLogarithmic, true, true
+	case argument.Op == token.SUB && signed && isIntegerLiteral(argument.Y, recursionOne) &&
 		(operation.Op == token.MUL || operation.Op == token.ADD) &&
 		(a.objectOf(operation.X) == parameter ||
 			(operation.Op == token.ADD && isIntegerLiteral(operation.X, recursionOne))):
 
-		return GrowthLinear, true
+		return GrowthLinear, false, true
 	}
-	return GrowthNone, false
+	return GrowthNone, false, false
 }
 
 // recursionSpace counts peak frames once in additional space. Stack reports the same peak.
@@ -246,8 +273,21 @@ func recursionReason(growth Growth, dimension Dimension) string {
 }
 
 // recursionEvidence separates the constant work from the recursive call of one halving recursion.
-func recursionEvidence(dimension Dimension, parameter, name string) []string {
+func recursionEvidence(dimension Dimension, parameter, name string, shift bool) []string {
 	edges := halvingFormula(dimension.Symbol)
+	if shift {
+		return []string{
+			"the checker resolves the recursive call to " + name + " and both reads to its parameter " + parameter,
+			"when " + parameter + " ≤ 1 the function returns zero immediately",
+			"only values above one reach the shift, and one place of right shift there is the floor of half, " +
+				"so T(" + parameter + ") = T(⌊" + parameter + "/2⌋) + Θ(1) for " + parameter + " > 1 " +
+				"over a constant base case",
+			"the shifted argument stays positive and strictly smaller, giving exactly " + edges +
+				" recursive edges and 1 + " + edges + " invocations",
+			"a one-bit right shift never leaves the value's type range and the additions count at most " +
+				"one edge per input bit",
+		}
+	}
 	return []string{
 		"the checker resolves the recursive call to " + name + " and both reads to its parameter " + parameter,
 		"when " + parameter + " ≤ 1 the function returns zero immediately",

@@ -268,13 +268,32 @@ func TestScanIsInconclusiveUnderTheConstantBudget(t *testing.T) {
 	}
 }
 
+// scanCounts states what one detail level reports for the scan's counted
+// statements: how many targets are counted, and how many fields of each label
+// the whole file then states. The summary level counts no statement, the blocks
+// level the loop and its equality test, and the three wider levels the match
+// return too. The final miss return is not one of the three, so no level states
+// a count it carries.
+func scanCounts(detail string) (targets, iterations, evaluations, executions, cumulative int) {
+	switch detail {
+	case "summary":
+	case "blocks":
+		targets, iterations, evaluations, cumulative = 2, 1, 2, 1
+	default:
+		targets, iterations, evaluations, executions, cumulative = 3, 1, 2, 1, 2
+	}
+	return targets, iterations, evaluations, executions, cumulative
+}
+
 // TestScanAnnotationsAtEveryDetail covers the generated annotations at each of the five
 // detail levels and the reversibility of the bytes under the version 1 grammar.
 //
 // Reasoning: the two cases are a fact about the declaration alone, so they sit in its one
 // summary block and nowhere else, and the level adds targets and content elsewhere without
 // changing what that block states. The block carries the two labelled cases and no
-// unqualified time, because the analysis proved two bounds and no single one. Annotating
+// unqualified time, because the analysis proved two bounds and no single one. The level
+// also decides which of the scan's three statements are counted at all, and each counted
+// statement states its own relevant counts and never those of another. Annotating
 // twice changes nothing, and stripping removes exactly what annotate inserted.
 func TestScanAnnotationsAtEveryDetail(t *testing.T) {
 	for _, detail := range detailLevels {
@@ -311,8 +330,7 @@ func TestScanAnnotationsAtEveryDetail(t *testing.T) {
 			}
 
 			// The cases belong to the declaration alone, so no target inside the body gains
-			// one, and no case becomes a count, a cumulative figure or an input size of its
-			// own.
+			// one, and no case becomes a count of its own.
 			for _, unwanted := range []string{
 				"// gobigo| Time (best):", "// gobigo| Time (worst):",
 			} {
@@ -321,13 +339,55 @@ func TestScanAnnotationsAtEveryDetail(t *testing.T) {
 						count, unwanted, annotated)
 				}
 			}
-			if count := strings.Count(annotated, "// gobigo| Input size: n = len(values)"); count != 1 {
+			// The declaration states the shared size once, and every counted statement
+			// states the very same size dated at loop entry. The final miss return is
+			// not a counted statement, so it carries no size, count or assumption.
+			if count := strings.Count(annotated, "// gobigo| Input size: n = len(values)\n"); count != 1 {
 				t.Errorf("the shared size is stated %d times, want once:\n%s", count, annotated)
 			}
-			for _, label := range []string{"Iterations:", "Evaluations:", "Executions:", "Cumulative time:"} {
-				if strings.Contains(annotated, "// gobigo| "+label) {
-					t.Errorf("the file gained a %s field the scan does not annotate:\n%s", label, annotated)
+			targets, iterations, evaluations, executions, cumulative := scanCounts(detail)
+			for label, want := range map[string]int{
+				"Iterations:": iterations, "Evaluations:": evaluations,
+				"Executions:": executions, "Cumulative time:": cumulative,
+			} {
+				if count := strings.Count(annotated, "// gobigo| "+label); count != want {
+					t.Errorf("the file states %d %s fields at the %s level, want %d:\n%s",
+						count, label, detail, want, annotated)
 				}
+			}
+			// Every count is a conditional frequency or upper bound scoped to one entry
+			// into the loop, the two equality figures stay apart, and no unqualified
+			// total appears anywhere in the file. The summary level counts no statement,
+			// so it states none of these values at all.
+			if targets > 0 {
+				for _, once := range []string{
+					"Iterations: 0 if n = 0, otherwise 1 to n (per execution)",
+					"Evaluations: 1 to n + 1 (per execution)",
+					"Evaluations: 0 if n = 0, otherwise 1 to n (per execution)",
+					"Cumulative time: O(n) (conditional)",
+				} {
+					if count := strings.Count(annotated, once); count != 1 {
+						t.Errorf("%q appears %d times, want once:\n%s", once, count, annotated)
+					}
+				}
+			}
+			if strings.Contains(annotated, "(total)") {
+				t.Errorf("the file states an unqualified total the scan does not report:\n%s", annotated)
+			}
+			if executions == 1 {
+				if count := strings.Count(annotated,
+					"Executions: 0 if n = 0, otherwise 0 or 1 (per execution)"); count != 1 {
+					t.Errorf("the match return's execution count appears %d times, want once:\n%s", count, annotated)
+				}
+				if count := strings.Count(annotated, "Cumulative time: O(1) (conditional)"); count != 1 {
+					t.Errorf("the match return's cumulative bound appears %d times, want once:\n%s", count, annotated)
+				}
+			}
+			// The shared assumption travels with each counted statement, once per
+			// target, beside the declaration's own once.
+			if count := strings.Count(annotated, "// gobigo| Assumptions:"); count != 1+targets {
+				t.Errorf("the Assumptions field appears %d times, want one per counted statement:\n%s",
+					count, annotated)
 			}
 
 			// A second run recognizes what it inserted and changes no byte. A dry run with
@@ -408,8 +468,8 @@ func FindFirst(xs []int, wanted int) int {
 // TestScanHelpDescribesTheTwoCases covers what the usage text claims about the scan.
 //
 // Reasoning: the usage text is a claim about what the analysis reports today, so it has to
-// name both cases, the one precondition they share, and the fact that no unqualified time
-// and no iteration annotation exists for this shape.
+// name both cases, the one precondition they share, the fact that no unqualified time is
+// reported, and the conditional counts the scan's statements carry at the wider levels.
 func TestScanHelpDescribesTheTwoCases(t *testing.T) {
 	// The usage text is wrapped to a column budget, so a phrase is matched past the breaks
 	// it happens to fall across.
@@ -418,7 +478,7 @@ func TestScanHelpDescribesTheTwoCases(t *testing.T) {
 		"first-match scan", "Θ(1)", "Θ(1 + n)", "two tight conditional cases",
 		"An empty slice performs the one guard that fails and no comparison",
 		"the size n = len(values) at entry", "no unqualified time is reported",
-		"No iteration annotation exists for this shape yet",
+		"the match return each carry conditional counts over one entry into the loop",
 		"constant budget stays inconclusive",
 	} {
 		if !strings.Contains(text, want) {
@@ -493,5 +553,154 @@ func TestBytePalindromeGuide(t *testing.T) {
 		if code != exitSuccess || err != "" || !strings.Contains(out, want) {
 			t.Fatalf("expected %q in palindrome report, status %d, stderr %q\n%s", want, code, err, out)
 		}
+	}
+}
+
+// TestExplainStatesTheStatementCountsOfAScan covers the statement counts explain adds
+// for the canonical first-match indexed scan.
+//
+// Reasoning: each of the three counted statements carries its own record, so each
+// entry states only the fields relevant to it, labelled with what it counts, beside
+// the conditional scope every count shares, the size definition and the shared
+// assumption. The loop states no cumulative bound and no total over invocations, the
+// analyze summary prints none of it, a shape outside the canonical rule states no
+// counts at all, and the counts follow the pair's own size symbol when the source
+// renames the parameter.
+func TestExplainStatesTheStatementCountsOfAScan(t *testing.T) {
+	workspace(t, map[string]string{"demo.go": scanFixture})
+	stdout, stderr, code := execute(t, "explain", "demo.go")
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+
+	// The loop carries the body entries and its own guard count, which is not the
+	// equality test's: the guard and the comparison are different operations, and the
+	// loop states no cumulative bound of its own.
+	loopEntry := flatten(entryOf(t, stdout, fmt.Sprintf("statement, line %d:%d:",
+		lineOf(t, scanFixture, "for i := 0; i < len(values); i++ {"),
+		columnOf(t, scanFixture, "for i := 0;"))))
+	for _, want := range []string{
+		"statement counts:",
+		"conditional counts per loop entry (one invocation)",
+		"size: n = len(values)",
+		"body entries: 0 if n = 0, otherwise 1 to n",
+		"guard evaluations: 1 to n + 1",
+		"assuming: " + lenPrecondition,
+	} {
+		if !strings.Contains(loopEntry, want) {
+			t.Errorf("the loop entry does not state %q:\n%s", want, loopEntry)
+		}
+	}
+	for _, unwanted := range []string{"equality evaluations", "cumulative work of"} {
+		if strings.Contains(loopEntry, unwanted) {
+			t.Errorf("the loop entry carries %q, which no loop record states:\n%s", unwanted, loopEntry)
+		}
+	}
+
+	// The equality test carries the comparisons and their cumulative comparison work,
+	// and never the loop's guard count.
+	ifEntry := flatten(entryOf(t, stdout, fmt.Sprintf("statement, line %d:%d:",
+		lineOf(t, scanFixture, "if values[i] == target {"),
+		columnOf(t, scanFixture, "if values[i]"))))
+	for _, want := range []string{
+		"equality evaluations: 0 if n = 0, otherwise 1 to n",
+		"cumulative work of the comparison test: O(n)",
+		"size: n = len(values)",
+		"assuming: " + lenPrecondition,
+	} {
+		if !strings.Contains(ifEntry, want) {
+			t.Errorf("the equality test does not state %q:\n%s", want, ifEntry)
+		}
+	}
+	if strings.Contains(ifEntry, "guard evaluations") {
+		t.Errorf("the equality test carries the loop's guard count:\n%s", ifEntry)
+	}
+
+	// The match return carries its executions and the constant cumulative work, and
+	// none of the loop's counts.
+	returnEntry := flatten(entryOf(t, stdout, fmt.Sprintf("statement, line %d:%d:",
+		lineOf(t, scanFixture, "return i"),
+		columnOf(t, scanFixture, "return i"))))
+	for _, want := range []string{
+		"executions: 0 if n = 0, otherwise 0 or 1",
+		"cumulative work of the match return: O(1)",
+		"size: n = len(values)",
+		"assuming: " + lenPrecondition,
+	} {
+		if !strings.Contains(returnEntry, want) {
+			t.Errorf("the match return does not state %q:\n%s", want, returnEntry)
+		}
+	}
+	if strings.Contains(returnEntry, "body entries") {
+		t.Errorf("the match return carries the loop's count:\n%s", returnEntry)
+	}
+
+	// The counts qualify the two cases in explain alone: the summary prints no
+	// statement entry and no count of its own.
+	summary, _, code := execute(t, "analyze", "demo.go")
+	if code != exitSuccess {
+		t.Fatalf("analyze exit code = %d, want %d", code, exitSuccess)
+	}
+	for _, unwanted := range []string{"statement counts", "body entries:", "guard evaluations:",
+		"equality evaluations", "executions:"} {
+		if strings.Contains(summary, unwanted) {
+			t.Errorf("the summary carries %q:\n%s", unwanted, summary)
+		}
+	}
+
+	// A byte scan is a proved search outside the canonical indexed rule, so it states
+	// its two cases and no statement counts.
+	const byteScan = `package demo
+
+func FirstByte(text string, key byte) int {
+	for i := 0; i < len(text); i++ {
+		if text[i] == key {
+			return i
+		}
+	}
+	return -1
+}
+`
+	workspace(t, map[string]string{"demo.go": byteScan})
+	other, _, code := execute(t, "explain", "demo.go")
+	if code != exitSuccess {
+		t.Fatalf("byte scan exit code = %d, want %d", code, exitSuccess)
+	}
+	for _, unwanted := range []string{"statement counts", "guard evaluations:", "equality evaluations",
+		"body entries:", "executions:"} {
+		if strings.Contains(other, unwanted) {
+			t.Errorf("the byte scan states %q, which the canonical rule alone counts:\n%s", unwanted, other)
+		}
+	}
+
+	// A parameter named n moves the pair's size symbol to m, and the counts move with
+	// it, because one letter names one size everywhere.
+	const collision = `package demo
+
+func FindFirst(n []int, wanted int) int {
+	for i := 0; i < len(n); i++ {
+		if n[i] == wanted {
+			return i
+		}
+	}
+	return -1
+}
+`
+	workspace(t, map[string]string{"demo.go": collision})
+	renamed, _, code := execute(t, "explain", "demo.go")
+	if code != exitSuccess {
+		t.Fatalf("renamed exit code = %d, want %d", code, exitSuccess)
+	}
+	renamedLoop := flatten(entryOf(t, renamed, fmt.Sprintf("statement, line %d:%d:",
+		lineOf(t, collision, "for i := 0; i < len(n); i++ {"),
+		columnOf(t, collision, "for i := 0;"))))
+	for _, want := range []string{"size: m = len(n)", "body entries: 0 if m = 0, otherwise 1 to m",
+		"guard evaluations: 1 to m + 1", "assuming: " + lenPrecondition} {
+		if !strings.Contains(renamedLoop, want) {
+			t.Errorf("the renamed loop entry does not state %q:\n%s", want, renamedLoop)
+		}
+	}
+	if strings.Contains(flatten(renamed), "len(values)") {
+		t.Errorf("the renamed run carries a name it is not about:\n%s", renamed)
 	}
 }

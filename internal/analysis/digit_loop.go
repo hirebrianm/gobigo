@@ -13,10 +13,17 @@ const (
 	digitMaxRadix = 36
 )
 
+// digitForm records which supported body the proof recognized. The right-shift form moves the
+// parameter right by the bare literal one and carries no radix; the division form does.
+type digitForm struct {
+	radix      string
+	rightShift bool
+}
+
 type digitProof struct {
 	loop      *ast.ForStmt
 	dimension Dimension
-	radix     string
+	form      digitForm
 }
 
 // proveDigitLoop requires a fresh accumulator, a complete digit loop and a direct return.
@@ -32,7 +39,7 @@ func (a *analyzer) proveDigitLoop(declaration *ast.FuncDecl) (digitProof, bool) 
 	if !ok || !fresh || accumulator == parameter || !isLoop || loop.Init != nil || loop.Post != nil {
 		return digitProof{}, false
 	}
-	radix, ok := a.digitLoop(loop, parameter, accumulator)
+	form, ok := a.digitLoop(loop, parameter, accumulator)
 	if !ok || !a.returnsAccumulator(body.List[2], accumulator) {
 		return digitProof{}, false
 	}
@@ -40,7 +47,7 @@ func (a *analyzer) proveDigitLoop(declaration *ast.FuncDecl) (digitProof, bool) 
 		!constantPerExecution(a.classifyStatement(body.List[2])) {
 		return digitProof{}, false
 	}
-	return digitProof{loop: loop, dimension: halvingDimension(parameter), radix: radix}, true
+	return digitProof{loop: loop, dimension: halvingDimension(parameter), form: form}, true
 }
 
 func (a *analyzer) composeDigitLoop(declaration *ast.FuncDecl) (classification, bool) {
@@ -64,28 +71,39 @@ func (a *analyzer) digitLoopBound(loop *ast.ForStmt) (classification, bool) {
 	return logarithmic(digitLoopEvidence(proof), proof.dimension, digitLoopReason(proof)), true
 }
 
-func (a *analyzer) digitLoop(loop *ast.ForStmt, parameter, accumulator *types.Var) (string, bool) {
+// digitLoop accepts the count-first bit-length body, which shifts the parameter right by the
+// bare literal one, and the fixed-base digit body, which divides the parameter by a radix literal.
+func (a *analyzer) digitLoop(loop *ast.ForStmt, parameter, accumulator *types.Var) (digitForm, bool) {
 	condition, ok := loop.Cond.(*ast.BinaryExpr)
 	if !ok || condition.Op != token.GTR || a.objectOf(condition.X) != parameter ||
 		!isIntegerLiteral(condition.Y, "0") || loop.Body == nil || len(loop.Body.List) != 2 {
-		return "", false
+		return digitForm{}, false
 	}
-	radix, ok := a.radixStep(loop.Body.List[1], parameter)
-	if !ok || !a.digitStep(loop.Body.List[0], parameter, accumulator, radix) {
-		return "", false
+	var form digitForm
+	if a.shiftStep(loop.Body.List[1], parameter) {
+		form.rightShift = true
+		if !a.digitCountStep(loop.Body.List[0], accumulator) {
+			return digitForm{}, false
+		}
+	} else {
+		radix, ok := a.radixStep(loop.Body.List[1], parameter)
+		if !ok || !a.digitStep(loop.Body.List[0], parameter, accumulator, radix) {
+			return digitForm{}, false
+		}
+		form.radix = radix
 	}
 	if !constantPerExecution(a.classifyExpr(condition)) ||
 		!constantPerExecution(a.classifyStatement(loop.Body.List[0])) ||
 		!constantPerExecution(a.classifyStatement(loop.Body.List[1])) {
-		return "", false
+		return digitForm{}, false
 	}
-	return radix, true
+	return form, true
 }
 
 // digitStep accepts either a count or a sum of the discarded digits.
 func (a *analyzer) digitStep(statement ast.Stmt, parameter, accumulator *types.Var, radix string) bool {
-	if increment, ok := statement.(*ast.IncDecStmt); ok {
-		return increment.Tok == token.INC && a.objectOf(increment.X) == accumulator
+	if a.digitCountStep(statement, accumulator) {
+		return true
 	}
 	assign, ok := statement.(*ast.AssignStmt)
 	if !ok || assign.Tok != token.ADD_ASSIGN || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 ||
@@ -98,6 +116,22 @@ func (a *analyzer) digitStep(statement ast.Stmt, parameter, accumulator *types.V
 	}
 	divisor, ok := digitRadix(operation.Y)
 	return ok && divisor == radix
+}
+
+// digitCountStep accepts only the bare increment that counts passes, never a sum.
+func (a *analyzer) digitCountStep(statement ast.Stmt, accumulator *types.Var) bool {
+	increment, ok := statement.(*ast.IncDecStmt)
+	return ok && increment.Tok == token.INC && a.objectOf(increment.X) == accumulator
+}
+
+// shiftStep accepts only the compound right shift of the parameter by the bare literal one.
+func (a *analyzer) shiftStep(statement ast.Stmt, parameter *types.Var) bool {
+	assign, ok := statement.(*ast.AssignStmt)
+	if !ok || assign.Tok != token.SHR_ASSIGN || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 ||
+		a.objectOf(assign.Lhs[0]) != parameter {
+		return false
+	}
+	return isIntegerLiteral(assign.Rhs[0], "1")
 }
 
 func (a *analyzer) radixStep(statement ast.Stmt, parameter *types.Var) (string, bool) {
@@ -124,9 +158,18 @@ func digitRadix(expr ast.Expr) (string, bool) {
 }
 
 func digitLoopEvidence(proof digitProof) []string {
+	guard := "a nonpositive input skips the body and still pays for one guard check"
+	if proof.form.rightShift {
+		return []string{
+			guard,
+			"each pass shifts the same positive integer right by one bit, strictly decreasing the value toward zero",
+			"the guard, increment and right shift each take constant time on fixed-width integers",
+			"the shift amount is the fixed literal one, so every pass removes one bit of the value",
+		}
+	}
 	return []string{
-		"a nonpositive input skips the body and still pays for one guard check",
-		"each pass divides the same positive integer by " + proof.radix +
+		guard,
+		"each pass divides the same positive integer by " + proof.form.radix +
 			", removing one digit and strictly decreasing the value toward zero",
 		"the guard, accumulator update and division each take constant time on fixed-width integers",
 		"the radix is fixed, so changing the logarithm to base two scales it by a constant factor",
@@ -139,11 +182,19 @@ func digitDeclarationEvidence(proof digitProof) []string {
 }
 
 func digitLoopReason(proof digitProof) string {
-	return "one pass per base-" + proof.radix + " digit of a positive input takes Θ(" +
+	if proof.form.rightShift {
+		return "one pass per bit of a positive input takes Θ(" +
+			logarithmicExpression(proof.dimension.Symbol) + ") per loop entry where " + proof.dimension.Definition
+	}
+	return "one pass per base-" + proof.form.radix + " digit of a positive input takes Θ(" +
 		logarithmicExpression(proof.dimension.Symbol) + ") per loop entry where " + proof.dimension.Definition
 }
 
 func digitDeclarationReason(proof digitProof) string {
-	return "one digit loop with constant setup and return takes Θ(" +
+	kind := "digit"
+	if proof.form.rightShift {
+		kind = "bit-length"
+	}
+	return "one " + kind + " loop with constant setup and return takes Θ(" +
 		logarithmicExpression(proof.dimension.Symbol) + ") per invocation where " + proof.dimension.Definition
 }

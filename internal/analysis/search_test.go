@@ -1013,3 +1013,406 @@ func TestIndexedScanByteGateRefusesMalformedFacts(t *testing.T) {
 		})
 	}
 }
+
+// TestFirstMatchWorkStatesTheThreeStatementCounts covers the positive half of the
+// statement counts.
+//
+// Reasoning: the canonical scan counts its three statements per entry into the
+// loop. An empty slice enters the body zero times and still evaluates the guard
+// once; a first match at index k evaluates the guard and the equality k + 1
+// times and returns once; a miss evaluates the guard n + 1 times, compares n
+// times and never returns from inside. The strings carry the pair's own size
+// symbol, the counts are conditional on the same len assumption as the pair, and
+// the cumulative figures are upper bounds only, the loop states none because an
+// inclusive loop pays setup and guard even at n = 0, and no count feeds a budget. The
+// declaration carries the two cases and no counts, which stay on the three
+// statements.
+func TestFirstMatchWorkStatesTheThreeStatementCounts(t *testing.T) {
+	src := scanFixture()
+	report, _ := analyzeSource(t, src)
+	declaration := resultAt(t, report, src, "func FirstIndex(")
+	if declaration.FirstMatchWork() != nil {
+		t.Errorf("the declaration carries statement counts:\n%s", dumpResults(report))
+	}
+	cases := declaration.Search
+	if cases == nil {
+		t.Fatalf("the declaration carries no cases:\n%s", dumpResults(report))
+	}
+
+	testCases := []struct {
+		anchor                  string
+		iterations, evaluations string
+		executions, cumulative  string
+	}{
+		{scanLoop, "0 if n = 0, otherwise 1 to n", "1 to n + 1", "", ""},
+		{scanGuard, "", "0 if n = 0, otherwise 1 to n", "", "O(n)"},
+		{"return i", "", "", "0 if n = 0, otherwise 0 or 1", "O(1)"},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.anchor, func(t *testing.T) {
+			work := resultAt(t, report, src, testCase.anchor).FirstMatchWork()
+			if work == nil {
+				t.Fatalf("%q carries no statement counts:\n%s", testCase.anchor, dumpResults(report))
+			}
+			if work.Size != cases.Size || work.Certainty != analysis.CertaintyConditional {
+				t.Errorf("size = %+v, certainty = %v, want the pair's %+v and conditional",
+					work.Size, work.Certainty, cases.Size)
+			}
+			if !reflect.DeepEqual(work.Assumptions, cases.Assumptions) || len(work.Assumptions) != 1 {
+				t.Errorf("assumptions = %v, want the pair's %v", work.Assumptions, cases.Assumptions)
+			}
+			if work.Iterations != testCase.iterations || work.Evaluations != testCase.evaluations ||
+				work.Executions != testCase.executions || work.CumulativeTime != testCase.cumulative {
+				t.Errorf("counts = %q, %q, %q and %q, want %q, %q, %q and %q",
+					work.Iterations, work.Evaluations, work.Executions, work.CumulativeTime,
+					testCase.iterations, testCase.evaluations, testCase.executions, testCase.cumulative)
+			}
+		})
+	}
+}
+
+// TestFirstMatchWorkFollowsTheSizeSymbol covers the symbol the counts state.
+//
+// Reasoning: the pair yields its size symbol to every name the source spends on
+// the parameter, the target or the index, and every count is written over that
+// one symbol. A parameter named n moves the size to m, so no count may define n
+// as a length the source reads as the slice, and no count may restate a symbol
+// the pair does not carry.
+func TestFirstMatchWorkFollowsTheSizeSymbol(t *testing.T) {
+	const ownsN = `package demo
+
+func FirstIndex(n []int, target int) int {
+	for i := 0; i < len(n); i++ {
+		if n[i] == target {
+			return i
+		}
+	}
+	return -1
+}
+`
+	report, _ := analyzeSource(t, ownsN)
+	if report.IllTyped {
+		t.Fatalf("the fixture does not type check:\n%v", report.TypeErrors)
+	}
+	// The parameter owns n, so the pair states the size in m and the counts follow.
+	cases := resultAt(t, report, ownsN, "func ").Search
+	if cases == nil || cases.Size.Symbol != "m" {
+		t.Fatalf("the pair does not state the size in m:\n%s", dumpResults(report))
+	}
+	testCases := []struct {
+		anchor                  string
+		iterations, evaluations string
+		executions, cumulative  string
+	}{
+		{"for i := 0; i < len(n); i++ {", "0 if m = 0, otherwise 1 to m", "1 to m + 1", "", ""},
+		{"if n[i] == target {", "", "0 if m = 0, otherwise 1 to m", "", "O(m)"},
+		{"return i", "", "", "0 if m = 0, otherwise 0 or 1", "O(1)"},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.anchor, func(t *testing.T) {
+			work := resultAt(t, report, ownsN, testCase.anchor).FirstMatchWork()
+			if work == nil {
+				t.Fatalf("%q carries no statement counts:\n%s", testCase.anchor, dumpResults(report))
+			}
+			if work.Size != cases.Size {
+				t.Errorf("size = %+v, want the pair's %+v", work.Size, cases.Size)
+			}
+			if work.Iterations != testCase.iterations || work.Evaluations != testCase.evaluations ||
+				work.Executions != testCase.executions || work.CumulativeTime != testCase.cumulative {
+				t.Errorf("counts = %q, %q, %q and %q, want %q, %q, %q and %q",
+					work.Iterations, work.Evaluations, work.Executions, work.CumulativeTime,
+					testCase.iterations, testCase.evaluations, testCase.executions, testCase.cumulative)
+			}
+		})
+	}
+}
+
+// TestFirstMatchWorkReadsTheLinkedPair covers how the counts stay tied to the
+// pair they qualify.
+//
+// Reasoning: the counts are conditional on the pair's len assumption, and the
+// package scoping of that assumption restates the pair's wording after
+// classification. The work links the pair itself and the gate restates the
+// assumptions through the link on every read, so the scoped wording reaches the
+// counts with it, and a pair whose proof was corrupted or retargeted refuses the
+// counts derived from it.
+func TestFirstMatchWorkReadsTheLinkedPair(t *testing.T) {
+	src := scanFixture()
+
+	t.Run("scoped assumptions reach the counts", func(t *testing.T) {
+		report, _ := analyzeSource(t, src)
+		declaration := resultAt(t, report, src, "func FirstIndex(")
+		if declaration.Search == nil {
+			t.Fatalf("the declaration carries no cases:\n%s", dumpResults(report))
+		}
+		loop := resultAt(t, report, src, scanLoop)
+		scoped := "no file outside the checked set shadows the predeclared len"
+		declaration.Search.Assumptions = []string{scoped}
+		work := loop.FirstMatchWork()
+		if work == nil {
+			t.Fatalf("the loop carries no statement counts:\n%s", dumpResults(report))
+		}
+		if !reflect.DeepEqual(work.Assumptions, []string{scoped}) {
+			t.Errorf("the counts state %v after the pair was scoped to %q", work.Assumptions, scoped)
+		}
+	})
+
+	t.Run("a corrupted pair refuses the counts", func(t *testing.T) {
+		report, _ := analyzeSource(t, src)
+		declaration := resultAt(t, report, src, "func FirstIndex(")
+		if declaration.Search == nil {
+			t.Fatalf("the declaration carries no cases:\n%s", dumpResults(report))
+		}
+		loop := resultAt(t, report, src, scanLoop)
+		corrupted := *declaration.Search
+		corrupted.Scope = "per execution"
+		*declaration.Search = corrupted
+		if got := loop.FirstMatchWork(); got != nil {
+			t.Errorf("a corrupted pair still carries counts: %+v", *got)
+		}
+	})
+
+	t.Run("a retargeted pair refuses the counts", func(t *testing.T) {
+		report, _ := analyzeSource(t, src)
+		declaration := resultAt(t, report, src, "func FirstIndex(")
+		if declaration.Search == nil {
+			t.Fatalf("the declaration carries no cases:\n%s", dumpResults(report))
+		}
+		loop := resultAt(t, report, src, scanLoop)
+		retargeted := *declaration.Search
+		retargeted.Strategy = analysis.SearchRange
+		*declaration.Search = retargeted
+		if got := loop.FirstMatchWork(); got != nil {
+			t.Errorf("a retargeted pair still carries counts: %+v", *got)
+		}
+	})
+}
+
+// TestFirstMatchWorkRefusesAnotherPairSize covers a pair of another size.
+//
+// Reasoning: the counts were recorded for the size the pair stated at proof
+// time. A consumer that swaps the declaration's pair in place for another valid
+// indexed pair leaves the old loop linked to a pair that no longer states that
+// size, and the gate reads nil instead of handing back counts of a size its own
+// parent contradicts. The swap renames the parameter to n, which is how this
+// scan states its size in m, so the linked pair stays a real pair of this shape
+// and the refusal comes from the size alone and not from a corrupted pair.
+func TestFirstMatchWorkRefusesAnotherPairSize(t *testing.T) {
+	other := strings.ReplaceAll(scanFixture(), "values", "n")
+	otherReport, _ := analyzeSource(t, other)
+	otherCases := resultAt(t, otherReport, other, "func FirstIndex(").Search
+	if otherCases == nil || otherCases.Size.Symbol != "m" {
+		t.Fatalf("the swapped pair does not state the size in m:\n%s", dumpResults(otherReport))
+	}
+
+	src := scanFixture()
+	report, _ := analyzeSource(t, src)
+	declaration := resultAt(t, report, src, "func FirstIndex(")
+	if declaration.Search == nil {
+		t.Fatalf("the declaration carries no cases:\n%s", dumpResults(report))
+	}
+	loop := resultAt(t, report, src, scanLoop)
+	*declaration.Search = *otherCases
+	if got := loop.FirstMatchWork(); got != nil {
+		t.Errorf("a pair of another size still carries counts: %+v", *got)
+	}
+}
+
+// TestFirstMatchWorkStaysOnTheThreeStatements covers where the counts may sit.
+//
+// Reasoning: the counts are facts about the three statements of one proved scan,
+// measured per entry into its loop. Every other target is a different operation
+// with its own per-execution result: the declaration carries the two cases, the
+// closing return is the miss path, and the comparison and the increment are
+// their own operations. Exactly the three statements carry the counts, and each
+// of them is a statement result.
+func TestFirstMatchWorkStaysOnTheThreeStatements(t *testing.T) {
+	src := scanFixture()
+	report, _ := analyzeSource(t, src)
+
+	var carriers int
+	for _, result := range report.Results {
+		if result.FirstMatchWork() == nil {
+			continue
+		}
+		carriers++
+		if result.Kind != analysis.TargetStatement {
+			t.Errorf("a %s target carries the counts", result.Kind)
+		}
+	}
+	if carriers != 3 {
+		t.Errorf("%d results carry the counts, want exactly the three statements:\n%s",
+			carriers, dumpResults(report))
+	}
+	for _, anchor := range []string{"func FirstIndex(", "return -1"} {
+		if result := resultAt(t, report, src, anchor); result.FirstMatchWork() != nil {
+			t.Errorf("%q carries the counts", anchor)
+		}
+	}
+}
+
+// TestFirstMatchWorkGateRefusesFabricatedResults covers the gate over results
+// the analyzer did not produce.
+//
+// Reasoning: the counts are a claim, so the gate refuses a result that was never
+// granted them: the zero Result, a Result assembled by hand even with a real
+// target and a real pair, a copy retargeted at another statement, a relabeled
+// target kind and a target-less copy. Only the analyzer's own grant for one of
+// the three statement nodes ever reads.
+func TestFirstMatchWorkGateRefusesFabricatedResults(t *testing.T) {
+	src := scanFixture()
+	report, _ := analyzeSource(t, src)
+	declaration := resultAt(t, report, src, "func FirstIndex(")
+	loop := resultAt(t, report, src, scanLoop)
+	guard := resultAt(t, report, src, scanGuard)
+	if declaration.Search == nil {
+		t.Fatalf("the declaration carries no cases:\n%s", dumpResults(report))
+	}
+
+	t.Run("zero", func(t *testing.T) {
+		if got := (analysis.Result{}).FirstMatchWork(); got != nil {
+			t.Errorf("the zero Result carries counts: %+v", *got)
+		}
+	})
+	t.Run("fabricated", func(t *testing.T) {
+		fabricated := analysis.Result{
+			Target: loop.Target,
+			Kind:   analysis.TargetStatement,
+			Search: declaration.Search,
+		}
+		if got := fabricated.FirstMatchWork(); got != nil {
+			t.Errorf("a fabricated Result carries counts: %+v", *got)
+		}
+	})
+	t.Run("retargeted", func(t *testing.T) {
+		swapped := loop
+		swapped.Target = guard.Target
+		if got := swapped.FirstMatchWork(); got != nil {
+			t.Errorf("a retargeted Result carries counts: %+v", *got)
+		}
+	})
+	t.Run("another kind", func(t *testing.T) {
+		relabeled := loop
+		relabeled.Kind = analysis.TargetFunction
+		if got := relabeled.FirstMatchWork(); got != nil {
+			t.Errorf("a relabeled Result carries counts: %+v", *got)
+		}
+	})
+	t.Run("no target", func(t *testing.T) {
+		headless := loop
+		headless.Target = nil
+		if got := headless.FirstMatchWork(); got != nil {
+			t.Errorf("a target-less Result carries counts: %+v", *got)
+		}
+	})
+}
+
+// TestFirstMatchWorkRefusesOtherSearches covers the shapes that carry no counts.
+//
+// Reasoning: the counts describe one shape: the int pair handing its index back
+// over a loop body that is exactly the one if. A range scan, a byte scan, a
+// membership scan and the skip form with continue state their cases on records
+// the counts are never derived from, a reversed comparison keeps the same counts
+// because only the operand order changes, and a comparison that does not type
+// check withdraws every claim.
+func TestFirstMatchWorkRefusesOtherSearches(t *testing.T) {
+	const rangeScan = `package demo
+
+func FirstIndex(values []int, target int) int {
+	for i, value := range values {
+		if value == target {
+			return i
+		}
+	}
+	return -1
+}
+`
+	testCases := []struct {
+		name    string
+		src     string
+		illType bool
+	}{
+		{"a range scan", rangeScan, false},
+		{"a byte scan", indexedByteSource("int", "i", "-1"), false},
+		{"a membership scan", intFlagFixture(), false},
+		{"the skip form", scanFixture(
+			replace("\t\tif values[i] == target {\n\t\t\treturn i\n\t\t}",
+				"\t\tif values[i] != target {\n\t\t\tcontinue\n\t\t}\n\t\treturn i"),
+		), false},
+		{"a comparison that does not type check",
+			strings.Replace(scanFixture(), "values[i] == target", "values[i] == string(target)", 1), true},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, testCase.src)
+			if testCase.illType != report.IllTyped {
+				t.Fatalf("IllTyped = %v, want %v:\n%v", report.IllTyped, testCase.illType, report.TypeErrors)
+			}
+			for _, result := range report.Results {
+				if got := result.FirstMatchWork(); got != nil {
+					t.Errorf("a %s carries the counts: %+v", result.Kind, *got)
+				}
+			}
+			if testCase.illType {
+				return
+			}
+			// The shape still states its cases on the declaration; only the counts
+			// stay away.
+			if result := resultAt(t, report, testCase.src, "func "); result.Search == nil {
+				t.Errorf("the declaration states no cases:\n%s", dumpResults(report))
+			}
+		})
+	}
+
+	t.Run("reversed operands keep the counts", func(t *testing.T) {
+		src := scanFixture(replace("values[i] == target", "target == values[i]"))
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped {
+			t.Fatalf("the fixture does not type check:\n%v", report.TypeErrors)
+		}
+		testCases := []struct {
+			anchor                  string
+			iterations, evaluations string
+			executions, cumulative  string
+		}{
+			{scanLoop, "0 if n = 0, otherwise 1 to n", "1 to n + 1", "", ""},
+			{"if target == values[i] {", "", "0 if n = 0, otherwise 1 to n", "", "O(n)"},
+			{"return i", "", "", "0 if n = 0, otherwise 0 or 1", "O(1)"},
+		}
+		for _, testCase := range testCases {
+			work := resultAt(t, report, src, testCase.anchor).FirstMatchWork()
+			if work == nil {
+				t.Fatalf("%q carries no statement counts:\n%s", testCase.anchor, dumpResults(report))
+			}
+			if work.Iterations != testCase.iterations || work.Evaluations != testCase.evaluations ||
+				work.Executions != testCase.executions || work.CumulativeTime != testCase.cumulative {
+				t.Errorf("counts = %q, %q, %q and %q, want %q, %q, %q and %q",
+					work.Iterations, work.Evaluations, work.Executions, work.CumulativeTime,
+					testCase.iterations, testCase.evaluations, testCase.executions, testCase.cumulative)
+			}
+		}
+	})
+}
+
+// TestFirstMatchWorkRefusesShadowedLen covers the binding the counts depend on.
+//
+// Reasoning: the guard's len must be the built-in the analysis assumes, and a
+// package-level function of that name leaves the canonical body untouched, so the
+// refusal rests on the binding and not on extra work. With the built-in shadowed
+// the scan states no cases at all, and neither do the counts derived from it.
+func TestFirstMatchWorkRefusesShadowedLen(t *testing.T) {
+	src := strings.Replace(scanFixture(), "package demo",
+		"package demo\n\nfunc len(values []int) int { return 0 }", 1)
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("the fixture does not type check:\n%v", report.TypeErrors)
+	}
+	for _, result := range report.Results {
+		if result.Search != nil {
+			t.Errorf("a %s carries the cases under a shadowed len", result.Kind)
+		}
+		if got := result.FirstMatchWork(); got != nil {
+			t.Errorf("a %s carries the counts under a shadowed len: %+v", result.Kind, *got)
+		}
+	}
+}

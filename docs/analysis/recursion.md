@@ -10,10 +10,21 @@ sequence of increments need different arguments.
 ### Halving an integer
 
 For `for n > 1 { n /= 2 }`, GoBigO counts body entries and guard evaluations separately.
-Writing `n = n / 2` gives the same result. Both references must resolve to the same fixed-width
-integer parameter. The loop must appear directly inside a non-generic function or method, with no
-initializer or post statement. A shift, a different divisor, a local copy or a different guard
-falls outside this rule.
+Writing `n = n / 2` gives the same result, and so do `n >>= 1` and `n = n >> 1`. Every reference
+to the parameter — the guard's operand, the assignment's destination and the halving's source —
+must resolve to the same fixed-width integer object, matched by the checker's own identity rather
+than by name, and the halving must use the integer literal 2 or the integer literal 1 as its
+divisor or shift count; a name that denotes one of those values is not the literal and falls
+outside this rule. The loop must appear directly inside a non-generic function or method, with no
+initializer or post statement. A left shift, a shift by any other count, a different divisor, a
+local copy or a different guard falls outside this rule too.
+
+The guard admits only values of at least two, so every operand the shift acts on is positive
+there, and on positive values a right shift of one place is the floor of half of it and agrees
+with integer division by two. Every executed shift therefore yields a value of at least one that
+is strictly smaller and reaches one where the guard fails. The counts are the same for all four
+spellings, and the evidence names the right shift the source performs instead of a division it
+does not carry.
 
 The size uses the value at loop entry. Earlier work might have changed the parameter.
 `N = max(1, n)` keeps the logarithm defined even for nonpositive inputs. GoBigO uses `M` if the
@@ -43,7 +54,8 @@ three times. The guard runs four times. At `n <= 1` only the initial guard runs 
 
 The counter form requires a non-generic function with one `int` parameter and one unnamed `int`
 result. A fresh counter starts at zero, advances once after each halving and is returned directly.
-Other work or a different order of operations prevents this proof.
+The halving step accepts the same four spellings. Other work or a different order of operations
+prevents this proof.
 
 | Operation | Exact count per loop entry | Cumulative time |
 | --- | --- | --- |
@@ -93,6 +105,34 @@ Replace the addition with `total++` to count passes. The divisor must be a decim
 from 2 through 36 without separators or leading zeros. For a sum, the remainder must use
 that same base. The guard, both updates and the return must refer to the original parameter
 and local accumulator as shown. This rule makes no exact halving count or storage claim.
+
+The rule also recognizes a count-first bit-length loop, which keeps the same shape as the digit
+form: one `int` parameter, a fresh `int` accumulator, the loop and a direct return of that
+accumulator. It accepts exactly `for n > 0 { count++; n >>= 1 }` under any parameter and
+accumulator names:
+
+```go
+package demo
+
+func BitLength(n int) int {
+    count := 0
+    for n > 0 {
+        count++
+        n >>= 1
+    }
+    return count
+}
+```
+
+Only the compound `>>=` by the bare literal 1 counts; `n >>= 2`, a left shift, the spelled-out
+`n = n >> 1`, a named constant and a shadowed copy of the parameter fall outside this rule, as does
+a counter advanced by a sum such as `count += n % 2` instead of a bare `count++`. The body never
+runs for `n <= 0` and runs exactly once at `n = 1`, unlike the exact-halving guard `n > 1` above,
+which runs zero times at one; `n = 2` and `n = 3` each run twice and `n = 4` runs three times,
+because a positive one-bit shift strictly decreases toward zero. GoBigO proves Θ(1 + log₂ N) per
+loop entry and per invocation for `N = max(1, n)`, using `M` when the parameter is named `N`, and
+the evidence names the right shift, the guard, the increment and the decrease without claiming an
+exact halving count or any storage.
 
 ### Exponentiation by squaring
 
@@ -158,6 +198,34 @@ Each call to `Depth` keeps one fixed-size logical frame. At the deepest point, `
 four active frames, including the base case. In general the peak is `1 + ⌊log₂ N⌋` frames.
 `Additional space` already includes `Stack space`. The returned `int` takes constant output space.
 These are logical estimates and make no prediction about runtime stack bytes.
+
+The same proof covers a guarded one-bit right shift in place of the division. For a
+matching predeclared `int` -> `int` or `uint` -> `uint` signature, the closing step may be
+`return 1 + Depth(n >> 1)`, where the shift count is the bare literal 1:
+
+```go
+func Depth(n int) int {
+    if n <= 1 {
+        return 0
+    }
+    return 1 + Depth(n >> 1)
+}
+```
+
+For every value above one, one place of right shift is the floor of half and strictly
+smaller, exactly the argument the division form passes, so `T(n) = T(⌊n/2⌋) + Θ(1)`
+unrolls the same way into `1 + ⌊log₂ N⌋` invocations and peak frames with `N = max(1, n)`.
+Zero and one stop at the guard, a negative input never reaches the shift, and the maximum
+`int` or `uint` shrinks like any other value above one. The evidence names the right shift
+the source carries instead of a division it does not, and claims no `int`-specific range
+behaviour.
+
+The guard `n <= 1` is required even for `uint`, and the shift rule stops at this shape. A
+zero guard with a shift stays unknown, because a right shift of a negative `int` can leave
+it at `-1` forever. Division, decrement and the signed zero-guard recursion stay `int`-only,
+so the `uint` forms of `n/2`, `n-1` and `n == 0` are unknown, a mixed `int`/`uint`
+signature is unknown, and a shift by another count, a left shift, a named constant and a
+shadowed operand fall outside the rule as they do for the division.
 
 This excerpt comes from `gobigo analyze recursion.go`.
 
@@ -243,7 +311,9 @@ The function exceeds a constant-time budget.
 The same argument applies to `func Bits(n int) int` with a guard that
 returns `0` when `n == 0` and a final `return 1 + Bits(n/2)`. Both forms
 require a single direct self-call. Shifting a negative integer to the right
-can leave it at `-1` forever, so the proof requires division by two.
+can leave it at `-1` forever, so the proof requires division by two. One halving
+recursion above admits a right shift only behind the `n <= 1` guard, where no
+negative value reaches it.
 
 ## Cost across a sequence
 

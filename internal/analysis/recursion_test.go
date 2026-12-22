@@ -1,6 +1,7 @@
 package analysis_test
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -121,6 +122,40 @@ type refusal struct {
 	wantTypeErrors bool
 }
 
+// runRefusals analyzes every case and requires the shape alone to refuse it, with the
+// signature and body arguments standing in for the ones a case leaves out.
+func runRefusals(t *testing.T, cases map[string]refusal, signature, body string) {
+	t.Helper()
+	for label, testCase := range cases {
+		t.Run(label, func(t *testing.T) {
+			caseSignature, caseBody := testCase.signature, testCase.body
+			if caseSignature == "" {
+				caseSignature = signature
+			}
+			if caseBody == "" {
+				caseBody = body
+			}
+			source := "package demo\n\n" + testCase.preamble + wrapRecursion(caseSignature, caseBody)
+			report, _ := analyzeSource(t, source)
+			name := testCase.name
+			if name == "" {
+				name = "Depth"
+			}
+			result := declarationOf(t, report, name)
+			if result.Time.Supported() {
+				t.Errorf("refused shape earned a bound: %s\n%s", describeBound(result), source)
+			}
+			if result.Reason == "" {
+				t.Error("refused declaration carries no reason")
+			}
+			if report.IllTyped != testCase.wantTypeErrors {
+				t.Errorf("ill typed = %v, want %v, so the refusal is not the shape alone\n%v",
+					report.IllTyped, testCase.wantTypeErrors, report.TypeErrors)
+			}
+		})
+	}
+}
+
 // TestHalvingRecursionRefusalsStayUnknown covers every shape the rule refuses.
 //
 // Reasoning: each case breaks one part of the shape, so an acceptance would have to rest
@@ -193,39 +228,269 @@ func TestHalvingRecursionRefusalsStayUnknown(t *testing.T) {
 			wantTypeErrors: true,
 		},
 	}
-	for label, testCase := range cases {
-		t.Run(label, func(t *testing.T) {
-			signature, body := testCase.signature, testCase.body
-			if signature == "" {
-				signature = "Depth(n int) int"
-			}
-			if body == "" {
-				body = recursionBody
-			}
-			source := "package demo\n\n" + testCase.preamble + wrapRecursion(signature, body)
-			report, _ := analyzeSource(t, source)
-			name := testCase.name
-			if name == "" {
-				name = "Depth"
-			}
-			result := declarationOf(t, report, name)
-			if result.Time.Supported() {
-				t.Errorf("refused shape earned a bound: %s\n%s", describeBound(result), source)
-			}
-			if result.Reason == "" {
-				t.Error("refused declaration carries no reason")
-			}
-			if report.IllTyped != testCase.wantTypeErrors {
-				t.Errorf("ill typed = %v, want %v, so the refusal is not the shape alone\n%v",
-					report.IllTyped, testCase.wantTypeErrors, report.TypeErrors)
-			}
-		})
-	}
+	runRefusals(t, cases, "Depth(n int) int", recursionBody)
 }
 
 // with substitutes the guard comparison of the reference body.
 func with(comparison string) string {
 	return strings.Replace(recursionBody, "n <= 1", comparison, 1)
+}
+
+// shiftFixture is the reference shape with a guarded one-bit right shift standing in for
+// the division, once on int and once on uint.
+const shiftFixture = `package demo
+
+// Depth counts the halvings of n down to one.
+func Depth(n int) int {
+	if n <= 1 {
+		return 0
+	}
+	return 1 + Depth(n >> 1)
+}
+`
+
+const uintShiftFixture = `package demo
+
+// Depth counts the halvings of n down to one.
+func Depth(n uint) uint {
+	if n <= 1 {
+		return 0
+	}
+	return 1 + Depth(n >> 1)
+}
+`
+
+// TestShiftRecursionIsLogarithmicPerInvocation covers the guarded one-bit right shift the
+// halving recursion admits on a matching int and uint signature.
+//
+// Reasoning: the guard returns at once for every value at or below one, so only values
+// above one ever shift, and for those one place of right shift is exactly the floor of
+// half and strictly smaller, which TestShiftRecursionEdgesMatchTheGuardedWalk counts value
+// by value. A negative input never reaches the shift, and zero and one stop at the guard,
+// so N = max(1, n) clamps them all. The recurrence is therefore T(n) = T(⌊n/2⌋) + Θ(1)
+// over a constant base and unrolls into ⌊log₂ N⌋ edges plus the invocation that closes
+// them. The bound is that function of the input value, established and unconditional, over
+// one invocation of the declaration, and the evidence names the right shift the source
+// carries instead of a division it does not.
+func TestShiftRecursionIsLogarithmicPerInvocation(t *testing.T) {
+	const renamed = `package demo
+
+func Levels(size int) int {
+	if size <= 1 {
+		return 0
+	}
+	return 1 + Levels(size >> 1)
+}
+`
+	const owning = `package demo
+
+func Depth(N uint) uint {
+	if N <= 1 {
+		return 0
+	}
+	return 1 + Depth(N >> 1)
+}
+`
+	cases := map[string]struct {
+		src        string
+		name       string
+		symbol     string
+		definition string
+	}{
+		"a right shift on int": {src: shiftFixture, name: "Depth", symbol: "N",
+			definition: "N = max(1, n)"},
+		"a right shift on uint": {src: uintShiftFixture, name: "Depth", symbol: "N",
+			definition: "N = max(1, n)"},
+		"a renamed parameter": {src: renamed, name: "Levels", symbol: "N",
+			definition: "N = max(1, size)"},
+		"a parameter that already owns the symbol": {src: owning, name: "Depth", symbol: "M",
+			definition: "M = max(1, N)"},
+	}
+	for label, testCase := range cases {
+		t.Run(label, func(t *testing.T) {
+			report, _ := analyzeSource(t, testCase.src)
+			result := declarationOf(t, report, testCase.name)
+			if !result.Time.Supported() {
+				t.Fatalf("bound is unknown: %s", result.Reason)
+			}
+			if got := describeBound(result); got != "Θ(1 + log₂ "+testCase.symbol+")/established" {
+				t.Errorf("bound = %s, want the established logarithmic bound", got)
+			}
+			if result.Time.Growth != analysis.GrowthLogarithmic {
+				t.Errorf("growth = %v, want logarithmic", result.Time.Growth)
+			}
+			dimension := result.Time.Dimension
+			if dimension.Symbol != testCase.symbol || dimension.Definition != testCase.definition {
+				t.Errorf("dimension = %+v, want symbol %q and definition %q", dimension,
+					testCase.symbol, testCase.definition)
+			}
+			if len(result.Time.Assumptions) != 0 || len(result.Time.Evidence) == 0 {
+				t.Errorf("bound carries %d assumptions and %d evidence clauses",
+					len(result.Time.Assumptions), len(result.Time.Evidence))
+			}
+			if !strings.Contains(result.Reason, "per invocation") {
+				t.Errorf("reason does not state the scope:\n%s", result.Reason)
+			}
+			var evidence strings.Builder
+			for _, entry := range result.Time.Evidence {
+				evidence.WriteString(entry)
+			}
+			for _, fact := range []string{"right shift", "floor of half",
+				"recursive edges and 1 + ⌊log₂ " + testCase.symbol + "⌋ invocations"} {
+				if !strings.Contains(evidence.String(), fact) {
+					t.Errorf("the time evidence does not state %q:\n%s", fact, evidence.String())
+				}
+			}
+			if strings.Contains(evidence.String(), "division") ||
+				strings.Contains(evidence.String(), "int range") {
+				t.Errorf("the shift evidence claims an operation the source does not carry:\n%s",
+					evidence.String())
+			}
+			if result.Halving != nil || result.Trips != nil || result.Cumulative != nil {
+				t.Errorf("the declaration carries a count the rule does not establish: halving %v trips %v "+
+					"cumulative %v", result.Halving, result.Trips, result.Cumulative)
+			}
+		})
+	}
+}
+
+// TestShiftRecursionEdgesMatchTheGuardedWalk counts the guarded shift the rule proves on
+// the test's own arithmetic and checks the counts against expectations counted by hand.
+//
+// Reasoning: the guard stops every value at or below one before any shift happens, so a
+// negative int, zero and one each cost one invocation and no edge. Above one the walk takes
+// one right shift per invocation, which is the floor of half, and stops at one, so the edge
+// count is the number of halvings, and every further power of two adds exactly one: two and
+// three take one edge, four to seven take two, eight to fifteen take three, and the largest
+// int takes strconv.IntSize - 2 edges with the largest uint taking one more, since uint
+// carries one more bit. The table states every expectation by hand and the walk counts it
+// again by shifting. Nothing here runs analyzed source.
+func TestShiftRecursionEdgesMatchTheGuardedWalk(t *testing.T) {
+	const (
+		maxInt  = int(^uint(0) >> 1)
+		maxUint = uint(^uint(0))
+	)
+	signed := []struct {
+		value int
+		edges int
+	}{
+		{-8, 0}, {-1, 0}, {0, 0}, {1, 0}, {2, 1}, {3, 1}, {4, 2}, {7, 2},
+		{8, 3}, {9, 3}, {15, 3}, {16, 4}, {17, 4}, {maxInt, strconv.IntSize - 2},
+	}
+	unsigned := []struct {
+		value uint
+		edges int
+	}{
+		{0, 0}, {1, 0}, {2, 1}, {17, 4}, {maxUint, strconv.IntSize - 1},
+	}
+	for _, testCase := range signed {
+		edges, invocations := guardedShiftCount(testCase.value)
+		if edges != testCase.edges || invocations != testCase.edges+1 {
+			t.Errorf("the guarded shift of %d takes %d edges and %d invocations, want %d and %d",
+				testCase.value, edges, invocations, testCase.edges, testCase.edges+1)
+		}
+	}
+	for _, testCase := range unsigned {
+		edges, invocations := guardedShiftCount(testCase.value)
+		if edges != testCase.edges || invocations != testCase.edges+1 {
+			t.Errorf("the guarded uint shift of %d takes %d edges and %d invocations, want %d and %d",
+				testCase.value, edges, invocations, testCase.edges, testCase.edges+1)
+		}
+	}
+}
+
+// guardedShiftCount is a test-only walk of the accepted shape's two statements on the
+// test's own value: a value at or below one stops at the guard, and every other value
+// takes one arithmetic right shift into the next invocation. It reports the recursive
+// edges and the base-inclusive invocations of one call, and it never runs analyzed
+// source.
+func guardedShiftCount[T int | uint](value T) (edges, invocations int) {
+	invocations = 1
+	for value > 1 {
+		value >>= 1
+		edges++
+		invocations++
+	}
+	return edges, invocations
+}
+
+// TestShiftRecursionRefusalsStayUnknown covers the shift shapes the rule must not lift.
+//
+// Reasoning: each case breaks one part of the guarded shift, or moves the step to an
+// operation this proof reserves for int, so acceptance would have to rest on something
+// other than the two statements and the checker's own objects. Repeated arithmetic shifts
+// of a negative int converge to -1 instead of heading to one, which is why a zero guard is
+// refused, and division and decrement are proved for int only, which is why the uint forms
+// of them are refused even though Go defines both for uint.
+func TestShiftRecursionRefusalsStayUnknown(t *testing.T) {
+	const shiftBody = "if n <= 1 {\n\t\treturn 0\n\t}\n\treturn 1 + Depth(n >> 1)"
+	cases := map[string]refusal{
+		"a shift by two": {
+			body: strings.Replace(shiftBody, "n >> 1", "n >> 2", 1),
+		},
+		"a left shift": {
+			body: strings.Replace(shiftBody, "n >> 1", "n << 1", 1),
+		},
+		"a shift by a named one": {
+			preamble: "const one = 1\n\n",
+			body:     strings.Replace(shiftBody, "n >> 1", "n >> one", 1),
+		},
+		"a different threshold": {
+			body: strings.Replace(shiftBody, "n <= 1", "n <= 2", 1),
+		},
+		"a different comparison": {
+			body: strings.Replace(shiftBody, "n <= 1", "n < 1", 1),
+		},
+		"a wrong base-case integer": {
+			body: strings.Replace(shiftBody, "return 0", "return 1", 1),
+		},
+		"a zero guard over a shift": {
+			body: strings.Replace(shiftBody, "n <= 1", "n == 0", 1),
+		},
+		"a shift of another object": {
+			preamble: "var width int\n\n",
+			body:     strings.Replace(shiftBody, "n >> 1", "width >> 1", 1),
+		},
+		"a guard over a package variable of the same name": {
+			preamble:  "var n int\n\n",
+			signature: "Depth(other int) int",
+			body:      "if n <= 1 {\n\t\treturn 0\n\t}\n\treturn 1 + Depth(other >> 1)",
+		},
+		"a call of another function": {
+			preamble: "func Step(n int) int {\n\treturn n >> 1\n}\n\n",
+			body:     strings.Replace(shiftBody, "Depth(n >> 1)", "Step(n >> 1)", 1),
+		},
+		"a zero guard over a uint shift": {
+			signature: "Depth(n uint) uint",
+			body:      strings.Replace(shiftBody, "n <= 1", "n == 0", 1),
+		},
+		"uint division": {
+			signature: "Depth(n uint) uint",
+			body:      strings.Replace(shiftBody, "n >> 1", "n/2", 1),
+		},
+		"uint decrement": {
+			signature: "Depth(n uint) uint",
+			body:      "if n <= 1 {\n\t\treturn 1\n\t}\n\treturn n + Depth(n-1)",
+		},
+		"a mixed int parameter with a uint result": {
+			signature: "Depth(n int) uint",
+			body:      shiftBody,
+		},
+		"a mixed uint parameter with an int result": {
+			signature: "Depth(n uint) int",
+			body:      shiftBody,
+		},
+		"a named uint parameter": {
+			preamble:  "type count uint\n\n",
+			signature: "Depth(n count) count",
+			body:      shiftBody,
+		},
+		"a call the checker rejected": {
+			body:           strings.Replace(shiftBody, "Depth(n >> 1)", "Depth(n >> 1, n)", 1),
+			wantTypeErrors: true,
+		},
+	}
+	runRefusals(t, cases, "Depth(n int) int", shiftBody)
 }
 
 // TestHalvingRecursionCallSitesStayUnknown covers the results the rule leaves alone.

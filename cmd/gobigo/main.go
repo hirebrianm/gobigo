@@ -124,8 +124,9 @@ Reading the examples
   n = len(values) at entry. Best is Θ(1) and worst is Θ(1 + n). An empty
   slice performs the one guard that fails and no comparison. Because the
   scan assumes built-in len, no unqualified time is reported and the
-  constant budget stays inconclusive. No iteration annotation exists for
-  this shape yet.
+  constant budget stays inconclusive. From the statements level up, the
+  loop, its equality test and the match return each carry conditional
+  counts over one entry into the loop.
 
   CountEqualPairs compares n·(n - 1)/2 pairs. The derivation sums the
   comparisons and adds the loop overhead. Use annotate --detail=blocks
