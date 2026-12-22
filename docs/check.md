@@ -33,6 +33,11 @@ gobigo check --json --max-time=constant examples/traversal.go > check.json
 This example exits `2` because the traversal exceeds a constant budget. Read the report on exits `0`, `2` and `3`.
 Keep stderr for diagnostics and discard stdout on exit `1`, including after a write error. Help always prints text.
 
+For each file with a type gap, stderr gives the error count and, when available, the first diagnostic with its
+physical line and column. If the file declares imports, a warning explains that GoBigO did not load them.
+The warning alone cannot establish the cause of the gap. Check the package with the Go toolchain before
+concluding that it fails to build.
+
 **Contract `gobigo.check/v1`.** Check `schema` before reading other fields.
 `mode` is `file` or `package`. `budget` is `constant` or `none`. `outcome` is
 `pass`, `needs_improvement` or `inconclusive`. Empty lists are `[]`.

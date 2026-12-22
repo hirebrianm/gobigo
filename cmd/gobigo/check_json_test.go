@@ -7,8 +7,10 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/hirebrianm/gobigo/internal/analysis"
 	"github.com/hirebrianm/gobigo/internal/checkreport"
 	"github.com/hirebrianm/gobigo/internal/complexityqa"
+	"github.com/hirebrianm/gobigo/internal/syntax"
 )
 
 func decodeCheckJSON(t *testing.T, stdout string) checkreport.Report {
@@ -231,6 +233,190 @@ func TestCheckJSONFileMetadata(t *testing.T) {
 		t.Errorf("type_gaps = %d, want 1", doc.TypeGaps)
 	}
 	requireTreeUnchanged(t, root, before)
+}
+
+// The //line directive above the assignment makes the compiler read that line as
+// line 1 of another file, so a diagnostic that names line 4 names the line a
+// reader can open. The fixture is otherwise a true mismatch: a string constant
+// cannot initialize an int.
+const mismatchSource = `package demo
+
+//line elsewhere.go:1
+var X int = "private"
+
+// Build returns a constant.
+func Build() int {
+	return 1
+}
+`
+
+// TestCheckJSONTypeGapStatesTheDiagnostic covers the one fact a JSON run cannot
+// otherwise act on: what the checker found in the file that kept the run from
+// passing. The diagnostic is the analyzer's own statement with its physical
+// position, so neither the checker's prose nor the file's source reaches the
+// report.
+func TestCheckJSONTypeGapStatesTheDiagnostic(t *testing.T) {
+	root := workspace(t, map[string]string{"gap.go": mismatchSource})
+	before := snapshotTree(t, root)
+
+	stdout, stderr, code := execute(t, "check", "--json", "--max-time="+budgetToken, "gap.go")
+	if code != checkInconclusive {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, checkInconclusive, stderr)
+	}
+	doc := decodeCheckJSON(t, stdout)
+	if file := filesByPath(doc)["gap.go"]; !file.TypeGap || file.Imports != 0 {
+		t.Errorf("gap.go entry = %+v, want a type gap and no imports", file)
+	}
+	if doc.TypeGaps != 1 {
+		t.Errorf("type_gaps = %d, want 1", doc.TypeGaps)
+	}
+	// One attribution for the file the gap is in: the summary, the first
+	// diagnostic it reported, and the physical line the assignment sits on. The
+	// directive makes the logical line 1, so that line is not the one named.
+	want := "gobigo: check: gap.go: GoBigO's limited check reported 1 type error, so the run cannot pass: " +
+		"line 4, column 13: type error reported for this operation; its cost is not classified\n"
+	if stderr != want {
+		t.Errorf("stderr = %q, want %q", stderr, want)
+	}
+	if strings.Contains(stderr, "elsewhere") || strings.Contains(stderr, "line 1,") {
+		t.Errorf("the diagnostic names the logical line the directive invented:\n%s", stderr)
+	}
+	// Nothing here is explained by an import the analysis never loaded, so no
+	// caveat is stated, and no line of the source is reproduced: the private
+	// literal belongs to the file, not to the report.
+	if strings.Contains(stderr, importCaveat) {
+		t.Errorf("an import caveat is stated for a file with no imports:\n%s", stderr)
+	}
+	if strings.Contains(stdout+stderr, "private") {
+		t.Errorf("the source of the file leaked into the report:\n%s%s", stdout, stderr)
+	}
+	requireTreeUnchanged(t, root, before)
+}
+
+// Both of these compile. The first imports encoding/hex and keys its map by a
+// call into that import, which this analysis never loads, so the checker cannot
+// see the key and reports a problem in the file's own code. The second states
+// the same map with a literal key and is clean.
+const (
+	hexKeySource = `package demo
+
+import "encoding/hex"
+
+// Dump keys a map by a dump of nothing.
+func Dump() map[string]string {
+	doc := "v"
+	return map[string]string{hex.Dump(nil): doc}
+}
+`
+	literalKeySource = `package demo
+
+// Plain keys a map by a literal.
+func Plain() map[string]string {
+	doc := "v"
+	return map[string]string{"key": doc}
+}
+`
+)
+
+// TestCheckJSONTypeGapPackageMode covers both orders of a package mode gap: the
+// gap in the selected file, and the gap in a context file the selection never
+// named. The caveat states the file declared imports; it is not proof that an
+// import caused the gap. The clean file beside the gap gains no diagnostic of
+// its own, and the run is attributed to the file that carries the gap either way.
+func TestCheckJSONTypeGapPackageMode(t *testing.T) {
+	for _, target := range []string{"dump.go", "plain.go"} {
+		t.Run(target, func(t *testing.T) {
+			root := workspace(t, map[string]string{
+				"dump.go":  hexKeySource,
+				"plain.go": literalKeySource,
+			})
+			before := snapshotTree(t, root)
+
+			stdout, stderr, code := execute(t, "check", "--json", "--package", "--max-time="+budgetToken, target)
+			if code != checkInconclusive {
+				t.Fatalf("exit code = %d, want %d (stderr %q)", code, checkInconclusive, stderr)
+			}
+			doc := decodeCheckJSON(t, stdout)
+			if doc.Mode != "package" {
+				t.Errorf("mode = %q, want package", doc.Mode)
+			}
+			if len(doc.Files) != 2 {
+				t.Fatalf("files = %+v, want the target and its context file", doc.Files)
+			}
+			files := filesByPath(doc)
+			gap, ok := files["dump.go"]
+			if !ok {
+				t.Fatalf("the file with the gap is missing: %+v", doc.Files)
+			}
+			if gap.Selected != (target == "dump.go") || !gap.TypeGap || gap.Imports != 1 {
+				t.Errorf("dump.go entry = %+v, want a type gap with one import", gap)
+			}
+			plain, ok := files["plain.go"]
+			if !ok {
+				t.Fatalf("the clean file is missing: %+v", doc.Files)
+			}
+			if plain.Selected != (target == "plain.go") || plain.TypeGap || plain.Imports != 0 {
+				t.Errorf("plain.go entry = %+v, want a clean file with no imports", plain)
+			}
+			if doc.TypeGaps != 1 {
+				t.Errorf("type_gaps = %d, want 1", doc.TypeGaps)
+			}
+			// The gap is attributed once, to the file that carries it, at the
+			// physical position the analyzer reported, and the unloaded imports
+			// qualify it without naming a cause.
+			want := "gobigo: check: dump.go: GoBigO's limited check reported 1 type error, so the run cannot pass: " +
+				"line 7, column 2: type error reported for this operation; its cost is not classified; " +
+				importCaveat + "\n"
+			if stderr != want {
+				t.Errorf("stderr = %q, want %q", stderr, want)
+			}
+			if strings.Contains(stdout+stderr, `return map[string]string{hex.Dump(nil): doc}`) {
+				t.Errorf("the source of the file leaked into the report:\n%s%s", stdout, stderr)
+			}
+			requireTreeUnchanged(t, root, before)
+		})
+	}
+}
+
+// TestCheckJSONTypeGapSummaryBoundaries covers the two edges of the detail a
+// JSON run adds. A file the checker marked ill typed without recording a
+// diagnostic of its own states the count and nothing after it, rather than an
+// empty detail. And the text report keeps stating its diagnostic in the
+// limitations block on stdout, so the diagnostic stream says the count alone and
+// the fact is never stated twice.
+func TestCheckJSONTypeGapSummaryBoundaries(t *testing.T) {
+	const diagnostic = "line 4, column 13: type error reported for this operation; its cost is not classified"
+	for _, tc := range []struct {
+		name   string
+		json   bool
+		report analysis.Report
+		want   string
+	}{
+		{
+			name:   "a gap with no diagnostic",
+			json:   true,
+			report: analysis.Report{IllTyped: true},
+			want: "gobigo: check: gap.go: GoBigO's limited check reported 0 type errors, " +
+				"so the run cannot pass\n",
+		},
+		{
+			name:   "the text report states its own diagnostic",
+			json:   false,
+			report: analysis.Report{IllTyped: true, TypeErrors: []string{diagnostic}},
+			want: "gobigo: check: gap.go: GoBigO's limited check reported 1 type error, " +
+				"so the run cannot pass\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out, errout strings.Builder
+			r := runner{stdout: &out, stderr: &errout, jsonMode: tc.json}
+			r.fileTypeGap("gap.go", syntax.File{}, tc.report)
+			if errout.String() != tc.want || out.Len() != 0 {
+				t.Errorf("stderr = %q, stdout = %q, want %q on stderr alone",
+					errout.String(), out.String(), tc.want)
+			}
+		})
+	}
 }
 
 func TestCheckJSONInvalidFlagsAndTargets(t *testing.T) {

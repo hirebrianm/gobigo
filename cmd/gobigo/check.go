@@ -326,7 +326,7 @@ func (r *runner) evaluate(budget complexityqa.Budget, files []string) checked {
 		}
 		if typeGap(found.report) {
 			result.typeGaps++
-			r.fileTypeGap(display, found.report)
+			r.fileTypeGap(display, found.file, found.report)
 		}
 		r.fileLimitations(display, found.file, found.report)
 		collected = append(collected, fileEvidence{
@@ -368,7 +368,7 @@ func (r *runner) evaluatePackage(budget complexityqa.Budget, files []string) che
 		}
 		if typeGap(found.report) {
 			result.typeGaps++
-			r.fileTypeGap(found.display, found.report)
+			r.fileTypeGap(found.display, found.file, found.report)
 		}
 		r.fileLimitations(found.display, found.file, found.report)
 		if !found.selected {
@@ -503,14 +503,29 @@ func merge(base, addition complexityqa.Run) complexityqa.Run {
 	return base
 }
 
-// fileTypeGap attributes the diagnostic to the limited check. Even valid
-// Go can trigger one when imports or sibling declarations are unavailable.
-// Independent findings stand, but the gap prevents a pass. Locations appear
-// once in the file's limitations block on stdout.
-func (r *runner) fileTypeGap(display string, result analysis.Report) {
+// fileTypeGap attributes the diagnostic to the limited check on stderr. Even
+// valid Go can trigger one when imports or sibling declarations are unavailable,
+// and the gap prevents a pass. The text report states the file's limitations on
+// stdout instead, and what it states differs by mode: the import caveat appears
+// only in package mode, and only when the file declared imports. A JSON run
+// states no limitations block, so stderr carries the count, the first diagnostic
+// the analysis reported with its physical position whenever it has one, and the
+// caveat when the file declared imports. Neither the checker's prose nor a line
+// of the file's source is recovered here.
+func (r *runner) fileTypeGap(display string, file syntax.File, result analysis.Report) {
 	text := fmt.Sprintf("%s: GoBigO's limited check reported %d %s, so the run cannot pass",
 		display, len(result.TypeErrors),
 		noun(len(result.TypeErrors), "type error", "type errors"))
+	if r.jsonMode {
+		// A file the checker marked ill typed can carry no diagnostic of its own,
+		// so the first one is stated only when the report holds one.
+		if len(result.TypeErrors) > 0 {
+			text += ": " + result.TypeErrors[0]
+		}
+		if len(importsOf(file)) > 0 {
+			text += "; " + importCaveat
+		}
+	}
 	r.write(r.stderr, "gobigo: check: "+report.Escape(text)+"\n")
 }
 
