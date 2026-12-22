@@ -46,6 +46,8 @@ func Depth(N int) int {
 	}{
 		"the reference shape":              {src: recursionSpaceFixture, name: "Depth", symbol: "N"},
 		"a parameter that owns the symbol": {src: owning, name: "Depth", symbol: "M"},
+		"a guarded right shift":            {src: shiftFixture, name: "Depth", symbol: "N"},
+		"a uint guarded right shift":       {src: uintShiftFixture, name: "Depth", symbol: "N"},
 	}
 	for label, testCase := range cases {
 		t.Run(label, func(t *testing.T) {
@@ -180,6 +182,10 @@ func TestRecursionStackRefusesOtherShapes(t *testing.T) {
 		"a mutual pair": {
 			names: []string{"Even", "Odd"},
 			decl:  "func Even(n int) int {\n\tif n <= 1 {\n\t\treturn 0\n\t}\n\treturn 1 + Odd(n/2)\n}\n\nfunc Odd(n int) int {\n\tif n <= 1 {\n\t\treturn 0\n\t}\n\treturn 1 + Even(n/2)\n}",
+		},
+		"a uint division": {
+			names: []string{"Depth"},
+			decl:  "func Depth(n uint) uint {\n\tif n <= 1 {\n\t\treturn 0\n\t}\n\treturn 1 + Depth(n/2)\n}",
 		},
 	}
 	for label, testCase := range cases {

@@ -199,6 +199,34 @@ four active frames, including the base case. In general the peak is `1 + ⌊log�
 `Additional space` already includes `Stack space`. The returned `int` takes constant output space.
 These are logical estimates and make no prediction about runtime stack bytes.
 
+The same proof covers a guarded one-bit right shift in place of the division. For a
+matching predeclared `int` -> `int` or `uint` -> `uint` signature, the closing step may be
+`return 1 + Depth(n >> 1)`, where the shift count is the bare literal 1:
+
+```go
+func Depth(n int) int {
+    if n <= 1 {
+        return 0
+    }
+    return 1 + Depth(n >> 1)
+}
+```
+
+For every value above one, one place of right shift is the floor of half and strictly
+smaller, exactly the argument the division form passes, so `T(n) = T(⌊n/2⌋) + Θ(1)`
+unrolls the same way into `1 + ⌊log₂ N⌋` invocations and peak frames with `N = max(1, n)`.
+Zero and one stop at the guard, a negative input never reaches the shift, and the maximum
+`int` or `uint` shrinks like any other value above one. The evidence names the right shift
+the source carries instead of a division it does not, and claims no `int`-specific range
+behaviour.
+
+The guard `n <= 1` is required even for `uint`, and the shift rule stops at this shape. A
+zero guard with a shift stays unknown, because a right shift of a negative `int` can leave
+it at `-1` forever. Division, decrement and the signed zero-guard recursion stay `int`-only,
+so the `uint` forms of `n/2`, `n-1` and `n == 0` are unknown, a mixed `int`/`uint`
+signature is unknown, and a shift by another count, a left shift, a named constant and a
+shadowed operand fall outside the rule as they do for the division.
+
 This excerpt comes from `gobigo analyze recursion.go`.
 
 ```text
@@ -283,7 +311,9 @@ The function exceeds a constant-time budget.
 The same argument applies to `func Bits(n int) int` with a guard that
 returns `0` when `n == 0` and a final `return 1 + Bits(n/2)`. Both forms
 require a single direct self-call. Shifting a negative integer to the right
-can leave it at `-1` forever, so the proof requires division by two.
+can leave it at `-1` forever, so the proof requires division by two. One halving
+recursion above admits a right shift only behind the `n <= 1` guard, where no
+negative value reaches it.
 
 ## Cost across a sequence
 
