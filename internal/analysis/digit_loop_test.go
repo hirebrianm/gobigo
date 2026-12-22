@@ -1,6 +1,9 @@
 package analysis_test
 
 import (
+	"math"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/hirebrianm/gobigo/internal/analysis"
@@ -24,11 +27,16 @@ var other int
 
 const radixConst = 7
 
+const radixOne = 1
+
 func Digits(n int) int { total := 0; for n > 0 { total += n % 10; n /= 10 }; return total }
 func BitCount(n int) int { total := 0; for n > 0 { total++; n /= 2 }; return total }
 func MaxRadix(n int) int { total := 0; for n > 0 { total++; n /= 36 }; return total }
 func Renamed(count int) int { digits := 0; for count > 0 { digits++; count /= 8 }; return digits }
 func OwnsN(N int) int { total := 0; for N > 0 { total += N % 16; N /= 16 }; return total }
+func BitLength(n int) int { total := 0; for n > 0 { total++; n >>= 1 }; return total }
+func BitRenamed(count int) int { bits := 0; for count > 0 { bits++; count >>= 1 }; return bits }
+func OwnsBits(N int) int { bits := 0; for N > 0 { bits++; N >>= 1 }; return bits }
 
 func TwoParams(n int, m int) int { total := 0; for n > 0 { total++; n /= 10 }; return total }
 func (r Rank) Method(n int) int { total := 0; for n > 0 { total++; n /= 10 }; return total }
@@ -59,6 +67,20 @@ func WrongCount(n int) int { total := 0; for n > 0 { n++; n /= 10 }; return tota
 func WrongSum(n int) int { total := 0; for n > 0 { n += n % 10; n /= 10 }; return total }
 func ForeignGuard(n int) int { total := 0; for other > 0 { total++; n /= 10 }; return total }
 func Signed(n int) int { total := 0; for n > 0 { total += n / 10; n /= 10 }; return total }
+func ShiftSum(n int) int { total := 0; for n > 0 { total += n % 2; n >>= 1 }; return total }
+func ShiftGuard(n int) int { total := 0; for n >= 0 { total++; n >>= 1 }; return total }
+func ShiftOne(n int) int { total := 0; for n > 1 { total++; n >>= 1 }; return total }
+func ShiftOrder(n int) int { total := 0; for n > 0 { n >>= 1; total++ }; return total }
+func ShiftTwo(n int) int { total := 0; for n > 0 { total++; n >>= 2 }; return total }
+func ShiftOther(n int) int { total := 0; for n > 0 { total++; other >>= 1 }; return total }
+func Shifted(n int) int { limit := n; total := 0; for limit > 0 { total++; limit >>= 1 }; return total }
+func ShiftShadow(n int) int { total := 0; for n > 0 { total++; n := n; n >>= 1 }; return total }
+func ShiftConstOne(n int) int { total := 0; for n > 0 { total++; n >>= radixOne }; return total }
+func ShiftSpelled(n int) int { total := 0; for n > 0 { total++; n = n >> 1 }; return total }
+func ShiftLeft(n int) int { total := 0; for n > 0 { total++; n <<= 1 }; return total }
+func ShiftTyped(n MyInt) int { total := 0; for n > 0 { total++; n >>= 1 }; return total }
+func ShiftExtra(n int) int { total := 0; for n > 0 { total++; n >>= 1; total++ }; return total }
+func ShiftBroken(n int) int { total := 0; for n > 0 { total++; n >>= 1 }; return total + missing }
 func Broken(n int) int { total := 0; for n > 0 { total++; n /= 10 }; return total + missing }
 `
 
@@ -70,6 +92,9 @@ func TestDigitLoopIsLogarithmicInBothScopes(t *testing.T) {
 		{"func MaxRadix", "for n > 0 { total++; n /= 36 }", digitBound, "N = max(1, n)"},
 		{"func Renamed", "for count > 0 { digits++; count /= 8 }", digitBound, "N = max(1, count)"},
 		{"func OwnsN", "for N > 0 { total += N % 16; N /= 16 }", digitOccupiedKey, "M = max(1, N)"},
+		{"func BitLength", "for n > 0 { total++; n >>= 1 }", digitBound, "N = max(1, n)"},
+		{"func BitRenamed", "for count > 0 { bits++; count >>= 1 }", digitBound, "N = max(1, count)"},
+		{"func OwnsBits", "for N > 0 { bits++; N >>= 1 }", digitOccupiedKey, "M = max(1, N)"},
 	} {
 		declaration := findResult(t, report, digitFile, analysis.TargetFunction, want.declaration)
 		loop := findResult(t, report, digitFile, analysis.TargetStatement, want.loop)
@@ -100,6 +125,33 @@ func TestDigitLoopIsLogarithmicInBothScopes(t *testing.T) {
 	}
 }
 
+// The count form must name the operations the source performs and never a division it omits.
+func TestBitCountEvidenceNamesTheOperations(t *testing.T) {
+	report, _ := analyzeSource(t, digitFile)
+	check := func(text string, result *analysis.Result) {
+		if result == nil {
+			t.Fatalf("no result for %q", text)
+		}
+		evidence := strings.Join(result.Time.Evidence, "\n")
+		for _, named := range []string{"guard", "increment", "right shift", "decreasing"} {
+			if !strings.Contains(evidence, named) {
+				t.Errorf("%s: evidence never names %q", text, named)
+			}
+		}
+		if strings.Contains(evidence, "divid") || strings.Contains(evidence, "division") {
+			t.Errorf("%s: evidence claims a division the source does not perform", text)
+		}
+	}
+	for _, pair := range [][2]string{
+		{"func BitLength", "for n > 0 { total++; n >>= 1 }"},
+		{"func BitRenamed", "for count > 0 { bits++; count >>= 1 }"},
+		{"func OwnsBits", "for N > 0 { bits++; N >>= 1 }"},
+	} {
+		check(pair[0], findResult(t, report, digitFile, analysis.TargetFunction, pair[0]))
+		check(pair[1], findResult(t, report, digitFile, analysis.TargetStatement, pair[1]))
+	}
+}
+
 func TestDigitLoopRefusalsStayUnknown(t *testing.T) {
 	report, _ := analyzeSource(t, digitFile)
 	for _, anchor := range []string{
@@ -109,6 +161,9 @@ func TestDigitLoopRefusalsStayUnknown(t *testing.T) {
 		"func RadixThirtySeven", "func HexRadix", "func UnderscoreRadix", "func ConstRadix",
 		"func Guard", "func Limit", "func Octal", "func Increase", "func WrongCount", "func WrongSum",
 		"func ForeignGuard", "func Signed", "func Shadowed", "func WrongReturn", "func Broken",
+		"func ShiftSum", "func ShiftGuard", "func ShiftOne", "func ShiftOrder", "func ShiftTwo",
+		"func ShiftOther", "func Shifted", "func ShiftTyped", "func ShiftExtra", "func ShiftBroken",
+		"func ShiftShadow", "func ShiftConstOne", "func ShiftSpelled", "func ShiftLeft",
 	} {
 		result := findResult(t, report, digitFile, analysis.TargetFunction, anchor)
 		if result == nil {
@@ -124,6 +179,9 @@ func TestDigitLoopRefusalsStayUnknown(t *testing.T) {
 		"for n > 0 { total += n % 1; n /= 1 }", "for n > 0 { total += n % 37; n /= 37 }",
 		"for n > 0 { total += n % 0x10; n /= 0x10 }", "for n > 0 { total += n % radixConst; n /= radixConst }",
 		"for n > 0 { total++; other /= 10 }", "for n > 0 { total += total % 10; total /= 10 }",
+		"for n > 0 { total += n % 2; n >>= 1 }", "for n > 0 { n >>= 1; total++ }",
+		"for n > 0 { total++; n >>= 2 }", "for n > 0 { total++; other >>= 1 }",
+		"for limit > 0 { total++; limit >>= 1 }", "for n > 1 { total++; n >>= 1 }",
 	} {
 		loop := findResult(t, report, digitFile, analysis.TargetStatement, anchor)
 		if loop == nil {
@@ -131,6 +189,41 @@ func TestDigitLoopRefusalsStayUnknown(t *testing.T) {
 		}
 		if got := describeBound(*loop); got != boundUnknown {
 			t.Errorf("%s: loop reports %s, want it to stay unknown", anchor, got)
+		}
+	}
+}
+
+// For positive n, the count-first loop body runs once per binary digit. The halving
+// loop body skips the last step from one to zero. Neither body runs for n <= 0.
+// Each guard is evaluated once more than its body runs.
+func TestCountFirstShiftBoundaryCounts(t *testing.T) {
+	for _, want := range []struct{ value, passes int }{
+		{-1, 0}, {0, 0},
+		{1, 1},
+		{2, 2}, {3, 2},
+		{4, 3}, {7, 3},
+		{8, 4}, {15, 4}, {16, 5},
+		{math.MaxInt, strconv.IntSize - 1},
+	} {
+		counts := want.value
+		passes := 0
+		for counts > 0 {
+			passes++
+			counts >>= 1
+		}
+		if passes != want.passes {
+			t.Errorf("n = %d: %d count-first passes, want %d", want.value, passes, want.passes)
+		}
+		if want.value > 0 {
+			halves := want.value
+			halving := 0
+			for halves > 1 {
+				halving++
+				halves >>= 1
+			}
+			if halving != want.passes-1 {
+				t.Errorf("n = %d: %d halving passes, want %d", want.value, halving, want.passes-1)
+			}
 		}
 	}
 }

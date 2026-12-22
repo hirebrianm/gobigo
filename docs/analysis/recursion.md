@@ -106,6 +106,34 @@ from 2 through 36 without separators or leading zeros. For a sum, the remainder 
 that same base. The guard, both updates and the return must refer to the original parameter
 and local accumulator as shown. This rule makes no exact halving count or storage claim.
 
+The rule also recognizes a count-first bit-length loop, which keeps the same shape as the digit
+form: one `int` parameter, a fresh `int` accumulator, the loop and a direct return of that
+accumulator. It accepts exactly `for n > 0 { count++; n >>= 1 }` under any parameter and
+accumulator names:
+
+```go
+package demo
+
+func BitLength(n int) int {
+    count := 0
+    for n > 0 {
+        count++
+        n >>= 1
+    }
+    return count
+}
+```
+
+Only the compound `>>=` by the bare literal 1 counts; `n >>= 2`, a left shift, the spelled-out
+`n = n >> 1`, a named constant and a shadowed copy of the parameter fall outside this rule, as does
+a counter advanced by a sum such as `count += n % 2` instead of a bare `count++`. The body never
+runs for `n <= 0` and runs exactly once at `n = 1`, unlike the exact-halving guard `n > 1` above,
+which runs zero times at one; `n = 2` and `n = 3` each run twice and `n = 4` runs three times,
+because a positive one-bit shift strictly decreases toward zero. GoBigO proves Θ(1 + log₂ N) per
+loop entry and per invocation for `N = max(1, n)`, using `M` when the parameter is named `N`, and
+the evidence names the right shift, the guard, the increment and the decrease without claiming an
+exact halving count or any storage.
+
 ### Exponentiation by squaring
 
 Each pass removes the lowest bit of a positive exponent. For example, an exponent of
