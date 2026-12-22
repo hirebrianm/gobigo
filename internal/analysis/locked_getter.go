@@ -45,16 +45,11 @@ func (a *analyzer) composeLockedGetter(declaration *ast.FuncDecl) (classificatio
 	var guardExit *ast.ReturnStmt
 	var guardName string
 	if !ok {
-		// The body is not the bare three statements. Only the two four-statement
-		// shapes read a leading nil guard ahead of them: the guard must pass the
-		// nil test's own proof, and the three statements that follow it must
-		// already match the bare proof. The guard's one return then hands back
-		// either the predeclared nil itself or one predeclared boolean.
-		if guardExit, guardName, ok = a.lockedGetterGuard(declaration.Body.List, receiver); !ok {
-			guardExit, guardName, ok = a.lockedGetterBoolGuard(declaration.Body.List, receiver, function)
-			if !ok {
-				return classification{}, false
-			}
+		// The body is not the bare three statements. Only the four-statement shape
+		// reads a leading guard ahead of them, and the three statements that follow
+		// it must still match the bare proof.
+		if guardExit, guardName, ok = a.lockedGetterGuard(declaration.Body.List, receiver, function); !ok {
+			return classification{}, false
 		}
 		lock, release, closing, mode, ok = lockedGetterBody(declaration.Body.List[1:])
 		if !ok {
@@ -77,13 +72,11 @@ func (a *analyzer) composeLockedGetter(declaration *ast.FuncDecl) (classificatio
 	var guardClass classification
 	if guardName != "" {
 		// The guard's own return runs only on the nil path and acquires nothing,
-		// so no part of the lock model reaches it. The nil form hands the
-		// predeclared nil back, so the result must be one the nil test admits: a
-		// nil-comparable descriptor, never a scalar, and the return carries the
-		// nil comparison's conditional bound. The boolean form hands one
-		// predeclared boolean back, so the declared result must be a valid
-		// boolean, and the return carries the one shadow assumption of that
-		// name alone.
+		// so no part of the lock model reaches it. The nil form's result must be
+		// one the nil test admits — a nil-comparable descriptor, never a scalar —
+		// and its return carries the nil comparison's conditional bound; the
+		// boolean form's return carries the one shadow assumption of that name
+		// alone.
 		if guardName == nilGuardName {
 			if !nilComparable(function.Signature().Results().At(0).Type()) {
 				return classification{}, false
@@ -104,12 +97,10 @@ func (a *analyzer) composeLockedGetter(declaration *ast.FuncDecl) (classificatio
 	}
 	a.modeledOperation = true
 	// The copy the return performs is the one part of the proof the unloaded
-	// import does not condition, so the return statement carries its own
-	// established bound, on evidence of its own and with no assumption. The
-	// walk still classifies the two lock calls and the defer by the rules they
-	// already have, and this rule changes none of them and shares no memo with
-	// them. Only the whole declaration carries the modeled bound, and the report
-	// records the modeled operation only once the whole proof holds.
+	// import does not condition, so the return statement carries its own bound on
+	// evidence of its own and with no assumption. The walk still classifies the
+	// two lock calls and the defer by the rules they already have, sharing no memo
+	// with them; the modeled bound belongs to the whole declaration alone.
 	a.statements[closing] = constant(lockedGetterReturnEvidence(), lockedGetterReturnReason)
 	if guardName != "" {
 		a.statements[guardExit] = guardClass
@@ -134,44 +125,43 @@ func (a *analyzer) composeLockedGetter(declaration *ast.FuncDecl) (classificatio
 // boolean form's hands back "true" or "false".
 const nilGuardName = "nil"
 
-// lockedGetterGuard accepts the one leading nil-guard shape ahead of the three
-// admitted statements and returns the guard's own nil return node together with
-// the name it hands back. The whole body must hold exactly four statements: the
-// guard — one equality test of the receiver itself against the predeclared nil,
-// in either order, and one return of the predeclared nil itself — and then the
-// three statements the bare proof matches. A statement before the guard, a
-// guard anywhere else in the body, or any other near miss refuses.
-func (a *analyzer) lockedGetterGuard(list []ast.Stmt, receiver *types.Var) (*ast.ReturnStmt, string, bool) {
-	branch, ok := a.lockedGetterNilTest(list, receiver)
-	if !ok {
-		return nil, "", false
-	}
-	exit, ok := lockedGetterGuardExit(branch)
-	if !ok || len(exit.Results) != 1 || !a.isNilLiteral(exit.Results[0]) {
-		return nil, "", false
-	}
-	return exit, nilGuardName, true
-}
-
-// lockedGetterBoolGuard accepts the one boolean-guard shape ahead of the three
-// admitted statements and returns the guard's own return node together with the
-// name of the predeclared boolean it hands back. The shape is the nil guard's
-// with one substitution: the test still passes the general nil comparison rule,
-// but the guard's one statement returns the predeclared true or the predeclared
-// false — by the checker's own object, so a declaration that shadows the name
-// and any other constant expression refuse — and the declared result must be a
-// valid boolean, a named boolean included.
-func (a *analyzer) lockedGetterBoolGuard(list []ast.Stmt, receiver *types.Var,
+// lockedGetterGuard matches the one leading guard shape ahead of the three
+// admitted statements. It returns the early exit and the predeclared name
+// it uses. Only a boolean result can use true or false as a fallback.
+func (a *analyzer) lockedGetterGuard(list []ast.Stmt, receiver *types.Var,
 	function *types.Func) (*ast.ReturnStmt, string, bool) {
+	if len(list) != 4 {
+		return nil, "", false
+	}
+	// The guard is one plain if with no initializer and no else arm, and a branch
+	// body of exactly one statement.
+	branch, ok := list[0].(*ast.IfStmt)
+	if !ok || branch.Init != nil || branch.Else != nil || branch.Body == nil ||
+		len(branch.Body.List) != 1 {
+		return nil, "", false
+	}
+	binary, ok := branch.Cond.(*ast.BinaryExpr)
+	if !ok || binary.Op != token.EQL {
+		return nil, "", false
+	}
+	// Exactly one operand is the predeclared nil; the other must be the receiver
+	// itself by object identity, so a foreign variable, a field and a declaration
+	// that shadows nil all refuse.
+	tested, ok := a.nilTestOperand(binary)
+	if !ok || a.objectOf(ast.Unparen(tested)) != receiver {
+		return nil, "", false
+	}
+	if _, ok := a.classifyNilCompare(binary); !ok {
+		return nil, "", false
+	}
+	exit, ok := branch.Body.List[0].(*ast.ReturnStmt)
+	if !ok || len(exit.Results) != 1 {
+		return nil, "", false
+	}
+	if a.isNilLiteral(exit.Results[0]) {
+		return exit, nilGuardName, true
+	}
 	if !isBooleanType(function.Signature().Results().At(0).Type()) {
-		return nil, "", false
-	}
-	branch, ok := a.lockedGetterNilTest(list, receiver)
-	if !ok {
-		return nil, "", false
-	}
-	exit, ok := lockedGetterGuardExit(branch)
-	if !ok {
 		return nil, "", false
 	}
 	for _, name := range []string{"true", "false"} {
@@ -180,45 +170,6 @@ func (a *analyzer) lockedGetterBoolGuard(list []ast.Stmt, receiver *types.Var,
 		}
 	}
 	return nil, "", false
-}
-
-// lockedGetterNilTest proves the leading guard's nil test the way the pointer
-// load rule's own proof does: one equality test of the receiver itself against
-// the predeclared nil, with nil on either side, in a plain if with no
-// initializer and no else arm, and a branch body of exactly one statement. A
-// test of any object but the receiver, or any other near miss, refuses. It
-// returns the branch so the caller reads the one statement inside.
-func (a *analyzer) lockedGetterNilTest(list []ast.Stmt, receiver *types.Var) (*ast.IfStmt, bool) {
-	if len(list) != 4 {
-		return nil, false
-	}
-	branch, ok := list[0].(*ast.IfStmt)
-	if !ok || branch.Init != nil || branch.Else != nil || branch.Body == nil ||
-		len(branch.Body.List) != 1 {
-		return nil, false
-	}
-	binary, ok := branch.Cond.(*ast.BinaryExpr)
-	if !ok || binary.Op != token.EQL {
-		return nil, false
-	}
-	// Exactly one operand is the predeclared nil; the other must be the receiver
-	// itself by object identity, so a foreign variable, a field and a declaration
-	// that shadows nil all refuse.
-	tested, ok := a.nilTestOperand(binary)
-	if !ok || a.objectOf(ast.Unparen(tested)) != receiver {
-		return nil, false
-	}
-	if _, ok := a.classifyNilCompare(binary); !ok {
-		return nil, false
-	}
-	return branch, true
-}
-
-// lockedGetterGuardExit reads the guard branch's one statement. The nil test
-// has proved the branch's exact shape, so this assertion cannot miss.
-func lockedGetterGuardExit(branch *ast.IfStmt) (*ast.ReturnStmt, bool) {
-	exit, ok := branch.Body.List[0].(*ast.ReturnStmt)
-	return exit, ok
 }
 
 // lockedGetterMode is one admitted lock shape: the sync member the mutex
@@ -380,31 +331,32 @@ func (a *analyzer) lockedGetterResult(function *types.Func, closing *ast.ReturnS
 	return types.Identical(types.Unalias(a.evidence.typeOf(returned)), types.Unalias(declared))
 }
 
-// lockedGetterAssumption states what the unloaded import forces on the getter:
+// lockedGetterLockModel states what the unloaded import forces on the getter:
 // the standard sync signatures of the admitted pair, a valid receiver and
 // mutex, and constant work per successful uncontended operation including the
 // defer registration. It excludes waiting, contention and scheduling, and
-// claims no latency, progress, safety or space guarantee.
-func lockedGetterAssumption(mode lockedGetterMode) string {
+// claims no latency, progress, safety or space guarantee. A path clause scopes
+// the same model to the paths it names.
+func lockedGetterLockModel(mode lockedGetterMode, path string) string {
 	return "the import of sync was not loaded, so the model assumes the standard zero-argument " +
 		mode.lock + " and " + mode.release + " methods of sync." + mode.member + ", a valid receiver and a valid " +
 		"mutex, and fixed Θ(1) work per successful uncontended acquisition, deferred registration, release and " +
-		"field copy, excluding waiting, contention and scheduling, and claiming no latency, no progress, no " +
-		"safety and no space guarantee"
+		"field copy" + path + ", excluding waiting, contention and scheduling, and claiming no latency, no " +
+		"progress, no safety and no space guarantee"
+}
+
+// lockedGetterAssumption states the lock model over the whole method.
+func lockedGetterAssumption(mode lockedGetterMode) string {
+	return lockedGetterLockModel(mode, "")
 }
 
 // lockedGetterGuardedAssumption scopes the same lock model to the non-nil path:
-// on the nil path the method returns before it acquires anything, so the model
-// charges the acquisition, the deferred registration, the release and the field
-// copy to the non-nil path alone. The nil test's own shadow assumption qualifies
-// the declaration beside it, exactly once, and a boolean guard adds the shadow
-// assumption of the one predeclared boolean its early return hands back.
+// on the nil path the method returns before it acquires anything. The nil test's
+// own shadow assumption qualifies the declaration beside it, exactly once, and a
+// boolean guard adds the shadow assumption of the one predeclared boolean its
+// early return hands back.
 func lockedGetterGuardedAssumption(mode lockedGetterMode) string {
-	return "the import of sync was not loaded, so the model assumes the standard zero-argument " +
-		mode.lock + " and " + mode.release + " methods of sync." + mode.member + ", a valid receiver and a valid " +
-		"mutex, and fixed Θ(1) work per successful uncontended acquisition, deferred registration, release and " +
-		"field copy on the non-nil receiver path only, excluding waiting, contention and scheduling, and claiming " +
-		"no latency, no progress, no safety and no space guarantee"
+	return lockedGetterLockModel(mode, " on the non-nil receiver path only")
 }
 
 // lockedGetterBoolShadowAssumption qualifies a use of one predeclared boolean
@@ -416,10 +368,9 @@ func lockedGetterBoolShadowAssumption(name string) string {
 		"same package, which this analysis cannot read"
 }
 
-// lockedGetterBoolGuardReturnEvidence states the boolean guard's own facts:
-// the one predeclared boolean it hands back and the one fixed-size copy it
-// performs. Like the nil guard's return, it runs only on the nil path and
-// acquires nothing, so it rests on no part of the lock model.
+// lockedGetterBoolGuardReturnEvidence states the boolean guard's own facts.
+// Like the nil guard's return it runs only on the nil path and acquires nothing,
+// so it rests on no part of the lock model.
 func lockedGetterBoolGuardReturnEvidence(name string) []string {
 	return []string{
 		"the checker resolved the returned expression to the predeclared " + name,
@@ -430,15 +381,10 @@ func lockedGetterBoolGuardReturnEvidence(name string) []string {
 // lockedGetterDeclarationEvidence states the whole declaration's proof: the
 // shape, the one mutex field both calls run on, the deferred registration and
 // the one fixed-size copy the return performs before that deferred release
-// runs. The return statement alone establishes that copy on its own statement;
-// the rule claims nothing about the lock calls' and the defer's own
-// classifications. The last entry names the result kind the checker resolved:
-// a fixed-width scalar and a descriptor are copied the same way, and the proof
-// says which one it read rather than claiming the wider of the two. A guarded
-// method makes no whole-body three-statement claim: the guard returns early on
-// the nil path without acquiring anything, and only the non-nil path is the
-// bare three statements. The guard's entry names the one value its return hands
-// back — the predeclared nil, or the one predeclared boolean — rather than
+// runs. The last entry names the result kind the checker resolved rather than
+// claiming the wider of the two. A guarded method makes no whole-body
+// three-statement claim, and its guard's entry names the one value that return
+// hands back — the predeclared nil, or the one predeclared boolean — rather than
 // claiming both.
 func lockedGetterDeclarationEvidence(caller, mutex string, mode lockedGetterMode, scalar bool,
 	guardName string) []string {
@@ -479,9 +425,8 @@ func lockedGetterDeclarationEvidence(caller, mutex string, mode lockedGetterMode
 		result)
 }
 
-// lockedGetterReturnEvidence states the return statement's own facts: the one
-// direct field it reads and the one fixed-size copy it performs. It rests on no
-// part of the mutex model, so it names neither the mutex nor the unloaded
+// lockedGetterReturnEvidence states the return statement's own facts. It rests
+// on no part of the mutex model, so it names neither the mutex nor the unloaded
 // import, and it excludes the deferred release, which the declaration's own
 // bound charges.
 func lockedGetterReturnEvidence() []string {
@@ -504,11 +449,8 @@ func lockedGetterDeclarationReason(mode lockedGetterMode) string {
 }
 
 // lockedGetterGuardedDeclarationReason states the guarded bound the same way
-// the bare reason states its own: the nil path is the early return that
-// acquires nothing, and the lock model is charged to the non-nil path alone.
-// The reason names the one value the early return hands back — the predeclared
-// nil, or the one predeclared boolean — so the nil test and the boolean
-// fallback stay distinguished.
+// the bare reason states its own, naming the one value the early return hands
+// back so the nil test and the boolean fallback stay distinguished.
 func lockedGetterGuardedDeclarationReason(mode lockedGetterMode, guardName string) string {
 	return "the method returns the predeclared " + guardName + " without acquiring anything when its receiver " +
 		"is nil, and otherwise acquires one direct sync." + mode.member + " field of its receiver, defers that " +
