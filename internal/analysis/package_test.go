@@ -81,6 +81,50 @@ func TestPackageSiblingTypes(t *testing.T) {
 	}
 }
 
+// TestPackageSiblingConstantString covers a byte read whose string constant is
+// a sibling declaration.
+//
+// Reasoning: the single-file view cannot see the sibling constant, so the read
+// stays unknown until the package joins the two declarations, after which the
+// function and its return earn the established constant bound in either input
+// order. A parameter named like the constant shadows it, so the map lookup
+// that replaces the read keeps the unknown bound it carries on its own.
+func TestPackageSiblingConstantString(t *testing.T) {
+	const sibling = "const digits = \"01\" + \"23\""
+	for _, tc := range []struct {
+		name, use, want string
+	}{
+		{"constant byte read", "func Read(i int) byte { return digits[i] }", establishedBound},
+		{"shadowed by parameter", "func Read(digits map[int]byte, i int) byte { return digits[i] }", boundUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			use := packageInput("use.go", tc.use)
+			src := string(use.Data)
+			isolated, err := analysis.Analyze(syntax.Discover([]source.Snapshot{use})[0])
+			if err != nil || isolated.Results[0].Supported() {
+				t.Fatal("unexpected isolated result", err)
+			}
+			files, set := syntax.DiscoverTogether([]source.Snapshot{
+				packageInput("sib.go", sibling), use,
+			})
+			group := files
+			for _, index := range []int{1, 0} {
+				report := packageReports(t, group, set)[index]
+				if report.IllTyped {
+					t.Fatalf("invalid package fixture: %v", report.TypeErrors)
+				}
+				for _, anchor := range []string{"func Read", "return digits[i]"} {
+					result := resultAt(t, report, src, anchor)
+					if got := describeBound(result); got != tc.want {
+						t.Fatalf("%s = %s, want %s (%s)", anchor, got, tc.want, result.Reason)
+					}
+				}
+				slices.Reverse(group)
+			}
+		})
+	}
+}
+
 func TestPackageFileLocalDiagnostics(t *testing.T) {
 	files, set := syntax.DiscoverTogether([]source.Snapshot{
 		packageInput("good.go", "//line other.go:99\nfunc Good(n int)int{return n+1234}"),
