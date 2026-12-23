@@ -1487,6 +1487,62 @@ func Depth(n int) int {
 `,
 			body: "n = n >> 1", name: "n", symbol: "N",
 		},
+		"the increment first, divided": {
+			src: `package demo
+
+func Depth(n int) int {
+	count := 0
+	for n > 1 {
+		count++
+		n /= 2
+	}
+	return count
+}
+`,
+			body: "n /= 2", name: "n", symbol: "N",
+		},
+		"the increment first, divided explicitly": {
+			src: `package demo
+
+func Depth(n int) int {
+	count := 0
+	for n > 1 {
+		count++
+		n = n / 2
+	}
+	return count
+}
+`,
+			body: "n = n / 2", name: "n", symbol: "N",
+		},
+		"the increment first, shifted": {
+			src: `package demo
+
+func Depth(n int) int {
+	count := 0
+	for n > 1 {
+		count++
+		n >>= 1
+	}
+	return count
+}
+`,
+			body: "n >>= 1", name: "n", symbol: "N",
+		},
+		"the increment first, shifted explicitly": {
+			src: `package demo
+
+func Depth(n int) int {
+	count := 0
+	for n > 1 {
+		count++
+		n = n >> 1
+	}
+	return count
+}
+`,
+			body: "n = n >> 1", name: "n", symbol: "N",
+		},
 		"a parameter that already owns the symbol": {
 			src: `package demo
 
@@ -1595,7 +1651,8 @@ func Depth(n int) int {
 		"nonzero start":        change("count := 0", "count := 1"),
 		"decrement":            change("count++", "count--"),
 		"addition":             change("count++", "count += 1"),
-		"reversed order":       change("n /= 2\n\t\tcount++", "count++; n /= 2"),
+		"wrong target first":   change("n /= 2\n\t\tcount++", "n++\n\t\tn /= 2"),
+		"wrong halving step":   change("n /= 2\n\t\tcount++", "count++\n\t\tn /= 3"),
 		"wrong increment":      change("count++", "n++"),
 		"extra work":           change("count++", "count++; _ = count"),
 		"local":                change("n int) int {", "limit int) int { n := limit"),
@@ -1887,8 +1944,9 @@ func Halve(n count) count {
 // halve it; a shift of or into another variable, and a shift of a shadowed parameter,
 // count a different quantity; a name that denotes one is not the literal token; a
 // non-integer or ill-typed parameter states no width the counts could follow from; and
-// an increment before the shift in the counter form describes a different order of
-// operations. Each fixture refuses the loop itself, so the loop and the declaration both
+// in the counter form an increment that writes the parameter rather than the counter, or
+// a halving step by a different literal, is refused whatever the order of the two
+// statements. Each fixture refuses the loop itself, so the loop and the declaration both
 // stay unknown rather than reporting some other growth.
 func TestHalvingShiftRefusals(t *testing.T) {
 	const plain = `package demo
@@ -1978,7 +2036,8 @@ func Halve(n int) int {
 		"a counter shifted the wrong way": change(counted, "n >>= 1", "n <<= 1"),
 		"a counter shift by two":          change(counted, "n >>= 1", "n >>= 2"),
 		"a counter guard on zero":         change(counted, "n > 1", "n > 0"),
-		"a counter's operations reversed": change(counted, "n >>= 1\n\t\tcount++", "count++\n\t\tn >>= 1"),
+		"the parameter incremented first": change(counted, "n >>= 1\n\t\tcount++", "n++\n\t\tn >>= 1"),
+		"a counter's wrong halving step":  change(counted, "n >>= 1\n\t\tcount++", "count++\n\t\tn >>= 2"),
 	}
 	for name, src := range cases {
 		t.Run(name, func(t *testing.T) {

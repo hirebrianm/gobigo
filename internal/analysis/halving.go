@@ -720,11 +720,13 @@ func halvingEvidence(symbol, name string, operation halvingOperation,
 }
 
 // halvingCounterEvidence names the same two counts of the counter form, whose body
-// halves the parameter and then increments the declaration's own counter.
+// halves the parameter and increments the declaration's own counter, once each per
+// pass in either order.
 func halvingCounterEvidence(symbol, name string, operation halvingOperation,
 	comparison halvingComparison) []string {
 	return halvingCountEvidence(symbol, name, "its body halves that very same parameter "+operation.by()+
-		" and then increments the declaration's own counter zeroed before the loop", operation, comparison)
+		" and increments the declaration's own counter zeroed before the loop, either statement first, each "+
+		"exactly once per pass", operation, comparison)
 }
 
 // halvingCountEvidence names the facts that establish one halving loop's two counts,
@@ -791,22 +793,40 @@ func (a *analyzer) counterFacts(declaration *ast.FuncDecl) (halvingState, bool) 
 		halvingCounterEvidence(dimension.Symbol, parameter.Name(), operation, comparison)), true
 }
 
-// counterBody reports whether the loop's body is the halving step followed by the
-// increment of the declaration's own counter, and names the halving step's operation.
+// counterBody reports whether the loop's body is the halving step and the increment of
+// the declaration's own counter, one of each and nothing else, and names the halving
+// step's operation.
+//
+// The two statements are selected locally by their own node kind and the AST is only
+// read, never reordered: either may come first, because the two writes are exact and
+// independent — one halves the guarded parameter and the other writes the declaration's
+// own counter, a distinct object that never feeds the halving or the guard — and each
+// runs once every successful pass, so neither order changes the counts.
 func (a *analyzer) counterBody(body *ast.BlockStmt, parameter, counter *types.Var,
 	declaration *ast.FuncDecl) (halvingOperation, bool) {
 	if len(body.List) != 2 {
 		return halvingOperation{}, false
 	}
-	operation, ok := a.halvingAssign(body.List[0], parameter, declaration)
-	if !ok {
-		return halvingOperation{}, false
+	var operation halvingOperation
+	var halving, increment bool
+	for _, statement := range body.List {
+		if step, ok := statement.(*ast.IncDecStmt); ok {
+			if increment || step.Tok != token.INC || a.objectOf(step.X) != counter {
+				return halvingOperation{}, false
+			}
+			increment = true
+			continue
+		}
+		if halving {
+			return halvingOperation{}, false
+		}
+		step, ok := a.halvingAssign(statement, parameter, declaration)
+		if !ok {
+			return halvingOperation{}, false
+		}
+		operation, halving = step, true
 	}
-	increment, ok := body.List[1].(*ast.IncDecStmt)
-	if !ok || increment.Tok != token.INC || a.objectOf(increment.X) != counter {
-		return halvingOperation{}, false
-	}
-	return operation, true
+	return operation, increment && halving
 }
 
 // Verify all operation costs before publishing either cumulative record
@@ -881,7 +901,7 @@ func counterDeclarationReason(dimension Dimension) string {
 func counterDeclarationEvidence() []string {
 	return []string{
 		"the loop runs once with the original parameter value",
-		"the counter starts at zero, advances after each halving and is returned directly",
+		"the counter starts at zero, advances once each pass alongside the halving and is returned directly",
 		"the loop accounts for all growing work under the fixed-width integer model",
 	}
 }

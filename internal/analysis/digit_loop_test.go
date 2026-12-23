@@ -94,7 +94,6 @@ func ForeignGuard(n int) int { total := 0; for other > 0 { total++; n /= 10 }; r
 func Signed(n int) int { total := 0; for n > 0 { total += n / 10; n /= 10 }; return total }
 func ShiftSum(n int) int { total := 0; for n > 0 { total += n % 2; n >>= 1 }; return total }
 func ShiftGuard(n int) int { total := 0; for n >= 0 { total++; n >>= 1 }; return total }
-func ShiftOne(n int) int { total := 0; for n > 1 { total++; n >>= 1 }; return total }
 func ShiftOrder(n int) int { total := 0; for n > 0 { n >>= 1; total++ }; return total }
 func ShiftTwo(n int) int { total := 0; for n > 0 { total++; n >>= 2 }; return total }
 func ShiftOther(n int) int { total := 0; for n > 0 { total++; other >>= 1 }; return total }
@@ -204,7 +203,7 @@ func TestDigitLoopRefusalsStayUnknown(t *testing.T) {
 		"func SpelledOtherSource", "func SpelledOtherTarget", "func SpelledWrongOp",
 		"func SpelledMismatchedRadix", "func SpelledBadRadix", "func SpelledMultiTarget",
 		"func Broken",
-		"func ShiftSum", "func ShiftGuard", "func ShiftOne", "func ShiftOrder", "func ShiftTwo",
+		"func ShiftSum", "func ShiftGuard", "func ShiftOrder", "func ShiftTwo",
 		"func ShiftOther", "func Shifted", "func ShiftTyped", "func ShiftExtra", "func ShiftBroken",
 		"func ShiftShadow", "func ShiftConstOne", "func ShiftForeignSource", "func ShiftLeft",
 	} {
@@ -224,7 +223,7 @@ func TestDigitLoopRefusalsStayUnknown(t *testing.T) {
 		"for n > 0 { total++; other /= 10 }", "for n > 0 { total += total % 10; total /= 10 }",
 		"for n > 0 { total += n % 2; n >>= 1 }", "for n > 0 { n >>= 1; total++ }",
 		"for n > 0 { total++; n >>= 2 }", "for n > 0 { total++; other >>= 1 }",
-		"for limit > 0 { total++; limit >>= 1 }", "for n > 1 { total++; n >>= 1 }",
+		"for limit > 0 { total++; limit >>= 1 }",
 		"for 0 <= n { total++; n /= 10 }", "for 1 < n { total++; n /= 10 }",
 		"for n != 0 { total++; n /= 10 }", "for (n) > 0 { total++; n /= 10 }",
 		"for n > zeroLimit { total++; n /= 10 }",

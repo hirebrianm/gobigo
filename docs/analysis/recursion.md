@@ -56,9 +56,9 @@ For `Halves(9)`, the successive values are 9, 4, 2 and 1. The division and incre
 three times. The guard runs four times. At `n <= 1` only the initial guard runs inside the loop.
 
 The counter form requires a non-generic function with one `int` parameter and one unnamed `int`
-result. A fresh counter starts at zero, advances once after each halving and is returned directly.
-The halving step accepts the same four spellings. Other work or a different order of operations
-prevents this proof.
+result. A fresh counter starts at zero, advances once each pass alongside the halving and is
+returned directly. The halving step accepts the same four spellings, and the two body statements
+may appear in either order; other work prevents this proof.
 
 | Operation | Exact count per loop entry | Cumulative time |
 | --- | --- | --- |
