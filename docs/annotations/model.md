@@ -243,9 +243,9 @@ Consequences the analyzer must respect:
 - **Unconditional traversal is deterministic; conditional execution is not.** A loop whose body always runs has
   an exact trip count. A loop or branch whose body runs conditionally has an input-dependent execution count:
   report it as a bound with its case, or as an exact range, and never as a single exact number. A recognized
-  first-match scan states its counts this way: the loop, its equality test and the match return report
-  conditional ranges over one entry into the loop, each scoped `per execution` beside the size taken at loop
-  entry and the shared `len` assumption, and the final miss return reports none.
+  first-match scan states its counts this way: the loop, its comparison, the optional bare `continue` and the
+  match return report conditional ranges over one entry into the loop, each scoped `per execution` beside the
+  size taken at loop entry and the shared `len` assumption, and the final miss return reports none.
 - **Iteration count and execution time answer different questions.** `Iterations` counts body entries within
   the stated scope. `Time` includes setup, control and the work of the body. For a supported range over a slice
   parameter of length `n`, a nil or empty slice gives zero iterations. The loop still pays its setup cost.

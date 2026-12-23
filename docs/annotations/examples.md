@@ -164,6 +164,17 @@ and `Cumulative time: O(1) (conditional)`. Each counted statement names the size
 the two cases, state no cost of their own, and never reach a budget. The final miss return
 carries none of them.
 
+**Skip variant.** The same block shape covers a scan whose guard skips non-matches
+with `continue` instead of testing equality, states the size `m = len(n)` at loop entry and
+names the shared `len` assumption once. At the `blocks` level the loop keeps its
+`Iterations` bound and the inequality guard its `Evaluations`. At the `statements`
+level the `continue` reports `Executions: 0 to m (per execution)` with
+`Cumulative time: O(m) (conditional)`, names the shared `len` assumption once and
+carries no `Evaluations` of its own, its local `Time` staying unknown. The match
+return keeps `Executions: 0 if m = 0, otherwise 0 or 1 (per execution)` and
+`Cumulative time: O(1) (conditional)`; the miss return carries none of them. Downgrading to
+`blocks` removes both `Executions` and keeps the loop and inequality counts.
+
 ## 7.4 Logarithmic iteration
 
 The loop reports exact counts for the assignment and comparison. The assignment reports its cost per execution
