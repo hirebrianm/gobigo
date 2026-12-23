@@ -32,6 +32,12 @@ func TestPowerScopes(t *testing.T) {
 		{strings.Replace(powerFile, "exponent > 0", "0 < exponent", 1), "exponent", "N"},
 		{strings.Replace(powerFile, "exponent > 0", "exponent >= 1", 1), "exponent", "N"},
 		{strings.Replace(powerFile, "exponent > 0", "1 <= exponent", 1), "exponent", "N"},
+		{strings.Replace(powerFile, "exponent&1 == 1", "exponent&1 != 0", 1), "exponent", "N"},
+		{strings.Replace(powerFile, "exponent&1 == 1", "1 == exponent&1", 1), "exponent", "N"},
+		{strings.Replace(powerFile, "exponent&1 == 1", "0 != exponent&1", 1), "exponent", "N"},
+		{strings.NewReplacer("exponent&1 == 1", "exponent&1 != 0", "exponent >>= 1", "exponent = exponent >> 1").Replace(powerFile), "exponent", "N"},
+		{strings.NewReplacer("exponent&1 == 1", "1 == exponent&1", "exponent >>= 1", "exponent = exponent >> 1").Replace(powerFile), "exponent", "N"},
+		{strings.NewReplacer("exponent&1 == 1", "0 != exponent&1", "exponent >>= 1", "exponent = exponent >> 1").Replace(powerFile), "exponent", "N"},
 	} {
 		t.Run(tc.exponent, func(t *testing.T) {
 			report, _ := analyzeSource(t, tc.src)
@@ -89,6 +95,10 @@ func TestPowerRefusals(t *testing.T) {
 		{"mask operator", "&1 == 1", "|1 == 1"},
 		{"mask literal", "&1 == 1", "&2 == 1"},
 		{"mask operand", "exponent&1", "base&1"},
+		{"parity even left", "exponent&1 == 1", "0 == exponent&1"},
+		{"parity not one left", "exponent&1 == 1", "1 != exponent&1"},
+		{"mask operand left", "exponent&1 == 1", "1 == base&1"},
+		{"mask width left", "exponent&1 == 1", "1 == exponent&2"},
 		{"update", "product *= base", "product += base"},
 		{"destination", "product *= base", "exponent *= base"},
 		{"operand", "product *= base", "product *= other"},
@@ -98,6 +108,9 @@ func TestPowerRefusals(t *testing.T) {
 		{"shift direction", "exponent >>= 1", "exponent <<= 1"},
 		{"shift width", "exponent >>= 1", "exponent >>= 2"},
 		{"shift destination", "exponent >>= 1", "base >>= 1"},
+		{"shift width explicit", "exponent >>= 1", "exponent = exponent >> 2"},
+		{"shift target explicit", "exponent >>= 1", "base = base >> 1"},
+		{"shift source explicit", "exponent >>= 1", "exponent = base >> 1"},
 		{"no shift", "exponent >>= 1", ""},
 		{"extra loop work", "exponent >>= 1", "exponent >>= 1; product++"},
 		{"step order", "base *= base\n\t\texponent >>= 1", "exponent >>= 1; base *= base"},

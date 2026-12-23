@@ -70,7 +70,9 @@ func (a *analyzer) powerParameters(declaration *ast.FuncDecl) (*types.Var, *type
 }
 
 // Both paths must take constant time and reach the same shift. The guard admits exactly
-// the positive exponents under any of the four spellings positiveGuard accepts.
+// the positive exponents under any of the four spellings positiveGuard accepts. The
+// low-bit test admits the odd exponents under either equivalent spelling powerParity
+// accepts, and the shift under either spelling shiftStep accepts.
 func (a *analyzer) powerLoop(loop *ast.ForStmt, base, exponent, product *types.Var) bool {
 	condition, ok := loop.Cond.(*ast.BinaryExpr)
 	if !ok || !a.positiveGuard(condition, exponent) || loop.Body == nil || len(loop.Body.List) != 3 {
@@ -81,17 +83,11 @@ func (a *analyzer) powerLoop(loop *ast.ForStmt, base, exponent, product *types.V
 		return false
 	}
 	test, ok := choice.Cond.(*ast.BinaryExpr)
-	if !ok || test.Op != token.EQL || !isIntegerLiteral(test.Y, "1") {
-		return false
-	}
-	mask, ok := test.X.(*ast.BinaryExpr)
-	if !ok || mask.Op != token.AND || a.objectOf(mask.X) != exponent || !isIntegerLiteral(mask.Y, "1") {
+	if !ok || !a.powerParity(test, exponent) {
 		return false
 	}
 	// Only the final shift may write to the exponent.
-	shift, ok := loop.Body.List[2].(*ast.AssignStmt)
-	if !ok || shift.Tok != token.SHR_ASSIGN || len(shift.Lhs) != 1 || len(shift.Rhs) != 1 ||
-		a.objectOf(shift.Lhs[0]) != exponent || !isIntegerLiteral(shift.Rhs[0], "1") {
+	if !a.shiftStep(loop.Body.List[2], exponent) {
 		return false
 	}
 	if !a.powerAssign(choice.Body.List[0], product, base) || !a.powerAssign(loop.Body.List[1], base, base) {
@@ -112,6 +108,33 @@ func (a *analyzer) powerAssign(statement ast.Stmt, target, operand *types.Var) b
 		return false
 	}
 	return a.objectOf(assign.Rhs[0]) == operand
+}
+
+// The low-bit test selects the odd exponents: exponent&1 compared by == 1 or != 0 with
+// the comparison literal on either side. Masking yields only zero or one, so both forms
+// are equivalent, but the operator and the literal must pair, since == 0 or != 1 test
+// the even exponents instead.
+func (a *analyzer) powerParity(condition *ast.BinaryExpr, exponent *types.Var) bool {
+	var literal string
+	switch condition.Op {
+	case token.EQL:
+		literal = "1"
+	case token.NEQ:
+		literal = "0"
+	default:
+		return false
+	}
+	if a.powerMask(condition.X, exponent) && isIntegerLiteral(condition.Y, literal) {
+		return true
+	}
+	return a.powerMask(condition.Y, exponent) && isIntegerLiteral(condition.X, literal)
+}
+
+// The mask keeps the operand order the proof uses, with object identity on the masked
+// operand and the bare literal one on the other side.
+func (a *analyzer) powerMask(expr ast.Expr, exponent *types.Var) bool {
+	mask, ok := expr.(*ast.BinaryExpr)
+	return ok && mask.Op == token.AND && a.objectOf(mask.X) == exponent && isIntegerLiteral(mask.Y, "1")
 }
 
 // Only the invocation includes setup and return.

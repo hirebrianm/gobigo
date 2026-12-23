@@ -177,7 +177,10 @@ The loop guard admits exactly the positive exponents and may be written `exponen
 `0 < exponent`, `exponent >= 1` or `1 <= exponent`. Admitting zero would prevent progress: at
 zero the shift never changes the exponent, so a guard such as `exponent >= 0` could let the
 loop run forever. The exponent is matched by the checker's own object identity, so a named
-constant, a different variable or a shadowed copy falls outside the rule.
+constant, a different variable or a shadowed copy falls outside the rule. The low-bit test
+admits `exponent&1` compared by `== 1` or `!= 0`, with the comparison literal on either side,
+because the mask yields only zero or one; `exponent&1 == 0` and `exponent&1 != 1` instead test
+the even exponents. The final shift may be written `exponent >>= 1` or `exponent = exponent >> 1`.
 
 This rule covers the fixed-width `int` operations shown above. Overflow can change the
 product but cannot affect the shift or the next loop test. The bound describes the work
