@@ -105,8 +105,10 @@ The same bound holds per loop entry. The base changes the logarithm by a constan
 Zero and negative inputs still pay for one guard check.
 
 Replace the addition with `total++` to count passes. The divisor must be a decimal literal
-from 2 through 36 without separators or leading zeros. For a sum, the remainder must use
-that same base. The guard, both updates and the return must refer to the original parameter
+from 2 through 36 without separators or leading zeros, and the division may be written
+either as the compound `n /= K` or as the plain assignment `n = n / K` with the same
+parameter as both target and dividend. For a sum, the remainder must use that same base.
+The guard, both updates and the return must refer to the original parameter
 and local accumulator as shown. This rule makes no exact halving count or storage claim.
 
 The guard admits exactly the positive integers and may be written `n > 0`, `0 < n`, `n >= 1`

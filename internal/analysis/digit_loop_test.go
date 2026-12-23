@@ -37,6 +37,12 @@ func BitCount(n int) int { total := 0; for n > 0 { total++; n /= 2 }; return tot
 func MaxRadix(n int) int { total := 0; for n > 0 { total++; n /= 36 }; return total }
 func Renamed(count int) int { digits := 0; for count > 0 { digits++; count /= 8 }; return digits }
 func OwnsN(N int) int { total := 0; for N > 0 { total += N % 16; N /= 16 }; return total }
+func SpelledSum(n int) int { total := 0; for n > 0 { total += n % 10; n = n / 10 }; return total }
+func SpelledCount(n int) int { total := 0; for n > 0 { total++; n = n / 10 }; return total }
+func SpelledMinBase(n int) int { total := 0; for n > 0 { total++; n = n / 2 }; return total }
+func SpelledMaxBase(n int) int { total := 0; for n > 0 { total += n % 36; n = n / 36 }; return total }
+func SpelledRenamed(count int) int { digits := 0; for count > 0 { digits++; count = count / 8 }; return digits }
+func SpelledOwnsN(N int) int { total := 0; for N > 0 { total += N % 16; N = N / 16 }; return total }
 func BitLength(n int) int { total := 0; for n > 0 { total++; n >>= 1 }; return total }
 func BitRenamed(count int) int { bits := 0; for count > 0 { bits++; count >>= 1 }; return bits }
 func OwnsBits(N int) int { bits := 0; for N > 0 { bits++; N >>= 1 }; return bits }
@@ -76,6 +82,12 @@ func ParenGuard(n int) int { total := 0; for (n) > 0 { total++; n /= 10 }; retur
 func ConstZero(n int) int { total := 0; for n > zeroLimit { total++; n /= 10 }; return total }
 func Octal(n int) int { total := 0; for n > 0 { total++; n /= 010 }; return total }
 func Increase(n int) int { total := 0; for n > 0 { total++; n *= 10 }; return total }
+func SpelledOtherSource(n int) int { total := 0; for n > 0 { total++; n = other / 10 }; return total }
+func SpelledOtherTarget(n int) int { total := 0; for n > 0 { total++; other = n / 10 }; return total }
+func SpelledWrongOp(n int) int { total := 0; for n > 0 { total++; n = n * 10 }; return total }
+func SpelledMismatchedRadix(n int) int { total := 0; for n > 0 { total += n % 8; n = n / 10 }; return total }
+func SpelledBadRadix(n int) int { total := 0; for n > 0 { total++; n = n / 37 }; return total }
+func SpelledMultiTarget(n int) int { total := 0; for n > 0 { total++; total, n = total, n / 10 }; return total }
 func WrongCount(n int) int { total := 0; for n > 0 { n++; n /= 10 }; return total }
 func WrongSum(n int) int { total := 0; for n > 0 { n += n % 10; n /= 10 }; return total }
 func ForeignGuard(n int) int { total := 0; for other > 0 { total++; n /= 10 }; return total }
@@ -106,6 +118,12 @@ func TestDigitLoopIsLogarithmicInBothScopes(t *testing.T) {
 		{"func MaxRadix", "for n > 0 { total++; n /= 36 }", digitBound, "N = max(1, n)"},
 		{"func Renamed", "for count > 0 { digits++; count /= 8 }", digitBound, "N = max(1, count)"},
 		{"func OwnsN", "for N > 0 { total += N % 16; N /= 16 }", digitOccupiedKey, "M = max(1, N)"},
+		{"func SpelledSum", "for n > 0 { total += n % 10; n = n / 10 }", digitBound, "N = max(1, n)"},
+		{"func SpelledCount", "for n > 0 { total++; n = n / 10 }", digitBound, "N = max(1, n)"},
+		{"func SpelledMinBase", "for n > 0 { total++; n = n / 2 }", digitBound, "N = max(1, n)"},
+		{"func SpelledMaxBase", "for n > 0 { total += n % 36; n = n / 36 }", digitBound, "N = max(1, n)"},
+		{"func SpelledRenamed", "for count > 0 { digits++; count = count / 8 }", digitBound, "N = max(1, count)"},
+		{"func SpelledOwnsN", "for N > 0 { total += N % 16; N = N / 16 }", digitOccupiedKey, "M = max(1, N)"},
 		{"func BitLength", "for n > 0 { total++; n >>= 1 }", digitBound, "N = max(1, n)"},
 		{"func BitRenamed", "for count > 0 { bits++; count >>= 1 }", digitBound, "N = max(1, count)"},
 		{"func OwnsBits", "for N > 0 { bits++; N >>= 1 }", digitOccupiedKey, "M = max(1, N)"},
@@ -183,6 +201,8 @@ func TestDigitLoopRefusalsStayUnknown(t *testing.T) {
 		"func Guard", "func Limit", "func ZeroInclusive", "func BelowOne", "func NotZero",
 		"func ParenGuard", "func ConstZero", "func Octal", "func Increase", "func WrongCount",
 		"func WrongSum", "func ForeignGuard", "func Signed", "func Shadowed", "func WrongReturn",
+		"func SpelledOtherSource", "func SpelledOtherTarget", "func SpelledWrongOp",
+		"func SpelledMismatchedRadix", "func SpelledBadRadix", "func SpelledMultiTarget",
 		"func Broken",
 		"func ShiftSum", "func ShiftGuard", "func ShiftOne", "func ShiftOrder", "func ShiftTwo",
 		"func ShiftOther", "func Shifted", "func ShiftTyped", "func ShiftExtra", "func ShiftBroken",
@@ -210,6 +230,9 @@ func TestDigitLoopRefusalsStayUnknown(t *testing.T) {
 		"for n > zeroLimit { total++; n /= 10 }",
 		"for n > 0 { total++; n = other >> 1 }", "for n > 0 { total++; n <<= 1 }",
 		"for n > 0 { total++; n >>= radixOne }",
+		"for n > 0 { total++; n = other / 10 }", "for n > 0 { total++; other = n / 10 }",
+		"for n > 0 { total++; n = n * 10 }", "for n > 0 { total += n % 8; n = n / 10 }",
+		"for n > 0 { total++; n = n / 37 }", "for n > 0 { total++; total, n = total, n / 10 }",
 	} {
 		loop := findResult(t, report, digitFile, analysis.TargetStatement, anchor)
 		if loop == nil {

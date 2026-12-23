@@ -145,13 +145,26 @@ func (a *analyzer) shiftStep(statement ast.Stmt, parameter *types.Var) bool {
 		isIntegerLiteral(shift.Y, "1")
 }
 
+// radixStep accepts only the parameter's own division by a radix literal, written either as
+// the compound n /= K or as the plain assignment n = n / K with the same parameter on both
+// sides as the dividend.
 func (a *analyzer) radixStep(statement ast.Stmt, parameter *types.Var) (string, bool) {
 	assign, ok := statement.(*ast.AssignStmt)
-	if !ok || assign.Tok != token.QUO_ASSIGN || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 ||
+	if !ok || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 ||
 		a.objectOf(assign.Lhs[0]) != parameter {
 		return "", false
 	}
-	return digitRadix(assign.Rhs[0])
+	if assign.Tok == token.QUO_ASSIGN {
+		return digitRadix(assign.Rhs[0])
+	}
+	if assign.Tok != token.ASSIGN {
+		return "", false
+	}
+	quotient, ok := assign.Rhs[0].(*ast.BinaryExpr)
+	if !ok || quotient.Op != token.QUO || a.objectOf(quotient.X) != parameter {
+		return "", false
+	}
+	return digitRadix(quotient.Y)
 }
 
 // digitRadix requires a decimal literal with no sign, prefix, separator or leading zero.
