@@ -640,9 +640,15 @@ func ByteAt(s string, i int) byte {
 The index counts bytes. Reading one takes `Θ(1)` time, including the bounds check.
 An out-of-range index can still panic.
 
-The string must already be available through a variable or field. An index
-such as `len(s)-1` carries the [assumption on len](#reading-a-string-length).
+The string must already be available through a variable, a field, a string
+literal, or a named string constant, so a fixed lookup table such as
+`const digits = "0123456789"` can be indexed directly as `digits[i]`. A typed
+or defined constant such as `const table string = "abc"` works the same way.
+An index such as `len(s)-1` carries the [assumption on len](#reading-a-string-length).
 When GoBigO cannot bound `next()`, it also leaves `s[next()]` unknown.
+A named constant may carry a concatenated initializer, since the source still
+fixes the value: `const joined = "ab" + "cd"` indexes as `joined[i]`. An
+inline concatenation such as `("a" + "b")[i]` stays outside this rule.
 Finding a particular rune can require a [scan](search.md#finding-a-rune).
 
 A [guard](branches.md#one-scalar-guard-return) can handle empty strings before the read.

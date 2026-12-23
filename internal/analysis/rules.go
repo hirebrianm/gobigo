@@ -765,7 +765,8 @@ func (a *analyzer) classifyExprOnce(expr ast.Expr) classification {
 	case *ast.BasicLit:
 		return a.classifyLiteral(node)
 	case *ast.IndexExpr:
-		if underlyingOf(a.evidence.typeOf(node.X)) == types.Typ[types.String] {
+		if kind := underlyingOf(a.evidence.typeOf(node.X)); kind == types.Typ[types.String] ||
+			kind == types.Typ[types.UntypedString] {
 			return a.classifyStringIndex(node)
 		}
 		return a.classifyIndex(node)
@@ -778,9 +779,14 @@ func (a *analyzer) classifyExprOnce(expr ast.Expr) classification {
 
 // String indexing reads a byte. Keep it separate from classifyIndex,
 // which also checks the destination of a store.
+//
+// The string may already exist through a variable or field, or be fixed by the
+// source as a literal or a named constant, the way a lookup table is read. A
+// computed string is not accepted: its cost of forming is outside the rule.
 func (a *analyzer) classifyStringIndex(index *ast.IndexExpr) classification {
-	if a.rootedVariable(index.X) == nil {
-		return unknown("reading a string byte requires an existing string variable or field")
+	rooted := a.rootedVariable(index.X) != nil
+	if !rooted && !a.fixedStringOperand(ast.Unparen(index.X)) {
+		return unknown("reading a string byte requires an existing string variable, field or constant")
 	}
 	if !isInteger(a.evidence.typeOf(index.Index)) {
 		return unknown("non-integer index")
@@ -788,10 +794,11 @@ func (a *analyzer) classifyStringIndex(index *ast.IndexExpr) classification {
 	if !a.resolvedScalar(index) {
 		return unknown("unresolved byte result")
 	}
-	return promote(
-		[]string{"direct access to an existing string with constant-time bounds checking and no rune decoding"},
-		"constant-time byte access", a.classifyExpr(index.Index),
-	)
+	evidence := []string{"direct access to an existing string with constant-time bounds checking and no rune decoding"}
+	if !rooted {
+		evidence = []string{"direct access to a string constant with constant-time bounds checking and no rune decoding"}
+	}
+	return promote(evidence, "constant-time byte access", a.classifyExpr(index.Index))
 }
 
 // Check nil and constant string comparisons before the scalar rules.
