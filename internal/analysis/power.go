@@ -69,11 +69,11 @@ func (a *analyzer) powerParameters(declaration *ast.FuncDecl) (*types.Var, *type
 	return base, exponent, true
 }
 
-// Both paths must take constant time and reach the same shift.
+// Both paths must take constant time and reach the same shift. The guard admits exactly
+// the positive exponents under any of the four spellings positiveGuard accepts.
 func (a *analyzer) powerLoop(loop *ast.ForStmt, base, exponent, product *types.Var) bool {
 	condition, ok := loop.Cond.(*ast.BinaryExpr)
-	if !ok || condition.Op != token.GTR || a.objectOf(condition.X) != exponent ||
-		!zeroLiteral(condition.Y) || loop.Body == nil || len(loop.Body.List) != 3 {
+	if !ok || !a.positiveGuard(condition, exponent) || loop.Body == nil || len(loop.Body.List) != 3 {
 		return false
 	}
 	choice, ok := loop.Body.List[0].(*ast.IfStmt)

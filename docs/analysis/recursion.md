@@ -109,11 +109,17 @@ from 2 through 36 without separators or leading zeros. For a sum, the remainder 
 that same base. The guard, both updates and the return must refer to the original parameter
 and local accumulator as shown. This rule makes no exact halving count or storage claim.
 
+The guard admits exactly the positive integers and may be written `n > 0`, `0 < n`, `n >= 1`
+or `1 <= n`. Admitting zero would prevent progress: at zero neither a division nor a shift
+changes the value, so a guard such as `n >= 0` could let the body run forever. The parameter
+is matched by the checker's own object identity, so a named constant, another variable or a
+shadowed copy falls outside the rule.
+
 The rule also recognizes a count-first bit-length loop, which keeps the same shape as the digit
 form: one `int` parameter, a fresh `int` accumulator, the loop and a direct return of that
-accumulator. It accepts exactly `for n > 0 { count++; n >>= 1 }` under any parameter and
-accumulator names, with the right shift written either as the compound `n >>= 1` or as the plain
-assignment `n = n >> 1`:
+accumulator. It accepts the body `for n > 0 { count++; n >>= 1 }` under any parameter and
+accumulator names and any of the four guard spellings above, with the right shift written
+either as the compound `n >>= 1` or as the plain assignment `n = n >> 1`:
 
 ```go
 package demo
@@ -164,6 +170,12 @@ Save this as `power.go` and run `gobigo explain power.go`. Both the function and
 take **Θ(1 + log₂ N)** time for `N = max(1, exponent)`. A nonpositive exponent still costs
 one guard check. With a constant-time budget, `gobigo check --max-time=constant power.go`
 reports a violation and exits 2.
+
+The loop guard admits exactly the positive exponents and may be written `exponent > 0`,
+`0 < exponent`, `exponent >= 1` or `1 <= exponent`. Admitting zero would prevent progress: at
+zero the shift never changes the exponent, so a guard such as `exponent >= 0` could let the
+loop run forever. The exponent is matched by the checker's own object identity, so a named
+constant, a different variable or a shadowed copy falls outside the rule.
 
 This rule covers the fixed-width `int` operations shown above. Overflow can change the
 product but cannot affect the shift or the next loop test. The bound describes the work

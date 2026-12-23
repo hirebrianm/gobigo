@@ -16,7 +16,8 @@ const (
 )
 
 // digitFile holds one fixture per shape, each on one line: the two supported bodies, the
-// radix range and the parameter names, and then the near misses.
+// radix range, the parameter names, the guard spellings that admit the same positives,
+// and then the near misses.
 const digitFile = `package demo
 
 type Rank int
@@ -29,6 +30,8 @@ const radixConst = 7
 
 const radixOne = 1
 
+const zeroLimit = 0
+
 func Digits(n int) int { total := 0; for n > 0 { total += n % 10; n /= 10 }; return total }
 func BitCount(n int) int { total := 0; for n > 0 { total++; n /= 2 }; return total }
 func MaxRadix(n int) int { total := 0; for n > 0 { total++; n /= 36 }; return total }
@@ -37,6 +40,11 @@ func OwnsN(N int) int { total := 0; for N > 0 { total += N % 16; N /= 16 }; retu
 func BitLength(n int) int { total := 0; for n > 0 { total++; n >>= 1 }; return total }
 func BitRenamed(count int) int { bits := 0; for count > 0 { bits++; count >>= 1 }; return bits }
 func OwnsBits(N int) int { bits := 0; for N > 0 { bits++; N >>= 1 }; return bits }
+func ZeroSum(n int) int { total := 0; for 0 < n { total += n % 10; n /= 10 }; return total }
+func AtLeastSum(n int) int { total := 0; for n >= 1 { total += n % 10; n /= 10 }; return total }
+func OneLeftSum(n int) int { total := 0; for 1 <= n { total += n % 10; n /= 10 }; return total }
+func ZeroCount(n int) int { total := 0; for 0 < n { total++; n /= 10 }; return total }
+func OneLeftBits(n int) int { total := 0; for 1 <= n { total++; n >>= 1 }; return total }
 
 func TwoParams(n int, m int) int { total := 0; for n > 0 { total++; n /= 10 }; return total }
 func (r Rank) Method(n int) int { total := 0; for n > 0 { total++; n /= 10 }; return total }
@@ -61,6 +69,11 @@ func Shadowed(n int) int { limit := n; total := 0; for limit > 0 { total++; limi
 func WrongReturn(n int) int { total := 0; for n > 0 { total++; n /= 10 }; return n }
 func Guard(n int) int { total := 0; for n >= 0 { total++; n /= 10 }; return total }
 func Limit(n int) int { total := 0; for n > 1 { total += n % 10; n /= 10 }; return total }
+func ZeroInclusive(n int) int { total := 0; for 0 <= n { total++; n /= 10 }; return total }
+func BelowOne(n int) int { total := 0; for 1 < n { total++; n /= 10 }; return total }
+func NotZero(n int) int { total := 0; for n != 0 { total++; n /= 10 }; return total }
+func ParenGuard(n int) int { total := 0; for (n) > 0 { total++; n /= 10 }; return total }
+func ConstZero(n int) int { total := 0; for n > zeroLimit { total++; n /= 10 }; return total }
 func Octal(n int) int { total := 0; for n > 0 { total++; n /= 010 }; return total }
 func Increase(n int) int { total := 0; for n > 0 { total++; n *= 10 }; return total }
 func WrongCount(n int) int { total := 0; for n > 0 { n++; n /= 10 }; return total }
@@ -97,6 +110,11 @@ func TestDigitLoopIsLogarithmicInBothScopes(t *testing.T) {
 		{"func BitRenamed", "for count > 0 { bits++; count >>= 1 }", digitBound, "N = max(1, count)"},
 		{"func OwnsBits", "for N > 0 { bits++; N >>= 1 }", digitOccupiedKey, "M = max(1, N)"},
 		{"func ShiftSpelled", "for n > 0 { total++; n = n >> 1 }", digitBound, "N = max(1, n)"},
+		{"func ZeroSum", "for 0 < n { total += n % 10; n /= 10 }", digitBound, "N = max(1, n)"},
+		{"func AtLeastSum", "for n >= 1 { total += n % 10; n /= 10 }", digitBound, "N = max(1, n)"},
+		{"func OneLeftSum", "for 1 <= n { total += n % 10; n /= 10 }", digitBound, "N = max(1, n)"},
+		{"func ZeroCount", "for 0 < n { total++; n /= 10 }", digitBound, "N = max(1, n)"},
+		{"func OneLeftBits", "for 1 <= n { total++; n >>= 1 }", digitBound, "N = max(1, n)"},
 	} {
 		declaration := findResult(t, report, digitFile, analysis.TargetFunction, want.declaration)
 		loop := findResult(t, report, digitFile, analysis.TargetStatement, want.loop)
@@ -162,8 +180,10 @@ func TestDigitLoopRefusalsStayUnknown(t *testing.T) {
 		"func ExtraStatement", "func LoopHeader", "func NoDecrease", "func Decrement", "func Reversed",
 		"func SameObject", "func MismatchedRadix", "func OtherOperand", "func OtherTarget", "func RadixOne",
 		"func RadixThirtySeven", "func HexRadix", "func UnderscoreRadix", "func ConstRadix",
-		"func Guard", "func Limit", "func Octal", "func Increase", "func WrongCount", "func WrongSum",
-		"func ForeignGuard", "func Signed", "func Shadowed", "func WrongReturn", "func Broken",
+		"func Guard", "func Limit", "func ZeroInclusive", "func BelowOne", "func NotZero",
+		"func ParenGuard", "func ConstZero", "func Octal", "func Increase", "func WrongCount",
+		"func WrongSum", "func ForeignGuard", "func Signed", "func Shadowed", "func WrongReturn",
+		"func Broken",
 		"func ShiftSum", "func ShiftGuard", "func ShiftOne", "func ShiftOrder", "func ShiftTwo",
 		"func ShiftOther", "func Shifted", "func ShiftTyped", "func ShiftExtra", "func ShiftBroken",
 		"func ShiftShadow", "func ShiftConstOne", "func ShiftForeignSource", "func ShiftLeft",
@@ -185,6 +205,9 @@ func TestDigitLoopRefusalsStayUnknown(t *testing.T) {
 		"for n > 0 { total += n % 2; n >>= 1 }", "for n > 0 { n >>= 1; total++ }",
 		"for n > 0 { total++; n >>= 2 }", "for n > 0 { total++; other >>= 1 }",
 		"for limit > 0 { total++; limit >>= 1 }", "for n > 1 { total++; n >>= 1 }",
+		"for 0 <= n { total++; n /= 10 }", "for 1 < n { total++; n /= 10 }",
+		"for n != 0 { total++; n /= 10 }", "for (n) > 0 { total++; n /= 10 }",
+		"for n > zeroLimit { total++; n /= 10 }",
 		"for n > 0 { total++; n = other >> 1 }", "for n > 0 { total++; n <<= 1 }",
 		"for n > 0 { total++; n >>= radixOne }",
 	} {

@@ -73,10 +73,11 @@ func (a *analyzer) digitLoopBound(loop *ast.ForStmt) (classification, bool) {
 
 // digitLoop accepts the count-first bit-length body, which shifts the parameter right by the
 // bare literal one, and the fixed-base digit body, which divides the parameter by a radix literal.
+// Its guard admits exactly the positive integers under any of the four spellings
+// positiveGuard accepts.
 func (a *analyzer) digitLoop(loop *ast.ForStmt, parameter, accumulator *types.Var) (digitForm, bool) {
 	condition, ok := loop.Cond.(*ast.BinaryExpr)
-	if !ok || condition.Op != token.GTR || a.objectOf(condition.X) != parameter ||
-		!isIntegerLiteral(condition.Y, "0") || loop.Body == nil || len(loop.Body.List) != 2 {
+	if !ok || !a.positiveGuard(condition, parameter) || loop.Body == nil || len(loop.Body.List) != 2 {
 		return digitForm{}, false
 	}
 	var form digitForm

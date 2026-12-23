@@ -29,6 +29,9 @@ func TestPowerScopes(t *testing.T) {
 		{strings.Replace(powerFile, "base, exponent", "base int, exponent", 1), "exponent", "N"},
 		{strings.NewReplacer("base", "factor", "exponent", "count", "product", "acc").Replace(powerFile), "count", "N"},
 		{strings.ReplaceAll(powerFile, "exponent", "N"), "N", "M"},
+		{strings.Replace(powerFile, "exponent > 0", "0 < exponent", 1), "exponent", "N"},
+		{strings.Replace(powerFile, "exponent > 0", "exponent >= 1", 1), "exponent", "N"},
+		{strings.Replace(powerFile, "exponent > 0", "1 <= exponent", 1), "exponent", "N"},
 	} {
 		t.Run(tc.exponent, func(t *testing.T) {
 			report, _ := analyzeSource(t, tc.src)
@@ -75,6 +78,10 @@ func TestPowerRefusals(t *testing.T) {
 		{"threshold", "exponent > 0", "exponent > 1"},
 		{"guard operand", "exponent > 0", "base > 0"},
 		{"global guard", "exponent > 0", "other > 0"},
+		{"zero inclusive", "exponent > 0", "0 <= exponent"},
+		{"below one", "exponent > 0", "1 < exponent"},
+		{"not zero", "exponent > 0", "exponent != 0"},
+		{"parenthesized", "exponent > 0", "(exponent) > 0"},
 		{"else", "*= base }", "*= base } else { product = 2 }"},
 		{"shadow", "if exponent", "if product := 2; exponent"},
 		{"parity test", "&1 == 1", "&1 != 1"},
