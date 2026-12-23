@@ -8,16 +8,47 @@ import (
 	"github.com/hirebrianm/gobigo/internal/workflow"
 )
 
+// skipSearchCase is one parameter pair of the indexed first-match skip scan the
+// shared workflow runs, and the size definition its counted statements state.
+// Every case keeps the input parameter named n, so the size symbol is m in all
+// of them and only the size's unit differs.
+type skipSearchCase struct {
+	name      string
+	signature string
+	size      string
+}
+
 // TestSkipSearchStatementCounts covers a CRLF first-match scan whose guard skips
-// non-matches with continue: on a first hit at k the skip runs k times, on a miss
-// it runs for the whole scan, and an empty slice skips none (0).
+// non-matches with continue, over the int pair and both byte forms: on a first
+// hit at k the skip runs k times, on a miss the guard makes m comparisons but
+// the loop guard still evaluates m + 1 times, and an empty input skips none (0).
+// Every counted statement states the scan's size taken at loop entry: the int
+// pair in elements, both byte forms in bytes.
 func TestSkipSearchStatementCounts(t *testing.T) {
+	for _, testCase := range []skipSearchCase{
+		{name: "int slice", signature: "n []int, key int", size: "m = len(n)"},
+		{name: "byte slice", signature: "n []byte, key byte", size: "m = len(n) in bytes"},
+		{name: "string", signature: "n string, key byte", size: "m = len(n) in bytes"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			checkSkipSearchStatementCounts(t, testCase)
+		})
+	}
+}
+
+// checkSkipSearchStatementCounts runs the whole statement-level workflow for one
+// skip scan case: annotate, check the counted statements' conditional counts and
+// their size, downgrade to blocks, restore statements twice, and strip back to
+// the exact original bytes.
+func checkSkipSearchStatementCounts(t *testing.T, testCase skipSearchCase) {
+	t.Helper()
 	fixture := strings.Join([]string{
 		"package main",
 		"",
-		// Human comment preserved through annotate and strip.
-		"// Human comment.",
-		"func Find(n []int, key int) int {",
+		// Human comment preserved through annotate and strip; the multibyte text
+		// keeps the byte-exact strip check honest across encodings.
+		"// Human comment: naïve café — 進歩.",
+		"func Find(" + testCase.signature + ") int {",
 		"\tfor i := 0; i < len(n); i++ {",
 		"\t\tif key != n[i] {",
 		"\t\t\tcontinue",
@@ -32,8 +63,21 @@ func TestSkipSearchStatementCounts(t *testing.T) {
 
 	requireClean(t, runAnnotate(t, dir, "skip.go", annotationplan.Statements, false))
 	published := get(t, path)
+	// Every counted statement carries the scan's own size taken at loop entry:
+	// the loop, its guard, the continue and the match return.
+	sizeField := "Input size: " + testCase.size + " at loop entry"
+	for _, needle := range []string{
+		"for i := 0; i < len(n); i++ {",
+		"if key != n[i] {",
+		"continue",
+		"return i",
+	} {
+		if above := commentsAbove(t, published, needle); !strings.Contains(above, sizeField) {
+			t.Errorf("%s annotation missing %q; got:\n%s", needle, sizeField, above)
+		}
+	}
 	// continue skips each non-match: at most m when the key is absent, zero when
-	// the slice is empty.
+	// the input is empty.
 	cont := commentsAbove(t, published, "continue")
 	for _, want := range []string{
 		"Executions: 0 to m (per execution)", "Cumulative time: O(m) (conditional)",
@@ -50,7 +94,7 @@ func TestSkipSearchStatementCounts(t *testing.T) {
 	if strings.Contains(cont, "Evaluations") {
 		t.Errorf("continue annotation must not carry Evaluations; got:\n%s", cont)
 	}
-	// A hit returns at most once per scan; zero when the slice is empty.
+	// A hit returns at most once per scan; zero when the input is empty.
 	match := commentsAbove(t, published, "return i")
 	for _, want := range []string{
 		"Executions: 0 if m = 0, otherwise 0 or 1 (per execution)", "Cumulative time: O(1) (conditional)",
