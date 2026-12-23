@@ -145,6 +145,7 @@ func (a *analyzer) integerLoopBound(loop ast.Stmt) (classification, bool) {
 		return classification{}, false
 	}
 	a.recordIntegerBodyWork(loop, proof.dimension)
+	a.recordIntegerGuardWork(loop, proof.dimension)
 	if proof.paired {
 		return linear(integerPairLoopEvidence(proof.dimension), proof.dimension,
 			integerLoopReason(proof.dimension)), true
@@ -171,6 +172,40 @@ func (a *analyzer) recordIntegerBodyWork(loop ast.Stmt, dimension Dimension) {
 		Count:      dimension.Symbol,
 		Certainty:  CertaintyEstablished,
 		Evidence:   integerBodyWorkEvidence(dimension.Symbol),
+	}
+}
+
+// recordIntegerGuardWork records the cumulative work of the condition expression of a
+// proved integer traversal written as a for statement, keyed by that expression's own
+// node, and records it on no other node.
+//
+// The strict comparison is evaluated once before every body entry and once more when it
+// fails, so over one entry the count is the mathematical N + 1 — the sum the guard
+// performs in the mathematics of the loop, never a machine addition — and one even when
+// the limit is nonpositive and the loop makes no passes. proveIntegerTraversal has
+// already established the exact pass count, and the gate here is the condition's own
+// constant per-evaluation cost: a condition the rules cannot settle at a constant earns
+// no record. A range loop has no condition of its own, so no guard is synthesized for
+// one, and the initializer and the post statement carry no record either.
+func (a *analyzer) recordIntegerGuardWork(loop ast.Stmt, dimension Dimension) {
+	forStmt, ok := loop.(*ast.ForStmt)
+	if !ok {
+		return
+	}
+	condition := forStmt.Cond
+	if !constantPerExecution(a.classifyExpr(condition)) {
+		return
+	}
+	a.cumulative[condition] = &Cumulative{
+		Loop:       a.nodes[loop].Range.Start.Line,
+		Over:       CumulativeInteger,
+		Scope:      cumulativeScope(CumulativeInteger),
+		Dimension:  dimension,
+		Kind:       Theta,
+		Expression: "1 + " + dimension.Symbol,
+		Count:      dimension.Symbol + " + 1",
+		Certainty:  CertaintyEstablished,
+		Evidence:   integerGuardWorkEvidence(dimension.Symbol),
 	}
 }
 
@@ -320,6 +355,28 @@ func integerBodyWorkEvidence(symbol string) []string {
 			"no assumption, so one execution costs a fixed number of machine steps",
 		"the cumulative work is those per-execution costs taken over the exact count, so it is Θ(" + symbol +
 			") with no setup term and zero work where the limit is nonpositive",
+	}
+}
+
+// integerGuardWorkEvidence ties the traversal's exact guard evaluation count to the
+// condition expression's constant work per evaluation, one clause per fact.
+func integerGuardWorkEvidence(symbol string) []string {
+	return []string{
+		"the enclosing integer traversal is proved, so the exact number of condition evaluations one entry " +
+			"into that loop performs is established for that very loop",
+		"this comparison is evaluated once before every body entry and once more when it fails, for a total " +
+			"of " + symbol + " + 1 evaluations per entry into the loop",
+		"a positive limit ends the loop at the limit itself: the loop control counter reaches that limit " +
+			"exactly and is never advanced past it, so only that counter's increment is at stake and it " +
+			"cannot overflow even when the limit is the fixed-width integer's maximum value; this claim " +
+			"covers the loop control counter alone and says nothing about the body's own arithmetic",
+		"a nonpositive limit fails the initial check, so the loop control counter starts at zero and stays " +
+			"there while the loop makes no passes",
+		"the comparison's own inclusive time is an established unconditional Θ(1) bound with real evidence " +
+			"and no assumption, so one evaluation costs a fixed number of machine steps",
+		"the cumulative work is those per-execution costs taken over that count, so it is Θ(1 + " + symbol +
+			") and is never zero: a nonpositive limit still evaluates this comparison once and ends the " +
+			"loop",
 	}
 }
 

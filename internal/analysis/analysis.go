@@ -302,7 +302,8 @@ const (
 	// inside it may run fewer times.
 	CumulativeConditional
 	// CumulativeInteger is the one direct statement of a proved integer traversal's
-	// loop body, counted over one entry into that loop.
+	// loop body, and the condition expression of such a traversal written as a for
+	// statement, each counted over one entry into that loop.
 	CumulativeInteger
 )
 

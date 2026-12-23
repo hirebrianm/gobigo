@@ -751,9 +751,9 @@ func searchCaseEvidence(cases *analysis.SearchCases) []string {
 // does not answer.
 //
 // The kind the record's loop is over decides which shape of sentence renders it, and
-// for a halving record the target's own kind says whether the operation is the loop's
-// statement or its condition expression. No rendered figure is matched to decide
-// either.
+// where a loop's guard carries a record — a halving loop or a proved integer
+// traversal — the target's own kind says whether the operation is the loop's statement
+// or its condition expression. No rendered figure is matched to decide either.
 func cumulativeWork(res analysis.Result) string {
 	cumulative := res.Cumulative
 	switch cumulative.Over {
@@ -762,7 +762,7 @@ func cumulativeWork(res analysis.Result) string {
 	case analysis.CumulativeNested:
 		return nestedCumulativeWork(cumulative)
 	case analysis.CumulativeInteger:
-		return integerCumulativeWork(cumulative)
+		return integerCumulativeWork(res.Kind, cumulative)
 	}
 	if cumulative.Over == analysis.CumulativeConditional {
 		return conditionalBlockCumulativeWork(cumulative)
@@ -780,17 +780,38 @@ func cumulativeWork(res analysis.Result) string {
 		cumulative.Dimension.Definition)
 }
 
-// integerCumulativeWork counts one direct statement of a proved integer traversal.
+// integerCumulativeWork counts one direct statement of a proved integer traversal, or
+// — for a traversal written as a for statement — the loop's own condition expression.
 //
 // The count is the parameter's value clamped from below at zero, so a nonpositive
 // limit performs no body work at all and the cumulative figure is zero. The loop is
 // named by its own physical line, and the statement's own Θ(1) is named because the
-// cumulative figure is that cost taken over the count, not a replacement for it.
-func integerCumulativeWork(cumulative *analysis.Cumulative) string {
+// cumulative figure is that cost taken over the count, not a replacement for it. The
+// guard is the one operation whose figure does not stop at a nonpositive limit: it is
+// evaluated once before every body entry and once more when the loop ends, and the
+// final failed test is part of that exact count.
+func integerCumulativeWork(kind analysis.TargetKind, cumulative *analysis.Cumulative) string {
+	if kind == analysis.TargetExpression {
+		return integerGuardCumulativeWork(cumulative)
+	}
 	return fmt.Sprintf("%s(%s) over %s, the loop statement at line %d: this statement costs Θ(1) per "+
 		"execution and executes exactly %s times per entry into that loop, where %s is the integer "+
 		"parameter's value clamped from below at zero, so at a nonpositive limit it executes zero times "+
 		"and performs zero cumulative work",
+		cumulative.Kind, cumulative.Expression, cumulative.Scope, cumulative.Loop, cumulative.Count,
+		cumulative.Dimension.Definition)
+}
+
+// integerGuardCumulativeWork counts one proved integer traversal's condition
+// expression, the operation that runs once more than the body and once even when the
+// body never runs. The count is the mathematical N + 1, so the sentence names the
+// final failed test as part of it, and says what a nonpositive limit gives: one
+// evaluation and no passes.
+func integerGuardCumulativeWork(cumulative *analysis.Cumulative) string {
+	return fmt.Sprintf("%s(%s) over %s, the loop statement at line %d: this comparison costs Θ(1) per "+
+		"evaluation and runs exactly %s times per entry into that loop, including the final failed test, "+
+		"where %s is the integer parameter's value clamped from below at zero, so at a nonpositive limit "+
+		"the loop makes no passes and this comparison runs once",
 		cumulative.Kind, cumulative.Expression, cumulative.Scope, cumulative.Loop, cumulative.Count,
 		cumulative.Dimension.Definition)
 }

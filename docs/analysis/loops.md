@@ -221,6 +221,23 @@ figure is that cost taken over the count rather than a replacement for it. For
 cumulative work, while the function still takes `Θ(1 + N)`. The traversal states no
 separate iteration count and no space estimate.
 
+The condition expression of each proved form written as a `for` statement carries its
+own `cumulative work` record in `explain` as well, and only that explicit condition
+gets one. The strict comparison is evaluated once before every body entry and once
+more when it fails, so over one entry the count is the mathematical `N + 1` — never a
+machine sum — and the growth is `Θ(1 + N)` with no setup term. A positive limit ends
+the loop at the limit itself: the loop control counter reaches that limit exactly and
+is never advanced past it, so only that counter's increment is at stake and it cannot
+overflow even at the fixed-width integer's maximum; the claim covers the loop control
+counter alone and says nothing about the body's own arithmetic. A nonpositive limit
+fails the initial check: the counter starts at zero and stays there while the loop
+makes no passes, yet the comparison is still evaluated once. The guard's record is
+explain-only, the way the halving guard's is: a generated annotation never carries it,
+while the body statement's annotation keeps stating its own `Cumulative time` and
+`Executions` fields unchanged. An integer range has no condition of its own, so no
+guard record is synthesized for one, and no record lands on the initializer or the
+post statement.
+
 ### Byte validators under a fixed cap
 
 This rule proves constant time per call for a byte validator that refuses

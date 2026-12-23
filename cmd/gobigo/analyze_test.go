@@ -1272,6 +1272,80 @@ func Count(n int) int {
 	}
 }
 
+// TestExplainStatesAnIntegerTraversalGuardCumulativeWork covers the CLI presentation of
+// the condition expression of a proved integer traversal written as a for statement.
+//
+// Reasoning: the guard is the one operation whose figure does not stop at a nonpositive
+// limit, so its own explain line names the exact count N + 1 — evaluated once before
+// every body entry and once more for the final test that fails, and once even when the
+// loop makes no passes — beside the loop's own physical line and the clamped size, while
+// the body statement keeps its own figure and the loop statement carries none. The count
+// is the mathematical N + 1, never a machine sum, and the sentence says what a
+// nonpositive limit gives rather than leaving it to be recovered from the formula.
+func TestExplainStatesAnIntegerTraversalGuardCumulativeWork(t *testing.T) {
+	const src = `package demo
+
+func Count(n int) int {
+	c := 0
+	for i := 0; i < n; i++ {
+		c++
+	}
+	return c
+}
+`
+	workspace(t, map[string]string{"demo.go": src})
+	stdout, stderr, code := execute(t, "explain", "demo.go")
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	// The guard and the body each carry their own figure, and nothing else does:
+	// exactly two cumulative work lines in the whole report.
+	if count := strings.Count(stdout, "cumulative work:"); count != 2 {
+		t.Errorf("the cumulative work is stated %d times, want twice, once for the guard and once "+
+			"for the body:\n%s", count, stdout)
+	}
+	loop := lineOf(t, src, "for i := 0; i < n; i++ {")
+	guard := flatten(entryOf(t, stdout, fmt.Sprintf("expression, line %d:", loop)))
+	for _, phrase := range []string{
+		"cumulative work: Θ(1 + N)",
+		"over one entry into the enclosing integer traversal loop",
+		fmt.Sprintf("the loop statement at line %d", loop),
+		"this comparison costs Θ(1) per evaluation",
+		"runs exactly N + 1 times per entry into that loop",
+		"including the final failed test",
+		"N = max(0, n) is the integer parameter's value clamped from below at zero",
+		"at a nonpositive limit the loop makes no passes and this comparison runs once",
+	} {
+		if !strings.Contains(guard, phrase) {
+			t.Errorf("the guard entry does not state %q:\n%s", phrase, guard)
+		}
+	}
+	// The body statement keeps its own figure, its own count and its own Θ(1).
+	bodyEntry := flatten(entryOf(t, stdout, fmt.Sprintf("statement, line %d:3:", lineOf(t, src, "c++"))))
+	for _, phrase := range []string{
+		"cumulative work: Θ(N)",
+		"executes exactly N times per entry into that loop",
+	} {
+		if !strings.Contains(bodyEntry, phrase) {
+			t.Errorf("the body entry does not state %q:\n%s", phrase, bodyEntry)
+		}
+	}
+	// The loop statement carries no figure of its own: the guard's belongs to the
+	// comparison and the body's to the statement.
+	loopEntry := flatten(entryOf(t, stdout, fmt.Sprintf("statement, line %d:", loop)))
+	if strings.Contains(loopEntry, "cumulative work:") || strings.Contains(loopEntry, "body entries:") {
+		t.Errorf("the loop entry states a figure the guard and the body own:\n%s", loopEntry)
+	}
+	// The summary command states none of it either.
+	summary, summaryErr, summaryCode := execute(t, "analyze", "demo.go")
+	if summaryCode != exitSuccess {
+		t.Fatalf("analyze exit code = %d, want %d (stderr %q)", summaryCode, exitSuccess, summaryErr)
+	}
+	if strings.Contains(summary, "cumulative work:") {
+		t.Errorf("the summary reports a cumulative figure:\n%s", summary)
+	}
+}
+
 // TestExplainStatesNoCumulativeWorkForARefusedIntegerLoop covers the CLI side of a
 // refusal: a loop the integer proof does not admit states no cumulative figure.
 //

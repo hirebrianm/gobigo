@@ -266,8 +266,12 @@ Consequences the analyzer must respect:
   integer traversal keeps `at loop entry` even when its loop is written `for range n`: `for range n { c++ }` over a
   zero-initialized counter states `Input size: N = max(0, n) at loop entry`, `Cumulative time: Θ(N)` and
   `Executions: N (per execution)` on its one body statement, and a nonpositive `n` runs the body zero times for zero
-  cumulative work. No physical line number appears in a generated annotation; the terminal report names the loop by
-  its own position. The statement's `Time` stays its own `Θ(1)`,
+  cumulative work. The condition of a proved traversal written as a `for` statement is evaluated `N + 1` times over
+  one entry — once before every body entry and once more for the test that fails, and once even for a nonpositive
+  `n` — but that figure is explain-only: the guard is an expression and carries no annotation field, exactly as the
+  halving guard's does not, and no record lands on the initializer or the post statement. No physical line number
+  appears in a generated annotation; the terminal report names the loop by its own position. The statement's `Time`
+  stays its own `Θ(1)`,
   the loop keeps its own bound with its setup and control included, and the enclosing declaration keeps its own bound,
   so no cost is counted twice. A cumulative total is scoped to one entry into that loop and says nothing about how
   many times the enclosing invocation reaches it; nothing outside a proved body — no other statement, no expression,
