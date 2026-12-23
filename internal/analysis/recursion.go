@@ -10,6 +10,7 @@ import (
 const (
 	recursionBase = "0"
 	recursionOne  = "1"
+	recursionTwo  = "2"
 )
 
 // recursionFacts lets time and storage use the same shape without deriving either cost from the other.
@@ -122,15 +123,16 @@ func (a *analyzer) recursionSignatureFor(declaration *ast.FuncDecl,
 	return parameter, function, true
 }
 
-// recursionGuardReturns requires if n <= 1 with a single literal return and no initializer or else.
+// recursionGuardReturns requires the base guard in any of its four spellings with a
+// single literal return and no initializer or else.
 func (a *analyzer) recursionGuardReturns(statement ast.Stmt, parameter *types.Var, growth Growth) bool {
 	branch, ok := statement.(*ast.IfStmt)
 	if !ok || branch.Init != nil || branch.Else != nil {
 		return false
 	}
 	condition, ok := branch.Cond.(*ast.BinaryExpr)
-	if !ok || condition.Op != token.LEQ || !isIntegerLiteral(condition.Y, halvingGuard) ||
-		a.objectOf(condition.X) != parameter || branch.Body == nil || len(branch.Body.List) != 1 {
+	if !ok || !a.atMostOneGuard(condition, parameter) ||
+		branch.Body == nil || len(branch.Body.List) != 1 {
 		return false
 	}
 	closing, ok := branch.Body.List[0].(*ast.ReturnStmt)
@@ -140,6 +142,27 @@ func (a *analyzer) recursionGuardReturns(statement ast.Stmt, parameter *types.Va
 
 	return isIntegerLiteral(closing.Results[0], recursionBase) ||
 		(growth == GrowthLinear && isIntegerLiteral(closing.Results[0], recursionOne))
+}
+
+// atMostOneGuard reports whether one condition is the recursion's base guard in any of
+// its four spellings: `n <= 1`, `1 >= n`, `n < 2` and `2 > n`. All four admit exactly
+// the values at or below one for an int or a uint, so they all state the same base case.
+// The threshold must be the exact bare literal `1` or `2` each spelling is written with;
+// a named constant, a different variable, a shadowed copy and any other comparison are
+// refused, however close they read to one of the four.
+func (a *analyzer) atMostOneGuard(condition *ast.BinaryExpr, parameter *types.Var) bool {
+	switch condition.Op {
+	case token.LEQ:
+		return a.objectOf(condition.X) == parameter && isIntegerLiteral(condition.Y, recursionOne)
+	case token.GEQ:
+		return a.objectOf(condition.Y) == parameter && isIntegerLiteral(condition.X, recursionOne)
+	case token.LSS:
+		return a.objectOf(condition.X) == parameter && isIntegerLiteral(condition.Y, recursionTwo)
+	case token.GTR:
+		return a.objectOf(condition.Y) == parameter && isIntegerLiteral(condition.X, recursionTwo)
+	default:
+		return false
+	}
 }
 
 // recursionGrowth checks a direct self-call on the same parameter by object identity and

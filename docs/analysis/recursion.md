@@ -237,12 +237,18 @@ Zero and one stop at the guard, a negative input never reaches the shift, and th
 the source carries instead of a division it does not, and claims no `int`-specific range
 behaviour.
 
-The guard `n <= 1` is required even for `uint`, and the shift rule stops at this shape. A
-zero guard with a shift stays unknown, because a right shift of a negative `int` can leave
-it at `-1` forever. Division, decrement and the signed zero-guard recursion stay `int`-only,
-so the `uint` forms of `n/2`, `n-1` and `n == 0` are unknown, a mixed `int`/`uint`
-signature is unknown, and a shift by another count, a left shift, a named constant and a
-shadowed operand fall outside the rule as they do for the division.
+The base guard may be written `n <= 1`, `1 >= n`, `n < 2` or `2 > n`, and one of these four
+spellings is required even for `uint`: all four admit exactly the values at or below one, so
+they all state the same base case, the same counts and the same bound, and the evidence names
+the mathematical condition rather than one spelling of it. Only the exact bare `1` or `2`
+literal each spelling is written with qualifies; a named constant, a different variable and
+any other comparison fall outside the rule. The shift rule stops at this shape. A zero guard
+with a shift stays unknown, because a right shift of a negative `int` can leave it at `-1`
+forever. Division,
+decrement and the signed zero-guard recursion stay `int`-only, so the `uint` forms of `n/2`,
+`n-1` and `n == 0` are unknown, a mixed `int`/`uint` signature is unknown, and a shift by
+another count, a left shift, a named constant and a shadowed operand fall outside the rule as
+they do for the division.
 
 This excerpt comes from `gobigo analyze recursion.go`.
 
@@ -287,9 +293,9 @@ sum.go
 ```
 
 The same rule covers a base of `0` or `1` and a final step of `n + F(n-1)`, `1 + F(n-1)`
-or `n * F(n-1)`. The guard must be `n <= 1` and `F` must resolve to this function.
-As with halving, the bound applies to the declaration alone. Two recursive calls,
-mutual recursion and arbitrary helpers need separate proofs.
+or `n * F(n-1)`. The guard must be one of `n <= 1`, `1 >= n`, `n < 2` and `2 > n`, and `F`
+must resolve to this function. As with halving, the bound applies to the declaration alone.
+Two recursive calls, mutual recursion and arbitrary helpers need separate proofs.
 
 ### Stopping at zero
 
@@ -329,8 +335,9 @@ The same argument applies to `func Bits(n int) int` with a guard that
 returns `0` when `n == 0` and a final `return 1 + Bits(n/2)`. Both forms
 require a single direct self-call. Shifting a negative integer to the right
 can leave it at `-1` forever, so the proof requires division by two. One halving
-recursion above admits a right shift only behind the `n <= 1` guard, where no
-negative value reaches it.
+recursion above admits a right shift only behind the `n <= 1` base guard and the
+three spellings equivalent to it, where no negative value reaches it; a
+shift behind a zero guard stays unknown.
 
 ## Cost across a sequence
 

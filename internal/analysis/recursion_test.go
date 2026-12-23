@@ -1,6 +1,7 @@
 package analysis_test
 
 import (
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -578,5 +579,117 @@ func Odd(n int) int {
 		if result := declarationOf(t, report, name); result.Time.Supported() {
 			t.Errorf("%s earned a bound: %s\n%s", name, describeBound(result), result.Reason)
 		}
+	}
+}
+
+// TestEquivalentBaseGuardsStateTheSameRecursion covers the four spellings of the base
+// guard, `n <= 1`, `1 >= n`, `n < 2` and `2 > n`, over each step the rule admits: int
+// division, int and uint right shift, and int decrement.
+//
+// Reasoning: all four spellings admit exactly the values at or below one for an int or a
+// uint, so each states the same base case and the same recurrence as the shape it is
+// compared against. The comparison is the verified canonical result of the same function
+// written with the reference spelling: the same bound, the same size and the same frames.
+// Signature, base case and step are held fixed in every case, so any difference between a
+// spelling and its canonical result could only come from the guard itself.
+func TestEquivalentBaseGuardsStateTheSameRecursion(t *testing.T) {
+	decrement := "package demo\n\n" + wrapRecursion("Depth(n int) int",
+		"if n <= 1 {\n\t\treturn 1\n\t}\n\treturn n + Depth(n-1)")
+	canonicals := []struct {
+		label     string
+		canonical string
+	}{
+		{"int division", recursionFixture},
+		{"int shift", shiftFixture},
+		{"uint shift", uintShiftFixture},
+		{"int decrement", decrement},
+	}
+	for _, testCase := range canonicals {
+		t.Run(testCase.label, func(t *testing.T) {
+			canonicalReport, _ := analyzeSource(t, testCase.canonical)
+			canonical := resultAt(t, canonicalReport, testCase.canonical, "func ")
+			if !canonical.Time.Supported() || canonical.Space == nil || canonical.Space.Stack == nil {
+				t.Fatalf("the canonical shape states no bound or no stack: %s", dumpResults(canonicalReport))
+			}
+			for _, guard := range []string{"n <= 1", "1 >= n", "n < 2", "2 > n"} {
+				t.Run(guard, func(t *testing.T) {
+					src := strings.Replace(testCase.canonical, "n <= 1", guard, 1)
+					report, _ := analyzeSource(t, src)
+					got := resultAt(t, report, src, "func ")
+					if !got.Time.Supported() {
+						t.Fatalf("the spelling states no bound: %s\n%s", dumpResults(report), src)
+					}
+					if got.Space == nil || got.Space.Stack == nil {
+						t.Fatalf("the spelling states no space record or no stack: %s", dumpResults(report))
+					}
+					if !reflect.DeepEqual(got.Time, canonical.Time) {
+						t.Errorf("time = %+v, want the canonical %+v", got.Time, canonical.Time)
+					}
+					if !reflect.DeepEqual(*got.Space, *canonical.Space) {
+						t.Errorf("space = %+v, want the canonical %+v", got.Space, canonical.Space)
+					}
+				})
+			}
+		})
+	}
+}
+
+// TestEquivalentGuardRefusalsStayUnknown covers the guards near the four spellings.
+//
+// Reasoning: each case is a single difference from the reference shape — a comparison
+// that admits the wrong side of the guard, a threshold one value or one literal off, a
+// guard over another object, a threshold that is a name rather than the literal, or an
+// unsigned step the proof reserves for int — so an acceptance would have to rest on the
+// spelling rather than on the proof. Every refused declaration stays unknown and states
+// no recursive storage.
+func TestEquivalentGuardRefusalsStayUnknown(t *testing.T) {
+	cases := map[string]refusal{
+		"a wrong polarity":        {body: with("n >= 2")},
+		"a reversed loop guard":   {body: with("1 < n")},
+		"an off-by-one threshold": {body: with("2 >= n")},
+		"a guard over a package variable": {
+			preamble:  "var n int\n\n",
+			signature: "Depth(other int) int",
+			body:      "if n < 2 {\n\t\treturn 0\n\t}\n\treturn 1 + Depth(other/2)",
+		},
+		"a named threshold": {
+			preamble: "const two = 2\n\n",
+			body:     "if n < two {\n\t\treturn 0\n\t}\n\treturn 1 + Depth(n/2)",
+		},
+		"a uint division under a new guard": {
+			signature: "Depth(n uint) uint",
+			body:      "if 2 > n {\n\t\treturn 0\n\t}\n\treturn 1 + Depth(n/2)",
+		},
+		"a uint decrement under a new guard": {
+			signature: "Depth(n uint) uint",
+			body:      "if n < 2 {\n\t\treturn 1\n\t}\n\treturn n + Depth(n-1)",
+		},
+	}
+	for label, testCase := range cases {
+		t.Run(label, func(t *testing.T) {
+			signature, body := testCase.signature, testCase.body
+			if signature == "" {
+				signature = "Depth(n int) int"
+			}
+			if body == "" {
+				body = recursionBody
+			}
+			source := "package demo\n\n" + testCase.preamble + wrapRecursion(signature, body)
+			report, _ := analyzeSource(t, source)
+			result := resultAt(t, report, source, "func ")
+			if result.Time.Supported() {
+				t.Errorf("refused shape earned a bound: %s\n%s", describeBound(result), source)
+			}
+			if result.Reason == "" {
+				t.Error("refused declaration carries no reason")
+			}
+			if space := result.Space; space != nil && space.Stack != nil {
+				t.Errorf("refused shape states a recursive stack measure:\n%s", dumpResults(report))
+			}
+			if report.IllTyped {
+				t.Errorf("the case is ill typed, so the refusal is not the shape alone:\n%v",
+					report.TypeErrors)
+			}
+		})
 	}
 }
