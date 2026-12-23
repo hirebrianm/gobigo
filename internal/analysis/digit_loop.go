@@ -124,14 +124,24 @@ func (a *analyzer) digitCountStep(statement ast.Stmt, accumulator *types.Var) bo
 	return ok && increment.Tok == token.INC && a.objectOf(increment.X) == accumulator
 }
 
-// shiftStep accepts only the compound right shift of the parameter by the bare literal one.
+// shiftStep accepts only the parameter's own right shift by the bare literal one, written
+// either as the compound n >>= 1 or as the plain assignment n = n >> 1 with the same
+// parameter on both sides.
 func (a *analyzer) shiftStep(statement ast.Stmt, parameter *types.Var) bool {
 	assign, ok := statement.(*ast.AssignStmt)
-	if !ok || assign.Tok != token.SHR_ASSIGN || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 ||
+	if !ok || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 ||
 		a.objectOf(assign.Lhs[0]) != parameter {
 		return false
 	}
-	return isIntegerLiteral(assign.Rhs[0], "1")
+	if assign.Tok == token.SHR_ASSIGN {
+		return isIntegerLiteral(assign.Rhs[0], "1")
+	}
+	if assign.Tok != token.ASSIGN {
+		return false
+	}
+	shift, ok := assign.Rhs[0].(*ast.BinaryExpr)
+	return ok && shift.Op == token.SHR && a.objectOf(shift.X) == parameter &&
+		isIntegerLiteral(shift.Y, "1")
 }
 
 func (a *analyzer) radixStep(statement ast.Stmt, parameter *types.Var) (string, bool) {

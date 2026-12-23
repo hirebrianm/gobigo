@@ -77,6 +77,7 @@ func Shifted(n int) int { limit := n; total := 0; for limit > 0 { total++; limit
 func ShiftShadow(n int) int { total := 0; for n > 0 { total++; n := n; n >>= 1 }; return total }
 func ShiftConstOne(n int) int { total := 0; for n > 0 { total++; n >>= radixOne }; return total }
 func ShiftSpelled(n int) int { total := 0; for n > 0 { total++; n = n >> 1 }; return total }
+func ShiftForeignSource(n int) int { total := 0; for n > 0 { total++; n = other >> 1 }; return total }
 func ShiftLeft(n int) int { total := 0; for n > 0 { total++; n <<= 1 }; return total }
 func ShiftTyped(n MyInt) int { total := 0; for n > 0 { total++; n >>= 1 }; return total }
 func ShiftExtra(n int) int { total := 0; for n > 0 { total++; n >>= 1; total++ }; return total }
@@ -95,6 +96,7 @@ func TestDigitLoopIsLogarithmicInBothScopes(t *testing.T) {
 		{"func BitLength", "for n > 0 { total++; n >>= 1 }", digitBound, "N = max(1, n)"},
 		{"func BitRenamed", "for count > 0 { bits++; count >>= 1 }", digitBound, "N = max(1, count)"},
 		{"func OwnsBits", "for N > 0 { bits++; N >>= 1 }", digitOccupiedKey, "M = max(1, N)"},
+		{"func ShiftSpelled", "for n > 0 { total++; n = n >> 1 }", digitBound, "N = max(1, n)"},
 	} {
 		declaration := findResult(t, report, digitFile, analysis.TargetFunction, want.declaration)
 		loop := findResult(t, report, digitFile, analysis.TargetStatement, want.loop)
@@ -146,6 +148,7 @@ func TestBitCountEvidenceNamesTheOperations(t *testing.T) {
 		{"func BitLength", "for n > 0 { total++; n >>= 1 }"},
 		{"func BitRenamed", "for count > 0 { bits++; count >>= 1 }"},
 		{"func OwnsBits", "for N > 0 { bits++; N >>= 1 }"},
+		{"func ShiftSpelled", "for n > 0 { total++; n = n >> 1 }"},
 	} {
 		check(pair[0], findResult(t, report, digitFile, analysis.TargetFunction, pair[0]))
 		check(pair[1], findResult(t, report, digitFile, analysis.TargetStatement, pair[1]))
@@ -163,7 +166,7 @@ func TestDigitLoopRefusalsStayUnknown(t *testing.T) {
 		"func ForeignGuard", "func Signed", "func Shadowed", "func WrongReturn", "func Broken",
 		"func ShiftSum", "func ShiftGuard", "func ShiftOne", "func ShiftOrder", "func ShiftTwo",
 		"func ShiftOther", "func Shifted", "func ShiftTyped", "func ShiftExtra", "func ShiftBroken",
-		"func ShiftShadow", "func ShiftConstOne", "func ShiftSpelled", "func ShiftLeft",
+		"func ShiftShadow", "func ShiftConstOne", "func ShiftForeignSource", "func ShiftLeft",
 	} {
 		result := findResult(t, report, digitFile, analysis.TargetFunction, anchor)
 		if result == nil {
@@ -182,6 +185,8 @@ func TestDigitLoopRefusalsStayUnknown(t *testing.T) {
 		"for n > 0 { total += n % 2; n >>= 1 }", "for n > 0 { n >>= 1; total++ }",
 		"for n > 0 { total++; n >>= 2 }", "for n > 0 { total++; other >>= 1 }",
 		"for limit > 0 { total++; limit >>= 1 }", "for n > 1 { total++; n >>= 1 }",
+		"for n > 0 { total++; n = other >> 1 }", "for n > 0 { total++; n <<= 1 }",
+		"for n > 0 { total++; n >>= radixOne }",
 	} {
 		loop := findResult(t, report, digitFile, analysis.TargetStatement, anchor)
 		if loop == nil {

@@ -112,7 +112,8 @@ and local accumulator as shown. This rule makes no exact halving count or storag
 The rule also recognizes a count-first bit-length loop, which keeps the same shape as the digit
 form: one `int` parameter, a fresh `int` accumulator, the loop and a direct return of that
 accumulator. It accepts exactly `for n > 0 { count++; n >>= 1 }` under any parameter and
-accumulator names:
+accumulator names, with the right shift written either as the compound `n >>= 1` or as the plain
+assignment `n = n >> 1`:
 
 ```go
 package demo
@@ -127,9 +128,10 @@ func BitLength(n int) int {
 }
 ```
 
-Only the compound `>>=` by the bare literal 1 counts; `n >>= 2`, a left shift, the spelled-out
-`n = n >> 1`, a named constant and a shadowed copy of the parameter fall outside this rule, as does
-a counter advanced by a sum such as `count += n % 2` instead of a bare `count++`. The body never
+The shift must move the same parameter right by the bare literal 1, written either as the compound
+`n >>= 1` or as the assignment `n = n >> 1`; `n >>= 2`, a left shift, a shift of a different object,
+a named constant and a shadowed copy of the parameter fall outside this rule, as does a counter
+advanced by a sum such as `count += n % 2` instead of a bare `count++`. The body never
 runs for `n <= 0` and runs exactly once at `n = 1`, unlike the exact-halving guard `n > 1` above,
 which runs zero times at one; `n = 2` and `n = 3` each run twice and `n = 4` runs three times,
 because a positive one-bit shift strictly decreases toward zero. GoBigO proves Θ(1 + log₂ N) per
