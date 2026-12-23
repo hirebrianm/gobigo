@@ -139,6 +139,45 @@ func TestIndexedSumRefusalsStayUnknown(t *testing.T) {
 	}
 }
 
+// TestIndexedSumGuardSpelling covers the indexed sum header's strict comparison in its
+// two spellings, against the canonical control and the near misses beside them.
+//
+// Reasoning: `i < len(xs)` and `len(xs) > i` test the same strict upper bound, so both
+// spellings prove the same conditional Θ(1 + n) with the same dimension and precondition.
+func TestIndexedSumGuardSpelling(t *testing.T) {
+	for _, testCase := range []struct {
+		loop string
+		want string
+	}{
+		{"for i := 0; i < len(xs); i++ { total += xs[i] }", "Θ(1 + n)/conditional"},
+		{"for i := 0; len(xs) > i; i++ { total += xs[i] }", "Θ(1 + n)/conditional"},
+		{"for i := 0; len(xs) >= i; i++ { total += xs[i] }", boundUnknown},
+		{"for i := 0; len(xs) < i; i++ { total += xs[i] }", boundUnknown},
+		{"for i := 0; i <= len(xs); i++ { total += xs[i] }", boundUnknown},
+		{"for i := 0; len(other) > i; i++ { total += xs[i] }", boundUnknown},
+	} {
+		src := decl("var other []int",
+			"func Sum(xs []int) int { total := 0; "+testCase.loop+"; return total }")
+		report, _ := analyzeSource(t, src)
+		for _, scope := range []struct {
+			name   string
+			result analysis.Result
+		}{
+			{"declaration", wantResult(t, report, src, analysis.TargetFunction, "func Sum(")},
+			{"loop", loopResultAt(t, report, src, "func Sum(")},
+		} {
+			if got := describeBound(scope.result); got != testCase.want {
+				t.Errorf("%s %s: bound = %s, want %s\n  reason: %s",
+					testCase.loop, scope.name, got, testCase.want, scope.result.Reason)
+			}
+			if testCase.want != boundUnknown && len(scope.result.Time.Assumptions) != 1 {
+				t.Errorf("%s %s: assumptions = %v, want exactly one built-in precondition",
+					testCase.loop, scope.name, scope.result.Time.Assumptions)
+			}
+		}
+	}
+}
+
 func TestIndexedSumIsNeverAConstantWrapper(t *testing.T) {
 	report, _ := analyzeSource(t, indexedSumFile)
 	if got := describeBound(resultAt(t, report, indexedSumFile, "func Wrapper(")); got != boundUnknown {

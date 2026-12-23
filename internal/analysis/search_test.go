@@ -152,6 +152,68 @@ func TestFirstIndexScanSeparatesTheTwoWorstPaths(t *testing.T) {
 	}
 }
 
+// TestScanHeaderAcceptsBothStrictSpellings covers the indexed scan header's strict
+// comparison in its two spellings, against the canonical control and the near misses
+// beside them.
+//
+// Reasoning: `i < len(values)` and `len(values) > i` test the same strict upper bound,
+// so both spellings prove the same two cases with the same size, len assumption and
+// first-match work.
+func TestScanHeaderAcceptsBothStrictSpellings(t *testing.T) {
+	for _, testCase := range []struct {
+		guard string
+		want  bool
+	}{
+		{"for i := 0; i < len(values); i++ {", true},
+		{"for i := 0; len(values) > i; i++ {", true},
+		{"for i := 0; len(values) >= i; i++ {", false},
+		{"for i := 0; i <= len(values); i++ {", false},
+		{"for i := 0; len(values) < i; i++ {", false},
+		{"for i := 0; i > len(values); i++ {", false},
+	} {
+		src := strings.Replace(scanFixture(), scanLoop, testCase.guard, 1)
+		report, _ := analyzeSource(t, src)
+		declaration := resultAt(t, report, src, "func FirstIndex(")
+		if !testCase.want {
+			if declaration.Search != nil || declaration.Time.Supported() {
+				t.Errorf("%s admitted the scan: %s", testCase.guard, describeBound(declaration))
+			}
+			continue
+		}
+		cases := declaration.Search
+		if cases == nil {
+			t.Fatalf("%s: the declaration carries no cases:\n%s", testCase.guard, dumpResults(report))
+		}
+		if cases.Size.Symbol != "n" || cases.Certainty != analysis.CertaintyConditional ||
+			len(cases.Assumptions) != 1 || cases.Assumptions[0] != scanLenPrecondition {
+			t.Errorf("%s: size = %+v, certainty = %v, assumptions = %v",
+				testCase.guard, cases.Size, cases.Certainty, cases.Assumptions)
+		}
+		if cases.Best.Expression != "1" || cases.Worst.Expression != "1 + n" {
+			t.Errorf("%s: cases = %q and %q, want 1 and 1 + n",
+				testCase.guard, cases.Best.Expression, cases.Worst.Expression)
+		}
+		// The first-match work stays with the reversed header, over the same size.
+		work := resultAt(t, report, src, testCase.guard).FirstMatchWork()
+		if work == nil {
+			t.Fatalf("%s: the loop carries no statement counts:\n%s", testCase.guard, dumpResults(report))
+		}
+		if work.Size != cases.Size {
+			t.Errorf("%s: counts state %+v, want the pair's %+v", testCase.guard, work.Size, cases.Size)
+		}
+	}
+
+	// The reversed header rests on the same built-in len, so a shadowed len refuses it too.
+	src := strings.Replace(
+		scanFixture(replace("package demo", "package demo\n\nfunc len(values []int) int { return 0 }")),
+		scanLoop, "for i := 0; len(values) > i; i++ {", 1)
+	report, _ := analyzeSource(t, src)
+	declaration := resultAt(t, report, src, "func FirstIndex(")
+	if declaration.Search != nil || declaration.Time.Supported() {
+		t.Errorf("the shadowed len admitted the reversed guard: %s", describeBound(declaration))
+	}
+}
+
 // TestFirstIndexScanStatesCasesOnTheDeclarationAlone covers where the record may sit.
 //
 // Reasoning: the two cases are facts about one invocation of one declaration. Every

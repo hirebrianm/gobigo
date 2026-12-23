@@ -196,6 +196,45 @@ func TestFixedCountLoopRefusalsKeepTheOrdinaryReason(t *testing.T) {
 	}
 }
 
+// TestFixedCountGuardSpelling covers the fixed-count header's strict comparison in its
+// two spellings, against the canonical control, the zero and one boundaries and the
+// near misses beside them.
+//
+// Reasoning: `i < 12` and `12 > i` test the same strict upper bound, so both spellings
+// prove the same constant number of passes.
+func TestFixedCountGuardSpelling(t *testing.T) {
+	for _, testCase := range []struct {
+		loop string
+		want string
+	}{
+		{"for i := 0; i < 12; i++ { total += i }", establishedBound},
+		{"for i := 0; 12 > i; i++ { total += i }", establishedBound},
+		{"for i := 0; 0 > i; i++ { total += i }", establishedBound},
+		{"for i := 0; 1 > i; i++ { total += i }", establishedBound},
+		{"for i := 0; 12 >= i; i++ { total += i }", boundUnknown},
+		{"for i := 0; Max > i; i++ { total += i }", boundUnknown},
+	} {
+		src := decl("const Max = 4", "func Fixed() int { total := 0; "+testCase.loop+"; return total }")
+		report, _ := analyzeSource(t, src)
+		scopes := []struct {
+			name   string
+			result analysis.Result
+		}{
+			{"declaration", wantResult(t, report, src, analysis.TargetFunction, "func Fixed")},
+			{"loop", wantResult(t, report, src, analysis.TargetStatement, "for i := 0;")},
+		}
+		for _, scope := range scopes {
+			if got := describeBound(scope.result); got != testCase.want {
+				t.Errorf("%s %s: bound = %s, want %s\n  reason: %s",
+					testCase.loop, scope.name, got, testCase.want, scope.result.Reason)
+			}
+			if testCase.want != boundUnknown && len(scope.result.Time.Evidence) == 0 {
+				t.Errorf("%s %s: a supported bound carries no evidence", testCase.loop, scope.name)
+			}
+		}
+	}
+}
+
 func TestIntegerRangeTime(t *testing.T) {
 	const header = `package demo
 const Max = 4

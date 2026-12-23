@@ -35,6 +35,9 @@ func Renamed(count int) int { sum := 0; for step := 0; step < count; step++ { su
 func OwnsN(N int) int { c := 0; for i := 0; i < N; i++ { c++ }; return c }
 func ConditionedN(N int) int { i := 0; for i < N { i++ }; return i }
 
+func CountedGreater(n int) int { c := 0; for i := 0; n > i; i++ { c++ }; return c }
+func ConditionedGreater(n int) int { i := 0; for n > i { i++ }; return i }
+
 func Second(n int, m int) int { c := 0; for i := 0; i < n; i++ { c++ }; return c }
 func Grouped(n, m int) int { c := 0; for i := 0; i < n; i++ { c++ }; return c }
 func Variadic(n ...int) int { c := 0; for i := 0; i < len(n); i++ { c++ }; return c }
@@ -77,6 +80,11 @@ func ConditionedAdd(n int) int { c := 0; for c < n { c += 1 }; return c }
 func ConditionedDecrement(n int) int { c := 0; for c < n { c-- }; return c }
 func ConditionedOther(n int) int { c := 0; for c < n { other++ }; return c }
 func ConditionedReversed(n int) int { c := 0; for n < c { c++ }; return c }
+func CountedCeiled(n int) int { c := 0; for i := 0; n >= i; i++ { c++ }; return c }
+func CountedSwapped(n int) int { c := 0; for i := 0; i > n; i++ { c++ }; return c }
+func ConditionedCeiled(n int) int { i := 0; for n >= i { i++ }; return i }
+func ConditionedSwapped(n int) int { i := 0; for i > n { i++ }; return i }
+func ConditionedAlien(n int) int { c := 0; for other > c { c++ }; return c }
 `
 
 func TestIntegerTraversalIsLinearInBothScopes(t *testing.T) {
@@ -96,6 +104,8 @@ func TestIntegerTraversalIsLinearInBothScopes(t *testing.T) {
 			"N = max(0, count)"},
 		{"func OwnsN", "for i := 0; i < N; i++ { c++ }", occupiedBound, "M = max(0, N)"},
 		{"func ConditionedN", "for i < N { i++ }", occupiedBound, "M = max(0, N)"},
+		{"func CountedGreater", "for i := 0; n > i; i++ { c++ }", traversalBound, "N = max(0, n)"},
+		{"func ConditionedGreater", "for n > i { i++ }", traversalBound, "N = max(0, n)"},
 	} {
 		declaration := findResult(t, report, integerTraversalFile, analysis.TargetFunction,
 			expectation.declaration)
@@ -170,6 +180,8 @@ func TestIntegerTraversalRefusalsStayUnknown(t *testing.T) {
 		"func ConditionedNoCondition", "func ConditionedWithInit", "func ConditionedWithPost",
 		"func ConditionedTwoStatements", "func ConditionedAdd", "func ConditionedDecrement",
 		"func ConditionedOther", "func ConditionedReversed",
+		"func CountedCeiled", "func CountedSwapped",
+		"func ConditionedCeiled", "func ConditionedSwapped", "func ConditionedAlien",
 		"func InitReset", "func Inclusive", "func OtherLeft", "func OtherRight",
 	} {
 		result := findResult(t, report, integerTraversalFile, analysis.TargetFunction, anchor)

@@ -163,7 +163,8 @@ func EightPasses(values []int) int {
 
 For `n = len(values)`, each call traverses `n` elements. The loop performs eight such
 traversals, so both the loop and the declaration take Θ(1 + n). The constant-time
-budget reports a violation. The addition includes the cost of one call.
+budget reports a violation. The addition includes the cost of one call. The guard
+admits exactly the strict comparison's two spellings, `i < 8` and `8 > i`.
 
 This proof requires a fresh counter starting at zero, a positive integer literal
 as the exclusive limit, a unit increment and a single addition to the accumulator.

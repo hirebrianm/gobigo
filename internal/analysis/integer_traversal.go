@@ -205,16 +205,20 @@ func (a *analyzer) integerLoop(loop ast.Stmt, parameter, accumulator *types.Var)
 	return constantPerExecution(a.classifyStatement(body.List[0]))
 }
 
-// The counter is also the result. The strict comparison stops the loop
-// before incrementing MaxInt. No initializer or post can change its progress.
+// The counter is also the result. The strict comparison, in either of its two
+// spellings c < n and n > c, stops the loop before incrementing MaxInt. No
+// initializer or post can change its progress.
 func (a *analyzer) integerConditionLoop(loop ast.Stmt, parameter, accumulator *types.Var) bool {
 	node, ok := loop.(*ast.ForStmt)
 	if !ok || node.Init != nil || node.Post != nil {
 		return false
 	}
 	condition, ok := node.Cond.(*ast.BinaryExpr)
-	if !ok || condition.Op != token.LSS || a.objectOf(condition.X) != accumulator ||
-		a.objectOf(condition.Y) != parameter {
+	if !ok {
+		return false
+	}
+	bound, ok := a.strictBound(condition, accumulator)
+	if !ok || a.objectOf(bound) != parameter {
 		return false
 	}
 	if !a.carriesBody(node.Body, accumulator) || !constantPerExecution(a.classifyExpr(condition)) {

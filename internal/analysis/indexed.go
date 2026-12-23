@@ -128,8 +128,9 @@ func (a *analyzer) indexedHeader(loop *ast.ForStmt, parameter *types.Var) (*type
 	return index, true
 }
 
-// strictLoopHeader matches for i := 0; i < limit; i++ by object identity.
-// The caller checks the limit against its own cost rule.
+// strictLoopHeader matches for i := 0; i < limit; i++ or the equivalent
+// spelling for i := 0; limit > i; i++ by object identity. The caller checks
+// the limit against its own cost rule.
 func (a *analyzer) strictLoopHeader(loop *ast.ForStmt) (*types.Var, ast.Expr, bool) {
 	if loop.Init == nil || loop.Cond == nil || loop.Post == nil {
 		return nil, nil, false
@@ -143,14 +144,39 @@ func (a *analyzer) strictLoopHeader(loop *ast.ForStmt) (*types.Var, ast.Expr, bo
 		return nil, nil, false
 	}
 	condition, ok := loop.Cond.(*ast.BinaryExpr)
-	if !ok || condition.Op != token.LSS || a.objectOf(condition.X) != index {
+	if !ok {
+		return nil, nil, false
+	}
+	bound, ok := a.strictBound(condition, index)
+	if !ok {
 		return nil, nil, false
 	}
 	post, ok := loop.Post.(*ast.IncDecStmt)
 	if !ok || post.Tok != token.INC || a.objectOf(post.X) != index {
 		return nil, nil, false
 	}
-	return index, condition.Y, true
+	return index, bound, true
+}
+
+// strictBound returns the limit operand of one guard that admits the strict
+// comparison in exactly its two spellings: the index on the left of < or the
+// index on the right of >. Both stop the loop before the bound, so an index
+// advanced to MaxInt is compared one last time and never incremented past it.
+// The index must be the exact object on its required side, so an inclusive
+// operator, a swapped operand order and a guard written over another object
+// are each refused.
+func (a *analyzer) strictBound(condition *ast.BinaryExpr, index *types.Var) (ast.Expr, bool) {
+	switch condition.Op {
+	case token.LSS:
+		if a.objectOf(condition.X) == index {
+			return condition.Y, true
+		}
+	case token.GTR:
+		if a.objectOf(condition.Y) == index {
+			return condition.X, true
+		}
+	}
+	return nil, false
 }
 
 // indexedLengthGuard reports whether one guard operand is a call to the predeclared

@@ -148,14 +148,16 @@ For a slice, `n` counts elements. All three forms can also return a `bool`
 by returning `true` on a match and `false` after the loop.
 
 GoBigO checks the parameter types, the unit increment and the exact index
-used for each comparison. Named results, user-defined aliases and extra
-work inside the loop fall outside this rule.
+used for each comparison. The loop guard admits exactly the strict comparison's
+two spellings, `i < len(text)` and `len(text) > i`. Named results,
+user-defined aliases and extra work inside the loop fall outside this rule.
 
 ### Statement counts for the indexed scan
 
 For the canonical indexed scan — an `int` slice and an `int` target, a
-zero-based `for` over `len(values)` and a final `return -1` — the analysis also
-records conditional statement counts for the statements of the scan. The proved
+zero-based `for` over `len(values)`, written either way around, and a final
+`return -1` — the analysis also records conditional statement counts for the
+statements of the scan. The proved
 `[]byte`/`byte` and `string`/`byte` scans handing back their index carry the
 same counts over their size in bytes: one byte comparison advances exactly one
 index per mismatch, even inside a UTF-8 rune, so the same statement work is

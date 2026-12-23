@@ -65,6 +65,15 @@ func TestIndexedPairStatesItsBoundAndCounts(t *testing.T) {
 			inner:      "for j := 0; j < len(m); j++ {",
 			dimensions: dimensions{"n", "m", "p", "q"},
 		},
+		"a pair with both guards reversed": {
+			options: []nestedFixtureOption{
+				replace("i < len(a)", "len(a) > i"),
+				replace("j < len(b)", "len(b) > j"),
+			},
+			outer:      "for i := 0; len(a) > i; i++ {",
+			inner:      "for j := 0; len(b) > j; j++ {",
+			dimensions: dimensions{"a", "b", "n", "m"},
+		},
 	}
 
 	for name, testCase := range cases {
@@ -353,8 +362,12 @@ func TestIndexedPairRefusesOtherShapes(t *testing.T) {
 			"package demo\n\nfunc len([]int) int { return 3 }")),
 		"both guards read the same slice": indexedFixture(
 			replace("a, b []int", "a []int"), replace("len(b)", "len(a)"), replace("b[j]", "a[j]")),
-		"the guard is reversed": indexedFixture(
-			replace("i < len(a)", "len(a) > i")),
+		"the reversed guard points the wrong way": indexedFixture(
+			replace("i < len(a)", "len(a) < i")),
+		"the reversed guard is inclusive": indexedFixture(
+			replace("i < len(a)", "len(a) >= i")),
+		"the reversed guard reads the wrong slice": indexedFixture(
+			replace("i < len(a)", "len(b) > i")),
 		"the post clause decrements": indexedFixture(replace("i++", "i--")),
 		"the inner body holds a second statement": indexedFixture(
 			replace(indexedBody, indexedBody+"\n\t\t\ttotal++")),

@@ -39,6 +39,21 @@ func TestAdjacentPasses(t *testing.T) {
 	requireSortBounds(t, adjacentCached, "width", "adjacent")
 }
 
+// TestAdjacentOuterGuardSpelling covers the outer header's strict comparison in its
+// two spellings, over the built-in length and over a saved size.
+//
+// Reasoning: `pass < len(data)` and `len(data) > pass` test the same strict upper
+// bound, so both spellings keep the same triangular bound, dimension and evidence.
+func TestAdjacentOuterGuardSpelling(t *testing.T) {
+	for _, tc := range []struct{ source, before, after, symbol string }{
+		{adjacentSource, "pass < len(data)", "len(data) > pass", "n"},
+		{adjacentCached, "pass < width", "width > pass", "width"},
+	} {
+		src := strings.Replace(tc.source, tc.before, tc.after, 1)
+		requireSortBounds(t, src, tc.symbol, "adjacent")
+	}
+}
+
 func requireSortBounds(t *testing.T, src, symbol, kind string) {
 	t.Helper()
 
@@ -94,6 +109,9 @@ func TestAdjacentRefusals(t *testing.T) {
 		{"pass := 0", "pass := 1"},
 		{"pass++", "pass--"},
 		{"pass < len(data)", "pass <= len(data)"},
+		{"pass < len(data)", "pass >= len(data)"},
+		{"pass < len(data)", "len(data) < pass"},
+		{"pass < len(data)", "pass > len(data)"},
 		{"pass < len(data)", "pass < cap(data)"},
 		{"k := 0", "k := 1"},
 		{"k+1 <", "k+2 <"},

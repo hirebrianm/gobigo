@@ -76,6 +76,33 @@ func TestRepeatedScanLimits(t *testing.T) {
 	}
 }
 
+// TestRepeatedScanGuardSpelling covers the repeated scan's fixed-count header in both
+// strict spellings.
+//
+// Reasoning: `i < 8` and `8 > i` test the same strict upper bound, so both spellings
+// fix the same positive pass count and the declaration keeps the same linear bound.
+func TestRepeatedScanGuardSpelling(t *testing.T) {
+	for _, testCase := range []struct {
+		guard string
+		want  string
+	}{
+		{"i < 8", linearBound},
+		{"8 > i", linearBound},
+		{"8 >= i", boundUnknown},
+		{"8 < i", boundUnknown},
+	} {
+		src := "package demo\n" + repeatedScanSum + "\n" +
+			strings.Replace(repeatedCaller("8"), "i < 8", testCase.guard, 1)
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped {
+			t.Fatalf("%s: %v", testCase.guard, report.TypeErrors)
+		}
+		if got := describeBound(declarationOf(t, report, "SumMany")); got != testCase.want {
+			t.Errorf("guard %s: got %s, want %s", testCase.guard, got, testCase.want)
+		}
+	}
+}
+
 func TestRepeatedScanRefusals(t *testing.T) {
 	const helpers = `
 var shared []int

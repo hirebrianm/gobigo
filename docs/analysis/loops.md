@@ -119,7 +119,8 @@ Run `gobigo analyze fixed.go`. GoBigO reports `Θ(1)` for `Sum`. Run `gobigo exp
 loop's cost. Each of the 12 additions takes constant time, and the loop tests its condition 13 times.
 
 This rule covers a loop directly inside a non-generic function or method. A fresh index starts at zero,
-stays below a nonnegative integer literal that fits in an `int`, and advances with `i++`. The body may be
+stays below a nonnegative integer literal that fits in an `int`, and advances with `i++`. The guard admits
+exactly the strict comparison's two spellings, `i < K` and `K > i`, and nothing else. The body may be
 empty or perform supported local scalar operations. It cannot write to the index. Replacing `i` in
 `total += i` with a call to an unknown function leaves the time unknown even though the bound is still 12.
 The rule supplies no separate iteration count or space estimate.
@@ -182,10 +183,12 @@ iteration count or space estimate. With a constant budget, `gobigo check --max-t
 exits 2 because work grows with `N`.
 
 - **One counter or sum.** Start at zero and return that variable directly. The loop can use
-  `for range n` or `for i := 0; i < n; i++`. Its only statement increments the counter or adds
+  `for range n` or `for i := 0; i < n; i++`, or the same strict comparison written the other
+  way around, `for i := 0; n > i; i++`. Its only statement increments the counter or adds
   a fresh index with `c += i`. The latter also works with `for i := range n`.
 - **A counter that controls the loop.** Replacing `for range n { c++ }` with
-  `for c < n { c++ }` gives the same bound. With `c <= n`, incrementing the largest possible
+  `for c < n { c++ }` gives the same bound; `for n > c { c++ }` is the same strict
+  comparison written the other way around. With `c <= n`, incrementing the largest possible
   `int` could wrap the counter and prevent termination.
 - **Two running values.** Start two fresh locals with integer literals. Update both in one
   assignment, in declaration order, then return either one after the loop. Each right-hand
@@ -385,9 +388,14 @@ The default analysis checks one file at a time. Another file could redefine `len
 are conditional. `gobigo check --max-time=constant sum.go` reports an inconclusive result and exits 3.
 
 This rule requires a non-generic function with one `[]int` parameter and one unnamed `int` result.
-The zeroed accumulator, loop and return must match the example apart from names. Changing the index,
+The zeroed accumulator, loop and return must match the example apart from names. The loop guard admits
+exactly the strict comparison's two spellings, `i < len(xs)` and `len(xs) > i`. Changing the index,
 writing to the slice or adding work to the body leaves the sum unproved. The rule supplies no separate
 count or space estimate.
+
+The indexed product applies the same strict header to each of its two loops, so `len(a) > i` and
+`len(b) > j` qualify like the canonical `i < len(a)` and `j < len(b)`. See section
+[7.5](../annotations/examples.md#75-nested-loops-over-independent-input-collections) for the full declaration.
 
 ### Nested slice ranges
 
@@ -445,7 +453,10 @@ no independent time bound here.
 
 GoBigO also accepts a length saved with `:=` before the loops, the
 equivalent guard `k < length-pass-1`, the reverse comparison `<`, and
-a final return of the same slice. The rule requires one `[]int` parameter
+a final return of the same slice. The outer header admits exactly the strict
+comparison's two spellings, `pass < len(data)` and `len(data) > pass`, or
+`pass < length` and `length > pass` with a saved length; the inner header
+keeps the `<` spelling. The rule requires one `[]int` parameter
 and a parallel swap of the two compared elements. An early stop after
 a pass without swaps changes the best case and falls outside this rule.
 
@@ -479,5 +490,7 @@ For `n = len(data)`, the passes make `n·(n-1)/2` comparisons in total.
 The function and outer loop take **Θ(1 + n²)** under the same assumption
 about the built-in `len`. A reversed comparison selects the largest remaining
 element at the same cost. The length may be saved before the loops and
-the function may return the same slice. An extra update of the selected
-index or an early exit prevents this proof.
+the function may return the same slice. The outer header admits exactly
+the strict comparison's two spellings, `pass < len(data)` and
+`len(data) > pass`, with the built-in length or a saved length. An extra
+update of the selected index or an early exit prevents this proof.
