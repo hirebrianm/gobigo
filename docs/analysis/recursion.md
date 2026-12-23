@@ -10,14 +10,17 @@ sequence of increments need different arguments.
 ### Halving an integer
 
 For `for n > 1 { n /= 2 }`, GoBigO counts body entries and guard evaluations separately.
-Writing `n = n / 2` gives the same result, and so do `n >>= 1` and `n = n >> 1`. Every reference
+Writing `n = n / 2` gives the same result, and so do `n >>= 1` and `n = n >> 1`. The guard may be
+written `n > 1` or `1 < n`, or `n >= 2` or `2 <= n`. Both pairs admit exactly the same values, so
+all four spellings state the same two counts and the same bound, and the evidence names the
+threshold the source really compares against rather than one spelling of it. Every reference
 to the parameter — the guard's operand, the assignment's destination and the halving's source —
 must resolve to the same fixed-width integer object, matched by the checker's own identity rather
 than by name, and the halving must use the integer literal 2 or the integer literal 1 as its
 divisor or shift count; a name that denotes one of those values is not the literal and falls
 outside this rule. The loop must appear directly inside a non-generic function or method, with no
 initializer or post statement. A left shift, a shift by any other count, a different divisor, a
-local copy or a different guard falls outside this rule too.
+local copy or a guard over any other value falls outside this rule too.
 
 The guard admits only values of at least two, so every operand the shift acts on is positive
 there, and on positive values a right shift of one place is the floor of half of it and agrees

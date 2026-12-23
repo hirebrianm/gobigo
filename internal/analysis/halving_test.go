@@ -146,6 +146,42 @@ func Halve(N int) int {
 `,
 			loop: "for N > 1 {", name: "N", symbol: "M",
 		},
+		"the guard written the other way round": {
+			src: `package demo
+
+func Halve(n int) int {
+	for 1 < n {
+		n /= 2
+	}
+	return n
+}
+`,
+			loop: "for 1 < n {", name: "n", symbol: "N",
+		},
+		"the inclusive guard": {
+			src: `package demo
+
+func Halve(n int) int {
+	for n >= 2 {
+		n /= 2
+	}
+	return n
+}
+`,
+			loop: "for n >= 2 {", name: "n", symbol: "N",
+		},
+		"the inclusive guard written the other way round": {
+			src: `package demo
+
+func Halve(n int) int {
+	for 2 <= n {
+		n >>= 1
+	}
+	return n
+}
+`,
+			loop: "for 2 <= n {", name: "n", symbol: "N",
+		},
 	}
 	for name, testCase := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -256,10 +292,10 @@ func Halve(n int) int {
 	return n
 }
 `,
-		"a guard written the other way round": `package demo
+		"a reversed guard on the wrong literal": `package demo
 
 func Halve(n int) int {
-	for 1 < n {
+	for 2 < n {
 		n /= 2
 	}
 	return n
@@ -1943,6 +1979,313 @@ func Halve(n int) int {
 		"a counter shift by two":          change(counted, "n >>= 1", "n >>= 2"),
 		"a counter guard on zero":         change(counted, "n > 1", "n > 0"),
 		"a counter's operations reversed": change(counted, "n >>= 1\n\t\tcount++", "count++\n\t\tn >>= 1"),
+	}
+	for name, src := range cases {
+		t.Run(name, func(t *testing.T) {
+			report, _ := analyzeSource(t, src)
+			for i, result := range report.Results {
+				if result.Halving != nil {
+					t.Errorf("result %d (%s line %d) carries counts: %+v", i, result.Kind,
+						result.Target.Range.Start.Line, *result.Halving)
+				}
+				if result.Cumulative != nil {
+					t.Errorf("result %d (%s line %d) carries a cumulative record: %+v", i, result.Kind,
+						result.Target.Range.Start.Line, *result.Cumulative)
+				}
+			}
+			// The rule refuses the loop itself, so the loop and the declaration both
+			// stay unknown rather than reporting some other growth class.
+			if loop := findResult(t, report, src, analysis.TargetStatement, "for "); loop == nil {
+				t.Error("no statement result begins with the loop")
+			} else if loop.Time.Growth != analysis.GrowthNone {
+				t.Errorf("%s: the loop reports growth %d (%s)", name, loop.Time.Growth, describeBound(*loop))
+			}
+			if declaration := onlyFunction(t, report); declaration.Time.Growth != analysis.GrowthNone {
+				t.Errorf("%s: the declaration reports growth %d (%s)", name, declaration.Time.Growth,
+					describeBound(*declaration))
+			}
+		})
+	}
+}
+
+// TestEquivalentGuardsStateTheSameCounts covers the four spellings one halving guard may
+// be written in: `n > 1` and `1 < n`, which admit the values above the integer literal
+// one, and `n >= 2` and `2 <= n`, which admit the values from the integer literal two up.
+//
+// Reasoning: both pairs admit exactly the same values, so on every value the body runs
+// the same number of times and the guard is evaluated the same number of times. The two
+// counts, the bound and the declaration lift therefore follow from what the guard admits
+// and not from how it is spelled, while the evidence has to name the threshold the source
+// really compares against — a guard written from two up is not a guard above one. The
+// clamp and the value the loop stops at are the same in all four, because halving a
+// fixed-width integer reaches one whatever else the guard admits above it.
+func TestEquivalentGuardsStateTheSameCounts(t *testing.T) {
+	cases := map[string]struct {
+		src   string
+		guard string
+		body  string
+		loop  string
+		// phrase is how the counts' evidence has to relate the parameter to the guard.
+		phrase string
+		// threshold is the integer literal the guard compares the parameter against.
+		threshold string
+	}{
+		"above one, divided": {
+			src: `package demo
+
+func Halve(n int) int {
+	for n > 1 {
+		n /= 2
+	}
+	return n
+}
+`,
+			guard: "n > 1", body: "n /= 2", loop: "for n > 1 {",
+			phrase: "above the integer literal 1", threshold: "1",
+		},
+		"above one, written the other way round": {
+			src: `package demo
+
+func Halve(n int) int {
+	for 1 < n {
+		n /= 2
+	}
+	return n
+}
+`,
+			guard: "1 < n", body: "n /= 2", loop: "for 1 < n {",
+			phrase: "above the integer literal 1", threshold: "1",
+		},
+		"from two up, divided": {
+			src: `package demo
+
+func Halve(n int) int {
+	for n >= 2 {
+		n /= 2
+	}
+	return n
+}
+`,
+			guard: "n >= 2", body: "n /= 2", loop: "for n >= 2 {",
+			phrase: "at least the integer literal 2", threshold: "2",
+		},
+		"from two up, written the other way round and shifted": {
+			src: `package demo
+
+func Halve(n int) int {
+	for 2 <= n {
+		n >>= 1
+	}
+	return n
+}
+`,
+			guard: "2 <= n", body: "n >>= 1", loop: "for 2 <= n {",
+			phrase: "at least the integer literal 2", threshold: "2",
+		},
+	}
+	for name, testCase := range cases {
+		t.Run(name, func(t *testing.T) {
+			report, _ := analyzeSource(t, testCase.src)
+			loop := findResult(t, report, testCase.src, analysis.TargetStatement, testCase.loop)
+			if loop == nil {
+				t.Fatalf("no statement result begins with %q", testCase.loop)
+			}
+			checkHalving(t, *loop, "n", "N")
+			if loop.Time.Growth != analysis.GrowthLogarithmic {
+				t.Fatalf("%s: the loop reports growth %d (%s)", name, loop.Time.Growth, describeBound(*loop))
+			}
+			if want := "1 + log₂ N"; loop.Time.Expression != want {
+				t.Errorf("%s: expression = %q, want %q", name, loop.Time.Expression, want)
+			}
+			// The evidence names the guard the source really carries, and the size the
+			// counts are stated in keeps the same clamp at one in every spelling.
+			counts := strings.Join(loop.Halving.Evidence, "\n")
+			if !strings.Contains(counts, testCase.phrase) {
+				t.Errorf("%s: the counts' evidence does not state the guard: %s", name, counts)
+			}
+			if !strings.Contains(counts, "N = max(1, n)") ||
+				!strings.Contains(counts, "clamped from below at 1") {
+				t.Errorf("%s: the counts' evidence lost the clamp at one: %s", name, counts)
+			}
+			bound := strings.Join(loop.Time.Evidence, "\n")
+			if want := "against the integer literal " + testCase.threshold; !strings.Contains(bound, want) {
+				t.Errorf("%s: the bound's evidence does not compare against %q: %s", name, want, bound)
+			}
+			// The declaration lift and the guard's own work follow the spellings alike.
+			declaration := onlyFunction(t, report)
+			if declaration.Time.Growth != analysis.GrowthLogarithmic {
+				t.Errorf("%s: the declaration reports growth %d (%s)", name, declaration.Time.Growth,
+					describeBound(*declaration))
+			}
+			guard := findResult(t, report, testCase.src, analysis.TargetExpression, testCase.guard)
+			if guard == nil {
+				t.Fatalf("no expression result begins with %q", testCase.guard)
+			}
+			checkChildWork(t, guard, loop, "1 + log₂ N", "⌊log₂ N⌋ + 1")
+			body := findResult(t, report, testCase.src, analysis.TargetStatement, testCase.body)
+			if body == nil {
+				t.Fatalf("no statement result begins with %q", testCase.body)
+			}
+			checkChildWork(t, body, loop, "log₂ N", "⌊log₂ N⌋")
+		})
+	}
+}
+
+// TestCountedHalvingAcceptsEveryGuardSpelling covers the counter form over the same four
+// guards.
+//
+// Reasoning: the counter form's proof rests on the same guard rule the plain form uses,
+// so a guard written from two up proves the same two counts there and the same inclusive
+// bound over the declaration's own counter, and its evidence names that guard's own
+// threshold rather than a literal the source does not carry.
+func TestCountedHalvingAcceptsEveryGuardSpelling(t *testing.T) {
+	cases := map[string]struct {
+		src    string
+		guard  string
+		loop   string
+		phrase string
+	}{
+		"above one, divided": {
+			src: `package demo
+
+func Depth(n int) int {
+	count := 0
+	for n > 1 {
+		n /= 2
+		count++
+	}
+	return count
+}
+`,
+			guard: "n > 1", loop: "for n > 1 {", phrase: "above the integer literal 1",
+		},
+		"above one, written the other way round": {
+			src: `package demo
+
+func Depth(n int) int {
+	count := 0
+	for 1 < n {
+		n /= 2
+		count++
+	}
+	return count
+}
+`,
+			guard: "1 < n", loop: "for 1 < n {", phrase: "above the integer literal 1",
+		},
+		"from two up, divided": {
+			src: `package demo
+
+func Depth(n int) int {
+	count := 0
+	for n >= 2 {
+		n /= 2
+		count++
+	}
+	return count
+}
+`,
+			guard: "n >= 2", loop: "for n >= 2 {", phrase: "at least the integer literal 2",
+		},
+		"from two up, written the other way round and shifted": {
+			src: `package demo
+
+func Depth(n int) int {
+	count := 0
+	for 2 <= n {
+		n >>= 1
+		count++
+	}
+	return count
+}
+`,
+			guard: "2 <= n", loop: "for 2 <= n {", phrase: "at least the integer literal 2",
+		},
+	}
+	for name, testCase := range cases {
+		t.Run(name, func(t *testing.T) {
+			report, _ := analyzeSource(t, testCase.src)
+			declaration := onlyFunction(t, report)
+			if declaration.Time.Growth != analysis.GrowthLogarithmic {
+				t.Fatalf("%s: the declaration reports growth %d (%s)", name, declaration.Time.Growth,
+					describeBound(*declaration))
+			}
+			if !strings.Contains(declaration.Reason, "counter") {
+				t.Errorf("%s: reason %q does not name the counter the declaration zeroes", name,
+					declaration.Reason)
+			}
+			loop := findResult(t, report, testCase.src, analysis.TargetStatement, testCase.loop)
+			if loop == nil {
+				t.Fatalf("no statement result begins with %q", testCase.loop)
+			}
+			checkHalving(t, *loop, "n", "N")
+			if loop.Time.Growth != analysis.GrowthLogarithmic {
+				t.Errorf("%s: the loop reports growth %d (%s)", name, loop.Time.Growth, describeBound(*loop))
+			}
+			counts := strings.Join(loop.Halving.Evidence, "\n")
+			if !strings.Contains(counts, testCase.phrase) {
+				t.Errorf("%s: the counts' evidence does not state the guard: %s", name, counts)
+			}
+			if !strings.Contains(counts, "increments the declaration's own counter") {
+				t.Errorf("%s: the counts' evidence does not name the counter: %s", name, counts)
+			}
+			guard := findResult(t, report, testCase.src, analysis.TargetExpression, testCase.guard)
+			if guard == nil {
+				t.Fatalf("no expression result begins with %q", testCase.guard)
+			}
+			checkChildWork(t, guard, loop, "1 + log₂ N", "⌊log₂ N⌋ + 1")
+		})
+	}
+}
+
+// TestHalvingGuardRefusals covers the near misses around the four admitted guards.
+//
+// Reasoning: the rule admits a guard over its own fixed-width integer parameter written
+// above the integer literal one or from the integer literal two up, and nothing else. A
+// guard reversed onto another literal, one that admits the value the loop stops at, one
+// whose threshold is a name rather than the literal token, and one that guards a different
+// parameter from the one the body halves each describe a different loop, so each states no
+// counts, no record and no growth.
+func TestHalvingGuardRefusals(t *testing.T) {
+	cases := map[string]string{
+		"a reversed guard on two": `package demo
+
+func Halve(n int) int {
+	for 2 < n {
+		n /= 2
+	}
+	return n
+}
+`,
+		"an inclusive guard on one": `package demo
+
+func Halve(n int) int {
+	for n >= 1 {
+		n /= 2
+	}
+	return n
+}
+`,
+		"a guard against a named constant": `package demo
+
+const limit = 1
+
+func Halve(n int) int {
+	for n > limit {
+		n /= 2
+	}
+	return n
+}
+`,
+		"a guard on another parameter": `package demo
+
+func Halve(n int, m int) int {
+	for m >= 2 {
+		n /= 2
+	}
+	return n + m
+}
+`,
 	}
 	for name, src := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -20,11 +20,66 @@ const halvingLoopCause = "the inclusive cost of a halving loop is not composed"
 
 // The literals the canonical shape is written with, matched as the source's own
 // integer literal tokens and never as a name or as text inside a string.
+//
+// The guard admits the values above halvingGuard or, in the two inclusive spellings,
+// from halvingInclusive up. Both admit the same values, so both give the loop the same
+// counts, bound and lift; what differs is the wording the evidence names.
 const (
 	halvingGuard      = "1"
+	halvingInclusive  = "2"
 	halvingDivisor    = "2"
 	halvingShiftCount = "1"
 )
+
+// halvingComparison is the comparison one halving guard performs, as the evidence names
+// it: the phrase that says how the parameter relates to the threshold, and the source
+// text of the threshold's own integer literal.
+//
+// Both are read off the one condition the shape matched, so the counts' evidence and the
+// bound's evidence quote the comparison the source really carries instead of restating
+// one spelling of it.
+type halvingComparison struct {
+	// phrase says how the guarded parameter relates to the threshold: "above" for a
+	// comparison that refuses the threshold itself, "at least" for one that admits it.
+	phrase string
+	// literal is the source text of the threshold's integer literal.
+	literal string
+}
+
+// halvingComparisonOf names the comparison one of the shape's own guard operators
+// performs, and refuses every other operator.
+//
+// The match is on the operator's own token and nothing else, so the threshold is the
+// literal each spelling is written with: `>` and `<` compare above the integer literal
+// one, and `>=` and `<=` compare from the integer literal two up. Both pairs admit the
+// same values, so the two counts and the bound are the same for all four.
+func halvingComparisonOf(operator token.Token) (halvingComparison, bool) {
+	switch operator {
+	case token.GTR, token.LSS:
+		return halvingComparison{phrase: "above", literal: halvingGuard}, true
+	case token.GEQ, token.LEQ:
+		return halvingComparison{phrase: "at least", literal: halvingInclusive}, true
+	default:
+		return halvingComparison{}, false
+	}
+}
+
+// halvingGuardOperands reports which side of one halving guard holds the guarded
+// parameter and which side holds the threshold's integer literal.
+//
+// A guard reads the parameter on its left for `>` and `>=`, and on its right for `<` and
+// `<=`. Which side that is is settled by the operator alone, and the parameter is then
+// matched by the checker's own object identity as every other reference is.
+func halvingGuardOperands(condition *ast.BinaryExpr) (ast.Expr, ast.Expr, bool) {
+	switch condition.Op {
+	case token.GTR, token.GEQ:
+		return condition.X, condition.Y, true
+	case token.LSS, token.LEQ:
+		return condition.Y, condition.X, true
+	default:
+		return nil, nil, false
+	}
+}
 
 // halvingOperation is the one operation a halving loop's body performs on the parameter
 // it guards: a division by two, or a right shift by one place. Both halve a value the
@@ -169,7 +224,7 @@ func (a *analyzer) halvingFacts(loop *ast.ForStmt) (halvingState, bool) {
 	if !ok || loop.Init != nil || loop.Post != nil {
 		return halvingState{}, false
 	}
-	parameter, ok := a.halvingParameter(loop, declaration)
+	parameter, comparison, ok := a.halvingParameter(loop, declaration)
 	if !ok {
 		return halvingState{}, false
 	}
@@ -178,8 +233,8 @@ func (a *analyzer) halvingFacts(loop *ast.ForStmt) (halvingState, bool) {
 		return halvingState{}, false
 	}
 	dimension := halvingDimension(parameter)
-	return newHalvingState(loop, declaration, dimension, parameter, operation,
-		halvingEvidence(dimension.Symbol, parameter.Name(), operation)), true
+	return newHalvingState(loop, declaration, dimension, parameter, operation, comparison,
+		halvingEvidence(dimension.Symbol, parameter.Name(), operation, comparison)), true
 }
 
 // Each proved body statement runs once per pass. The guard runs one
@@ -263,6 +318,10 @@ type halvingState struct {
 	// operation is the operation the loop's one halving step performs, which the
 	// evidence has to name.
 	operation halvingOperation
+	// comparison is the comparison the loop's guard performs, which the evidence has to
+	// name too: its wording and its threshold are read off that one condition, so the
+	// counts' clauses and the bound's clauses quote the guard the source really carries.
+	comparison halvingComparison
 }
 
 // newHalvingState builds that state for one recognized halving shape: the two counts and
@@ -270,7 +329,8 @@ type halvingState struct {
 // evidence naming the shape the counts were established for differ, so each rule keeps
 // its own.
 func newHalvingState(loop *ast.ForStmt, declaration *ast.FuncDecl, dimension Dimension,
-	parameter *types.Var, operation halvingOperation, evidence []string) halvingState {
+	parameter *types.Var, operation halvingOperation, comparison halvingComparison,
+	evidence []string) halvingState {
 	return halvingState{
 		fact: Halving{
 			Scope:     halvingScope,
@@ -284,6 +344,7 @@ func newHalvingState(loop *ast.ForStmt, declaration *ast.FuncDecl, dimension Dim
 		loop:        loop,
 		parameter:   parameter,
 		operation:   operation,
+		comparison:  comparison,
 	}
 }
 
@@ -298,7 +359,7 @@ func (a *analyzer) halvingTime(state halvingState) (classification, bool) {
 	}
 	dimension := state.fact.Dimension
 	return logarithmic(
-		halvingTimeEvidence(state.fact, state.operation),
+		halvingTimeEvidence(state.fact, state.operation, state.comparison),
 		dimension,
 		halvingTimeReason(dimension),
 	), true
@@ -322,13 +383,16 @@ func halvingTimeReason(dimension Dimension) string {
 // final test that fails — and never reads as the size itself. The cost clauses say what
 // one unit of the bound is measured against, and say nothing about machine time. The
 // operation clause names the halving the body really performs, so a shift is never
-// described as a division the source does not carry.
-func halvingTimeEvidence(fact Halving, operation halvingOperation) []string {
+// described as a division the source does not carry, and the comparison clause names the
+// threshold the matched guard really compares against, so a guard written from the
+// integer literal two up is never described as one above a literal it does not carry.
+func halvingTimeEvidence(fact Halving, operation halvingOperation,
+	comparison halvingComparison) []string {
 	return append([]string{
 		"the loop performs " + fact.Body + " halvings and " + fact.Guards +
 			" comparisons per entry into it, the last comparison failing and ending the loop",
 		"the condition is one comparison of that declaration's own fixed-width integer parameter against the " +
-			"integer literal " + halvingGuard + ", and the one body statement is the halving of that same " +
+			"integer literal " + comparison.literal + ", and the one body statement is the halving of that same " +
 			"parameter " + operation.by() + ", and each carries an established unconditional Θ(1) bound with " +
 			"real evidence and no assumption",
 		"each comparison and each " + operation.step() + " is constant time under the unit-cost integer model, " +
@@ -471,21 +535,36 @@ func halvingDeclarationReason(dimension Dimension) string {
 		"the inclusive cost per invocation is Θ(1 + log₂ " + dimension.Symbol + ") where " + dimension.Definition
 }
 
-// halvingParameter returns the fixed-width integer parameter the loop's guard tests,
-// and the checker's own object for it.
+// halvingParameter returns the fixed-width integer parameter the loop's guard tests, the
+// comparison that guard performs, and the checker's own object for the parameter.
 //
-// The guard must be that parameter compared above the integer literal one, and the
-// parameter must be one the declaration's own parameter list declares: a local, a
-// field, a package-level variable, a receiver, a call result, a selector, a type
-// parameter, and a shadowed name are all different objects and are all refused. The
-// width matters because the counts follow from what halving a fixed-width integer does
-// to it, and an unresolved or non-integer type states none.
-func (a *analyzer) halvingParameter(loop *ast.ForStmt, declaration *ast.FuncDecl) (*types.Var, bool) {
+// The guard must be that parameter compared above the integer literal one — `n > 1` or
+// `1 < n` — or from the integer literal two up — `n >= 2` or `2 <= n`. Each pair admits
+// the same values, so the counts, the bound and the lift are the same for all four, and
+// the wording the evidence names is read off the matched operator once. The parameter
+// must be one the declaration's own parameter list declares: a local, a field, a
+// package-level variable, a receiver, a call result, a selector, a type parameter, and a
+// shadowed name are all different objects and are all refused. The threshold has to be
+// the literal each spelling is written with and nothing else, so a guard over a name, a
+// constant, or a different integer is something else and is refused. The width matters
+// because the counts follow from what halving a fixed-width integer does to it, and an
+// unresolved or non-integer type states none.
+func (a *analyzer) halvingParameter(loop *ast.ForStmt,
+	declaration *ast.FuncDecl) (*types.Var, halvingComparison, bool) {
 	condition, ok := loop.Cond.(*ast.BinaryExpr)
-	if !ok || condition.Op != token.GTR || !isIntegerLiteral(condition.Y, halvingGuard) {
-		return nil, false
+	if !ok {
+		return nil, halvingComparison{}, false
 	}
-	return a.halvingVariable(condition.X, declaration)
+	comparison, ok := halvingComparisonOf(condition.Op)
+	if !ok {
+		return nil, halvingComparison{}, false
+	}
+	parameter, threshold, ok := halvingGuardOperands(condition)
+	if !ok || !isIntegerLiteral(threshold, comparison.literal) {
+		return nil, halvingComparison{}, false
+	}
+	variable, ok := a.halvingVariable(parameter, declaration)
+	return variable, comparison, ok
 }
 
 // halvingBody reports whether the loop's body is the one halving assignment and
@@ -634,28 +713,32 @@ func isIdentifier(name string) bool { return name != "" && name != "_" && token.
 
 // halvingEvidence names the facts that establish one halving loop's two counts, one
 // clause per fact.
-func halvingEvidence(symbol, name string, operation halvingOperation) []string {
+func halvingEvidence(symbol, name string, operation halvingOperation,
+	comparison halvingComparison) []string {
 	return halvingCountEvidence(symbol, name, "its one body statement halves the very same parameter "+
-		operation.by(), operation)
+		operation.by(), operation, comparison)
 }
 
 // halvingCounterEvidence names the same two counts of the counter form, whose body
 // halves the parameter and then increments the declaration's own counter.
-func halvingCounterEvidence(symbol, name string, operation halvingOperation) []string {
+func halvingCounterEvidence(symbol, name string, operation halvingOperation,
+	comparison halvingComparison) []string {
 	return halvingCountEvidence(symbol, name, "its body halves that very same parameter "+operation.by()+
-		" and then increments the declaration's own counter zeroed before the loop", operation)
+		" and then increments the declaration's own counter zeroed before the loop", operation, comparison)
 }
 
 // halvingCountEvidence names the facts that establish one halving loop's two counts,
-// with the loop's body stated by the caller and the operation the body performs named
-// by the discriminator, one clause per fact.
-func halvingCountEvidence(symbol, name, body string, operation halvingOperation) []string {
+// with the loop's body stated by the caller, the operation the body performs named by
+// the discriminator, and the guard's own comparison named from the condition that was
+// matched, one clause per fact.
+func halvingCountEvidence(symbol, name, body string, operation halvingOperation,
+	comparison halvingComparison) []string {
 	return []string{
 		"the loop is a direct statement of a non-generic function declaration's own body, so every statement " +
 			"of that body belongs to one invocation and none of them is shared",
-		"the loop tests that declaration's own fixed-width integer parameter above the integer literal " +
-			halvingGuard + " and " + body + ", matched by the checker's own object identity on every reference " +
-			"and never by name",
+		"the loop tests that declaration's own fixed-width integer parameter " + comparison.phrase +
+			" the integer literal " + comparison.literal + " and " + body +
+			", matched by the checker's own object identity on every reference and never by name",
 		operation.shrinks(symbol),
 		"the guard is evaluated once before every body entry and once more when it fails, so its evaluation " +
 			"count is exactly " + halvingFormula(symbol) + " + 1, one more than the body count",
@@ -695,7 +778,7 @@ func (a *analyzer) counterFacts(declaration *ast.FuncDecl) (halvingState, bool) 
 	}
 	// The guard is matched by the rule the plain halving form uses, and the parameter
 	// it guards has to be the very one the declaration declares.
-	guarded, ok := a.halvingParameter(loop, declaration)
+	guarded, comparison, ok := a.halvingParameter(loop, declaration)
 	if !ok || guarded != parameter {
 		return halvingState{}, false
 	}
@@ -704,8 +787,8 @@ func (a *analyzer) counterFacts(declaration *ast.FuncDecl) (halvingState, bool) 
 		return halvingState{}, false
 	}
 	dimension := halvingDimension(parameter)
-	return newHalvingState(loop, declaration, dimension, parameter, operation,
-		halvingCounterEvidence(dimension.Symbol, parameter.Name(), operation)), true
+	return newHalvingState(loop, declaration, dimension, parameter, operation, comparison,
+		halvingCounterEvidence(dimension.Symbol, parameter.Name(), operation, comparison)), true
 }
 
 // counterBody reports whether the loop's body is the halving step followed by the
