@@ -14,8 +14,9 @@ type conditionalShape struct {
 }
 
 // conditionalFacts checks the body shape before resolving the header.
-// The comparison must use the range value itself. The destination must
-// resolve to integer storage declared locally before this loop.
+// The comparison must use the range value itself against literal zero,
+// with the zero on either side. The destination must resolve to integer
+// storage declared locally before this loop.
 func (a *analyzer) conditionalFacts(loop *ast.RangeStmt) (conditionalShape, bool) {
 	statement, condition, increment, ok := conditionalBody(loop.Body)
 	if !ok {
@@ -29,10 +30,25 @@ func (a *analyzer) conditionalFacts(loop *ast.RangeStmt) (conditionalShape, bool
 	if value == nil || !isSignedInteger(value.Type()) {
 		return conditionalShape{}, false
 	}
-	if !isComparison(condition.Op) || !zeroLiteral(condition.Y) || !a.resolvedScalar(condition.X) {
+	if !isComparison(condition.Op) {
 		return conditionalShape{}, false
 	}
-	if a.objectOf(condition.X) != value {
+	// The literal zero may sit on either side of the comparison, and the
+	// operand across from it is the one that must be the range value. The
+	// condition itself is classified as written; no operator is swapped.
+	var operand ast.Expr
+	switch {
+	case zeroLiteral(condition.Y):
+		operand = condition.X
+	case zeroLiteral(condition.X):
+		operand = condition.Y
+	default:
+		return conditionalShape{}, false
+	}
+	if !a.resolvedScalar(operand) {
+		return conditionalShape{}, false
+	}
+	if a.objectOf(operand) != value {
 		return conditionalShape{}, false
 	}
 	if !constantPerExecution(a.classifyExpr(condition)) {

@@ -115,26 +115,122 @@ func TestConditionalIncrementIsProved(t *testing.T) {
 }
 
 // TestConditionalAcceptsEveryComparison covers the six operators the rule admits, each
-// one stated with the same figures the reference shape states.
+// stated with the same figures the reference shape states, with the literal zero on
+// either side of the comparison, and the refusals that keep the either-side zero honest.
 //
 // The comparison only decides which elements satisfy the condition, and neither figure
-// depends on which those are, so all six earn the same two records.
+// depends on which those are: whichever side the zero sits on, every element is compared
+// once at constant cost and the guarded increment runs zero or one times per element, so
+// all twelve positive shapes earn the same two records. The refusals each move one operand
+// away from the rule and leave the file with no growing bound and no cumulative record.
 func TestConditionalAcceptsEveryComparison(t *testing.T) {
-	for _, operator := range []string{">", ">=", "<", "<=", "==", "!="} {
-		t.Run(operator, func(t *testing.T) {
-			src := strings.Replace(countPositive, "if v > 0 {", "if v "+operator+" 0 {", 1)
+	orders := []struct {
+		name  string
+		build func(operator string) string
+	}{
+		{"value first", func(operator string) string { return "if v " + operator + " 0 {" }},
+		{"zero first", func(operator string) string { return "if 0 " + operator + " v {" }},
+	}
+	for _, order := range orders {
+		for _, operator := range []string{">", ">=", "<", "<=", "==", "!="} {
+			condition := order.build(operator)
+			t.Run(order.name+" "+operator, func(t *testing.T) {
+				src := strings.Replace(countPositive, "if v > 0 {", condition, 1)
+				report, _ := analyzeSource(t, src)
+				loop := resultAt(t, report, src, "for _, v := range values {")
+				if !loop.Supported() || loop.Time.Expression != "1 + n" {
+					t.Fatalf("the range states %s, want the proved linear bound", describeBound(loop))
+				}
+				block := resultAt(t, report, src, condition)
+				if block.Cumulative == nil {
+					t.Fatal("the block carries no cumulative record")
+				}
+				checkConditionalRecord(t, block.Cumulative, analysis.CumulativeConditional, analysis.Theta, "n", "n", loop)
+				increment := resultAt(t, report, src, "count++")
+				if increment.Cumulative == nil {
+					t.Fatal("the increment carries no cumulative record")
+				}
+				checkConditionalRecord(t, increment.Cumulative, analysis.CumulativeRange, analysis.BigO, "n", "0 to n", loop)
+			})
+		}
+	}
+
+	// The zero's side decides which operand must be the range value, not what the
+	// rule accepts, so every refusal still refuses: the operand across from the zero
+	// must be the range value itself, of a signed element type, and the zero must be
+	// the literal 0 rather than a variable standing in for it or a different number.
+	// Every fixture is valid Go with the checker reporting nothing, so each refusal
+	// is the rule's alone and not a type error's.
+	refusals := map[string]string{
+		"an index operand compared with the zero on the left": `package demo
+
+func CountPositive(values []int) int {
+	count := 0
+	for i := range values {
+		if 0 < i {
+			count++
+		}
+	}
+	return count
+}
+`,
+		"a computed operand that mentions the value but is not the identifier itself": `package demo
+
+func CountPositive(values []int) int {
+	count := 0
+	for _, v := range values {
+		if 0 < v + 0 {
+			count++
+		}
+	}
+	return count
+}
+`,
+		"an unsigned element compared with the zero on the left": `package demo
+
+func CountPositive(values []uint) int {
+	count := 0
+	for _, v := range values {
+		if 0 > v {
+			count++
+		}
+	}
+	return count
+}
+`,
+		"a variable standing in for the zero": `package demo
+
+func CountPositive(values []int) int {
+	count := 0
+	limit := 0
+	for _, v := range values {
+		if limit < v {
+			count++
+		}
+	}
+	return count
+}
+`,
+		"a nonzero threshold on the left": `package demo
+
+func CountPositive(values []int) int {
+	count := 0
+	for _, v := range values {
+		if 1 < v {
+			count++
+		}
+	}
+	return count
+}
+`,
+	}
+	for name, src := range refusals {
+		t.Run(name, func(t *testing.T) {
 			report, _ := analyzeSource(t, src)
-			loop := resultAt(t, report, src, "for _, v := range values {")
-			if !loop.Supported() || loop.Time.Expression != "1 + n" {
-				t.Fatalf("the range states %s, want the proved linear bound", describeBound(loop))
+			if report.IllTyped {
+				t.Fatalf("refusal fixture is not well typed: %v", report.TypeErrors)
 			}
-			block := resultAt(t, report, src, "if v "+operator+" 0 {")
-			if block.Cumulative == nil {
-				t.Fatal("the block carries no cumulative record")
-			}
-			checkConditionalRecord(t, block.Cumulative, analysis.CumulativeConditional, analysis.Theta, "n", "n", loop)
-			increment := resultAt(t, report, src, "count++")
-			checkConditionalRecord(t, increment.Cumulative, analysis.CumulativeRange, analysis.BigO, "n", "0 to n", loop)
+			checkUnproved(t, report)
 		})
 	}
 }
