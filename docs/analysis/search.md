@@ -342,6 +342,11 @@ standalone `if`, then use a second `if` and `else` to choose which endpoint to
 move. Or you can test `<` and then `>`, returning the midpoint in the final
 `else` when the values are equal.
 
+The loop guard admits exactly the inclusive comparison's two spellings,
+`low <= high` and its mirror `high >= low`, over the same two endpoints. A
+reversed direction, an exclusive operator or another object falls outside this
+rule.
+
 The proof checks the entire loop. Extra work, an `if` initializer, a comparison
 at another index or an update to the wrong endpoint prevents GoBigO from
 reporting these cases.
@@ -376,6 +381,10 @@ and the loop, conditional on the built-in `len`. A width `w > 0` leaves either
 `⌊w/2⌋` or `⌊(w−1)/2⌋` elements. Even the shorter path grows logarithmically.
 An empty input pays for the initial guard. The midpoint stays inside the slice
 without adding the endpoints.
+
+The loop guard admits exactly the strict comparison's two spellings, `lo < hi`
+and its mirror `hi > lo`, over the same two endpoints. The at-most upper bound
+below keeps the same guard.
 
 Sorted input matters for the returned position. The cost bound holds regardless of order.
 The [constant-time check](../check.md) stays inconclusive because of the `len` assumption.
@@ -416,10 +425,11 @@ than the maximum. Empty input returns 0 without reading the slice, so
 check the length before using the result as an index.
 
 Here both endpoints are candidates. Each comparison leaves `⌊w/2⌋` or
-`⌈w/2⌉` of the previous `w` candidates. The loop and the whole function
-take **Θ(1 + log₂(1 + n))** time for `n = len(samples)`, conditional on the
-built-in `len`. Input order can change the path. Every path has the same
-growth rate.
+`⌈w/2⌉` of the previous `w` candidates. The loop guard admits exactly the
+strict comparison's two spellings, `left < right` and its mirror `right >
+left`. The loop and the whole function take **Θ(1 + log₂(1 + n))** time for
+`n = len(samples)`, conditional on the built-in `len`. Input order can change
+the path. Every path has the same growth rate.
 
 ### First occurrence
 
@@ -457,6 +467,9 @@ leaves either `⌊w/2⌋` or `⌊(w−1)/2⌋` candidates, and `w = 1` leaves ze
 The midpoint stays inside the interval without adding the endpoints, and an
 empty input pays for the initial guard without indexing the slice.
 
+The loop guard admits exactly the inclusive comparison's two spellings,
+`left <= right` and its mirror `right >= left`, over the same two endpoints.
+
 A match updates the saved index and the search continues. At a given length,
 the shortest and longest runs differ by at most one step. Sorting matters for
 finding the first match. The time bound holds in any order.
@@ -464,10 +477,10 @@ finding the first match. The time bound holds in any order.
 ### Last occurrence
 
 The mirror of the [first occurrence](#first-occurrence) search uses the same closed
-interval with an at-most comparison (`items[mid] <= key`) and a nested `==` store, then
-`left = mid + 1` in that branch and `right = mid - 1` in the else. Searching
-`[]int{1, 4, 4, 4, 9}` for `4` visits indices 2, 3 and 4, records 2 and then 3, and
-returns **3**. Searching for `2` returns **-1**.
+interval, guarded the same two ways, with an at-most comparison (`items[mid] <= key`)
+and a nested `==` store, then `left = mid + 1` in that branch and `right = mid - 1` in
+the else. Searching `[]int{1, 4, 4, 4, 9}` for `4` visits indices 2, 3 and 4, records 2
+and then 3, and returns **3**. Searching for `2` returns **-1**.
 
 With `n = len(items)`, GoBigO reports the same **Θ(1 + log₂(1 + n))** bound for the
 declaration and the loop, conditional on the built-in `len`. As with the first

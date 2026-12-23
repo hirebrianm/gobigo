@@ -354,6 +354,53 @@ func TestBinarySearchAcceptsTheIfForms(t *testing.T) {
 	}
 }
 
+// TestBinarySearchAcceptsTheMirroredGuard covers the inclusive guard written the
+// other way around.
+//
+// Reasoning: the guard proves the interval nonempty over the same two endpoint
+// objects, so high >= low states the same fact as low <= high with the operands
+// and the operator mirrored, and the search must report exactly the record the
+// straight guard holds: the same two conditional cases over the same size, and
+// no single time of its own. The controls keep the acceptance tight: a wrong
+// direction, an exclusive operator and a foreign object each stay refused, and
+// every control stays well typed.
+func TestBinarySearchAcceptsTheMirroredGuard(t *testing.T) {
+	switchSource := binarySearchFixture()
+	_, switchResult := binarySearchDeclaration(t, switchSource)
+	testCases := []struct{ name, src string }{
+		{"the switch under the mirrored guard",
+			binarySearchFixture(replace("for low <= high {", "for high >= low {"))},
+		{"a chain under the mirrored guard",
+			binarySearchForm(elseMatch, replace("for low <= high {", "for high >= low {"))},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			_, result := binarySearchDeclaration(t, testCase.src)
+			if !reflect.DeepEqual(result.Search, switchResult.Search) {
+				t.Errorf("cases =\n%+v\nwant the record the straight guard holds\n%+v",
+					result.Search, switchResult.Search)
+			}
+			if result.Reason != switchResult.Reason {
+				t.Errorf("reason = %q, want the straight guard's %q", result.Reason, switchResult.Reason)
+			}
+		})
+	}
+	controls := []struct {
+		name    string
+		options []nestedFixtureOption
+	}{
+		{"a reversed inclusive guard", []nestedFixtureOption{replace("for low <= high {", "for low >= high {")}},
+		{"an exclusive mirrored guard", []nestedFixtureOption{replace("for low <= high {", "for high > low {")}},
+		{"a mirrored guard over a foreign low", []nestedFixtureOption{replace("for low <= high {", "for high >= key {")}},
+		{"a mirrored guard over a foreign high", []nestedFixtureOption{replace("for low <= high {", "for key >= high {")}},
+	}
+	for _, control := range controls {
+		t.Run(control.name, func(t *testing.T) {
+			refuseBinarySearch(t, switchSource, control.options...)
+		})
+	}
+}
+
 // TestBinarySearchRefusesNeighbouringShapes covers every shape the search refuses.
 //
 // Reasoning: the declaration checks its parameters, its result and the three statements

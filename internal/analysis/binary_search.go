@@ -91,13 +91,21 @@ func (a *analyzer) searchEndpointPair(statement ast.Stmt) (*ast.AssignStmt, *typ
 }
 
 // binarySearchInterval reports whether the loop guards exactly these two endpoint
-// objects with the inclusive low <= high test.
+// objects with the inclusive test, written either as low <= high or as its
+// mirror high >= low. A wrong direction, another operator or a foreign object
+// is refused.
 func (a *analyzer) binarySearchInterval(loop *ast.ForStmt, low, high *types.Var) bool {
 	condition, ok := loop.Cond.(*ast.BinaryExpr)
-	if !ok || condition.Op != token.LEQ {
+	if !ok {
 		return false
 	}
-	return a.objectOf(condition.X) == low && a.objectOf(condition.Y) == high
+	switch condition.Op {
+	case token.LEQ:
+		return a.objectOf(condition.X) == low && a.objectOf(condition.Y) == high
+	case token.GEQ:
+		return a.objectOf(condition.X) == high && a.objectOf(condition.Y) == low
+	}
+	return false
 }
 
 // binarySearchCenter keeps the two-statement body the other interval searches

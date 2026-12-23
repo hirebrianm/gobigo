@@ -269,6 +269,39 @@ func TestLastOccurrenceTime(t *testing.T) {
 	}
 }
 
+// TestOccurrenceSearchesAcceptTheMirroredGuard covers the closed-interval guard
+// written the other way around in both occurrence searches.
+//
+// Reasoning: the guard proves the closed interval nonempty over the same two
+// endpoint objects, so right >= left states the same fact as left <= right with
+// the operands and the operator mirrored. Each search must therefore report the
+// same conditional logarithmic bound in both scopes and the same evidence, with
+// the direction still named only by the search that was proved. The controls
+// keep the acceptance tight: a wrong direction, an exclusive operator and a
+// foreign object each stay refused, and every control stays well typed.
+func TestOccurrenceSearchesAcceptTheMirroredGuard(t *testing.T) {
+	mirror := replace("for left <= right {", "for right >= left {")
+	t.Run("the first occurrence", func(t *testing.T) {
+		checkOccurrenceSearch(t, firstOccurrenceFixture(mirror), "items", "n", "first", "last")
+	})
+	t.Run("the last occurrence", func(t *testing.T) {
+		checkOccurrenceSearch(t, lastOccurrenceFixture(mirror), "items", "n", "last", "first")
+	})
+	controls := []struct {
+		name    string
+		options []nestedFixtureOption
+	}{
+		{"a reversed inclusive guard", []nestedFixtureOption{replace("for left <= right {", "for left >= right {")}},
+		{"an exclusive mirrored guard", []nestedFixtureOption{replace("for left <= right {", "for right > left {")}},
+		{"a mirrored guard over a foreign low", []nestedFixtureOption{replace("for left <= right {", "for right >= needle {")}},
+	}
+	for _, control := range controls {
+		t.Run(control.name, func(t *testing.T) {
+			checkRefusesSource(t, firstOccurrenceFixture(control.options...))
+		})
+	}
+}
+
 // TestLastOccurrenceRefusesNeighbouringShapes keeps the near-misses the
 // mirrored acceptance could have admitted. The shared guards keep their
 // coverage in the first-occurrence refusals, which check the same objects

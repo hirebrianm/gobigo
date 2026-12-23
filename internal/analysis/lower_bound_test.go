@@ -303,6 +303,50 @@ func Position(n []int, m int) int {
 	}
 }
 
+// TestIntervalSearchesAcceptTheMirroredGuard covers the strict interval guard
+// written the other way around in the lower bound, the upper bound and the
+// peak search.
+//
+// Reasoning: the guard proves the interval nonempty over the same two endpoint
+// locals, so hi > lo states the same fact as lo < hi with the operands and the
+// operator mirrored. Each search must therefore report the same conditional
+// logarithmic bound for the declaration and the loop. The controls keep the
+// acceptance tight: a wrong direction, an inclusive operator and a foreign
+// object each stay refused, and every control stays well typed.
+func TestIntervalSearchesAcceptTheMirroredGuard(t *testing.T) {
+	mirror := replace("for lo < hi {", "for hi > lo {")
+	t.Run("the lower bound", func(t *testing.T) {
+		checkIntervalSearch(t, lowerBoundFixture(mirror), "xs", "n",
+			"empty slice", "floor(w/2)", "floor((w-1)/2)", "equal keys")
+	})
+	t.Run("the upper bound", func(t *testing.T) {
+		checkIntervalSearch(t, upperBoundFixture(mirror), "xs", "n",
+			"empty slice", "floor(w/2)", "floor((w-1)/2)", "equal keys")
+	})
+	t.Run("the peak", func(t *testing.T) {
+		checkIntervalSearch(t, strings.Replace(peakSource, "for left < right", "for right > left", 1),
+			"samples", "n", "floor(w/2)", "ceil(w/2)", "constant work", "without indexing")
+	})
+	controls := []struct {
+		name    string
+		options []nestedFixtureOption
+	}{
+		{"a reversed strict guard", []nestedFixtureOption{replace("for lo < hi {", "for lo > hi {")}},
+		{"an inclusive mirrored guard", []nestedFixtureOption{replace("for lo < hi {", "for hi >= lo {")}},
+		{"a mirrored guard over a foreign bound", []nestedFixtureOption{replace("for lo < hi {", "for hi > key {")}},
+	}
+	for _, control := range controls {
+		t.Run(control.name, func(t *testing.T) {
+			checkRefusesSource(t, lowerBoundFixture(control.options...))
+		})
+	}
+	t.Run("the peak guard over a foreign object", func(t *testing.T) {
+		src := strings.Replace(peakSource, "for left < right", "for right > bound", 1)
+		src = strings.Replace(src, "package demo", "package demo\n\nvar bound int", 1)
+		checkRefusesSource(t, src)
+	})
+}
+
 // TestUpperBoundRefusesNeighbouringShapes keeps the near-misses the at-most
 // acceptance could have admitted. The shared guards keep their coverage in the
 // lower-bound refusals, which check the same objects under the strict test.

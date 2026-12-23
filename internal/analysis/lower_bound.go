@@ -91,13 +91,17 @@ func (a *analyzer) searchEndpoints(statement ast.Stmt, values *types.Var, peak b
 	return low, high, a.indexedLengthGuard(assign.Rhs[1], values)
 }
 
-// The guard must compare the same two locals as the initializer.
+// The guard must compare the same two locals as the initializer, written either
+// as low < high or as its mirror high > low. The strict comparison's two
+// spellings are the only ones admitted; a wrong direction, an inclusive
+// operator or a foreign object is refused.
 func (a *analyzer) intervalGuard(loop *ast.ForStmt, low, high *types.Var) bool {
 	condition, ok := loop.Cond.(*ast.BinaryExpr)
-	if !ok || condition.Op != token.LSS {
+	if !ok {
 		return false
 	}
-	return a.objectOf(condition.X) == low && a.objectOf(condition.Y) == high
+	bound, ok := a.strictBound(condition, low)
+	return ok && a.objectOf(bound) == high
 }
 
 // The lower bound tests strict less and the upper bound tests at-most; both
