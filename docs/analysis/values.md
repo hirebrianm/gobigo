@@ -131,6 +131,13 @@ The rule includes bounds checks. It does not guarantee valid indexes.
 An index such as `len(s)-1` carries the assumption about the built-in `len`.
 Map lookups and copying entire records fall outside this rule.
 
+A pointer to an array indexes the same way. `p[i]` where `p` is a `*Table` and `Table` is an array
+is shorthand for `(*p)[i]`, so the rule accepts it for the same `Θ(1)` bound when the base is a
+plain reference: the implicit dereference is one constant indirection and the bounds check is
+unchanged. The evidence names the indirect array indexing. Only one pointer level is unwrapped, and
+the rule promises no pointer validity or index safety: it does not check that the pointer denotes a
+live array or that the index is in range.
+
 ### Fields of slice elements
 
 A sort comparison can read a key without scanning the data in each record.

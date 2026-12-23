@@ -1139,7 +1139,8 @@ func (a *analyzer) classifyLiteral(literal *ast.BasicLit) classification {
 	}
 }
 
-// classifyIndex classifies a scalar index into a slice or array.
+// classifyIndex classifies a scalar index into a slice, an array, or an array
+// reached through one pointer.
 //
 // The base must be a resolved slice or array whose value is a plain reference, the
 // index a resolved scalar, and the element a fixed-width scalar. Bounds checking
@@ -1147,10 +1148,25 @@ func (a *analyzer) classifyLiteral(literal *ast.BasicLit) classification {
 // the container's length, which is why this stays constant even for a long slice;
 // what the element holds is a separate question, and reading an aggregate element
 // copies it.
+//
+// Indexing a pointer to an array, p[i], is shorthand for (*p)[i], so the subscript
+// keeps the cost of indexing the array itself plus one constant implicit
+// indirection. Only a single pointer level is unwrapped, and only when the base is
+// a plain reference; the rule claims nothing about whether the index is in range.
 func (a *analyzer) classifyIndex(index *ast.IndexExpr) classification {
 	baseType := underlyingOf(a.evidence.typeOf(index.X))
-	switch baseType.(type) {
+	indirect := false
+	switch ptr := baseType.(type) {
 	case *types.Slice, *types.Array:
+	case *types.Pointer:
+		if _, ok := underlyingOf(ptr.Elem()).(*types.Array); !ok {
+			return unknown(fmt.Sprintf("indexing %s is not a supported slice or array indexing operation",
+				describe(index.X)))
+		}
+		if !a.isValueReference(index.X) {
+			return unknown(fmt.Sprintf("indexing %s is not a plain reference to an array", describe(index.X)))
+		}
+		indirect = true
 	default:
 		return unknown(fmt.Sprintf("indexing %s is not a supported slice or array indexing operation",
 			describe(index.X)))
@@ -1174,15 +1190,23 @@ func (a *analyzer) classifyIndex(index *ast.IndexExpr) classification {
 	if cause := failed.text(); cause != "" {
 		return unsupported("indexing cannot be classified because part of it cannot", cause)
 	}
-	return promote(
-		[]string{
-			"the base is a slice or array of resolved type",
+	evidence := []string{
+		"the base is a slice or array of resolved type",
+		"the index is a resolved scalar",
+		"bounds checking and address arithmetic are constant for both",
+	}
+	reason := "scalar indexing of a slice or array"
+	if indirect {
+		evidence = []string{
+			"the base is a pointer to an array of resolved type",
+			"the subscript is indirect array indexing",
+			"the implicit indirection is constant",
 			"the index is a resolved scalar",
-			"bounds checking and address arithmetic are constant for both",
-		},
-		"scalar indexing of a slice or array",
-		base, subscript,
-	)
+			"bounds checking and address arithmetic are constant",
+		}
+		reason = "scalar indexing of an array through a pointer"
+	}
+	return promote(evidence, reason, base, subscript)
 }
 
 // classifySelector checks a fixed-width scalar field and the cost of
