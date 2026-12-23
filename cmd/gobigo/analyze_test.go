@@ -1202,6 +1202,115 @@ func TestExplainStatesABodyStatementsCumulativeWork(t *testing.T) {
 	}
 }
 
+// TestExplainStatesAnIntegerTraversalBodyCumulativeWork covers the CLI presentation of
+// the work the one direct body statement of a proved integer traversal performs over
+// one entry into that loop.
+//
+// Reasoning: the count is the parameter's value clamped from below at zero, so the
+// sentence names the clamped definition and says what a nonpositive limit gives — zero
+// executions and zero work — instead of the slice rule's length at range entry. The
+// loop is named by its own physical line, the statement keeps its own Θ(1) because the
+// cumulative figure is that cost taken over the count, and the figure belongs to the
+// body statement alone: the loop states none, the traversal states no separate trip
+// count, and the summary command states none of it either.
+func TestExplainStatesAnIntegerTraversalBodyCumulativeWork(t *testing.T) {
+	const src = `package demo
+
+func Count(n int) int {
+	c := 0
+	for range n {
+		c++
+	}
+	return c
+}
+`
+	workspace(t, map[string]string{"demo.go": src})
+	stdout, stderr, code := execute(t, "explain", "demo.go")
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	// The figure belongs to the body statement and to no other target: exactly once
+	// in the whole report, under the body statement's own entry.
+	if count := strings.Count(stdout, "cumulative work:"); count != 1 {
+		t.Errorf("the cumulative work is stated %d times, want once:\n%s", count, stdout)
+	}
+	loop := lineOf(t, src, "for range n {")
+	body := fmt.Sprintf("statement, line %d:3: Θ(1)", lineOf(t, src, "c++"))
+	entry := flatten(entryOf(t, stdout, body))
+	for _, phrase := range []string{
+		"cumulative work: Θ(N)",
+		"over one entry into the enclosing integer traversal loop",
+		fmt.Sprintf("the loop statement at line %d", loop),
+		"executes exactly N times per entry into that loop",
+		"N = max(0, n) is the integer parameter's value clamped from below at zero",
+		"at a nonpositive limit it executes zero times and performs zero cumulative work",
+	} {
+		if !strings.Contains(entry, phrase) {
+			t.Errorf("the body entry does not state %q:\n%s", phrase, entry)
+		}
+	}
+	// The sentence carries no slice fact, and the loop keeps its own proved bound
+	// without a figure of its own: the record belongs to the body statement alone,
+	// and the traversal states no separate trip count.
+	if strings.Contains(entry, "slice") || strings.Contains(entry, "range entry") {
+		t.Errorf("the body entry states a slice fact for an integer traversal:\n%s", entry)
+	}
+	loopEntry := flatten(entryOf(t, stdout, fmt.Sprintf("statement, line %d:2:", loop)))
+	if !strings.Contains(loopEntry, "Θ(1 + N)") {
+		t.Errorf("the loop lost its proved bound:\n%s", loopEntry)
+	}
+	if strings.Contains(loopEntry, "cumulative work:") || strings.Contains(loopEntry, "body entries:") {
+		t.Errorf("the loop entry states a figure the body statement owns:\n%s", loopEntry)
+	}
+	// The summary command states none of it either.
+	summary, summaryErr, summaryCode := execute(t, "analyze", "demo.go")
+	if summaryCode != exitSuccess {
+		t.Fatalf("analyze exit code = %d, want %d (stderr %q)", summaryCode, exitSuccess, summaryErr)
+	}
+	if strings.Contains(summary, "cumulative work:") {
+		t.Errorf("the summary reports a cumulative figure:\n%s", summary)
+	}
+}
+
+// TestExplainStatesNoCumulativeWorkForARefusedIntegerLoop covers the CLI side of a
+// refusal: a loop the integer proof does not admit states no cumulative figure.
+//
+// Reasoning: the inclusive guard can wrap the counter, so the traversal is not proved
+// and no body statement carries a record. The report keeps the loop's unknown reason
+// and the statement's own Θ(1), and nothing in it states cumulative work or a trip
+// count for the refused shape.
+func TestExplainStatesNoCumulativeWorkForARefusedIntegerLoop(t *testing.T) {
+	const src = `package demo
+
+func SumUp(n int) int {
+	steps := 0
+	for steps <= n {
+		steps++
+	}
+	return steps
+}
+`
+	workspace(t, map[string]string{"demo.go": src})
+	stdout, stderr, code := execute(t, "explain", "demo.go")
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	if strings.Contains(stdout, "cumulative work:") {
+		t.Errorf("the refused traversal states a cumulative figure:\n%s", stdout)
+	}
+	if strings.Contains(stdout, "body entries:") {
+		t.Errorf("the refused traversal states a trip count:\n%s", stdout)
+	}
+	loop := flatten(entryOf(t, stdout, fmt.Sprintf("statement, line %d:2:", lineOf(t, src, "for steps <= n {"))))
+	if !strings.Contains(loop, "unknown") {
+		t.Errorf("the refused loop does not report unknown:\n%s", loop)
+	}
+	body := flatten(entryOf(t, stdout, fmt.Sprintf("statement, line %d:3:", lineOf(t, src, "steps++"))))
+	if !strings.Contains(body, "Θ(1)") {
+		t.Errorf("the refused loop's body statement lost its own Θ(1):\n%s", body)
+	}
+}
+
 // TestExplainStatesTheTwoFiguresOfAConditionalIncrement covers the CLI presentation of
 // the work a conditional increment states over one entry into its range.
 //

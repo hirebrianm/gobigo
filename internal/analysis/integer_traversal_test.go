@@ -200,3 +200,220 @@ func TestIntegerTraversalRefusalsStayUnknown(t *testing.T) {
 		}
 	}
 }
+
+// integerWorkFile holds one proved traversal per supported shape, each with the loop
+// and its single body statement on distinct lines, so the cumulative record's loop
+// line is a fact distinct from the body's own position. Two accumulators share the
+// name c, but every anchor the tests use occurs exactly once in the file, so each
+// resolves to one construct. The refused shapes at the end name extra work, a wrong
+// limit and an inclusive guard.
+const integerWorkFile = `package demo
+
+func Counted(n int) int {
+	c := 0
+	for i := 0; i < n; i++ {
+		c++
+	}
+	return c
+}
+
+func RangedSum(n int) int {
+	c := 0
+	for i := range n {
+		c += i
+	}
+	return c
+}
+
+func Conditioned(n int) int {
+	s := 0
+	for s < n {
+		s++
+	}
+	return s
+}
+
+func Term(n int) int {
+	prev, curr := 2, 3
+	for range n {
+		prev, curr = curr, prev+curr
+	}
+	return prev
+}
+
+func OwnsN(N int) int {
+	total := 0
+	for i := 0; i < N; i++ {
+		total++
+	}
+	return total
+}
+
+var other int
+
+func ExtraWork(n int) int {
+	sum := 0
+	for step := 0; step < n; step++ {
+		sum += step
+		sum++
+	}
+	return sum
+}
+
+func WrongLimit(n int) int {
+	work := 0
+	for i := 0; i < other; i++ {
+		work++
+	}
+	return work
+}
+
+func Inclusive(n int) int {
+	steps := 0
+	for steps <= n {
+		steps++
+	}
+	return steps
+}
+`
+
+// TestIntegerTraversalRecordsBodyCumulativeWork verifies that the single direct body
+// statement of each proved shape carries the cumulative record, and only it does.
+//
+// Reasoning: the record's count is the loop's own exact pass count, so the dimension
+// is the very one the loop's bound carries and one symbol names the count, the growth
+// and the size definition together. The loop line is the loop's physical start, which
+// the multi-line fixture keeps distinct from the body's own line. The local cost stays
+// Θ(1) and the cumulative figure is that cost taken over the count, with no setup term
+// and zero work over a nonpositive limit.
+func TestIntegerTraversalRecordsBodyCumulativeWork(t *testing.T) {
+	report, _ := analyzeSource(t, integerWorkFile)
+	for _, expectation := range []struct {
+		declaration string
+		loop        string
+		body        string
+		symbol      string
+		definition  string
+	}{
+		{"func Counted", "for i := 0; i < n; i++ {", "c++", "N", "N = max(0, n)"},
+		{"func RangedSum", "for i := range n {", "c += i", "N", "N = max(0, n)"},
+		{"func Conditioned", "for s < n {", "s++", "N", "N = max(0, n)"},
+		{"func Term", "for range n {", "prev, curr = curr, prev+curr", "N", "N = max(0, n)"},
+		{"func OwnsN", "for i := 0; i < N; i++ {", "total++", "M", "M = max(0, N)"},
+	} {
+		declaration := findResult(t, report, integerWorkFile, analysis.TargetFunction, expectation.declaration)
+		loop := findResult(t, report, integerWorkFile, analysis.TargetStatement, expectation.loop)
+		body := findResult(t, report, integerWorkFile, analysis.TargetStatement, expectation.body)
+		if declaration == nil || loop == nil || body == nil {
+			t.Fatalf("%s: no declaration, loop or body result", expectation.declaration)
+		}
+		if declaration.Cumulative != nil {
+			t.Errorf("%s: the declaration carries a cumulative record: %+v",
+				expectation.declaration, *declaration.Cumulative)
+		}
+		if loop.Cumulative != nil {
+			t.Errorf("%s: the loop carries a cumulative record: %+v", expectation.loop, *loop.Cumulative)
+		}
+		if body.Cumulative == nil {
+			t.Fatalf("%s: the body statement carries no cumulative record", expectation.body)
+		}
+		record := body.Cumulative
+		if record.Over != analysis.CumulativeInteger {
+			t.Errorf("%s: Over = %v, want CumulativeInteger", expectation.body, record.Over)
+		}
+		if got := record.Over.String(); got != "integer traversal" {
+			t.Errorf("%s: Over.String() = %q, want %q", expectation.body, got, "integer traversal")
+		}
+		if record.Loop != loop.Target.Range.Start.Line {
+			t.Errorf("%s: Loop = %d, want the loop's physical line %d",
+				expectation.body, record.Loop, loop.Target.Range.Start.Line)
+		}
+		if want := "one entry into the enclosing integer traversal loop"; record.Scope != want {
+			t.Errorf("%s: Scope = %q, want %q", expectation.body, record.Scope, want)
+		}
+		if record.Dimension != loop.Time.Dimension {
+			t.Errorf("%s: dimension %+v differs from the loop's %+v",
+				expectation.body, record.Dimension, loop.Time.Dimension)
+		}
+		if record.Dimension.Definition != expectation.definition {
+			t.Errorf("%s: definition = %q, want %q",
+				expectation.body, record.Dimension.Definition, expectation.definition)
+		}
+		if record.Kind != analysis.Theta {
+			t.Errorf("%s: Kind = %v, want Theta", expectation.body, record.Kind)
+		}
+		if record.Expression != expectation.symbol || record.Count != expectation.symbol {
+			t.Errorf("%s: Expression = %q, Count = %q, want both %q",
+				expectation.body, record.Expression, record.Count, expectation.symbol)
+		}
+		if record.Certainty != analysis.CertaintyEstablished {
+			t.Errorf("%s: Certainty = %v, want established", expectation.body, record.Certainty)
+		}
+		if len(record.Evidence) == 0 {
+			t.Errorf("%s: the record carries no evidence", expectation.body)
+		}
+		if record.InnerDimension.Name != "" {
+			t.Errorf("%s: the record states a second size: %+v", expectation.body, record.InnerDimension)
+		}
+		// The local cost is unchanged and distinct from the cumulative figure: the
+		// statement keeps Θ(1) while the record adds Θ(symbol) with no setup term.
+		if got := describeBound(*body); got != "Θ(1)/established" {
+			t.Errorf("%s: local bound = %s, want Θ(1)/established", expectation.body, got)
+		}
+		if got := record.Kind.String() + "(" + record.Expression + ")"; got != "Θ("+expectation.symbol+")" {
+			t.Errorf("%s: cumulative figure = %s, want Θ(%s)", expectation.body, got, expectation.symbol)
+		}
+	}
+	// No statement of the file beyond the five expectations above carries a record.
+	records := 0
+	for _, result := range report.Results {
+		if result.Cumulative != nil {
+			records++
+		}
+	}
+	if records != 5 {
+		t.Errorf("the file carries %d cumulative records, want 5, one per proved body statement", records)
+	}
+}
+
+// TestIntegerTraversalRefusalsCarryNoBodyWork verifies that a shape the proof refuses
+// gains no cumulative record on its body statement.
+//
+// Reasoning: extra work breaks the one-statement prerequisite, a limit that is not the
+// parameter breaks the exact count, and an inclusive guard breaks the strict
+// comparison, so none of the three reaches the record. Each refused loop stays
+// unknown and states no figure, while its body statements keep their own proved Θ(1).
+func TestIntegerTraversalRefusalsCarryNoBodyWork(t *testing.T) {
+	report, _ := analyzeSource(t, integerWorkFile)
+	for _, anchor := range []string{
+		"for step := 0; step < n; step++ {",
+		"for i := 0; i < other; i++ {",
+		"for steps <= n {",
+	} {
+		loop := findResult(t, report, integerWorkFile, analysis.TargetStatement, anchor)
+		if loop == nil {
+			t.Fatalf("no statement result for %q", anchor)
+		}
+		if got := describeBound(*loop); got != boundUnknown {
+			t.Errorf("%s: loop reports %s, want it to stay unknown", anchor, got)
+		}
+	}
+	for _, anchor := range []string{
+		"sum += step", "sum++",
+		"work++",
+		"steps++",
+	} {
+		body := findResult(t, report, integerWorkFile, analysis.TargetStatement, anchor)
+		if body == nil {
+			t.Fatalf("no statement result for %q", anchor)
+		}
+		if body.Cumulative != nil {
+			t.Errorf("%s carries a cumulative record the refusals never proved: %+v",
+				anchor, *body.Cumulative)
+		}
+		if got := describeBound(*body); got != "Θ(1)/established" {
+			t.Errorf("%s: local bound = %s, want the statement's own Θ(1) to stay proved",
+				anchor, got)
+		}
+	}
+}

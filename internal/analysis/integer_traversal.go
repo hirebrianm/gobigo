@@ -144,12 +144,34 @@ func (a *analyzer) integerLoopBound(loop ast.Stmt) (classification, bool) {
 	if !ok || proof.loop != loop {
 		return classification{}, false
 	}
+	a.recordIntegerBodyWork(loop, proof.dimension)
 	if proof.paired {
 		return linear(integerPairLoopEvidence(proof.dimension), proof.dimension,
 			integerLoopReason(proof.dimension)), true
 	}
 	return linear(integerLoopEvidence(proof.dimension), proof.dimension,
 		integerLoopReason(proof.dimension)), true
+}
+
+// recordIntegerBodyWork records the cumulative work of the one direct statement of a
+// proved integer traversal's loop body, keyed by that statement's own node.
+//
+// Every admitted shape — counter, index sum, condition counter and the two running
+// values — carries exactly one body statement, and proveIntegerTraversal has already
+// established that statement's constant per-execution cost, so the count is exact and
+// no setup term enters the cumulative figure.
+func (a *analyzer) recordIntegerBodyWork(loop ast.Stmt, dimension Dimension) {
+	a.cumulative[loopBody(loop).List[0]] = &Cumulative{
+		Loop:       a.nodes[loop].Range.Start.Line,
+		Over:       CumulativeInteger,
+		Scope:      cumulativeScope(CumulativeInteger),
+		Dimension:  dimension,
+		Kind:       Theta,
+		Expression: dimension.Symbol,
+		Count:      dimension.Symbol,
+		Certainty:  CertaintyEstablished,
+		Evidence:   integerBodyWorkEvidence(dimension.Symbol),
+	}
 }
 
 func (a *analyzer) integerSignature(declaration *ast.FuncDecl) bool {
@@ -279,6 +301,21 @@ func integerLoopEvidence(dimension Dimension) []string {
 		"the loop makes " + dimension.Symbol + " passes and skips the body for a nonpositive limit",
 		"the last index is strictly below the limit, so advancing it cannot overflow",
 		"each pass takes constant time and a wrapped sum cannot change the iteration count",
+	}
+}
+
+// integerBodyWorkEvidence ties the traversal's exact pass count to the one direct
+// statement's constant work per pass, one clause per fact.
+func integerBodyWorkEvidence(symbol string) []string {
+	return []string{
+		"the enclosing integer traversal is proved, so the loop makes exactly " + symbol +
+			" passes and skips the body for a nonpositive limit",
+		"each pass executes this direct body statement once, for a total of " + symbol +
+			" executions per entry into the loop",
+		"the statement's own inclusive time is an established unconditional Θ(1) bound with real evidence and " +
+			"no assumption, so one execution costs a fixed number of machine steps",
+		"the cumulative work is those per-execution costs taken over the exact count, so it is Θ(" + symbol +
+			") with no setup term and zero work where the limit is nonpositive",
 	}
 }
 

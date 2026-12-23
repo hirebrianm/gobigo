@@ -301,6 +301,9 @@ const (
 	// CumulativeConditional counts tests of the condition. The increment
 	// inside it may run fewer times.
 	CumulativeConditional
+	// CumulativeInteger is the one direct statement of a proved integer traversal's
+	// loop body, counted over one entry into that loop.
+	CumulativeInteger
 )
 
 // String names the kind of loop the work is counted over, without restating its count.
@@ -314,6 +317,8 @@ func (k CumulativeLoop) String() string {
 		return "outer range"
 	case CumulativeConditional:
 		return "conditional block"
+	case CumulativeInteger:
+		return "integer traversal"
 	default:
 		return "unknown"
 	}

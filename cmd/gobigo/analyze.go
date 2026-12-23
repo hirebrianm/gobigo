@@ -761,6 +761,8 @@ func cumulativeWork(res analysis.Result) string {
 		return halvingCumulativeWork(res.Target.Node, cumulative, res.Kind)
 	case analysis.CumulativeNested:
 		return nestedCumulativeWork(cumulative)
+	case analysis.CumulativeInteger:
+		return integerCumulativeWork(cumulative)
 	}
 	if cumulative.Over == analysis.CumulativeConditional {
 		return conditionalBlockCumulativeWork(cumulative)
@@ -774,6 +776,21 @@ func cumulativeWork(res analysis.Result) string {
 	return fmt.Sprintf("%s(%s) over %s, the range statement at line %d: this statement costs Θ(1) per execution "+
 		"and executes exactly %s times per entry into that loop, where %s is the length the slice held at range "+
 		"entry, so at a zero size it executes zero times and performs zero cumulative work",
+		cumulative.Kind, cumulative.Expression, cumulative.Scope, cumulative.Loop, cumulative.Count,
+		cumulative.Dimension.Definition)
+}
+
+// integerCumulativeWork counts one direct statement of a proved integer traversal.
+//
+// The count is the parameter's value clamped from below at zero, so a nonpositive
+// limit performs no body work at all and the cumulative figure is zero. The loop is
+// named by its own physical line, and the statement's own Θ(1) is named because the
+// cumulative figure is that cost taken over the count, not a replacement for it.
+func integerCumulativeWork(cumulative *analysis.Cumulative) string {
+	return fmt.Sprintf("%s(%s) over %s, the loop statement at line %d: this statement costs Θ(1) per "+
+		"execution and executes exactly %s times per entry into that loop, where %s is the integer "+
+		"parameter's value clamped from below at zero, so at a nonpositive limit it executes zero times "+
+		"and performs zero cumulative work",
 		cumulative.Kind, cumulative.Expression, cumulative.Scope, cumulative.Loop, cumulative.Count,
 		cumulative.Dimension.Definition)
 }

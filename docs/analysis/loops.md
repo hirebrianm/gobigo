@@ -207,6 +207,17 @@ func Term(n int) int {
 }
 ```
 
+The single body statement of each proved form carries `cumulative work` in `explain`.
+`Result.Cumulative` names the loop kind `integer traversal`, the loop's own physical
+line, the scope `one entry into the enclosing integer traversal loop`, and the size
+`N` — or `M` when the parameter is named `N`. The exact count and the growth are that
+size: `N` executions and `Θ(N)` with no setup term, because the loop's own setup is
+not part of the body's work. The statement keeps its `Θ(1)` bound, and the cumulative
+figure is that cost taken over the count rather than a replacement for it. For
+`Count(0)` and `Count(-5)` the statement executes zero times and performs zero
+cumulative work, while the function still takes `Θ(1 + N)`. The traversal states no
+separate iteration count and no space estimate.
+
 ### Byte validators under a fixed cap
 
 This rule proves constant time per call for a byte validator that refuses
