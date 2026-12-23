@@ -1,6 +1,7 @@
 package analysis_test
 
 import (
+	"fmt"
 	"go/token"
 	"slices"
 	"strings"
@@ -118,6 +119,102 @@ func TestPackageSiblingConstantString(t *testing.T) {
 					if got := describeBound(result); got != tc.want {
 						t.Fatalf("%s = %s, want %s (%s)", anchor, got, tc.want, result.Reason)
 					}
+				}
+				slices.Reverse(group)
+			}
+		})
+	}
+}
+
+// aliasSpot is one physical position a repeated explicit alias must be reported
+// at: the line and column of an occurrence after the first.
+type aliasSpot struct{ line, column int }
+
+// duplicateAliasCases are the layouts one file can bind a local import name in.
+// A name declared twice redeclares that identifier, so each repetition after the
+// first is a problem at its own position even for the same path. Blank, dot and
+// implicit names are skipped, and a layout the check skips still states its
+// imports and keeps its bounds.
+var duplicateAliasCases = []struct {
+	name    string
+	code    string
+	want    []aliasSpot
+	imports string
+}{
+	{"two declarations", "import a \"fmt\"\nimport a \"os\"", []aliasSpot{{3, 8}}, "fmt, os"},
+	{"one group", "import (\n\ta \"fmt\"\n\ta \"os\"\n)", []aliasSpot{{4, 2}}, "fmt, os"},
+	{"three declarations", "import a \"fmt\"\nimport a \"os\"\nimport a \"strings\"",
+		[]aliasSpot{{3, 8}, {4, 8}}, "fmt, os, strings"},
+	{"the same alias and path on one line", "import a \"fmt\"; import a \"fmt\"",
+		[]aliasSpot{{2, 24}}, "fmt, fmt"},
+	{"repeated blank name", "import _ \"fmt\"\nimport _ \"os\"", nil, "fmt, os"},
+	{"repeated dot name", "import . \"fmt\"\nimport . \"os\"", nil, "fmt, os"},
+	{"distinct aliases", "import a \"fmt\"\nimport b \"fmt\"", nil, "fmt, fmt"},
+	{"repeated implicit path", "import \"os\"\nimport \"os\"", nil, "os, os"},
+	{"an implicit suffix is not guessed", "import \"math/big\"\nimport big \"os\"", nil, "math/big, os"},
+	{"physical line past a directive",
+		"//line elsewhere.go:99\nimport a \"fmt\"\n//line elsewhere.go:100\nimport a \"os\"",
+		[]aliasSpot{{5, 8}}, "fmt, os"},
+}
+
+// checkDuplicateAliases states what one layout costs the file that carries it: it
+// is ill typed exactly when it repeats an explicit alias, once per occurrence
+// after the first, and each problem names that occurrence's own line and column
+// rather than the first spelling or a line a directive invented. The imports the
+// file declares are stated unchanged either way.
+func checkDuplicateAliases(t *testing.T, label string, report analysis.Report, want []aliasSpot, imports string) {
+	t.Helper()
+	if got := report.IllTyped; got != (len(want) > 0) {
+		t.Errorf("%s: ill typed = %v, want %v: %v", label, got, len(want) > 0, report.TypeErrors)
+	}
+	if len(report.TypeErrors) != len(want) {
+		t.Errorf("%s: reported %v, want %d problem(s) at %v", label, report.TypeErrors, len(want), want)
+		return
+	}
+	for index, spot := range want {
+		prefix := fmt.Sprintf("line %d, column %d:", spot.line, spot.column)
+		if got := report.TypeErrors[index]; !strings.HasPrefix(got, prefix) {
+			t.Errorf("%s: problem %d names %q, want the prefix %q", label, index, got, prefix)
+		}
+		if strings.Contains(report.TypeErrors[index], "elsewhere") {
+			t.Errorf("%s: problem %d names the line a directive invented: %q", label, index,
+				report.TypeErrors[index])
+		}
+	}
+	if stated := strings.Join(report.Limitations, " "); !strings.Contains(stated, imports) {
+		t.Errorf("%s: states its imports as %q, want %q", label, stated, imports)
+	}
+}
+
+// TestDuplicateImportAliasesSingleFile covers the single-file view of the rule.
+func TestDuplicateImportAliasesSingleFile(t *testing.T) {
+	for _, layout := range duplicateAliasCases {
+		t.Run(layout.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, "package p\n"+layout.code+"\n")
+			checkDuplicateAliases(t, layout.name, report, layout.want, layout.imports)
+		})
+	}
+}
+
+// TestPackageDuplicateImportAliases covers the scope of the rule in package mode:
+// an alias is bound in the file that declares it, so a repeat in one file says
+// nothing about a sibling that spells the same name, and neither file loses an
+// import from its limitations.
+func TestPackageDuplicateImportAliases(t *testing.T) {
+	const sibling = "import a \"fmt\"\nimport b \"os\"\n\n// Show prints a value.\n" +
+		"func Show() { a.Println(1); _ = b.Args }"
+	for _, layout := range duplicateAliasCases {
+		t.Run(layout.name, func(t *testing.T) {
+			dup, sib := packageInput("dup.go", layout.code), packageInput("sib.go", sibling)
+			files, set := syntax.DiscoverTogether([]source.Snapshot{dup, sib})
+			group := files
+			for range 2 {
+				for _, report := range packageReports(t, group, set) {
+					want, imports := layout.want, layout.imports
+					if report.Path != dup.Path {
+						want, imports = nil, "fmt, os"
+					}
+					checkDuplicateAliases(t, report.Path, report, want, imports)
 				}
 				slices.Reverse(group)
 			}

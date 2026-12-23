@@ -343,6 +343,12 @@ if a map literal uses an imported constant as a key, the checker may miss
 a variable use in the corresponding value. Neither mode loads imports.
 Independent findings still count, but the gap prevents a pass.
 
+One import fact is reported without loading anything. A file that declares the same
+local import name twice redeclares that identifier, so every repetition after the
+first records a type error at that occurrence and the file gains a type-checking
+gap, even when both occurrences name the same path. This rule ignores blank, dot
+and implicit names, and independent bounds still count.
+
 ## Excluding expensive but necessary work
 
 Choose the narrowest scope that covers the necessary work.

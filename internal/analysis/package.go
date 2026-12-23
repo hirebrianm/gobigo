@@ -261,7 +261,7 @@ func preparePackageFile(fset *token.FileSet, selected *packageFile, shared evide
 	selected.evidence.uses = shared.uses
 	selected.evidence.selections = shared.selections
 	selected.evidence.brokenStructs = shared.brokenStructs
-	selected.evidence.collectImports(selected.parsed)
+	selected.evidence.collectImports(selected.parsed, fset)
 	a := newAnalyzer(selected.file, selected.evidence, scalarLeaves, scanHelpers)
 	a.packageMode = true
 	a.modelsMathBits = modelsMathBitsImport(selected.parsed)

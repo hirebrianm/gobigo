@@ -72,7 +72,7 @@ func collectEvidence(parsed *ast.File, fset *token.FileSet) evidence {
 		ev.illTyped = true
 		ev.problems = append(ev.problems, found)
 	})
-	ev.collectImports(parsed)
+	ev.collectImports(parsed, fset)
 	return ev
 }
 
@@ -192,7 +192,17 @@ func physical(fset *token.FileSet, pos token.Pos) syntax.Position {
 // collectImports records every import the file has. None is loaded: this analysis
 // installs no importer, so an import is always outside the isolated evidence, and
 // the operations that depend on it are unknown unless a rule models one by name.
-func (ev *evidence) collectImports(parsed *ast.File) {
+//
+// The explicit aliases the file declares are checked as they are collected. A name
+// declared twice redeclares that identifier, so every repetition after the first
+// is one problem at its own physical position and a type-checking gap for the
+// file, even when both occurrences name the same path.
+//
+// This check reads declared identifiers only, so the blank name, the dot name and
+// every implicit name are skipped. An implicit import does bind a name in Go, but
+// that name cannot be recovered from the path reliably here.
+func (ev *evidence) collectImports(parsed *ast.File, fset *token.FileSet) {
+	aliases := map[string]bool{}
 	for _, spec := range parsed.Imports {
 		path, err := strconv.Unquote(spec.Path.Value)
 		if err != nil {
@@ -201,6 +211,14 @@ func (ev *evidence) collectImports(parsed *ast.File) {
 			path = spec.Path.Value
 		}
 		ev.unresolvedImports = append(ev.unresolvedImports, path)
+		if spec.Name == nil || spec.Name.Name == "_" || spec.Name.Name == "." {
+			continue
+		}
+		if aliases[spec.Name.Name] {
+			mark(ev, physical(fset, spec.Name.Pos()))
+			continue
+		}
+		aliases[spec.Name.Name] = true
 	}
 }
 

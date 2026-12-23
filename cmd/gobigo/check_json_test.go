@@ -378,6 +378,86 @@ func TestCheckJSONTypeGapPackageMode(t *testing.T) {
 	}
 }
 
+// The two context files below import "fmt" under the alias a and use it, then
+// import "os". One repeats the alias a and the other declares the distinct alias
+// b, so the pair separates a repeated identifier from two imports.
+const (
+	duplicateAliasGap   = "package p\n\nimport a \"fmt\"\nimport a \"os\"\n\nvar _ = a.Sprint\n"
+	duplicateAliasValid = "package p\n\nimport a \"fmt\"\nimport b \"os\"\n\nvar _ = a.Sprint\nvar _ = b.Args\n"
+)
+
+// duplicateAliasPicked is the file the selection names. It declares no imports,
+// so the constant it holds is the bound the context file cannot take away.
+const duplicateAliasPicked = "package p\n\n// Known adds a constant.\nfunc Known(x int) int {\n\treturn x + 1\n}\n"
+
+// TestCheckJSONDuplicateImportAliasContextGap covers a gap that lives only in a
+// file the selection never named, with the control that keeps the run passing
+// beside it. The selected declaration earns its bound either way, neither file
+// loses an import, and only the repeated identifier gaps the context file.
+func TestCheckJSONDuplicateImportAliasContextGap(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		source   string
+		gap      bool
+		wantExit int
+	}{
+		{name: "a repeated alias", source: duplicateAliasGap, gap: true, wantExit: checkInconclusive},
+		{name: "distinct aliases", source: duplicateAliasValid, wantExit: exitSuccess},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := workspace(t, map[string]string{
+				"context.go": tc.source,
+				"picked.go":  duplicateAliasPicked,
+			})
+			before := snapshotTree(t, root)
+
+			stdout, stderr, exit := execute(t, "check", "--json", "--package", "--max-time="+budgetToken, "picked.go")
+			if exit != tc.wantExit {
+				t.Fatalf("exit code = %d, want %d (stderr %q)", exit, tc.wantExit, stderr)
+			}
+			doc := decodeCheckJSON(t, stdout)
+			if doc.Mode != "package" {
+				t.Errorf("mode = %q, want package", doc.Mode)
+			}
+			if len(doc.Files) != 2 {
+				t.Fatalf("files = %+v, want the target and its context file", doc.Files)
+			}
+			files := filesByPath(doc)
+			context, ok := files["context.go"]
+			if !ok {
+				t.Fatalf("the context file is missing: %+v", doc.Files)
+			}
+			if context.Selected || context.TypeGap != tc.gap || context.Imports != 2 {
+				t.Errorf("context.go entry = %+v, want two imports, no selection and a gap of %v",
+					context, tc.gap)
+			}
+			picked, ok := files["picked.go"]
+			if !ok {
+				t.Fatalf("the selected file is missing: %+v", doc.Files)
+			}
+			if !picked.Selected || picked.TypeGap || picked.Imports != 0 {
+				t.Errorf("picked.go entry = %+v, want a selected file with no gap and no imports", picked)
+			}
+			if doc.Counts.Within != 1 || doc.Counts.Over != 0 {
+				t.Errorf("counts = %+v, want the one declaration within and nothing over", doc.Counts)
+			}
+			if tc.gap {
+				if doc.TypeGaps != 1 || doc.Outcome != "inconclusive" {
+					t.Errorf("type_gaps = %d, outcome = %q, want one gap and an inconclusive run",
+						doc.TypeGaps, doc.Outcome)
+				}
+				if !strings.Contains(stderr, "context.go") || !strings.Contains(stderr, "1 type error") {
+					t.Errorf("the gap is not attributed to the context file:\n%s", stderr)
+				}
+			} else if doc.TypeGaps != 0 || doc.Outcome != "pass" || strings.Contains(stderr, "type error") {
+				t.Errorf("type_gaps = %d, outcome = %q, want no gap and a passing run (stderr %q)",
+					doc.TypeGaps, doc.Outcome, stderr)
+			}
+			requireTreeUnchanged(t, root, before)
+		})
+	}
+}
+
 // TestCheckJSONTypeGapSummaryBoundaries covers the two edges of the detail a
 // JSON run adds. A file the checker marked ill typed without recording a
 // diagnostic of its own states the count and nothing after it, rather than an
