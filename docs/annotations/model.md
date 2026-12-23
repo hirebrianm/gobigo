@@ -261,9 +261,13 @@ Consequences the analyzer must respect:
   `Executions` carries the same count with its mandatory scope qualifier, and **for this field `per execution` means
   per execution of the enclosing loop**: the statement runs once per body entry, so its count over one entry into
   the loop is the loop's own body count. `Input size` names the size the enclosing loop is stated in and says when it
-  was taken — `at range entry` for a range and `at loop entry` for a halving loop — because the size a statement's
-  figure rests on is the one that loop held when it was entered. No physical line number appears in a generated
-  annotation; the terminal report names the loop by its own position. The statement's `Time` stays its own `Θ(1)`,
+  was taken — `at range entry` for a slice range, and `at loop entry` for a halving loop and for a proved integer
+  traversal — because the size a statement's figure rests on is the one that loop held when it was entered. A proved
+  integer traversal keeps `at loop entry` even when its loop is written `for range n`: `for range n { c++ }` over a
+  zero-initialized counter states `Input size: N = max(0, n) at loop entry`, `Cumulative time: Θ(N)` and
+  `Executions: N (per execution)` on its one body statement, and a nonpositive `n` runs the body zero times for zero
+  cumulative work. No physical line number appears in a generated annotation; the terminal report names the loop by
+  its own position. The statement's `Time` stays its own `Θ(1)`,
   the loop keeps its own bound with its setup and control included, and the enclosing declaration keeps its own bound,
   so no cost is counted twice. A cumulative total is scoped to one entry into that loop and says nothing about how
   many times the enclosing invocation reaches it; nothing outside a proved body — no other statement, no expression,

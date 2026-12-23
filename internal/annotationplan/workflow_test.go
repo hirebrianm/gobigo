@@ -1179,3 +1179,114 @@ func TestFirstMatchCountsStayWithTheRightStatements(t *testing.T) {
 		t.Errorf("the round trip =\n%q\nwant\n%q", got, fixture)
 	}
 }
+
+// TestIntegerTraversalBodyCarriesCumulativeWork is the regression for projecting the
+// proved integer traversal's cumulative record through the real lifecycle: the one
+// direct body statement of `for range N { c++ }` carries the size taken at loop entry,
+// its own Θ(1), and the exact cumulative figures, and no other target carries them.
+//
+// Reasoning: the parameter is named N, so the record states M = max(0, N), and the
+// body dates it at loop entry — the integer range takes the value at loop entry exactly
+// as a counted for does, not at range entry as a slice range does. The Steps control is
+// the refused inclusive counter loop: its declaration and loop stay unknown and its
+// body keeps only its own Θ(1), so a leaked cumulative field would show there. The
+// fixture is CRLF with a multibyte human comment so the byte-exact strip check is
+// honest across encodings.
+func TestIntegerTraversalBodyCarriesCumulativeWork(t *testing.T) {
+	fixture := strings.Join([]string{
+		"package demo",
+		"",
+		"// Human comment: naïve café — 進歩.",
+		"// Count walks an integer range and counts the passes.",
+		"func Count(N int) int {",
+		"\tc := 0",
+		"\tfor range N {",
+		"\t\tc++",
+		"\t}",
+		"\treturn c",
+		"}",
+		"",
+		"// Steps is the refused control: an inclusive guard can wrap the counter.",
+		"func Steps(N int) int {",
+		"\tsteps := 0",
+		"\tfor steps <= N {",
+		"\t\tsteps++",
+		"\t}",
+		"\treturn steps",
+		"}",
+	}, "\r\n") + "\r\n"
+	dir := physicalDir(t)
+	path := put(t, dir, "count.go", fixture)
+
+	requireClean(t, runAnnotate(t, dir, "count.go", annotationplan.Statements, false))
+	published := get(t, path)
+
+	// The proved body states the size at loop entry, its own Θ(1), and the exact
+	// cumulative figures the analysis established over one entry into the loop.
+	body := commentsAbove(t, published, "c++")
+	for _, want := range []string{
+		"Input size: M = max(0, N) at loop entry",
+		"Time: Θ(1)",
+		"Cumulative time: Θ(M)",
+		"Executions: M (per execution)",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the body annotation is missing %q; got:\n%s", want, body)
+		}
+	}
+
+	// The cumulative fields belong to that body alone: the file states each of them
+	// once, and neither the proved loop nor any statement of the refused inclusive
+	// counter loop carries one.
+	for _, once := range []string{"Cumulative time:", "Executions:", "at loop entry"} {
+		if count := strings.Count(published, once); count != 1 {
+			t.Errorf("%q appears %d times in the published file, want once on the body alone:\n%s",
+				once, count, published)
+		}
+	}
+	// No iteration or guard field comes with the record: the traversal states no
+	// separate count of its own, and the body's block adds no guard figure.
+	for _, absent := range []string{"Iterations:", "Evaluations:"} {
+		if strings.Contains(published, absent) {
+			t.Errorf("the published file carries %q:\n%s", absent, published)
+		}
+	}
+	for _, needle := range []string{"for range N {", "steps++", "for steps <= N {"} {
+		if above := commentsAbove(t, published, needle); strings.Contains(above, "Cumulative") ||
+			strings.Contains(above, "Executions") || strings.Contains(above, "at loop entry") {
+			t.Errorf("the annotation above %q carries cumulative fields:\n%s", needle, above)
+		}
+	}
+
+	// The downgrade drops the statement-level fields and keeps the declaration block
+	// and the loop with their bounds and the bare size.
+	requireClean(t, runAnnotate(t, dir, "count.go", annotationplan.Blocks, false))
+	blocks := get(t, path)
+	for _, stale := range []string{"Cumulative time:", "Executions:", "at loop entry"} {
+		if strings.Contains(blocks, stale) {
+			t.Errorf("the blocks level still carries %q:\n%s", stale, blocks)
+		}
+	}
+	if !strings.Contains(blocks, "// gobigo:begin") {
+		t.Errorf("the blocks level dropped the declaration block:\n%s", blocks)
+	}
+	if loop := commentsAbove(t, blocks, "for range N {"); !strings.Contains(loop, "Time: Θ(1 + M)") {
+		t.Errorf("the loop lost its bound at the blocks level; got:\n%s", loop)
+	}
+
+	// Restoring statements reproduces the first run's bytes exactly, so no stale
+	// figure survived the transition and no placement drifted.
+	requireClean(t, runAnnotate(t, dir, "count.go", annotationplan.Statements, false))
+	if got := get(t, path); got != published {
+		t.Errorf("the restored statements file =\n%q\nwant\n%q", got, published)
+	}
+
+	stripped, err := workflow.Strip(dir, []string{"count.go"}, false)
+	if err != nil {
+		t.Fatalf("Strip: %v", err)
+	}
+	requireClean(t, stripped)
+	if got := get(t, path); got != fixture {
+		t.Errorf("the round trip =\n%q\nwant\n%q", got, fixture)
+	}
+}

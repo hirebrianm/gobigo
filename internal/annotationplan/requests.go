@@ -173,13 +173,14 @@ func foldsExpressions(level Detail) bool { return level.width() >= widthExpressi
 //     its condition, both scoped `per execution`, beside the size the value at loop
 //     entry is stated in and its proved bound.
 //   - Cumulative work over one entry into an enclosing proved loop. A direct
-//     statement of a proved range body, and the direct body statements of a proved
-//     halving loop, carry the size their loop is stated in, their own `Time`, and the
-//     `Cumulative time` and `Executions` the analysis established for them over that
-//     one entry. The size field is block-only and names the entry the work is counted
-//     over, and no physical line number appears in any of it. A proved halving loop's
-//     condition carries none of it: that is an expression and not a target, and the
-//     loop already reports its `Evaluations`.
+//     statement of a proved range body, the direct body statements of a proved
+//     halving loop, and the single body statement of a proved integer traversal carry
+//     the size their loop is stated in, their own `Time`, and the `Cumulative time`
+//     and `Executions` the analysis established for them over that one entry. The
+//     size field is block-only and names the entry the work is counted over, and no
+//     physical line number appears in any of it. A proved halving loop's condition
+//     carries none of it: that is an expression and not a target, and the loop already
+//     reports its `Evaluations`.
 //   - The outer loop, inner loop, condition and guarded increment of a
 //     triangular traversal each get their own counts and a shared size
 //     definition and assumption. The counts leave each time bound intact.
@@ -454,7 +455,7 @@ func cumulativeWork(result analysis.Result) *analysis.Cumulative {
 	}
 	switch cumulative.Over {
 	case analysis.CumulativeRange, analysis.CumulativeHalving, analysis.CumulativeNested,
-		analysis.CumulativeConditional:
+		analysis.CumulativeConditional, analysis.CumulativeInteger:
 		return cumulative
 	}
 	return nil
@@ -494,10 +495,14 @@ func pairSize(bound analysis.Bound) bool {
 }
 
 // cumulativeSize records when the enclosing loop measured its input. A nested pair's
-// work is stated in both of its sizes, dated at outer range entry where both hold.
+// work is stated in both of its sizes, dated at outer range entry where both hold. A
+// proved integer traversal dates its size at loop entry however its loop is written:
+// an integer range takes the parameter's clamped value at loop entry exactly as a
+// counted for does, so only the slice range's default branch keeps the range-entry
+// wording.
 func cumulativeSize(cumulative *analysis.Cumulative) string {
 	switch cumulative.Over {
-	case analysis.CumulativeHalving:
+	case analysis.CumulativeHalving, analysis.CumulativeInteger:
 		return cumulative.Dimension.Definition + " at loop entry"
 	case analysis.CumulativeNested:
 		return cumulative.Dimension.Definition + " and " + cumulative.InnerDimension.Definition +
