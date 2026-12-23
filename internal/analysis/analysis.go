@@ -255,7 +255,7 @@ type Result struct {
 	// Space holds per-invocation logical storage. Nil means unknown.
 	Space *Space
 	// firstMatch carries the conditional statement counts of one proved first-match
-	// indexed scan for its three statement nodes. It is unexported and filled only
+	// indexed scan for its statement nodes. It is unexported and filled only
 	// by the analyzer, so a Result assembled elsewhere holds none. FirstMatchWork
 	// reads it and refuses anything it cannot revalidate.
 	firstMatch *FirstMatchWork
@@ -533,13 +533,14 @@ type SearchCase struct {
 }
 
 // FirstMatchWork states the conditional statement counts of one proved first-match
-// indexed scan: the loop, its single equality test and the match return inside it.
-// Every count is measured over one entry into the scan's loop, which for this shape
-// is one invocation of the declaration. The counts qualify the two cases the
-// declaration's Search record states; they state no cost, add no work to any bound
-// and are never read by a budget. Only the three statement nodes of the proved scan
-// carry them, and only for the canonical shape: the int pair handing back its index
-// over a loop body that is exactly the one if.
+// indexed scan: the loop, its single guard test, the match return, and for the skip
+// form the bare continue between them. Every count is measured over one entry into
+// the scan's loop, which for this shape is one invocation of the declaration. The
+// counts qualify the two cases the declaration's Search record states; they state no
+// cost, add no work to any bound and are never read by a budget. Only the statement
+// nodes of the proved scan carry them, and only for the canonical shape: the int pair
+// handing back its index over a loop body that is exactly the one if, or the skip
+// form's if-over-continue with the match return following it.
 type FirstMatchWork struct {
 	// Size counts the elements of the searched slice at entry, the very record the
 	// declaration's pair carries, so one letter names one size everywhere.
@@ -556,16 +557,19 @@ type FirstMatchWork struct {
 	// loop's record states it.
 	Iterations string
 	// Evaluations counts condition evaluations per entry into the loop. The loop's
-	// record states its guard, which also runs once when it fails, and the equality
+	// record states its guard, which also runs once when it fails, and the guard
 	// test's record states the comparisons themselves. Only those two records state
 	// it.
 	Evaluations string
-	// Executions counts the match return's executions per entry into the loop, which
-	// the data decides: zero or one. Only the return's record states it.
+	// Executions counts a statement's executions per entry into the loop, which the
+	// data decides. The match return's record states its executions, zero or one,
+	// and for the skip form the bare continue's record states its own, zero to the
+	// size. Only those records state it.
 	Executions string
 	// CumulativeTime bounds the statement's work over one entry into the loop in the
-	// pair's size symbol, written as O(1) for the match return. It is an upper bound
-	// for presentation and never a budget input.
+	// pair's size symbol: O(1) for the match return, which runs at most once, and the
+	// pair's linear bound for the guard test and, in the skip form, the continue. It
+	// is an upper bound for presentation and never a budget input.
 	CumulativeTime string
 	// cases links the pair the counts were derived from, so a read refuses a record
 	// whose proof was retargeted or corrupted, and the package scoping of the
@@ -575,9 +579,12 @@ type FirstMatchWork struct {
 	// recorded. A read checks the result's target against it, so the counts never
 	// render from a copy or a reparse of the source.
 	statement ast.Node
-	// nodes are the three proved statements in order: the loop, its single if and
-	// the return inside it, which a read revalidates as the proved shape.
-	nodes [3]ast.Node
+	// shape is the proved shape the counts describe: the scan's loop, its single
+	// guard, the match return, the operator the guard compares with and — for the
+	// skip form only — the bare continue. It is comparable, so a read re-extracts
+	// the shape from the live tree and compares it field by field to revalidate the
+	// counts, and a typed-nil continue never enters the comparison.
+	shape firstMatchShape
 }
 
 // Dimension is one input size, the parameter it is derived from, the symbol it is stated

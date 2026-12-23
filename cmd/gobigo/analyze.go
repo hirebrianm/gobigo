@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
 	"io"
 	"strconv"
 	"strings"
@@ -824,7 +825,10 @@ func halvingCumulativeWork(target ast.Node, cumulative *analysis.Cumulative,
 }
 
 // firstMatchLines states the conditional statement counts one counted statement of a
-// proved first-match indexed scan carries, and only for explain.
+// proved first-match indexed scan carries, and only for explain. The skip form adds a
+// record for its bare continue, so the guard's comparisons are labelled by the
+// operator it tests and the continue is told apart from the match return by the
+// statement it counts, not by the text of the counts.
 func firstMatchLines(work *analysis.FirstMatchWork) []string {
 	lines := []string{
 		work.Certainty.String() + " counts per loop entry (one invocation)",
@@ -834,10 +838,21 @@ func firstMatchLines(work *analysis.FirstMatchWork) []string {
 	case work.Iterations != "":
 		lines = append(lines, "body entries: "+work.Iterations, "guard evaluations: "+work.Evaluations)
 	case work.Executions != "":
+		// The skip form states executions for both the bare continue and the match
+		// return; only the continue counts the branch statement.
+		which := "the match return"
+		if work.Continues() {
+			which = "the continue"
+		}
 		lines = append(lines, "executions: "+work.Executions,
-			"cumulative work of the match return: "+work.CumulativeTime)
+			"cumulative work of "+which+": "+work.CumulativeTime)
 	default:
-		lines = append(lines, "equality evaluations: "+work.Evaluations,
+		// The guard test states the comparisons; the skip form's guard tests !=.
+		test := "equality"
+		if work.Operator() == token.NEQ {
+			test = "inequality"
+		}
+		lines = append(lines, test+" evaluations: "+work.Evaluations,
 			"cumulative work of the comparison test: "+work.CumulativeTime)
 	}
 	for _, assumption := range work.Assumptions {

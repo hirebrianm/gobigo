@@ -63,12 +63,14 @@ func (r Result) Cases() *SearchCases {
 // FirstMatchWork returns the conditional statement counts of one proved first-match
 // indexed scan, or nil when the result carries none.
 //
-// The counts belong to the three statement nodes of the scan — its loop, its
-// single equality test and the match return inside it — and to no other target.
-// The gate revalidates the whole claim before it reads: the result must be a
-// statement whose target is the very loop node the proof recorded, the pair the
-// work links must still be a valid SearchScan proof of the very size the counts
-// state, and the three recorded statements must still form the proved shape. A
+// The counts belong to the statement nodes of the scan — its loop, its single
+// guard test, the match return, and for the skip form the bare continue between
+// them — and to no other target. The gate revalidates the whole claim before it
+// reads: the result must be a statement whose target is the very node this work
+// recorded for those counts, the pair the work links must still be a valid
+// SearchScan proof of the very size the counts state, and the recorded
+// statements must still form the proved shape, re-extracted from the live tree
+// and compared field by field. A
 // result assembled outside the analyzer, a zero Result, a retargeted copy and a
 // record whose parent evidence was retargeted or corrupted all read nil. The
 // assumptions are restated from the linked pair on every read, so the package
@@ -92,21 +94,31 @@ func (r Result) FirstMatchWork() *FirstMatchWork {
 	return &counts
 }
 
-// proved checks that the three recorded statements still form the shape the counts
-// were proved for: the loop whose body is the single if whose body is the single
-// return, each the very node the proof recorded.
+// proved checks that the recorded statements still form the shape the counts were
+// proved for: it re-extracts the shape from the very loop node the proof recorded
+// and compares it field by field, so the loop, its single if, the match return,
+// the guard's operator and — for the skip form — the bare continue must all still
+// be the nodes the proof recorded with the operator it recorded.
 func (w *FirstMatchWork) proved() bool {
-	loop, ok := w.nodes[0].(*ast.ForStmt)
-	if !ok || loop == nil || loop.Body == nil || len(loop.Body.List) != 1 {
-		return false
-	}
-	guard, ok := loop.Body.List[0].(*ast.IfStmt)
-	if !ok || guard != w.nodes[1] || guard.Init != nil || guard.Else != nil ||
-		guard.Body == nil || len(guard.Body.List) != 1 {
-		return false
-	}
-	match, ok := guard.Body.List[0].(*ast.ReturnStmt)
-	return ok && match == w.nodes[2]
+	extracted, ok := firstMatchBody(w.shape.loop)
+	return ok && extracted == w.shape
+}
+
+// Operator reports the condition operator the scan's single guard compares with:
+// token.EQL for the equality form that returns the index on a match, token.NEQ for
+// the skip form that continues on a mismatch and returns the index after the guard.
+// It lets a reader tell the inequality guard and its continue from the equality
+// guard and the match return, which otherwise share their count fields.
+func (w *FirstMatchWork) Operator() token.Token {
+	return w.shape.op
+}
+
+// Continues reports whether this record counts the skip form's bare continue, the
+// branch statement that skips a mismatch before the match return. It is false for
+// the equality guard, the inequality guard and the match return, so a reader can
+// tell the continue's executions from the match return's without reading the text.
+func (w *FirstMatchWork) Continues() bool {
+	return w.shape.branch != nil && w.statement == ast.Node(w.shape.branch)
 }
 
 // Valid checks the size, bounds and evidence together. Each strategy determines
@@ -235,7 +247,8 @@ func (a *analyzer) searchFacts(declaration *ast.FuncDecl) (SearchCases, bool) {
 	symbol := searchSymbolFor(values.Name(), target.Name(), index.Name())
 	fact := searchScanCases(values, strategy, fromString, match == index, symbol)
 	// The statement counts describe one narrower shape than the pair: the int pair
-	// handing back its index, over a loop body that is exactly the one if. The
+	// handing back its index, over a loop body that is exactly the one if and, in
+	// the skip form, the bare continue with the match return right after it. The
 	// record is keyed by the declaration, and add indexes the counts when it
 	// appends this declaration's result.
 	if strategy == SearchScan && match == index {
@@ -250,40 +263,68 @@ func (a *analyzer) searchFacts(declaration *ast.FuncDecl) (SearchCases, bool) {
 }
 
 // firstMatchShape is the proved shape the conditional statement counts describe:
-// the scan's loop, the single if guarding the match and the return handing the
-// index back from inside it.
+// the scan's loop, the single if guarding the match, the return handing the index
+// back, the operator the guard compares with and — for the skip form only — the
+// bare continue that skips a mismatch. It is comparable, so a read re-extracts the
+// shape from the live tree and compares it field by field to revalidate the counts.
 type firstMatchShape struct {
-	loop  *ast.ForStmt
-	guard *ast.IfStmt
-	match *ast.ReturnStmt
+	loop   *ast.ForStmt
+	guard  *ast.IfStmt
+	match  *ast.ReturnStmt
+	op     token.Token
+	branch *ast.BranchStmt
 }
 
 // firstMatchBody is the shape the statement counts describe: a loop body that is
-// exactly one if with no initializer or else, and an if body that is exactly one
-// return. The skip form with continue, a second statement and any initializer or
-// else fall outside it.
+// exactly the equality form's one if, or the skip form's if-over-continue with the
+// match return following it. The equality form is one if with no initializer or
+// else whose body is exactly one return and whose guard tests ==; the skip form is
+// an if with no initializer or else whose body is exactly one bare unlabeled
+// continue, whose guard tests !=, and whose second statement is the return. A
+// second statement elsewhere, a break, an initializer, an else and any other
+// operator fall outside it.
 func firstMatchBody(loop *ast.ForStmt) (firstMatchShape, bool) {
-	if loop == nil || loop.Body == nil || len(loop.Body.List) != 1 {
+	if loop == nil || loop.Body == nil || len(loop.Body.List) < 1 || len(loop.Body.List) > 2 {
 		return firstMatchShape{}, false
 	}
-	guard, ok := loop.Body.List[0].(*ast.IfStmt)
+	list := loop.Body.List
+	guard, ok := list[0].(*ast.IfStmt)
 	if !ok || guard.Init != nil || guard.Else != nil || guard.Body == nil ||
 		len(guard.Body.List) != 1 {
 		return firstMatchShape{}, false
 	}
-	match, ok := guard.Body.List[0].(*ast.ReturnStmt)
-	if !ok || len(match.Results) != 1 {
+	condition, ok := guard.Cond.(*ast.BinaryExpr)
+	if !ok {
 		return firstMatchShape{}, false
 	}
-	return firstMatchShape{loop: loop, guard: guard, match: match}, true
+	shape := firstMatchShape{loop: loop, guard: guard, op: condition.Op}
+	if len(list) == 1 {
+		match, ok := guard.Body.List[0].(*ast.ReturnStmt)
+		if !ok || len(match.Results) != 1 || condition.Op != token.EQL {
+			return firstMatchShape{}, false
+		}
+		shape.match = match
+		return shape, true
+	}
+	branch, ok := guard.Body.List[0].(*ast.BranchStmt)
+	if !ok || branch.Tok != token.CONTINUE || branch.Label != nil {
+		return firstMatchShape{}, false
+	}
+	match, ok := list[1].(*ast.ReturnStmt)
+	if !ok || len(match.Results) != 1 || condition.Op != token.NEQ {
+		return firstMatchShape{}, false
+	}
+	shape.match = match
+	shape.branch = branch
+	return shape, true
 }
 
 // indexFirstMatch builds the conditional statement counts of one proved indexed
-// scan and indexes them under each of its three statement nodes, so the results
-// for exactly those nodes carry them and no other node does. The work links the
-// pair itself, which is what lets the package scoping restate the pair's
-// assumptions while the counts still read them. A declaration whose narrower
-// shape was never recorded indexes nothing.
+// scan and indexes them under each of the scan's statement nodes, so the results
+// for exactly those nodes carry them and no other node does. The skip form adds a
+// fourth node for its bare continue. The work links the pair itself, which is what
+// lets the package scoping restate the pair's assumptions while the counts still
+// read them. A declaration whose narrower shape was never recorded indexes nothing.
 func (a *analyzer) indexFirstMatch(declaration ast.Node, cases *SearchCases) {
 	decl, ok := declaration.(*ast.FuncDecl)
 	if !ok || cases == nil {
@@ -299,8 +340,7 @@ func (a *analyzer) indexFirstMatch(declaration ast.Node, cases *SearchCases) {
 	symbol := cases.Size.Symbol
 	upper := BigO.String() + "(" + symbol + ")"
 	perEntry := "0 if " + symbol + " = 0, otherwise 1 to " + symbol
-	nodes := [3]ast.Node{shape.loop, shape.guard, shape.match}
-	works := [3]*FirstMatchWork{
+	works := []*FirstMatchWork{
 		{
 			Size:        cases.Size,
 			Certainty:   cases.Certainty,
@@ -308,7 +348,7 @@ func (a *analyzer) indexFirstMatch(declaration ast.Node, cases *SearchCases) {
 			Evaluations: "1 to " + symbol + " + 1",
 			cases:       cases,
 			statement:   shape.loop,
-			nodes:       nodes,
+			shape:       shape,
 		},
 		{
 			Size:           cases.Size,
@@ -317,20 +357,34 @@ func (a *analyzer) indexFirstMatch(declaration ast.Node, cases *SearchCases) {
 			CumulativeTime: upper,
 			cases:          cases,
 			statement:      shape.guard,
-			nodes:          nodes,
-		},
-		{
-			Size:           cases.Size,
-			Certainty:      cases.Certainty,
-			Executions:     "0 if " + symbol + " = 0, otherwise 0 or 1",
-			CumulativeTime: BigO.String() + "(" + searchUnit + ")",
-			cases:          cases,
-			statement:      shape.match,
-			nodes:          nodes,
+			shape:          shape,
 		},
 	}
-	for index, node := range nodes {
-		a.firstMatch[node] = works[index]
+	// The skip form adds the bare continue between the guard and the match return:
+	// it runs once for every entry that does not match, so its executions reach the
+	// size and its cumulative work carries the same linear bound the guard does.
+	if shape.branch != nil {
+		works = append(works, &FirstMatchWork{
+			Size:           cases.Size,
+			Certainty:      cases.Certainty,
+			Executions:     "0 to " + symbol,
+			CumulativeTime: upper,
+			cases:          cases,
+			statement:      shape.branch,
+			shape:          shape,
+		})
+	}
+	works = append(works, &FirstMatchWork{
+		Size:           cases.Size,
+		Certainty:      cases.Certainty,
+		Executions:     "0 if " + symbol + " = 0, otherwise 0 or 1",
+		CumulativeTime: BigO.String() + "(" + searchUnit + ")",
+		cases:          cases,
+		statement:      shape.match,
+		shape:          shape,
+	})
+	for _, work := range works {
+		a.firstMatch[work.statement] = work
 	}
 }
 

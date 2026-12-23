@@ -704,3 +704,82 @@ func FindFirst(n []int, wanted int) int {
 		t.Errorf("the renamed run carries a name it is not about:\n%s", renamed)
 	}
 }
+
+// TestExplainStatesTheStatementCountsOfTheSkipForm covers the statement counts
+// explain adds for the skip form of the first-match indexed scan.
+//
+// Reasoning: the skip form proves the same scan with the guard inverted and a bare
+// continue, so explain states the inequality guard's comparisons under the
+// inequality label, the continue's executions and cumulative work, and the match
+// return's executions and constant cumulative work, each beside the conditional
+// scope, the size definition and the shared assumption. The analyze summary prints
+// none of it.
+func TestExplainStatesTheStatementCountsOfTheSkipForm(t *testing.T) {
+	const skipForm = `package demo
+
+func FirstIndex(values []int, target int) int {
+	for i := 0; i < len(values); i++ {
+		if values[i] != target {
+			continue
+		}
+		return i
+	}
+	return -1
+}
+`
+	workspace(t, map[string]string{"demo.go": skipForm})
+	stdout, stderr, code := execute(t, "explain", "demo.go")
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+
+	// The inequality guard carries the comparisons and their cumulative work, and
+	// never the equality label.
+	guardEntry := flatten(entryOf(t, stdout, fmt.Sprintf("statement, line %d:%d:",
+		lineOf(t, skipForm, "if values[i] != target {"),
+		columnOf(t, skipForm, "if values[i]"))))
+	for _, want := range []string{
+		"inequality evaluations: 0 if n = 0, otherwise 1 to n",
+		"cumulative work of the comparison test: O(n)",
+		"size: n = len(values)",
+		"assuming: " + lenPrecondition,
+	} {
+		if !strings.Contains(guardEntry, want) {
+			t.Errorf("the inequality guard does not state %q:\n%s", want, guardEntry)
+		}
+	}
+	// The continue carries its executions and the cumulative work of the continue.
+	continueEntry := flatten(entryOf(t, stdout, fmt.Sprintf("statement, line %d:%d:",
+		lineOf(t, skipForm, "continue"),
+		columnOf(t, skipForm, "continue"))))
+	for _, want := range []string{"executions: 0 to n", "cumulative work of the continue: O(n)"} {
+		if !strings.Contains(continueEntry, want) {
+			t.Errorf("the continue does not state %q:\n%s", want, continueEntry)
+		}
+	}
+
+	// The match return keeps the executions and constant cumulative work.
+	returnEntry := flatten(entryOf(t, stdout, fmt.Sprintf("statement, line %d:%d:",
+		lineOf(t, skipForm, "return i"),
+		columnOf(t, skipForm, "return i"))))
+	for _, want := range []string{
+		"executions: 0 if n = 0, otherwise 0 or 1",
+		"cumulative work of the match return: O(1)",
+	} {
+		if !strings.Contains(returnEntry, want) {
+			t.Errorf("the match return does not state %q:\n%s", want, returnEntry)
+		}
+	}
+
+	// The counts qualify the two cases in explain alone: the summary prints none.
+	summary, _, code := execute(t, "analyze", "demo.go")
+	if code != exitSuccess {
+		t.Fatalf("analyze exit code = %d, want %d", code, exitSuccess)
+	}
+	for _, unwanted := range []string{"statement counts", "body entries:", "guard evaluations:",
+		"inequality evaluations", "equality evaluations", "executions:"} {
+		if strings.Contains(summary, unwanted) {
+			t.Errorf("the summary carries %q:\n%s", unwanted, summary)
+		}
+	}
+}

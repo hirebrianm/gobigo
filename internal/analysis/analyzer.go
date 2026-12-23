@@ -97,16 +97,17 @@ type analyzer struct {
 	// condition's own expression node. Every node belongs to at most one loop body,
 	// so one key holds one fact.
 	cumulative map[ast.Node]*Cumulative
-	// scanShapes records the three statement nodes of each proved first-match
-	// indexed scan whose body is exactly the one if handing back its index, keyed
-	// by the declaration the scan belongs to. add reads the record when it appends
-	// that declaration's result, so a scan whose narrower shape was never proved
-	// indexes no counts.
+	// scanShapes records the proved shape of each first-match indexed scan whose
+	// loop body is exactly the equality form's one if handing back its index or the
+	// skip form's if-over-continue with the match return following it, keyed by the
+	// declaration the scan belongs to. add reads the record when it appends that
+	// declaration's result, so a scan whose narrower shape was never proved indexes
+	// no counts.
 	scanShapes map[*ast.FuncDecl]firstMatchShape
 	// firstMatch indexes the conditional statement counts of one proved scan under
-	// each of its three statement nodes, so the results for exactly those nodes
-	// carry the counts. It is built lazily, only when a proved scan is added, and
-	// never for any other node.
+	// each of its statement nodes, so the results for exactly those nodes carry the
+	// counts. It is built lazily, only when a proved scan is added, and never for any
+	// other node.
 	firstMatch map[ast.Node]*FirstMatchWork
 	// results accumulates the report's results in discovery order.
 	results []Result

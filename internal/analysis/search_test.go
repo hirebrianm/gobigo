@@ -1310,11 +1310,11 @@ func TestFirstMatchWorkGateRefusesFabricatedResults(t *testing.T) {
 // TestFirstMatchWorkRefusesOtherSearches covers the shapes that carry no counts.
 //
 // Reasoning: the counts describe one shape: the int pair handing its index back
-// over a loop body that is exactly the one if. A range scan, a byte scan, a
-// membership scan and the skip form with continue state their cases on records
-// the counts are never derived from, a reversed comparison keeps the same counts
-// because only the operand order changes, and a comparison that does not type
-// check withdraws every claim.
+// over a loop body that is exactly the equality form's one if or the skip form's
+// if-over-continue. A range scan, a byte scan and a membership scan state their
+// cases on records the counts are never derived from, a reversed comparison keeps
+// the same counts because only the operand order changes, and a comparison that
+// does not type check withdraws every claim.
 func TestFirstMatchWorkRefusesOtherSearches(t *testing.T) {
 	const rangeScan = `package demo
 
@@ -1335,10 +1335,6 @@ func FirstIndex(values []int, target int) int {
 		{"a range scan", rangeScan, false},
 		{"a byte scan", indexedByteSource("int", "i", "-1"), false},
 		{"a membership scan", intFlagFixture(), false},
-		{"the skip form", scanFixture(
-			replace("\t\tif values[i] == target {\n\t\t\treturn i\n\t\t}",
-				"\t\tif values[i] != target {\n\t\t\tcontinue\n\t\t}\n\t\treturn i"),
-		), false},
 		{"a comparison that does not type check",
 			strings.Replace(scanFixture(), "values[i] == target", "values[i] == string(target)", 1), true},
 	}
@@ -1415,4 +1411,211 @@ func TestFirstMatchWorkRefusesShadowedLen(t *testing.T) {
 			t.Errorf("a %s carries the counts under a shadowed len: %+v", result.Kind, *got)
 		}
 	}
+}
+
+// skipFixture is the canonical first-match scan in its skip form: the guard tests
+// != and a bare continue skips a mismatch before the match return hands the index
+// back. It proves the same indexed scan, so it carries the same counts on the loop,
+// the guard and the match return, plus one more on the continue.
+const skipFixture = `package demo
+
+func FirstIndex(values []int, target int) int {
+	for i := 0; i < len(values); i++ {
+		if values[i] != target {
+			continue
+		}
+		return i
+	}
+	return -1
+}
+`
+
+// TestFirstMatchWorkCountsTheSkipForm covers the positive half of the statement
+// counts for the skip form.
+//
+// Reasoning: the skip form proves the same indexed scan with the guard inverted and
+// a bare continue, so exactly four statement results carry the counts: the loop, the
+// inequality guard, the continue and the match return. A first match at index k
+// evaluates the guard and the inequality k + 1 times, enters the body k + 1 times,
+// continues k times and returns once; a miss evaluates the guard n + 1 times and
+// continues n times. The declaration and the miss return carry no counts, the
+// continue's executions reach the size, and the counts stay conditional on the same
+// len assumption as the pair.
+func TestFirstMatchWorkCountsTheSkipForm(t *testing.T) {
+	src := skipFixture
+	report, _ := analyzeSource(t, src)
+	declaration := resultAt(t, report, src, "func FirstIndex(")
+	if declaration.FirstMatchWork() != nil {
+		t.Errorf("the declaration carries statement counts:\n%s", dumpResults(report))
+	}
+	cases := declaration.Search
+	if cases == nil {
+		t.Fatalf("the declaration carries no cases:\n%s", dumpResults(report))
+	}
+
+	var carriers int
+	for _, result := range report.Results {
+		if result.FirstMatchWork() == nil {
+			continue
+		}
+		carriers++
+		if result.Kind != analysis.TargetStatement {
+			t.Errorf("a %s target carries the counts", result.Kind)
+		}
+	}
+	if carriers != 4 {
+		t.Errorf("%d results carry the counts, want exactly the four statements:\n%s",
+			carriers, dumpResults(report))
+	}
+
+	testCases := []struct {
+		anchor                  string
+		iterations, evaluations string
+		executions, cumulative  string
+	}{
+		{scanLoop, "0 if n = 0, otherwise 1 to n", "1 to n + 1", "", ""},
+		{"if values[i] != target {", "", "0 if n = 0, otherwise 1 to n", "", "O(n)"},
+		{"continue", "", "", "0 to n", "O(n)"},
+		{"return i", "", "", "0 if n = 0, otherwise 0 or 1", "O(1)"},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.anchor, func(t *testing.T) {
+			work := resultAt(t, report, src, testCase.anchor).FirstMatchWork()
+			if work == nil {
+				t.Fatalf("%q carries no statement counts:\n%s", testCase.anchor, dumpResults(report))
+			}
+			if work.Size != cases.Size || work.Certainty != analysis.CertaintyConditional {
+				t.Errorf("size = %+v, certainty = %v, want the pair's %+v and conditional",
+					work.Size, work.Certainty, cases.Size)
+			}
+			if !reflect.DeepEqual(work.Assumptions, cases.Assumptions) || len(work.Assumptions) != 1 {
+				t.Errorf("assumptions = %v, want the pair's %v", work.Assumptions, cases.Assumptions)
+			}
+			if work.Iterations != testCase.iterations || work.Evaluations != testCase.evaluations ||
+				work.Executions != testCase.executions || work.CumulativeTime != testCase.cumulative {
+				t.Errorf("counts = %q, %q, %q and %q, want %q, %q, %q and %q",
+					work.Iterations, work.Evaluations, work.Executions, work.CumulativeTime,
+					testCase.iterations, testCase.evaluations, testCase.executions, testCase.cumulative)
+			}
+		})
+	}
+	if result := resultAt(t, report, src, "return -1"); result.FirstMatchWork() != nil {
+		t.Error("the miss return carries the counts")
+	}
+}
+
+// TestFirstMatchWorkSkipFormFollowsOperandsAndSymbol covers the operand order and
+// the size symbol the skip form's counts carry.
+//
+// Reasoning: the target may appear on either side of the inequality, and only the
+// operand order changes, so the counts stay. A parameter named n moves the pair's
+// size symbol to m, and the continue's executions and cumulative work move with it,
+// because one letter names one size everywhere.
+func TestFirstMatchWorkSkipFormFollowsOperandsAndSymbol(t *testing.T) {
+	t.Run("swapped operands", func(t *testing.T) {
+		src := strings.Replace(skipFixture, "values[i] != target", "target != values[i]", 1)
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped {
+			t.Fatalf("the fixture does not type check:\n%v", report.TypeErrors)
+		}
+		for _, anchor := range []string{scanLoop, "if target != values[i] {", "continue", "return i"} {
+			if resultAt(t, report, src, anchor).FirstMatchWork() == nil {
+				t.Errorf("%q carries no statement counts:\n%s", anchor, dumpResults(report))
+			}
+		}
+	})
+
+	t.Run("renamed parameter", func(t *testing.T) {
+		const collision = `package demo
+
+func FirstIndex(n []int, wanted int) int {
+	for i := 0; i < len(n); i++ {
+		if n[i] != wanted {
+			continue
+		}
+		return i
+	}
+	return -1
+}
+`
+		report, _ := analyzeSource(t, collision)
+		if report.IllTyped {
+			t.Fatalf("the fixture does not type check:\n%v", report.TypeErrors)
+		}
+		work := resultAt(t, report, collision, "continue").FirstMatchWork()
+		if work == nil {
+			t.Fatalf("the continue carries no statement counts:\n%s", dumpResults(report))
+		}
+		if work.Executions != "0 to m" || work.CumulativeTime != "O(m)" {
+			t.Errorf("continue counts = %q and %q, want the m symbol",
+				work.Executions, work.CumulativeTime)
+		}
+	})
+}
+
+// TestFirstMatchWorkRefusesMalformedSkipControl covers the control shapes the skip
+// form's counts refuse.
+//
+// Reasoning: the counts describe the skip form exactly, so a guard of the wrong
+// polarity, extra work in the loop body, a break in place of the continue and an
+// initializer on the if each withdraw the claim. None of them proves the indexed
+// scan, so none carries the counts.
+func TestFirstMatchWorkRefusesMalformedSkipControl(t *testing.T) {
+	testCases := []struct {
+		name string
+		src  string
+	}{
+		{"wrong polarity", strings.Replace(skipFixture, "values[i] != target", "values[i] == target", 1)},
+		{"extra work", strings.Replace(skipFixture, "\t\tif values[i] != target {",
+			"\t\t_ = i\n\t\tif values[i] != target {", 1)},
+		{"break", strings.Replace(skipFixture, "continue", "break", 1)},
+		{"initializer", strings.Replace(skipFixture, "if values[i] != target {",
+			"if _ = 0; values[i] != target {", 1)},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, testCase.src)
+			for _, result := range report.Results {
+				if got := result.FirstMatchWork(); got != nil {
+					t.Errorf("a %s carries the counts: %+v", result.Kind, *got)
+				}
+			}
+		})
+	}
+}
+
+// TestFirstMatchWorkSkipFormGateRefusesFabricated covers the gate over skip-form
+// results the analyzer did not produce.
+//
+// Reasoning: the counts are a claim, so the gate refuses a result assembled by hand
+// even with a real target and a real pair, and a copy retargeted at another of the
+// skip form's statement nodes. Only the analyzer's own grant for one of the proved
+// statement nodes ever reads.
+func TestFirstMatchWorkSkipFormGateRefusesFabricated(t *testing.T) {
+	src := skipFixture
+	report, _ := analyzeSource(t, src)
+	declaration := resultAt(t, report, src, "func FirstIndex(")
+	loop := resultAt(t, report, src, scanLoop)
+	guard := resultAt(t, report, src, "if values[i] != target {")
+	if declaration.Search == nil {
+		t.Fatalf("the declaration carries no cases:\n%s", dumpResults(report))
+	}
+
+	t.Run("fabricated", func(t *testing.T) {
+		fabricated := analysis.Result{
+			Target: loop.Target,
+			Kind:   analysis.TargetStatement,
+			Search: declaration.Search,
+		}
+		if got := fabricated.FirstMatchWork(); got != nil {
+			t.Errorf("a fabricated Result carries counts: %+v", *got)
+		}
+	})
+	t.Run("retargeted", func(t *testing.T) {
+		swapped := loop
+		swapped.Target = guard.Target
+		if got := swapped.FirstMatchWork(); got != nil {
+			t.Errorf("a retargeted Result carries counts: %+v", *got)
+		}
+	})
 }

@@ -154,36 +154,54 @@ work inside the loop fall outside this rule.
 ### Statement counts for the indexed scan
 
 For the canonical indexed scan — an `int` slice and an `int` target, a
-zero-based `for` over `len(values)`, an `if` equality returning the index and
-a final `return -1` — the analysis also records conditional statement counts
-for the three statements of the scan. The target may appear on either side of
-`==`. Every count is measured per entry into the loop, which for this shape is
-one invocation of the declaration.
+zero-based `for` over `len(values)` and a final `return -1` — the analysis also
+records conditional statement counts for the statements of the scan. The target
+may appear on either side of the comparison. Every count is measured per entry
+into the loop, which for this shape is one invocation of the declaration. Two
+loop bodies qualify: the equality form, whose body is exactly one `if` returning
+the index on `==`, and the skip form, whose body is one `if` on `!=` holding a
+bare `continue`, with the index returned after it.
+
+The skip loop these counts describe is compact:
+
+```go
+for i := 0; i < len(values); i++ {
+    if values[i] != target {
+        continue
+    }
+    return i
+}
+```
 
 | Statement | Count | Per entry into the loop |
 | --- | --- | --- |
 | The loop | iterations | `0 if n = 0, otherwise 1 to n` |
 | The loop | guard evaluations | `1 to n + 1` |
-| The `if` | equality evaluations | `0 if n = 0, otherwise 1 to n` |
+| The `if` | equality or inequality evaluations | `0 if n = 0, otherwise 1 to n` |
+| The `continue`, skip form | executions | `0 to n` |
 | The `return` inside the loop | executions | `0 if n = 0, otherwise 0 or 1` |
 
-An empty slice enters the body zero times and still evaluates the guard once.
-A first match at index `k` evaluates the guard and the equality `k + 1` times
-and returns once. A miss evaluates the guard `n + 1` times, compares `n`
-times and never returns from inside the loop. The counts carry the pair's own
-size symbol, so a parameter that owns `n` moves the counts to `m` the same way
-it moves the cases. They are conditional on the same `len` assumption as the
-two cases. The comparison test and the match return carry cumulative upper
-bounds of `O(n)` and `O(1)`; the loop carries no time bound, because an
-inclusive loop pays its setup and its guard even at `n = 0`, so its counts
-grant no bound on its time.
+An empty slice is a miss with only the one guard that fails before the fallback,
+and the body is never entered. A first match at index `k` evaluates the guard and
+the comparison `k + 1` times, enters the body `k + 1` times and returns once,
+and never reaches the fallback. A miss evaluates the guard `n + 1` times,
+compares, enters the body `n` times, returns from inside zero times and reaches
+the fallback once. Only the skip form executes the `continue`, once for every
+entry that does not match, so it runs `k` times on a first match at index `k`
+and `n` times on a miss. The counts carry the pair's own size symbol, so a
+parameter that owns `n` moves the counts to `m` the same way it moves the cases.
+They are conditional on the same `len` assumption as the two cases. The
+comparison test and, in the skip form, the `continue` carry cumulative
+upper bounds of `O(n)`; the match return carries `O(1)`; the loop carries no time
+bound, because an inclusive loop pays its setup and its guard even at `n = 0`, so
+its counts grant no bound on its time.
 
 `gobigo explain` states these counts and `gobigo analyze` prints none of them.
 Each count is per entry into the loop. They stay conditional on the built-in
-`len` assumption, count no cost twice and change no budget. The counts stay
-with the canonical shape. The `continue` skip form, membership tests, byte and
-string inputs, range scans and binary searches state no statement counts, and
-neither does a scan whose evidence does not type check.
+`len` assumption, count no cost twice and change no budget. The counts stay with
+the canonical shape. Membership tests, byte and string inputs, range scans and
+binary searches state no statement counts, and neither does a scan whose evidence
+does not type check.
 
 ### Finding a rune
 
