@@ -12,6 +12,34 @@ go test ./examples
 `explain` shows the evidence for each result. The dry run previews the comments
 without editing the file. The tests check both the answers and what GoBigO reports.
 
+## Proof coverage of the catalog
+
+```bash
+go test -count=1 -v ./examples -run '^TestExampleCatalog$'
+```
+
+Alongside the per-file checks the test logs one tally read from the actual analysis:
+
+```text
+catalog tally: declarations = 7, established single times = 3, conditional single times = 1, unknown single times = 3, search case pairs = 1, first-match statement counts = 3, cumulative records = 2
+```
+
+The three first-match counts belong to `FirstIndex`'s loop, guard and match return.
+They are conditional on the built-in `len` and state the size in the same symbol the
+two search cases use, over one entry into the scan's loop. The for record carries
+iterations and guard evaluations only; the if test is bounded by O(`n`) and the
+match return by O(1). The two cumulative records belong to `CountPositive`: the
+conditional block is tested exactly `n` times for Θ(`n`), and the guarded increment
+runs a span of `0` to `n` at O(`n`).
+Both are established and scoped to one entry into the enclosing range loop. A
+statement count never adds to a declaration's own time: a first-match figure qualifies
+the two cases and its O bound is presentation that no budget reads, while a cumulative
+figure measures work across one loop entry.
+
+The tally describes this fixed sample of seven functions. It is an observation of
+these fixtures, not a statement about how often the analyzer proves such shapes in
+general, and it changes no budget, exit code or CI policy.
+
 ## What to expect
 
 Time is per invocation unless indicated. A missing storage result means GoBigO

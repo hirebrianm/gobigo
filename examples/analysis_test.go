@@ -1,6 +1,8 @@
 package examples_test
 
 import (
+	"go/ast"
+	"slices"
 	"testing"
 
 	"github.com/hirebrianm/gobigo/internal/analysis"
@@ -27,7 +29,21 @@ type want struct {
 	advice    bool
 	pairs     string
 	amortized string
+
+	// Counts of the declaration's own statement records by the statement each sits
+	// on, so a duplicated or misplaced record fails the comparison: the first-match
+	// records of one proved scan and the cumulative records over one loop entry.
+	firstMatch firstMatchKinds
+	cumulative cumulativeKinds
 }
+
+// firstMatchKinds counts the first-match records by the statement each sits on: the
+// scan's loop, its single guard and the match return. Zero counts no record.
+type firstMatchKinds struct{ loop, guard, hit int }
+
+// cumulativeKinds counts the cumulative records by the statement each sits on: the
+// conditional block and its increment. Zero counts no record.
+type cumulativeKinds struct{ conditional, increment int }
 
 // Expected results in source order, independent of the analyzer.
 var catalog = []struct {
@@ -40,7 +56,9 @@ var catalog = []struct {
 		},
 	}},
 	{"traversal.go", []want{
-		{name: "CountPositive", time: "Θ(1 + n)", certainty: analysis.CertaintyEstablished},
+		{name: "CountPositive", time: "Θ(1 + n)", certainty: analysis.CertaintyEstablished,
+			cumulative: cumulativeKinds{conditional: 1, increment: 1},
+		},
 	}},
 	{"recursion.go", []want{
 		{name: "Depth", time: "Θ(1 + log₂ N)", certainty: analysis.CertaintyEstablished,
@@ -48,7 +66,9 @@ var catalog = []struct {
 		},
 	}},
 	{"search.go", []want{
-		{name: "FirstIndex", time: "unknown", certainty: analysis.CertaintyUnknown, best: "Θ(1)", worst: "Θ(1 + n)"},
+		{name: "FirstIndex", time: "unknown", certainty: analysis.CertaintyUnknown, best: "Θ(1)", worst: "Θ(1 + n)",
+			firstMatch: firstMatchKinds{loop: 1, guard: 1, hit: 1},
+		},
 	}},
 	{"pairs.go", []want{
 		{name: "CountEqualPairs", time: "Θ(1 + n²)", certainty: analysis.CertaintyConditional, advice: true, pairs: "n·(n - 1)/2"},
@@ -62,6 +82,7 @@ var catalog = []struct {
 }
 
 func TestExampleCatalog(t *testing.T) {
+	var tally catalogTally
 	for _, file := range catalog {
 		t.Run(file.file, func(t *testing.T) {
 			report := analyze(t, file.file)
@@ -70,16 +91,177 @@ func TestExampleCatalog(t *testing.T) {
 				t.Fatalf("%s holds %d functions, want %d", file.file, len(declared), len(file.decls))
 			}
 			for i, decl := range declared {
-				if got := read(t, report, decl); got != file.decls[i] {
+				got := read(t, report, decl)
+				if got != file.decls[i] {
 					t.Errorf("%s reports\n got %+v\nwant %+v", decl.Name, got, file.decls[i])
 				}
+				tally.add(t, decl, got)
 			}
 		})
 	}
+	tally.log(t)
 }
 
-// Group loop results by the enclosing target so the two pair counters
-// cannot inherit each other's evidence.
+// catalogTally counts what the checked declarations state about their own statements,
+// on top of the per-declaration comparison. Every figure is observed from the actual
+// analysis of those declarations, never asserted up front.
+type catalogTally struct {
+	declarations int
+	established  int
+	conditional  int
+	unknown      int
+	casePairs    int
+	firstMatch   int
+	cumulative   int
+}
+
+// add folds one checked declaration's single time, search cases and statement-record
+// counts into the tally. The record counts come from the declaration's own results as
+// read() observed them, so no declaration can carry a record another declaration
+// proved as its own.
+func (tally *catalogTally) add(t *testing.T, decl analysis.Result, got want) {
+	t.Helper()
+	tally.declarations++
+	switch decl.Time.Certainty {
+	case analysis.CertaintyEstablished:
+		tally.established++
+	case analysis.CertaintyConditional:
+		tally.conditional++
+	case analysis.CertaintyUnknown:
+		tally.unknown++
+	default:
+		t.Errorf("%s states the single-time certainty %v", decl.Name, decl.Time.Certainty)
+	}
+	if decl.Cases() != nil {
+		tally.casePairs++
+	}
+	tally.firstMatch += got.firstMatch.loop + got.firstMatch.guard + got.firstMatch.hit
+	tally.cumulative += got.cumulative.conditional + got.cumulative.increment
+}
+
+// log states the coverage the catalog holds and logs what the run observed, in a fixed
+// order, so one run reads like the next. The per-declaration comparison already fixes
+// every expectation, so no global count is asserted here and a filtered run still logs
+// only its own observations. The counts are observations of these fixtures, not a
+// claim about how often the analyzer proves such shapes in general.
+func (tally catalogTally) log(t *testing.T) {
+	t.Helper()
+	t.Logf("catalog tally: declarations = %d, established single times = %d, conditional single times = %d, "+
+		"unknown single times = %d, search case pairs = %d, first-match statement counts = %d, "+
+		"cumulative records = %d",
+		tally.declarations, tally.established, tally.conditional, tally.unknown, tally.casePairs,
+		tally.firstMatch, tally.cumulative)
+}
+
+// checkFirstMatch validates one statement record of a proved first-match scan against
+// the search cases the same declaration states. The counts are conditional and they
+// qualify those two cases: the guard and match return carry a cumulative figure while
+// the loop record carries counts alone. A record off a statement or node, or with a
+// misstated figure, fails here.
+func checkFirstMatch(t *testing.T, decl analysis.Result, one analysis.Result,
+	work *analysis.FirstMatchWork, cases *analysis.SearchCases,
+) {
+	t.Helper()
+	if one.Kind != analysis.TargetStatement {
+		t.Errorf("%s carries first-match counts on a %s, want a statement", decl.Name, one.Kind)
+	}
+	var iterations, evaluations, executions, bound string
+	switch one.Target.Node.(type) {
+	case *ast.ForStmt:
+		iterations, evaluations = "0 if n = 0, otherwise 1 to n", "1 to n + 1"
+	case *ast.IfStmt:
+		evaluations, bound = "0 if n = 0, otherwise 1 to n", "O(n)"
+	case *ast.ReturnStmt:
+		returned := one.Target.Node.(*ast.ReturnStmt).Results
+		if len(returned) != 1 {
+			t.Errorf("%s states the match return on %d returned expressions, want one",
+				decl.Name, len(returned))
+			return
+		}
+		if ident, ok := returned[0].(*ast.Ident); !ok || ident.Name != "i" {
+			t.Errorf("%s places the match record on the returned %T, want the identifier i rather than the miss return -1",
+				decl.Name, returned[0])
+			return
+		}
+		executions, bound = "0 if n = 0, otherwise 0 or 1", "O(1)"
+	default:
+		t.Errorf("%s states first-match counts on a %T, want the loop, the guard or the match return",
+			decl.Name, one.Target.Node)
+		return
+	}
+	if cases == nil {
+		t.Errorf("%s states first-match counts with no search cases to qualify", decl.Name)
+		return
+	}
+	if work.Certainty != analysis.CertaintyConditional {
+		t.Errorf("%s states first-match counts at certainty %v, want conditional",
+			decl.Name, work.Certainty)
+	}
+	if work.Size != cases.Size {
+		t.Errorf("%s counts the size %+v, want the cases' %+v", decl.Name, work.Size, cases.Size)
+	}
+	if len(work.Assumptions) == 0 || !slices.Equal(work.Assumptions, cases.Assumptions) {
+		t.Errorf("%s counts rest on %v, want the cases' %v", decl.Name, work.Assumptions, cases.Assumptions)
+	}
+	if work.Iterations != iterations || work.Evaluations != evaluations ||
+		work.Executions != executions || work.CumulativeTime != bound {
+		t.Errorf("%s states the %T counts iterations = %q, evaluations = %q, executions = %q and "+
+			"bound = %q, want iterations = %q, evaluations = %q, executions = %q and bound = %q",
+			decl.Name, one.Target.Node, work.Iterations, work.Evaluations, work.Executions,
+			work.CumulativeTime, iterations, evaluations, executions, bound)
+	}
+}
+
+// checkCumulative validates one work record measured over a loop entry, off the statement
+// node it sits on. Such a record is work across the loop, established under no assumption,
+// and it is never the cost of the declaration.
+func checkCumulative(t *testing.T, decl analysis.Result, one analysis.Result,
+	record *analysis.Cumulative, loops map[int]bool,
+) {
+	t.Helper()
+	if one.Kind != analysis.TargetStatement {
+		t.Errorf("%s carries a cumulative record on a %s, want a statement", decl.Name, one.Kind)
+	}
+	var over analysis.CumulativeLoop
+	var kind analysis.Kind
+	var count string
+	switch one.Target.Node.(type) {
+	case *ast.IfStmt:
+		over, kind, count = analysis.CumulativeConditional, analysis.Theta, "n"
+	case *ast.IncDecStmt:
+		over, kind, count = analysis.CumulativeRange, analysis.BigO, "0 to n"
+	default:
+		t.Errorf("%s carries a cumulative record on a %T, want the conditional block or its increment",
+			decl.Name, one.Target.Node)
+		return
+	}
+	if record.Over != over || record.Kind != kind || record.Count != count {
+		t.Errorf("%s carries over = %v, kind = %v and count = %q, want %v, %v and %q",
+			decl.Name, record.Over, record.Kind, record.Count, over, kind, count)
+	}
+	if record.Certainty != analysis.CertaintyEstablished {
+		t.Errorf("%s carries cumulative work at certainty %v, want established",
+			decl.Name, record.Certainty)
+	}
+	if record.Scope != "one entry into the enclosing range loop" {
+		t.Errorf("%s scopes cumulative work to %q, want the one enclosing range entry",
+			decl.Name, record.Scope)
+	}
+	if !loops[record.Loop] {
+		t.Errorf("%s scopes cumulative work to line %d, which is no loop of this declaration",
+			decl.Name, record.Loop)
+	}
+	if symbol := record.Dimension.Symbol; symbol == "" || record.Expression != symbol {
+		t.Errorf("%s states the cumulative growth %q over %+v, want the size symbol alone",
+			decl.Name, record.Expression, record.Dimension)
+	}
+	if len(record.Evidence) == 0 {
+		t.Errorf("%s carries cumulative work with no evidence", decl.Name)
+	}
+}
+
+// Group results by the enclosing target so the pair counters and the statement-record
+// counts cannot inherit another declaration's evidence.
 func read(t *testing.T, report analysis.Report, decl analysis.Result) want {
 	t.Helper()
 	facts := want{name: decl.Name, time: renderBound(decl.Time), certainty: decl.Time.Certainty}
@@ -94,7 +276,8 @@ func read(t *testing.T, report analysis.Report, decl analysis.Result) want {
 			facts.space.stack = renderBound(*space.Stack)
 		}
 	}
-	if cases := decl.Cases(); cases != nil {
+	cases := decl.Cases()
+	if cases != nil {
 		facts.best = render(cases.Best.Kind, cases.Best.Expression)
 		facts.worst = render(cases.Worst.Kind, cases.Worst.Expression)
 		if cases.Certainty != analysis.CertaintyConditional {
@@ -104,7 +287,22 @@ func read(t *testing.T, report analysis.Report, decl analysis.Result) want {
 	}
 	facts.advice = decl.OptimizationAdvice() != nil
 
+	// The loop lines of this declaration's own statements, so a cumulative record
+	// cannot scope itself to a loop another declaration proved.
+	loops := map[int]bool{}
+	for _, one := range report.Results {
+		if one.Target == nil || one.Target.Func != decl.Target {
+			continue
+		}
+		switch one.Target.Node.(type) {
+		case *ast.ForStmt, *ast.RangeStmt:
+			loops[one.Target.Range.Start.Line] = true
+		}
+	}
+
 	triangular, amortized := 0, 0
+	var firstMatch firstMatchKinds
+	var cumulative cumulativeKinds
 	for _, one := range report.Results {
 		if one.Target == nil || (one.Target != decl.Target && one.Target.Func != decl.Target) {
 			continue
@@ -127,11 +325,33 @@ func read(t *testing.T, report analysis.Report, decl analysis.Result) want {
 				t.Errorf("%s amortized time certainty = %v, want established", decl.Name, record.Certainty)
 			}
 		}
+		if work := one.FirstMatchWork(); work != nil {
+			checkFirstMatch(t, decl, one, work, cases)
+			switch one.Target.Node.(type) {
+			case *ast.ForStmt:
+				firstMatch.loop++
+			case *ast.IfStmt:
+				firstMatch.guard++
+			case *ast.ReturnStmt:
+				firstMatch.hit++
+			}
+		}
+		if record := one.Cumulative; record != nil {
+			checkCumulative(t, decl, one, record, loops)
+			switch one.Target.Node.(type) {
+			case *ast.IfStmt:
+				cumulative.conditional++
+			case *ast.IncDecStmt:
+				cumulative.increment++
+			}
+		}
 	}
 	if triangular > 1 || amortized > 1 {
 		t.Errorf("%s holds %d triangular counts and %d amortized times, want one of each at most",
 			decl.Name, triangular, amortized)
 	}
+	facts.firstMatch = firstMatch
+	facts.cumulative = cumulative
 	return facts
 }
 
