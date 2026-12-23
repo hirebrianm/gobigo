@@ -542,6 +542,21 @@ func indexedStringSource(result, hit, miss string) string {
 	return indexedScanSource("text string, key byte", "text", result, hit, miss)
 }
 
+// indexedSkipSource builds the skip form of an explicit indexed scan over the
+// given parameter pair and parameter name: the guard tests !=, a bare continue
+// skips a mismatch and the match return hands the index back after the if.
+func indexedSkipSource(t *testing.T, parameter, name string) string {
+	t.Helper()
+	src := indexedScanSource(parameter, name, "int", "i", "-1")
+	skip := strings.Replace(src,
+		"\t\tif "+name+"[i] == key {\n\t\t\treturn i\n\t\t}",
+		"\t\tif "+name+"[i] != key {\n\t\t\tcontinue\n\t\t}\n\t\treturn i", 1)
+	if skip == src {
+		t.Fatalf("the equality form of %s did not match the skip fixture", name)
+	}
+	return skip
+}
+
 // intFlagFixture is the canonical indexed scan reporting membership instead
 // of a position.
 func intFlagFixture() string {
@@ -1309,12 +1324,12 @@ func TestFirstMatchWorkGateRefusesFabricatedResults(t *testing.T) {
 
 // TestFirstMatchWorkRefusesOtherSearches covers the shapes that carry no counts.
 //
-// Reasoning: the counts describe one shape: the int pair handing its index back
-// over a loop body that is exactly the equality form's one if or the skip form's
-// if-over-continue. A range scan, a byte scan and a membership scan state their
-// cases on records the counts are never derived from, a reversed comparison keeps
-// the same counts because only the operand order changes, and a comparison that
-// does not type check withdraws every claim.
+// Reasoning: the counts describe one shape: the int pair or a byte pair handing
+// its index back over a loop body that is exactly the equality form's one if or
+// the skip form's if-over-continue. A range scan, a byte scan handing back a bool
+// and a membership scan state their cases on records the counts are never derived
+// from, a reversed comparison keeps the same counts because only the operand
+// order changes, and a comparison that does not type check withdraws every claim.
 func TestFirstMatchWorkRefusesOtherSearches(t *testing.T) {
 	const rangeScan = `package demo
 
@@ -1333,7 +1348,7 @@ func FirstIndex(values []int, target int) int {
 		illType bool
 	}{
 		{"a range scan", rangeScan, false},
-		{"a byte scan", indexedByteSource("int", "i", "-1"), false},
+		{"a byte bool scan", indexedByteSource("bool", "true", "false"), false},
 		{"a membership scan", intFlagFixture(), false},
 		{"a comparison that does not type check",
 			strings.Replace(scanFixture(), "values[i] == target", "values[i] == string(target)", 1), true},
@@ -1616,6 +1631,202 @@ func TestFirstMatchWorkSkipFormGateRefusesFabricated(t *testing.T) {
 		swapped.Target = guard.Target
 		if got := swapped.FirstMatchWork(); got != nil {
 			t.Errorf("a retargeted Result carries counts: %+v", *got)
+		}
+	})
+}
+
+// TestFirstMatchWorkCountsTheByteForms covers the conditional statement counts of
+// the proved byte scans handing back their index: the []byte/byte pair and the
+// string/byte pair, over either loop body.
+//
+// Reasoning: a byte comparison advances exactly one index per mismatch even
+// within UTF-8, so a proved byte scan performs the same statement work the int
+// scan does, over its size in bytes. At a first match at k there are k + 1
+// guards, entries and comparisons, k continues when the form skips and one hit
+// return; a miss evaluates the guard n + 1 times but reaches only n entries
+// and n comparisons, the n skips belong to the skip form alone, and no hit
+// return runs. The counts sit on the pair's own byte size, stay conditional
+// on the same len assumption and keep the same cumulative O(n) test and O(1)
+// match upper bounds, and no count sits on the fallback or the declaration.
+func TestFirstMatchWorkCountsTheByteForms(t *testing.T) {
+	testCases := []struct {
+		name string
+		src  string
+		size analysis.Dimension
+		rows []workRow
+	}{
+		{
+			"byte slice, equality form", indexedByteSource("int", "i", "-1"),
+			analysis.Dimension{Name: "data", Symbol: "n", Definition: "n = len(data) in bytes"},
+			byteFormRows("data", false),
+		},
+		{
+			"string, equality form", indexedStringSource("int", "i", "-1"),
+			analysis.Dimension{Name: "text", Symbol: "n", Definition: "n = len(text) in bytes"},
+			byteFormRows("text", false),
+		},
+		{
+			"byte slice, skip form", indexedSkipSource(t, "data []byte, key byte", "data"),
+			analysis.Dimension{Name: "data", Symbol: "n", Definition: "n = len(data) in bytes"},
+			byteFormRows("data", true),
+		},
+		{
+			"string, skip form", indexedSkipSource(t, "text string, key byte", "text"),
+			analysis.Dimension{Name: "text", Symbol: "n", Definition: "n = len(text) in bytes"},
+			byteFormRows("text", true),
+		},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, testCase.src)
+			if report.IllTyped {
+				t.Fatalf("the fixture does not type check:\n%v", report.TypeErrors)
+			}
+			declaration := resultAt(t, report, testCase.src, "func ")
+			cases := declaration.Search
+			if cases == nil || !cases.Valid() || cases.Strategy != analysis.SearchByteScan {
+				t.Fatalf("the declaration carries no valid byte scan pair:\n%s", dumpResults(report))
+			}
+			if cases.Size != testCase.size {
+				t.Errorf("size = %+v, want %+v", cases.Size, testCase.size)
+			}
+			// Exactly the counted statements carry the counts, and each of them is
+			// a statement result.
+			var carriers int
+			for _, result := range report.Results {
+				if result.FirstMatchWork() == nil {
+					continue
+				}
+				carriers++
+				if result.Kind != analysis.TargetStatement {
+					t.Errorf("a %s target carries the counts", result.Kind)
+				}
+			}
+			if carriers != len(testCase.rows) {
+				t.Errorf("%d results carry the counts, want %d:\n%s",
+					carriers, len(testCase.rows), dumpResults(report))
+			}
+			for _, row := range testCase.rows {
+				work := resultAt(t, report, testCase.src, row.anchor).FirstMatchWork()
+				if work == nil {
+					t.Fatalf("%q carries no statement counts:\n%s", row.anchor, dumpResults(report))
+				}
+				if work.Size != cases.Size || work.Certainty != analysis.CertaintyConditional {
+					t.Errorf("size = %+v, certainty = %v, want the pair's %+v and conditional",
+						work.Size, work.Certainty, cases.Size)
+				}
+				if !reflect.DeepEqual(work.Assumptions, cases.Assumptions) || len(work.Assumptions) != 1 {
+					t.Errorf("assumptions = %v, want the pair's %v", work.Assumptions, cases.Assumptions)
+				}
+				if work.Iterations != row.iterations || work.Evaluations != row.evaluations ||
+					work.Executions != row.executions || work.CumulativeTime != row.cumulative {
+					t.Errorf("%s counts = %q, %q, %q and %q, want %q, %q, %q and %q",
+						row.anchor, work.Iterations, work.Evaluations,
+						work.Executions, work.CumulativeTime,
+						row.iterations, row.evaluations, row.executions, row.cumulative)
+				}
+			}
+			// The declaration and the miss return carry no counts.
+			if declaration.FirstMatchWork() != nil {
+				t.Error("the declaration carries statement counts")
+			}
+			if result := resultAt(t, report, testCase.src, "return -1"); result.FirstMatchWork() != nil {
+				t.Error("the miss return carries the counts")
+			}
+		})
+	}
+}
+
+// workRow is one statement anchor with the conditional counts it must carry.
+type workRow struct {
+	anchor                  string
+	iterations, evaluations string
+	executions, cumulative  string
+}
+
+// byteFormRows names the anchors and the counts of one proved byte scan over the
+// parameter called name, in the equality form or the skip form. The counts are
+// the int scan's counts over the pair's symbol, which is n for these fixtures.
+func byteFormRows(name string, skip bool) []workRow {
+	const (
+		entries = "0 if n = 0, otherwise 1 to n"
+		noHit   = "0 if n = 0, otherwise 0 or 1"
+	)
+	rows := []workRow{
+		{"for i := 0; i < len(" + name + "); i++ {", entries, "1 to n + 1", "", ""},
+	}
+	if skip {
+		rows = append(rows,
+			workRow{"if " + name + "[i] != key {", "", entries, "", "O(n)"},
+			workRow{"continue", "", "", "0 to n", "O(n)"})
+	} else {
+		rows = append(rows, workRow{"if " + name + "[i] == key {", "", entries, "", "O(n)"})
+	}
+	return append(rows, workRow{"return i", "", "", noHit, "O(1)"})
+}
+
+// TestFirstMatchWorkByteFormBoundaries covers the symbol and operand order the
+// byte form's counts follow, and the linked-pair mutations that withdraw them.
+//
+// Reasoning: a parameter that owns n moves the pair's size to m and the counts
+// move with it, because one letter names one size everywhere. A reversed
+// comparison keeps the same counts because only the operand order changes. A
+// corrupted or retargeted pair refuses the counts derived from it: the gate
+// revalidates the recorded scope and strategy on every read, the scope stays
+// one invocation of the declaration, and a byte-size pair is not a valid plain
+// scan.
+func TestFirstMatchWorkByteFormBoundaries(t *testing.T) {
+	t.Run("symbol collision with reversed operands", func(t *testing.T) {
+		src := strings.Replace(indexedScanSource("n []byte, key byte", "n", "int", "i", "-1"),
+			"n[i] == key", "key == n[i]", 1)
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped {
+			t.Fatalf("the fixture does not type check:\n%v", report.TypeErrors)
+		}
+		cases := resultAt(t, report, src, "func ").Search
+		if cases == nil || cases.Size.Symbol != "m" ||
+			cases.Size.Definition != "m = len(n) in bytes" {
+			t.Fatalf("the pair does not state the size in m:\n%s", dumpResults(report))
+		}
+		loop := resultAt(t, report, src, "for i := 0; i < len(n); i++ {").FirstMatchWork()
+		if loop == nil {
+			t.Fatalf("the loop carries no statement counts:\n%s", dumpResults(report))
+		}
+		if loop.Evaluations != "1 to m + 1" {
+			t.Errorf("loop guard range = %q, want %q", loop.Evaluations, "1 to m + 1")
+		}
+		comparison := resultAt(t, report, src, "if key == n[i] {").FirstMatchWork()
+		if comparison == nil {
+			t.Fatalf("the comparison carries no statement counts:\n%s", dumpResults(report))
+		}
+		if comparison.Size != cases.Size || comparison.Evaluations != "0 if m = 0, otherwise 1 to m" ||
+			comparison.CumulativeTime != "O(m)" {
+			t.Errorf("comparison size, evaluations and cumulative = %+v, %q and %q, want the pair's %+v, %q and %q",
+				comparison.Size, comparison.Evaluations, comparison.CumulativeTime,
+				cases.Size, "0 if m = 0, otherwise 1 to m", "O(m)")
+		}
+	})
+
+	t.Run("a corrupted or retargeted pair refuses the counts", func(t *testing.T) {
+		src := indexedByteSource("int", "i", "-1")
+		report, _ := analyzeSource(t, src)
+		declaration := resultAt(t, report, src, "func ")
+		if declaration.Search == nil {
+			t.Fatalf("the declaration carries no cases:\n%s", dumpResults(report))
+		}
+		loop := resultAt(t, report, src, "for i := 0; i < len(data); i++ {")
+		original := *declaration.Search
+		corrupted := original
+		corrupted.Scope = "per execution"
+		*declaration.Search = corrupted
+		if got := loop.FirstMatchWork(); got != nil {
+			t.Errorf("a corrupted pair still carries counts: %+v", *got)
+		}
+		retargeted := original
+		retargeted.Strategy = analysis.SearchScan
+		*declaration.Search = retargeted
+		if got := loop.FirstMatchWork(); got != nil {
+			t.Errorf("a retargeted pair still carries counts: %+v", *got)
 		}
 	})
 }

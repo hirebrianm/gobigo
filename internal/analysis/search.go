@@ -65,16 +65,17 @@ func (r Result) Cases() *SearchCases {
 //
 // The counts belong to the statement nodes of the scan — its loop, its single
 // guard test, the match return, and for the skip form the bare continue between
-// them — and to no other target. The gate revalidates the whole claim before it
+// them — and to no other target. The scan is the int pair or a byte pair
+// handing its index back. The gate revalidates the whole claim before it
 // reads: the result must be a statement whose target is the very node this work
 // recorded for those counts, the pair the work links must still be a valid
-// SearchScan proof of the very size the counts state, and the recorded
-// statements must still form the proved shape, re-extracted from the live tree
-// and compared field by field. A
-// result assembled outside the analyzer, a zero Result, a retargeted copy and a
-// record whose parent evidence was retargeted or corrupted all read nil. The
-// assumptions are restated from the linked pair on every read, so the package
-// scoping of the pair's wording reaches the counts with it.
+// SearchScan or SearchByteScan proof of the very size the counts state, and the
+// recorded statements must still form the proved shape, re-extracted from the
+// live tree and compared field by field. A result assembled outside the
+// analyzer, a zero Result, a retargeted copy and a record whose parent evidence
+// was retargeted or corrupted all read nil. The assumptions are restated from
+// the linked pair on every read, so the package scoping of the pair's wording
+// reaches the counts with it.
 func (r Result) FirstMatchWork() *FirstMatchWork {
 	work := r.firstMatch
 	if work == nil || work.cases == nil {
@@ -83,7 +84,8 @@ func (r Result) FirstMatchWork() *FirstMatchWork {
 	if r.Kind != TargetStatement || r.Target == nil || r.Target.Node != work.statement {
 		return nil
 	}
-	if work.cases.Strategy != SearchScan || !work.cases.Valid() || !work.proved() {
+	if (work.cases.Strategy != SearchScan && work.cases.Strategy != SearchByteScan) ||
+		!work.cases.Valid() || !work.proved() {
 		return nil
 	}
 	if work.Size != work.cases.Size {
@@ -247,11 +249,13 @@ func (a *analyzer) searchFacts(declaration *ast.FuncDecl) (SearchCases, bool) {
 	symbol := searchSymbolFor(values.Name(), target.Name(), index.Name())
 	fact := searchScanCases(values, strategy, fromString, match == index, symbol)
 	// The statement counts describe one narrower shape than the pair: the int pair
-	// handing back its index, over a loop body that is exactly the one if and, in
-	// the skip form, the bare continue with the match return right after it. The
-	// record is keyed by the declaration, and add indexes the counts when it
-	// appends this declaration's result.
-	if strategy == SearchScan && match == index {
+	// or a byte pair handing back its index, over a loop body that is exactly the
+	// one if and, in the skip form, the bare continue with the match return right
+	// after it. A byte comparison advances exactly one index per mismatch even
+	// within UTF-8, so the proved byte scan performs the same statement work the
+	// int scan does over its size in bytes. The record is keyed by the declaration,
+	// and add indexes the counts when it appends this declaration's result.
+	if (strategy == SearchScan || strategy == SearchByteScan) && match == index {
 		if shape, ok := firstMatchBody(loop); ok {
 			if a.scanShapes == nil {
 				a.scanShapes = map[*ast.FuncDecl]firstMatchShape{}

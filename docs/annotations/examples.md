@@ -162,7 +162,9 @@ the match return joins them with `Executions: 0 if n = 0, otherwise 0 or 1 (per 
 and `Cumulative time: O(1) (conditional)`. Each counted statement names the size
 `n = len(values)` at loop entry and the shared `len` assumption once. The counts qualify
 the two cases, state no cost of their own, and never reach a budget. The final miss return
-carries none of them.
+carries none of them. A proved `[]byte`/`byte` or `string`/`byte` scan handing back its
+index carries the same counts and names its size in bytes, such as
+`n = len(text) in bytes`.
 
 **Skip variant.** The same block shape covers a scan whose guard skips non-matches
 with `continue` instead of testing equality, states the size `m = len(n)` at loop entry and

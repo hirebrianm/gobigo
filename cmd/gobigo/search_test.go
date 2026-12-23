@@ -563,9 +563,9 @@ func TestBytePalindromeGuide(t *testing.T) {
 // entry states only the fields relevant to it, labelled with what it counts, beside
 // the conditional scope every count shares, the size definition and the shared
 // assumption. The loop states no cumulative bound and no total over invocations, the
-// analyze summary prints none of it, a shape outside the canonical rule states no
-// counts at all, and the counts follow the pair's own size symbol when the source
-// renames the parameter.
+// analyze summary prints none of it, a proved byte scan handing back its index states
+// the same counts over its size in bytes, and the counts follow the pair's own size
+// symbol when the source renames the parameter.
 func TestExplainStatesTheStatementCountsOfAScan(t *testing.T) {
 	workspace(t, map[string]string{"demo.go": scanFixture})
 	stdout, stderr, code := execute(t, "explain", "demo.go")
@@ -648,8 +648,10 @@ func TestExplainStatesTheStatementCountsOfAScan(t *testing.T) {
 		}
 	}
 
-	// A byte scan is a proved search outside the canonical indexed rule, so it states
-	// its two cases and no statement counts.
+	// A byte scan handing back its index carries the same counts over its size in
+	// bytes: one byte comparison advances exactly one index per mismatch, even
+	// within a UTF-8 rune, so the proved byte scan performs the same statement work
+	// the indexed rule counts.
 	const byteScan = `package demo
 
 func FirstByte(text string, key byte) int {
@@ -666,10 +668,56 @@ func FirstByte(text string, key byte) int {
 	if code != exitSuccess {
 		t.Fatalf("byte scan exit code = %d, want %d", code, exitSuccess)
 	}
-	for _, unwanted := range []string{"statement counts", "guard evaluations:", "equality evaluations",
-		"body entries:", "executions:"} {
-		if strings.Contains(other, unwanted) {
-			t.Errorf("the byte scan states %q, which the canonical rule alone counts:\n%s", unwanted, other)
+	byteLoop := flatten(entryOf(t, other, fmt.Sprintf("statement, line %d:%d:",
+		lineOf(t, byteScan, "for i := 0; i < len(text); i++ {"),
+		columnOf(t, byteScan, "for i := 0;"))))
+	for _, want := range []string{
+		"statement counts:",
+		"conditional counts per loop entry (one invocation)",
+		"size: n = len(text) in bytes",
+		"body entries: 0 if n = 0, otherwise 1 to n",
+		"guard evaluations: 1 to n + 1",
+		"assuming: " + lenPrecondition,
+	} {
+		if !strings.Contains(byteLoop, want) {
+			t.Errorf("the byte scan loop entry does not state %q:\n%s", want, byteLoop)
+		}
+	}
+	byteGuard := flatten(entryOf(t, other, fmt.Sprintf("statement, line %d:%d:",
+		lineOf(t, byteScan, "if text[i] == key {"),
+		columnOf(t, byteScan, "if text[i]"))))
+	for _, want := range []string{
+		"equality evaluations: 0 if n = 0, otherwise 1 to n",
+		"cumulative work of the comparison test: O(n)",
+		"size: n = len(text) in bytes",
+		"assuming: " + lenPrecondition,
+	} {
+		if !strings.Contains(byteGuard, want) {
+			t.Errorf("the byte scan equality test does not state %q:\n%s", want, byteGuard)
+		}
+	}
+	byteReturn := flatten(entryOf(t, other, fmt.Sprintf("statement, line %d:%d:",
+		lineOf(t, byteScan, "return i"),
+		columnOf(t, byteScan, "return i"))))
+	for _, want := range []string{
+		"executions: 0 if n = 0, otherwise 0 or 1",
+		"cumulative work of the match return: O(1)",
+		"size: n = len(text) in bytes",
+	} {
+		if !strings.Contains(byteReturn, want) {
+			t.Errorf("the byte scan match return does not state %q:\n%s", want, byteReturn)
+		}
+	}
+
+	// The summary prints none of the byte scan's counts either.
+	byteSummary, _, code := execute(t, "analyze", "demo.go")
+	if code != exitSuccess {
+		t.Fatalf("byte scan analyze exit code = %d, want %d", code, exitSuccess)
+	}
+	for _, unwanted := range []string{"statement counts", "body entries:", "guard evaluations:",
+		"equality evaluations", "executions:"} {
+		if strings.Contains(byteSummary, unwanted) {
+			t.Errorf("the byte scan summary carries %q:\n%s", unwanted, byteSummary)
 		}
 	}
 

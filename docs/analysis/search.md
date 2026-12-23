@@ -155,7 +155,11 @@ work inside the loop fall outside this rule.
 
 For the canonical indexed scan — an `int` slice and an `int` target, a
 zero-based `for` over `len(values)` and a final `return -1` — the analysis also
-records conditional statement counts for the statements of the scan. The target
+records conditional statement counts for the statements of the scan. The proved
+`[]byte`/`byte` and `string`/`byte` scans handing back their index carry the
+same counts over their size in bytes: one byte comparison advances exactly one
+index per mismatch, even inside a UTF-8 rune, so the same statement work is
+counted over `n = len(data) in bytes` or `n = len(text) in bytes`. The target
 may appear on either side of the comparison. Every count is measured per entry
 into the loop, which for this shape is one invocation of the declaration. Two
 loop bodies qualify: the equality form, whose body is exactly one `if` returning
@@ -199,9 +203,9 @@ its counts grant no bound on its time.
 `gobigo explain` states these counts and `gobigo analyze` prints none of them.
 Each count is per entry into the loop. They stay conditional on the built-in
 `len` assumption, count no cost twice and change no budget. The counts stay with
-the canonical shape. Membership tests, byte and string inputs, range scans and
-binary searches state no statement counts, and neither does a scan whose evidence
-does not type check.
+the canonical shape. Membership tests, including a byte scan handing back a
+`bool`, range scans and binary searches state no statement counts, and neither
+does a scan whose evidence does not type check.
 
 ### Finding a rune
 

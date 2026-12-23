@@ -539,11 +539,12 @@ type SearchCase struct {
 // counts qualify the two cases the declaration's Search record states; they state no
 // cost, add no work to any bound and are never read by a budget. Only the statement
 // nodes of the proved scan carry them, and only for the canonical shape: the int pair
-// handing back its index over a loop body that is exactly the one if, or the skip
-// form's if-over-continue with the match return following it.
+// or a byte pair handing back its index over a loop body that is exactly the one if, or
+// the skip form's if-over-continue with the match return following it.
 type FirstMatchWork struct {
-	// Size counts the elements of the searched slice at entry, the very record the
-	// declaration's pair carries, so one letter names one size everywhere.
+	// Size counts the elements of the searched slice or the bytes of the searched
+	// input at entry, the very record the declaration's pair carries, so one letter
+	// names one size everywhere.
 	Size Dimension
 	// Assumptions lists the preconditions the counts depend on, restated from the
 	// linked pair on every read: the built-in len, which a sibling file could
