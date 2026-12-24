@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/hirebrianm/gobigo/internal/analysis"
+	"github.com/hirebrianm/gobigo/internal/source"
+	"github.com/hirebrianm/gobigo/internal/syntax"
 )
 
 // TestDoublingLoopsRemainUnknown guards doubling loops against unsound
@@ -457,4 +459,99 @@ func TestSafeDoublingBoundaryCounts(t *testing.T) {
 			t.Errorf("n = %d: the product ended at %d, want %d", value, product, ended)
 		}
 	}
+}
+
+// TestPackageDoublingSiblingIsolation covers the package context of the doubling proof.
+// In isolation the proved shape earns its logarithmic bound and the declaration-only
+// storage record, and an unrelated broken sibling never erases that valid result because
+// every file carries its own diagnostics.
+//
+// A sibling declaring type int = int32 is a different matter: package scope shadows the
+// predeclared name, so the signature no longer denotes builtin int, while the untyped
+// constant in `p := 1` still defaults to builtin int. The guard and the return then
+// mismatch int against int32 inside the function file, which carries the type gap, and
+// the proof refuses both scopes: unknown time at the declaration and the loop, no storage.
+func TestPackageDoublingSiblingIsolation(t *testing.T) {
+	const fn = "func FloorPower(n int) int { p := 1; for p <= n/2 { p *= 2 }; return p }"
+	fnSrc := "package p\n" + fn + "\n"
+	const decl, loop = "func FloorPower", "for p <= n/2 { p *= 2 }"
+
+	established := func(t *testing.T, report analysis.Report) {
+		t.Helper()
+		declaration := findResult(t, report, fnSrc, analysis.TargetFunction, decl)
+		statement := findResult(t, report, fnSrc, analysis.TargetStatement, loop)
+		if declaration == nil || statement == nil {
+			t.Fatalf("no declaration or loop result")
+		}
+		for label, result := range map[string]*analysis.Result{"declaration": declaration, "loop": statement} {
+			if got := describeBound(*result); got != "Θ(1 + log₂ N)/established" {
+				t.Errorf("%s: bound = %s, want the established logarithmic bound\n  reason: %s",
+					label, got, result.Reason)
+			}
+			if result.Time.Growth != analysis.GrowthLogarithmic {
+				t.Errorf("%s: growth = %v, want the logarithmic class", label, result.Time.Growth)
+			}
+		}
+		requireDoublingSpace(t, decl, declaration.Space)
+		if statement.Space != nil {
+			t.Errorf("loop: carries a storage record %+v the proof attaches to the declaration alone",
+				*statement.Space)
+		}
+	}
+
+	t.Run("established in isolation", func(t *testing.T) {
+		files, set := syntax.DiscoverTogether([]source.Snapshot{packageInput("floor.go", fn)})
+		report := packageReports(t, files, set)[0]
+		if report.IllTyped {
+			t.Fatalf("the fixture does not type-check: %v", report.TypeErrors)
+		}
+		established(t, report)
+	})
+
+	t.Run("broken sibling preserves the bound", func(t *testing.T) {
+		files, set := syntax.DiscoverTogether([]source.Snapshot{
+			packageInput("floor.go", fn), packageInput("broken.go", "var unseen = missing"),
+		})
+		reports := packageReports(t, files, set)
+		if !reports[1].IllTyped {
+			t.Errorf("the sibling is expected to carry its own problem: %v", reports[1].TypeErrors)
+		}
+		if reports[0].IllTyped {
+			t.Fatalf("an unrelated sibling marked the proved file ill typed: %v", reports[0].TypeErrors)
+		}
+		established(t, reports[0])
+	})
+
+	t.Run("int alias sibling refuses the bound", func(t *testing.T) {
+		files, set := syntax.DiscoverTogether([]source.Snapshot{
+			packageInput("floor.go", fn), packageInput("alias.go", "type int = int32"),
+		})
+		report := packageReports(t, files, set)[0]
+		if !report.IllTyped || len(report.TypeErrors) == 0 {
+			t.Fatalf("the signature no longer denotes builtin int, so the file carries the type gap: %v",
+				report.TypeErrors)
+		}
+		for _, target := range []struct {
+			kind   analysis.TargetKind
+			anchor string
+		}{
+			{analysis.TargetFunction, decl}, {analysis.TargetStatement, loop},
+		} {
+			result := findResult(t, report, fnSrc, target.kind, target.anchor)
+			if result == nil {
+				t.Fatalf("no %s result for %q", target.kind, target.anchor)
+			}
+			if got := describeBound(*result); got != boundUnknown {
+				t.Errorf("%s: reports %s, want it to stay unknown\n  reason: %s",
+					target.anchor, got, result.Reason)
+			}
+			if result.Time.Growth == analysis.GrowthLogarithmic {
+				t.Errorf("%s: claims a logarithmic class the type gap never proves", target.anchor)
+			}
+			if result.Space != nil {
+				t.Errorf("%s: the proof refuses, yet a storage record %+v survives",
+					target.anchor, *result.Space)
+			}
+		}
+	})
 }
