@@ -264,8 +264,10 @@ func TestIntegerTraversalRefusalsStayUnknown(t *testing.T) {
 // resolves to one construct. The six for-statement shapes carry their guards in both
 // strict comparison directions, `i < n` and `n > s`, and the two range shapes have no
 // condition of their own. The two shapes after PairCounted spell the one step as
-// `count += 1` and `total = 1 + total`. The refused shapes at the end name extra work,
-// a wrong limit and an inclusive guard.
+// `count += 1` and `total = 1 + total`, and the shape after SummedIndex writes the
+// counted index's own post as `i = i + 1` under the reversed guard `limit > i`. The
+// refused shapes at the end name extra work, a wrong limit, an inclusive guard and a
+// post that writes the index but reads another object.
 const integerWorkFile = `package demo
 
 func Counted(n int) int {
@@ -332,6 +334,14 @@ func SummedIndex(n int) int {
 	return total
 }
 
+func PostAssign(limit int) int {
+	passes := 0
+	for i := 0; limit > i; i = i + 1 {
+		passes++
+	}
+	return passes
+}
+
 var other int
 
 func ExtraWork(n int) int {
@@ -358,6 +368,14 @@ func Inclusive(n int) int {
 	}
 	return steps
 }
+
+func PostAlienRead(limit int) int {
+	tally := 0
+	for i := 0; limit > i; i = other + 1 {
+		tally++
+	}
+	return tally
+}
 `
 
 // TestIntegerTraversalRecordsBodyCumulativeWork verifies that the single direct body
@@ -373,9 +391,11 @@ func Inclusive(n int) int {
 // count is the mathematical symbol + 1 — never a machine sum — and one even over a
 // nonpositive limit, which is why its growth carries the 1 and the body's does not.
 // Both strict comparison directions appear, `i < n` and `n > s`, and the two range
-// shapes have no condition of their own, so no guard is synthesized for them. The
-// local costs stay Θ(1) and each cumulative figure is its cost taken over its count,
-// with no setup term and zero body work over a nonpositive limit.
+// shapes have no condition of their own, so no guard is synthesized for them. One
+// shape writes its post statement as `i = i + 1`; the post advances the index and
+// carries no record of its own either. The local costs stay Θ(1) and each cumulative
+// figure is its cost taken over its count, with no setup term and zero body work
+// over a nonpositive limit.
 func TestIntegerTraversalRecordsBodyCumulativeWork(t *testing.T) {
 	report, _ := analyzeSource(t, integerWorkFile)
 	for _, expectation := range []struct {
@@ -397,6 +417,8 @@ func TestIntegerTraversalRecordsBodyCumulativeWork(t *testing.T) {
 		{"func SummedCondition", "for count < n {", "count += 1", "count < n", "N", "N = max(0, n)"},
 		{"func SummedIndex", "for k := 0; k < n; k++ {", "total = 1 + total", "k < n", "N",
 			"N = max(0, n)"},
+		{"func PostAssign", "for i := 0; limit > i; i = i + 1 {", "passes++", "limit > i", "N",
+			"N = max(0, limit)"},
 	} {
 		declaration := findResult(t, report, integerWorkFile, analysis.TargetFunction, expectation.declaration)
 		loop := findResult(t, report, integerWorkFile, analysis.TargetStatement, expectation.loop)
@@ -529,8 +551,17 @@ func TestIntegerTraversalRecordsBodyCumulativeWork(t *testing.T) {
 			t.Errorf("%s: local bound = %s, want Θ(1)/established", expectation.guard, got)
 		}
 	}
-	// No statement or expression of the file beyond the eight body statements and the
-	// six guards above carries a record: the range shapes synthesize none, the
+	// The proved traversal whose post statement adds one by assignment states nothing on
+	// that post: the index's own update is not work the traversal accumulates over.
+	post := findResult(t, report, integerWorkFile, analysis.TargetStatement, "i = i + 1")
+	if post == nil {
+		t.Fatal("no statement result for the post statement i = i + 1")
+	}
+	if post.Cumulative != nil {
+		t.Errorf("the post statement carries a cumulative record: %+v", *post.Cumulative)
+	}
+	// No statement or expression of the file beyond the nine body statements and the
+	// seven guards above carries a record: the range shapes synthesize none, the
 	// refused shapes prove none, and no initializer or post statement carries one.
 	records := 0
 	for _, result := range report.Results {
@@ -538,8 +569,8 @@ func TestIntegerTraversalRecordsBodyCumulativeWork(t *testing.T) {
 			records++
 		}
 	}
-	if records != 14 {
-		t.Errorf("the file carries %d cumulative records, want 14: eight body statements and six guards",
+	if records != 16 {
+		t.Errorf("the file carries %d cumulative records, want 16: nine body statements and seven guards",
 			records)
 	}
 }
@@ -549,8 +580,9 @@ func TestIntegerTraversalRecordsBodyCumulativeWork(t *testing.T) {
 // guard expressions gain none either.
 //
 // Reasoning: extra work breaks the one-statement prerequisite, a limit that is not the
-// parameter breaks the exact count, and an inclusive guard breaks the strict
-// comparison, so none of the three reaches the record. The guard record sits behind
+// parameter breaks the exact count, an inclusive guard breaks the strict comparison,
+// and a post that writes the index while reading another object never advances it by
+// one, so none of the four reaches the record. The guard record sits behind
 // the full traversal proof, so a refused shape's condition is never keyed one. Each
 // refused loop stays unknown and states no figure, while its body statements keep
 // their own proved Θ(1).
@@ -560,6 +592,7 @@ func TestIntegerTraversalRefusalsCarryNoBodyWork(t *testing.T) {
 		"for step := 0; step < n; step++ {",
 		"for i := 0; i < other; i++ {",
 		"for steps <= n {",
+		"for i := 0; limit > i; i = other + 1 {",
 	} {
 		loop := findResult(t, report, integerWorkFile, analysis.TargetStatement, anchor)
 		if loop == nil {
@@ -573,6 +606,8 @@ func TestIntegerTraversalRefusalsCarryNoBodyWork(t *testing.T) {
 		"sum += step", "sum++",
 		"work++",
 		"steps++",
+		"tally++",
+		"i = other + 1",
 	} {
 		body := findResult(t, report, integerWorkFile, analysis.TargetStatement, anchor)
 		if body == nil {

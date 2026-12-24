@@ -65,6 +65,14 @@ func TestIndexedPairStatesItsBoundAndCounts(t *testing.T) {
 			inner:      "for j := 0; j < len(m); j++ {",
 			dimensions: dimensions{"n", "m", "p", "q"},
 		},
+		"a pair whose posts add one": {
+			options: []nestedFixtureOption{
+				replace("i++ {", "i += 1 {"), replace("j++ {", "j = 1 + j {"),
+			},
+			outer:      "for i := 0; i < len(a); i += 1 {",
+			inner:      "for j := 0; j < len(b); j = 1 + j {",
+			dimensions: dimensions{"a", "b", "n", "m"},
+		},
 		"a pair with both guards reversed": {
 			options: []nestedFixtureOption{
 				replace("i < len(a)", "len(a) > i"),

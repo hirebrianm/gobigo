@@ -32,6 +32,11 @@ func Local() int { total := 0; for k := 0; k < 12; k++ { step := 1; total += ste
 // the composition carries it into the declaration while the loop stays unconditional.
 func Padded(xs []int) int { total := len(xs); for i := 0; i < 4; i++ { total += i }; return total }
 
+// Supported with the post statement spelling one step other ways: the compound
+// assignment and the sum in either order each advance the fresh index by one.
+func PlusOne() int { total := 0; for i := 0; i < 12; i += 1 { total += i }; return total }
+func ReverseSum() int { total := 0; for i := 0; i < 12; i = 1 + i { total += i }; return total }
+
 // Refused headers: a bound that is not the header's own literal, an index the header
 // does not declare fresh, a post statement over another counter, a bound written as a
 // float literal, and a guard of another shape.
@@ -44,6 +49,8 @@ func Started() int { total := 0; for i := 1; i < 12; i++ { total += i }; return 
 func Assigned() int { total := 0; var i int; for i = 0; i < 12; i++ { total += i }; return total }
 func Ceiled() int { total := 0; for i := 0; i <= 12; i++ { total += i }; return total }
 func Strided() int { total := 0; for i := 0; i < 12; i += 2 { total += i }; return total }
+func SumStride() int { total := 0; for i := 0; i < 12; i = i + 2 { total += i }; return total }
+func AlienAssign(step int) int { total := 0; for i := 0; i < 5; step = step + 1 { total += i }; return total }
 func Backed() int { total := 0; for i := 0; i < 12; i-- { total += i }; return total }
 func Alien(i int) int { total := 0; for k := 0; i < 4; k++ { total++ }; return total }
 func Overflow() int { total := 0; for k := 0; k < 9223372036854775808; k++ { total++ }; return total }
@@ -85,6 +92,8 @@ func TestFixedCountLoopConstantTime(t *testing.T) {
 		{"func (r Rank) Steps", establishedBound, 0},
 		{"func Local", establishedBound, 0},
 		{"func Padded", conditionalBound, 1},
+		{"func PlusOne", establishedBound, 0},
+		{"func ReverseSum", establishedBound, 0},
 		{"func Named", boundUnknown, 0},
 		{"func AlienPost", boundUnknown, 0},
 		{"func Fraction", boundUnknown, 0},
@@ -95,6 +104,8 @@ func TestFixedCountLoopConstantTime(t *testing.T) {
 		{"func Assigned", boundUnknown, 0},
 		{"func Ceiled", boundUnknown, 0},
 		{"func Strided", boundUnknown, 0},
+		{"func SumStride", boundUnknown, 0},
+		{"func AlienAssign", boundUnknown, 0},
 		{"func Backed", boundUnknown, 0},
 		{"func Alien", boundUnknown, 0},
 		{"func Overflow", boundUnknown, 0},

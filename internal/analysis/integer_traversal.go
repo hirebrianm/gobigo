@@ -258,8 +258,9 @@ func (a *analyzer) integerLoop(loop ast.Stmt, parameter, accumulator *types.Var)
 // n++, n += 1, n = n + 1 or n = 1 + n. Both operands and the written object are
 // matched by identity, so a statement writing some other variable is refused even
 // where its operands name the counter. The rune count, the integer traversal, the
-// halving counter and the digit and bit-length counts share it because all of those
-// proofs need the one step to advance the counter by exactly one.
+// halving counter, the digit and bit-length counts and the shared counted loop
+// header use it because each of those proofs needs the one step to advance its
+// counter or index by exactly one.
 func (a *analyzer) counterStep(statement ast.Stmt, counter *types.Var) bool {
 	switch step := statement.(type) {
 	case *ast.IncDecStmt:

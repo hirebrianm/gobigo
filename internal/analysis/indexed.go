@@ -129,8 +129,12 @@ func (a *analyzer) indexedHeader(loop *ast.ForStmt, parameter *types.Var) (*type
 }
 
 // strictLoopHeader matches for i := 0; i < limit; i++ or the equivalent
-// spelling for i := 0; limit > i; i++ by object identity. The caller checks
-// the limit against its own cost rule.
+// spellings for i := 0; limit > i; i++ and for a post statement that adds
+// exactly one — i += 1, i = i + 1 or i = 1 + i — by object identity. Every
+// accepted post advances that same fresh index from zero by one, so the strict
+// comparison still stops the loop before the index would pass MaxInt, exactly
+// as i++ does, and the update itself costs no more than that increment. The
+// caller checks the limit against its own cost rule.
 func (a *analyzer) strictLoopHeader(loop *ast.ForStmt) (*types.Var, ast.Expr, bool) {
 	if loop.Init == nil || loop.Cond == nil || loop.Post == nil {
 		return nil, nil, false
@@ -151,8 +155,7 @@ func (a *analyzer) strictLoopHeader(loop *ast.ForStmt) (*types.Var, ast.Expr, bo
 	if !ok {
 		return nil, nil, false
 	}
-	post, ok := loop.Post.(*ast.IncDecStmt)
-	if !ok || post.Tok != token.INC || a.objectOf(post.X) != index {
+	if !a.counterStep(loop.Post, index) {
 		return nil, nil, false
 	}
 	return index, bound, true

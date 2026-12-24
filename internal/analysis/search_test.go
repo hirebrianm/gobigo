@@ -214,6 +214,53 @@ func TestScanHeaderAcceptsBothStrictSpellings(t *testing.T) {
 	}
 }
 
+// TestScanHeaderAcceptsOneStepPostSpellings covers the indexed scan header's post
+// statement in the three other spellings of one step, and the refusals beside them.
+//
+// Reasoning: `i += 1`, `i = i + 1` and `i = 1 + i` each write the very index the header
+// declares fresh from zero and advance it by exactly one, so the scan proves the same two
+// cases and records the same statement counts over its loop as `i++` does. A stride of two
+// whether spelled compoundly or as a sum, and a post over another object, are each a
+// different post statement and none of them advances that index by one.
+func TestScanHeaderAcceptsOneStepPostSpellings(t *testing.T) {
+	for _, post := range []string{"i += 1", "i = i + 1", "i = 1 + i"} {
+		header := "for i := 0; i < len(values); " + post + " {"
+		src := strings.Replace(scanFixture(), scanLoop, header, 1)
+		report, _ := analyzeSource(t, src)
+		declaration := resultAt(t, report, src, "func FirstIndex(")
+		cases := declaration.Search
+		if cases == nil || cases.Best.Expression != "1" || cases.Worst.Expression != "1 + n" {
+			t.Fatalf("%s admitted no scan: %s", post, describeBound(declaration))
+		}
+		work := resultAt(t, report, src, header).FirstMatchWork()
+		if work == nil {
+			t.Fatalf("%s: the loop carries no statement counts:\n%s", post, dumpResults(report))
+		}
+		if work.Iterations != "0 if n = 0, otherwise 1 to n" || work.Evaluations != "1 to n + 1" {
+			t.Errorf("%s: counts = %q and %q, want the canonical scan's", post, work.Iterations,
+				work.Evaluations)
+		}
+	}
+
+	for _, testCase := range []struct {
+		name    string
+		options []nestedFixtureOption
+	}{
+		{"a compound stride", []nestedFixtureOption{replace("i++ {", "i += 2 {")}},
+		{"a sum stride", []nestedFixtureOption{replace("i++ {", "i = i + 2 {")}},
+		{"another object", []nestedFixtureOption{
+			replace("package demo", "package demo\n\nvar other int"), replace("i++ {", "other++ {"),
+		}},
+	} {
+		src := scanFixture(testCase.options...)
+		report, _ := analyzeSource(t, src)
+		declaration := resultAt(t, report, src, "func FirstIndex(")
+		if declaration.Search != nil || declaration.Time.Supported() {
+			t.Errorf("%s admitted the scan: %s", testCase.name, describeBound(declaration))
+		}
+	}
+}
+
 // TestFirstIndexScanStatesCasesOnTheDeclarationAlone covers where the record may sit.
 //
 // Reasoning: the two cases are facts about one invocation of one declaration. Every

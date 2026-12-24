@@ -77,28 +77,33 @@ func TestRepeatedScanLimits(t *testing.T) {
 }
 
 // TestRepeatedScanGuardSpelling covers the repeated scan's fixed-count header in both
-// strict spellings.
+// strict spellings and in the post statement's other spellings of one step.
 //
 // Reasoning: `i < 8` and `8 > i` test the same strict upper bound, so both spellings
-// fix the same positive pass count and the declaration keeps the same linear bound.
+// fix the same positive pass count and the declaration keeps the same linear bound. A post
+// of `i += 1` advances the same fresh index by one and keeps that bound, while `i = i + 2`
+// is a different stride and admits nothing.
 func TestRepeatedScanGuardSpelling(t *testing.T) {
 	for _, testCase := range []struct {
-		guard string
-		want  string
+		from, to string
+		want     string
 	}{
-		{"i < 8", linearBound},
-		{"8 > i", linearBound},
-		{"8 >= i", boundUnknown},
-		{"8 < i", boundUnknown},
+		{"i < 8", "i < 8", linearBound},
+		{"i < 8", "8 > i", linearBound},
+		{"i < 8", "8 >= i", boundUnknown},
+		{"i < 8", "8 < i", boundUnknown},
+		{"i++", "i += 1", linearBound},
+		{"i++", "i = 1 + i", linearBound},
+		{"i++", "i = i + 2", boundUnknown},
 	} {
 		src := "package demo\n" + repeatedScanSum + "\n" +
-			strings.Replace(repeatedCaller("8"), "i < 8", testCase.guard, 1)
+			strings.Replace(repeatedCaller("8"), testCase.from, testCase.to, 1)
 		report, _ := analyzeSource(t, src)
 		if report.IllTyped {
-			t.Fatalf("%s: %v", testCase.guard, report.TypeErrors)
+			t.Fatalf("%s: %v", testCase.to, report.TypeErrors)
 		}
 		if got := describeBound(declarationOf(t, report, "SumMany")); got != testCase.want {
-			t.Errorf("guard %s: got %s, want %s", testCase.guard, got, testCase.want)
+			t.Errorf("%s -> %s: got %s, want %s", testCase.from, testCase.to, got, testCase.want)
 		}
 	}
 }
