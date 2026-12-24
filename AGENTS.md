@@ -40,8 +40,19 @@ GoBigO explains the time and space costs of Go code. Prefer an honest
   correction or recovery. It includes linting. Fix failures and rerun,
   or report what remains blocked.
 - When using Qwen Handoff, Qwen owns implementation and routine QA. Codex reviews
-  the diff and proof independently, handles Git and decides acceptance.
+  the diff and proof independently, handles local Git operations and decides acceptance.
   Avoid duplicate QA per item. Report access refusals promptly.
 - At final acceptance, run `make build` and check CLI behavior when affected.
   Use `make test-cover` for analyzer changes. Keep `make complexity-check` advisory.
-  Commit only when authorized. Never publish automatically.
+
+## Git and branch management
+
+Follow the [branch management policy](docs/development.md#branch-management).
+
+- Commit locally only when authorized. Leave pushes, merges and publication
+  to the repository owner. Provide verified, copyable commands when requested.
+- Recommend local branch cleanup only after verifying that the branch is
+  fully merged into `origin/main` and the corresponding GitLab pipeline on
+  `main` has passed. Preserve unmerged or unpublished work.
+- Never force-delete branches during routine cleanup. Retain remote branches
+  unless the owner explicitly requests their deletion.

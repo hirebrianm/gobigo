@@ -20,7 +20,8 @@ Start with the [quickstart](../README.md#quickstart) or [run the examples](../ex
 
 ## Contribute
 
-- [Development and QA](development.md) covers local tools, required checks and CI.
+- [Development and QA](development.md) covers local tools, required checks,
+  [branch management](development.md#branch-management) and CI.
 - [Architecture](architecture.md) follows source selection, analysis and safe writes.
 - [Annotation specification](annotations.md) defines ownership, formatting and preservation guarantees.
 - [Design notes](concept.md) explain the cost model, scope and [milestones](concept.md#package-analysis-and-next-milestones).

@@ -110,6 +110,19 @@ Each revision builds its own analyzer, so a difference can reflect changes to th
 tool itself. To isolate changes in the code under review, use the
 [same binary for both checks](check.md#compare-two-revisions).
 
+## Branch management
+
+`main` is the integration branch. Give each development branch a descriptive
+name that identifies its purpose. Avoid reusing historical branch names.
+Reserve tags for releases and significant project milestones.
+
+- **On GitLab**, keep published branches after merging so their names continue
+  to identify the original work. Deleting a remote branch requires an explicit
+  decision by the repository owner.
+- **Locally**, remove a development branch only after all its commits are in
+  `origin/main` and the [GitLab pipeline](#continuous-integration) for that
+  revision of `main` has passed. Preserve any unmerged or unpublished work.
+
 ## Continuous integration
 
 GitLab is the authoritative repository and GitHub is its public mirror. Both run the same three jobs in order.
