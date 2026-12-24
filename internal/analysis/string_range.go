@@ -42,9 +42,19 @@ func (a *analyzer) composeStringRange(declaration *ast.FuncDecl) (classification
 	// The loop's own per-entry cost is this very proof, so it is recorded for the
 	// statement the traversal reaches afterwards instead of being left unknown.
 	a.statements[loop] = linear(stringCountLoopEvidence(dimension), dimension, stringCountLoopReason(dimension))
-	return linear(stringCountDeclarationEvidence(dimension), dimension,
-		stringCountDeclarationReason(dimension)), true
+	// The declaration also states its logical storage beside the time bound; the loop
+	// statement carries no storage measure.
+	classified := linear(stringCountDeclarationEvidence(dimension), dimension,
+		stringCountDeclarationReason(dimension))
+	classified.space = fixedLocalSpace(stringCountReuseFact)
+	return classified, true
 }
+
+// stringCountReuseFact is the clause this rule adds to the two storage facts every
+// record shares.
+const stringCountReuseFact = "the range keeps only a bounded decoder state, every pass reuses that one " +
+	"fixed-width int counter in place, and the count never exceeds the string's byte length, within MaxInt " +
+	"even for invalid UTF-8, so no pass adds logical output beyond the returned value"
 
 // Require the predeclared string and int by object identity.
 func (a *analyzer) stringCountSignature(declaration *ast.FuncDecl) bool {
@@ -127,11 +137,36 @@ func (a *analyzer) stringCounted(loop *ast.RangeStmt, parameter, counter *types.
 	if loop.Body == nil || len(loop.Body.List) != 1 {
 		return false
 	}
-	increment, ok := loop.Body.List[0].(*ast.IncDecStmt)
-	if !ok || increment.Tok != token.INC || a.objectOf(increment.X) != counter {
+	increment := loop.Body.List[0]
+	if !a.stringCountStep(increment, counter) {
 		return false
 	}
 	return constantPerExecution(a.classifyStatement(increment))
+}
+
+// stringCountStep reports whether one statement is the counter's increment spelled
+// n++, n += 1, n = n + 1 or n = 1 + n. Both operands and the written object are
+// matched by identity, so a statement writing some other variable is refused even
+// where its operands name the counter.
+func (a *analyzer) stringCountStep(statement ast.Stmt, counter *types.Var) bool {
+	switch step := statement.(type) {
+	case *ast.IncDecStmt:
+		return step.Tok == token.INC && a.objectOf(step.X) == counter
+	case *ast.AssignStmt:
+		if len(step.Lhs) != 1 || len(step.Rhs) != 1 || a.objectOf(step.Lhs[0]) != counter {
+			return false
+		}
+		if step.Tok == token.ADD_ASSIGN {
+			return isIntegerLiteral(step.Rhs[0], "1")
+		}
+		sum, ok := step.Rhs[0].(*ast.BinaryExpr)
+		if step.Tok != token.ASSIGN || !ok || sum.Op != token.ADD {
+			return false
+		}
+		return (a.objectOf(sum.X) == counter && isIntegerLiteral(sum.Y, "1")) ||
+			(a.objectOf(sum.Y) == counter && isIntegerLiteral(sum.X, "1"))
+	}
+	return false
 }
 
 // stringCountReturn reports whether the closing statement hands back the counter and

@@ -18,6 +18,7 @@ type MyString string
 
 var other string
 var total int
+const one = 1
 
 func Count(s string) int { n := 0; for range s { n++ }; return n }
 func VarCount(s string) int { var n int; for range s { n++ }; return n }
@@ -26,6 +27,12 @@ func NamedCount(s string) (c int) { for range s { c++ }; return c }
 
 func OwnsN(n string) int { c := 0; for range n { c++ }; return c }
 func OwnsBoth(m string) int { n := 0; for range m { n++ }; return n }
+
+func Summed(s string) int { n := 0; for range s { n += 1 }; return n }
+func Added(s string) int { n := 0; for range s { n = n + 1 }; return n }
+func AddedFirst(s string) int { n := 0; for range s { n = 1 + n }; return n }
+func NamedSummed(s string) (n int) { for range s { n += 1 }; return }
+func OwnsBothSum(m string) int { n := 0; for range m { n += 1 }; return n }
 
 func RangedElsewhere(s string) int { n := 0; for range other { n++ }; return n }
 func ReturnsElsewhere(s string) int { n := 0; for range s { n++ }; return total }
@@ -49,7 +56,13 @@ func BlankParam(_ string) int { n := 0; for range other { n++ }; return n }
 func BlankResult(s string) (_ int) { for range s { total++ }; return }
 func (r Rank) Method(s string) int { n := 0; for range s { n++ }; return n }
 func Generic[T any](s string) int { n := 0; for range s { n++ }; return n }
-func Summed(s string) int { n := 0; for range s { n += 1 }; return n }
+func SummedTwice(s string) int { n := 0; for range s { n += 2 }; return n }
+func AddedVar(s string) int { n := 0; for range s { n = n + total }; return n }
+func FirstVar(s string) int { n := 0; for range s { n = 1 + total }; return n }
+func NamedStep(s string) int { n := 0; for range s { n += one }; return n }
+func TotalFromCounter(s string) int { n := 0; for range s { total = n + 1 }; return n }
+func CounterFromTotal(s string) int { n := 0; for range s { total = 1 + n }; return n }
+func CountedElsewhere(s string) int { n := 0; for range s { total++ }; return n }
 func Called(s string) int { n := 0; for range s { n++ }; return n + total }
 func Broken(s string) int { n := 0; for range s { n++ }; return n + missing }
 `
@@ -82,6 +95,8 @@ func TestStringRangeIsLinearInBothScopes(t *testing.T) {
 	for _, tc := range []struct{ name, parameter, symbol string }{
 		{"Count", "s", "m"}, {"VarCount", "s", "m"}, {"NamedResult", "s", "m"},
 		{"NamedCount", "s", "n"}, {"OwnsN", "n", "m"}, {"OwnsBoth", "m", "k"},
+		{"Summed", "s", "m"}, {"Added", "s", "m"}, {"AddedFirst", "s", "m"},
+		{"NamedSummed", "s", "m"}, {"OwnsBothSum", "m", "k"},
 	} {
 		// Several declarations contain identical loop text. Match by enclosing
 		// declaration so a missing result cannot borrow another loop's proof.
@@ -100,7 +115,9 @@ func TestStringRangeIsLinearInBothScopes(t *testing.T) {
 			if describeBound(v) != "Θ(1 + "+tc.symbol+")/established" || v.Time.Dimension != dim || len(v.Time.Assumptions) != 0 {
 				t.Errorf("%s %v: %s (%+v)", tc.name, v.Kind, describeBound(v), v.Time.Dimension)
 			}
-			if carriesAForeignFact(v) {
+			probe := v
+			probe.Space = nil
+			if carriesAForeignFact(probe) {
 				t.Errorf("%s: unexpected extra fact", tc.name)
 			}
 			text := v.Reason + " " + strings.Join(v.Time.Evidence, " ")
@@ -110,6 +127,10 @@ func TestStringRangeIsLinearInBothScopes(t *testing.T) {
 				}
 			}
 		}
+		if found[1].Space != nil {
+			t.Errorf("%s: the loop carries the storage record the proof attaches to the declaration alone", tc.name)
+		}
+		requireLoopReuseSpace(t, "func "+tc.name, decl.Space, "within MaxInt even for invalid UTF-8")
 	}
 }
 
@@ -120,7 +141,9 @@ func TestStringRangeRefusalsStayUnknown(t *testing.T) {
 		"func Breaks", "func Guarded", "func Initialized", "func InitializedVar", "func WrongType",
 		"func WrongResult", "func NarrowCounter", "func ShadowedParam", "func ShadowedType",
 		"func Second", "func Grouped", "func Variadic", "func Keyed", "func Underscored",
-		"func BlankParam", "func BlankResult", "func (r Rank) Method", "func Generic", "func Summed",
+		"func BlankParam", "func BlankResult", "func (r Rank) Method", "func Generic",
+		"func SummedTwice", "func AddedVar", "func FirstVar", "func NamedStep", "func CountedElsewhere",
+		"func TotalFromCounter", "func CounterFromTotal",
 		"func Called", "func Broken",
 	} {
 		result := findResult(t, report, stringRangeFile, analysis.TargetFunction, anchor)
@@ -130,6 +153,9 @@ func TestStringRangeRefusalsStayUnknown(t *testing.T) {
 		if got := describeBound(*result); got != boundUnknown {
 			t.Errorf("%s: declaration reports %s, want it to stay unknown\n  reason: %s",
 				anchor, got, result.Reason)
+		}
+		if result.Space != nil {
+			t.Errorf("%s: declaration states storage from a rule that did not apply: %+v", anchor, *result.Space)
 		}
 	}
 }

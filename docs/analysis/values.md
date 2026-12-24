@@ -776,9 +776,16 @@ is bounded and the setup still runs for an empty string. The loop and the functi
 therefore take Θ(1 + n). The report leaves the exact count open.
 
 The counter may also be a zero-valued local declared with `var count int` or the
-named `int` result. The range must use the original `string` parameter directly,
-without iteration variables. The only work in the loop is the counter increment.
-A [constant-time budget](../check.md) flags this declaration and exits 2.
+named `int` result. The only work in the loop is the counter increment, written
+`count++`, `count += 1`, `count = count + 1` or `count = 1 + count`, and each of
+those must assign that same counter: a step writing another variable stays outside
+this rule even where its operands name the counter. The range must use the original
+`string` parameter directly, without iteration variables. The declaration also
+states Θ(1) additional and output space per invocation: each pass reuses the one
+`int` counter in place beside the range's bounded decoder state, the count never
+exceeds `len(s)`, which stays within `MaxInt` even for invalid UTF-8, and no pass
+adds logical output. A [constant-time budget](../check.md) flags this declaration
+and exits 2.
 
 ### Joining strings with fixed parts
 
