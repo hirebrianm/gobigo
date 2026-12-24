@@ -80,7 +80,9 @@ var catalog = []struct {
 		{name: "CountCarries", time: "unknown", certainty: analysis.CertaintyUnknown, amortized: "Θ(1)"},
 	}},
 	{"doubling.go", []want{
-		{name: "FloorPower", time: "Θ(1 + log₂ N)", certainty: analysis.CertaintyEstablished},
+		{name: "FloorPower", time: "Θ(1 + log₂ N)", certainty: analysis.CertaintyEstablished,
+			space: spaces{additional: "Θ(1)", output: "Θ(1)"},
+		},
 	}},
 }
 

@@ -85,6 +85,10 @@ func TestDoublingLoopsRemainUnknown(t *testing.T) {
 				if target.result.Cumulative != nil {
 					t.Errorf("%s: carries cumulative counts %+v", target.label, *target.result.Cumulative)
 				}
+				if target.result.Space != nil {
+					t.Errorf("%s: carries a storage record %+v the proof never establishes",
+						target.label, *target.result.Space)
+				}
 			}
 
 			// No result anywhere in the report may claim a logarithmic bound,
@@ -165,7 +169,8 @@ func (r Rank) Receiver(n int) int { p := 1; for p <= n/2 { p *= 2 }; return p }
 // The proved shape states one size in both scopes and claims no fact this proof does not
 // establish. The symbol is N unless the parameter owns that name, and only the symbol
 // itself collides with a local: a product named m is still proved under N, while one
-// named N is not.
+// named N is not. The declaration also carries the constant storage record the same
+// verified shape proves; the loop statement carries no storage measure.
 func TestSafeDoublingIsLogarithmicInBothScopes(t *testing.T) {
 	report, _ := analyzeSource(t, doublingFile)
 	if report.IllTyped {
@@ -206,10 +211,20 @@ func TestSafeDoublingIsLogarithmicInBothScopes(t *testing.T) {
 					want.declaration, name, result.Time.Growth, result.Time.Certainty,
 					result.Time.Assumptions, len(result.Time.Evidence))
 			}
-			if carriesAForeignFact(*result) {
+			// The declaration's one expected fact is its storage record; every other
+			// fact this proof does not establish is refused in both scopes.
+			withoutSpace := *result
+			withoutSpace.Space = nil
+			if carriesAForeignFact(withoutSpace) {
 				t.Errorf("%s %s: carries a fact this proof does not establish: halving=%v trips=%v "+
-					"cumulative=%v space=%v",
-					want.declaration, name, result.Halving, result.Trips, result.Cumulative, result.Space)
+					"cumulative=%v",
+					want.declaration, name, result.Halving, result.Trips, result.Cumulative)
+			}
+			if name == "declaration" {
+				requireDoublingSpace(t, want.declaration, result.Space)
+			} else if result.Space != nil {
+				t.Errorf("%s loop: carries a storage record %+v the proof attaches to the declaration alone",
+					want.declaration, *result.Space)
 			}
 		}
 		// Only the invocation accounts for the setup and the return.
@@ -217,6 +232,60 @@ func TestSafeDoublingIsLogarithmicInBothScopes(t *testing.T) {
 			t.Errorf("%s: the declaration does not separately account for setup and return",
 				want.declaration)
 		}
+	}
+}
+
+// requireDoublingSpace states the declaration-only storage record every proved doubling
+// shape must carry: one supported record over the one invocation, both measures an
+// established unconditional Θ(1) with evidence of their own, joint evidence naming the
+// two shared storage facts and the in-place reuse this rule states, no conditional
+// measure, and no total, stack or allocation claim this proof does not make.
+func requireDoublingSpace(t *testing.T, declaration string, space *analysis.Space) {
+	t.Helper()
+	if space == nil {
+		t.Fatalf("%s: the declaration states no storage record", declaration)
+	}
+	if !space.Supported() {
+		t.Errorf("%s: the storage record is not supported: %+v", declaration, *space)
+	}
+	if space.Scope != analysis.SpaceScope {
+		t.Errorf("%s: scope = %q, want %q", declaration, space.Scope, analysis.SpaceScope)
+	}
+	if space.Total != nil || space.Stack != nil || space.CumulativeAllocation != nil {
+		t.Errorf("%s: claims storage this proof does not establish: total=%v stack=%v allocation=%v",
+			declaration, space.Total, space.Stack, space.CumulativeAllocation)
+	}
+	if space.ConditionalMeasure() != nil {
+		t.Errorf("%s: the storage record carries a conditional measure", declaration)
+	}
+	for label, measure := range map[string]analysis.Bound{
+		"additional space": space.Additional,
+		"output space":     space.Output,
+	} {
+		if measure.Kind != analysis.Theta || measure.Expression != "1" ||
+			measure.Growth != analysis.GrowthConstant {
+			t.Errorf("%s %s: bound = %s(%s)/%v, want an established Θ(1)",
+				declaration, label, measure.Kind, measure.Expression, measure.Growth)
+		}
+		if measure.Certainty != analysis.CertaintyEstablished || len(measure.Assumptions) != 0 {
+			t.Errorf("%s %s: certainty = %v, assumptions = %v, want established and unconditional",
+				declaration, label, measure.Certainty, measure.Assumptions)
+		}
+		if len(measure.Evidence) == 0 {
+			t.Errorf("%s %s: carries no evidence of its own", declaration, label)
+		}
+	}
+	if additional := strings.Join(space.Additional.Evidence, "\n"); !strings.Contains(additional, "call frame") {
+		t.Errorf("%s: the additional-space evidence never names the call frame: %q", declaration, additional)
+	}
+	if output := strings.Join(space.Output.Evidence, "\n"); !strings.Contains(output, "returned") {
+		t.Errorf("%s: the output-space evidence never names the returned value: %q", declaration, output)
+	}
+	// The joint evidence carries this rule's own fact beside the two the shared records
+	// name: every pass updates the one product local, so the passes add no storage.
+	joined := strings.Join(space.Evidence, "\n")
+	if !strings.Contains(joined, "reuses that same fixed-width int local in place") {
+		t.Errorf("%s: the joint storage evidence never names the in-place reuse: %q", declaration, joined)
 	}
 }
 
@@ -291,6 +360,9 @@ func TestSafeDoublingRefusalsStayUnknown(t *testing.T) {
 			t.Errorf("%s: declaration reports %s, want it to stay unknown\n  reason: %s",
 				anchor, got, declaration.Reason)
 		}
+		if declaration.Space != nil {
+			t.Errorf("%s: the refused declaration carries a storage record %+v", anchor, *declaration.Space)
+		}
 	}
 	for _, anchor := range []string{
 		"for p < n/2 { p *= 2 }", "for n/2 <= p { p *= 2 }", "for p <= other/2 { p *= 2 }",
@@ -309,6 +381,9 @@ func TestSafeDoublingRefusalsStayUnknown(t *testing.T) {
 		}
 		if got := describeBound(*loop); got != boundUnknown {
 			t.Errorf("%s: loop reports %s, want it to stay unknown", anchor, got)
+		}
+		if loop.Space != nil {
+			t.Errorf("%s: the refused loop carries a storage record %+v", anchor, *loop.Space)
 		}
 	}
 }
@@ -336,6 +411,10 @@ func TestSafeDoublingRefusesTypeGaps(t *testing.T) {
 		if got := describeBound(*result); got != boundUnknown {
 			t.Errorf("%s: reports %s, want it to stay unknown\n  reason: %s",
 				target.anchor, got, result.Reason)
+		}
+		if result.Space != nil {
+			t.Errorf("%s: the proof fails closed, yet a storage record %+v survives",
+				target.anchor, *result.Space)
 		}
 	}
 }

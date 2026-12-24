@@ -48,7 +48,19 @@ const (
 
 	// doublingUpdate is the evidence clause naming the operation the source performs.
 	doublingUpdate = "so multiplying by 2 cannot overflow"
+
+	// The declaration-only storage measures, as explain and the annotation grammar
+	// each state them. The proof claims no other storage figure.
+	doublingAdditionalSpace = "additional space: Θ(1) per invocation"
+	doublingOutputSpace     = "output space: Θ(1) per invocation"
+	doublingAdditionalField = "Additional space: Θ(1)"
+	doublingOutputField     = "Output space: Θ(1)"
 )
+
+// doublingStorageLabels are the annotation field labels this proof attaches to the
+// declaration alone. A refusal matches the label alone, so it retires a stale measure
+// whatever value the serializer rendered beside it.
+var doublingStorageLabels = []string{"Additional space:", "Output space:"}
 
 // TestCheckJSONCarriesBothDoublingVerdicts pins the proved bound and the refused guard
 // side by side in one budget report.
@@ -171,9 +183,12 @@ func TestCheckJSONSkipCheckLeavesTheDoublingSetupAndReturn(t *testing.T) {
 //
 // Reasoning: the bound is only sound because the guard is halved, so the report has to
 // name that safety and the update the source really performs beside the bound and the
-// size it is stated in. The proof establishes no exact pass or guard count, so the count
-// blocks a recognized halving loop carries are absent here too: a logarithmic bound is
-// not a frequency, and borrowing one would state a fact the analyzer never proved.
+// size it is stated in. The declaration also states the two constant storage measures
+// of one invocation, and the proved loop and the refused shape state none, because the
+// proof attaches its storage record to the declaration alone. The proof establishes no
+// exact pass or guard count, so the count blocks a recognized halving loop carries are
+// absent here too: a logarithmic bound is not a frequency, and borrowing one would state
+// a fact the analyzer never proved.
 func TestExplainNamesTheOverflowSafetyAndTheUpdate(t *testing.T) {
 	workspace(t, map[string]string{"demo.go": doublingFile})
 	stdout, _, code := execute(t, "explain", "demo.go")
@@ -183,7 +198,8 @@ func TestExplainNamesTheOverflowSafetyAndTheUpdate(t *testing.T) {
 
 	declaration := flatten(entryOf(t, stdout,
 		fmt.Sprintf("func FloorPower, line %d:", lineOf(t, doublingFile, "func FloorPower"))))
-	for _, want := range []string{doublingBound, "size: " + doublingSize, doublingUpdate} {
+	for _, want := range []string{doublingBound, "size: " + doublingSize, doublingUpdate,
+		doublingAdditionalSpace, doublingOutputSpace} {
 		if !strings.Contains(declaration, want) {
 			t.Errorf("the declaration does not state %q:\n%s", want, declaration)
 		}
@@ -193,6 +209,21 @@ func TestExplainNamesTheOverflowSafetyAndTheUpdate(t *testing.T) {
 	for _, want := range []string{doublingBound, "size: " + doublingSize, "per loop entry", doublingUpdate} {
 		if !strings.Contains(loop, want) {
 			t.Errorf("the loop does not state %q:\n%s", want, loop)
+		}
+	}
+	// The storage measures belong to the declaration alone: the proved loop and the
+	// refused shape beside it state no space figure.
+	for _, silent := range []struct{ label, anchor string }{
+		{"the loop", fmt.Sprintf("statement, line %d:2:", lineOf(t, doublingFile, doublingLoop))},
+		{"the refused declaration",
+			fmt.Sprintf("func NextPower, line %d:", lineOf(t, doublingFile, "func NextPower"))},
+	} {
+		entry := flatten(entryOf(t, stdout, silent.anchor))
+		for _, stated := range []string{"additional space", "output space"} {
+			if strings.Contains(entry, stated) {
+				t.Errorf("%s states %q, which the proof attaches to the declaration alone:\n%s",
+					silent.label, stated, entry)
+			}
 		}
 	}
 	for _, borrowed := range []string{"halving counts", "body entries"} {
@@ -235,9 +266,27 @@ func TestEducationalAnnotationStatesTheDoublingBoundAndKeepsTheBytes(t *testing.
 		!slices.Contains(declaration, "Time: "+doublingBound) {
 		t.Errorf("the declaration block does not state the proved bound: %q", declaration)
 	}
+	// The declaration-only storage measures ride in the summary block beside the
+	// bound, and the loop block states none.
+	for _, field := range []string{doublingAdditionalField, doublingOutputField} {
+		if !slices.Contains(declaration, field) {
+			t.Errorf("the declaration block does not state %q: %q", field, declaration)
+		}
+	}
 	loop := blockFields(statementBlock(t, blocks, doublingLoop))
 	if !slices.Contains(loop, "Input size: "+doublingSize) || !slices.Contains(loop, "Time: "+doublingBound) {
 		t.Errorf("the loop block does not state the proved bound: %q", loop)
+	}
+	// blockFields returns whole fields such as "Additional space: Θ(1)", so the
+	// refusal has to compare each field against the label rather than look for a bare
+	// substring of one.
+	for _, field := range loop {
+		for _, label := range doublingStorageLabels {
+			if strings.HasPrefix(field, label) {
+				t.Errorf("the loop block states %q, which the proof attaches to the declaration alone: %q",
+					field, loop)
+			}
+		}
 	}
 	for _, label := range []string{"Iterations:", "Evaluations:", "Executions:"} {
 		if strings.Contains(annotated, label) {
@@ -247,7 +296,7 @@ func TestEducationalAnnotationStatesTheDoublingBoundAndKeepsTheBytes(t *testing.
 
 	_, second, code := execute(t, "annotate", "--detail=educational", "demo.go")
 	if code != exitSuccess || !strings.Contains(second, "demo.go: unchanged") {
-		t.Fatalf("second annotate: code = %d, want %d (stdout %q)", code, exitSuccess, second)
+		t.Fatalf("second annotate: code = %d, want %d (stderr %q)", code, exitSuccess, second)
 	}
 	if got := readFileString(t, path); got != annotated {
 		t.Errorf("the second run rewrote the file:\n%q\nwant\n%q", got, annotated)
@@ -264,9 +313,10 @@ func TestEducationalAnnotationStatesTheDoublingBoundAndKeepsTheBytes(t *testing.
 // disposable file after its proved guard is replaced by the wrap-prone one.
 //
 // Reasoning: the bound rested on the guard that is no longer there, so the refresh has to
-// retire the size and the logarithmic bound in both scopes and state what the analyzer
-// now refuses to bound. The human comment is not the tool's to change, and the bytes it
-// wrote stay removable down to that edited source.
+// retire the size and the logarithmic bound in both scopes, retire the declaration-only
+// storage measures with them, and state what the analyzer now refuses to bound. The
+// human comment is not the tool's to change, and the bytes it wrote stay removable down
+// to that edited source.
 func TestRefreshRetiresTheDoublingClaimsWhenTheGuardChanges(t *testing.T) {
 	root := workspace(t, map[string]string{"demo.go": doublingCRLF})
 	path := filepath.Join(root, "demo.go")
@@ -294,6 +344,13 @@ func TestRefreshRetiresTheDoublingClaimsWhenTheGuardChanges(t *testing.T) {
 	for _, stale := range []string{doublingBound, "Input size: " + doublingSize} {
 		if strings.Contains(refreshed, stale) {
 			t.Errorf("the refresh keeps the stale claim %q:\n%s", stale, refreshed)
+		}
+	}
+	// The stale storage claims are refused by label whatever value sits beside it, so a
+	// refresh that re-rendered a different measure would still fail.
+	for _, label := range doublingStorageLabels {
+		if strings.Contains(refreshed, label) {
+			t.Errorf("the refresh keeps a stale %s field:\n%s", label, refreshed)
 		}
 	}
 	if count := strings.Count(refreshed, "Time: unknown"); count != 2 {

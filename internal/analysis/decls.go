@@ -43,9 +43,12 @@ func (a *analyzer) recordFunction(decl ast.Node) {
 	}
 	switch node := decl.(type) {
 	case *ast.FuncDecl:
-		// Prove storage separately even when the time bound is unknown.
+		// A whole-declaration proof may carry its own storage record; otherwise
+		// prove storage separately even when the time bound is unknown.
 		classified := a.classifyDeclaration(node)
-		classified.space = a.spaceFacts(node)
+		if classified.space == nil {
+			classified.space = a.spaceFacts(node)
+		}
 		a.add(discovered, TargetFunction, node.Name.Name, classified)
 	case *ast.FuncLit:
 		a.add(discovered, TargetClosure, "", a.classifyClosure(node))

@@ -197,12 +197,17 @@ since a subtree the checker reported a problem in has no established cost.
 GoBigO uses `M` when the parameter is named `N`. A product local named with the symbol the
 size takes leaves the bound unknown, because one letter would then name two quantities.
 
-This rule claims time only. It publishes no exact pass or guard count, no cumulative work
-and no storage figure, and the growth is measured in the numeric value of the parameter
-rather than in the length of an encoding of it. A guard that admits the product up to `n`
-itself is not proved: on a 64-bit `int`, at `p = 2^62` the next doubling would pass the
-largest `int`, so a loop whose count wrapped proves nothing. Those shapes, and every other
-guard, update, divisor or initializer, stay unknown. See the
+Time is **Θ(1 + log₂ N)** per invocation and per loop entry. The declaration also states
+its logical storage, proved from the same verified shape independently of that bound; the
+two measures and what they rest on are covered by
+[declaration storage for a safe doubling loop](storage.md#declaration-storage-for-a-safe-doubling-loop).
+The loop statement carries no storage measure, and the rule publishes no exact pass or
+guard count, no cumulative work, and no total, stack or allocation figure. The growth is
+measured in the numeric value of the parameter rather than in the length of an encoding of
+it. A guard that admits the product up to `n` itself is not proved: on a 64-bit `int`, at
+`p = 2^62` the next doubling would pass the largest `int`, so a loop whose count wrapped
+proves nothing. Those shapes, and every other guard, update, divisor or initializer, stay
+unknown, and they state no storage figure either. See the
 [halving rules](#halving-an-integer) for the shrinking form.
 
 ### Exponentiation by squaring

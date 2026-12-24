@@ -22,14 +22,40 @@ type doublingProof struct {
 //
 // The same whole-declaration shape states both scopes, so the loop's own per-entry bound
 // is written into the statement memo before the walk reaches it, exactly as the
-// square-and-multiply proof does.
+// square-and-multiply proof does. The verified shape also states the declaration's
+// logical storage, proved separately from the time bound and attached to the
+// declaration's own classification; the loop statement carries no storage measure.
 func (a *analyzer) composeDoubling(declaration *ast.FuncDecl) (classification, bool) {
 	proof, ok := a.proveDoubling(declaration)
 	if !ok {
 		return classification{}, false
 	}
 	a.statements[proof.loop] = doublingClass(proof, true)
-	return doublingClass(proof, false), true
+	classified := doublingClass(proof, false)
+	classified.space = doublingSpace()
+	return classified, true
+}
+
+// doublingReuseFact is the clause this rule adds to the two storage facts every record
+// shares: the loop's passes all update the one product local, so the passes add no
+// storage to the constant working set.
+const doublingReuseFact = "every doubling reuses that same fixed-width int local in place, so no pass adds storage"
+
+// doublingSpace states the declaration's logical storage from the shape the time proof
+// verified, never from the bound's growth or its rendered text: the invocation sets
+// aside one fixed logical call frame, the fresh fixed-width int product is reused in
+// place by every doubling, and the guard and the update evaluate only bounded scalar
+// temporaries, so additional space is Θ(1). The declaration returns that one product,
+// so output space is Θ(1). The record claims no total, stack, allocation or per-loop
+// storage, and the shared Supported checks validate it as every other constant storage
+// record is validated.
+func doublingSpace() *Space {
+	return &Space{
+		Additional: spaceMeasure([]string{spaceAdditionalFact}),
+		Output:     spaceMeasure([]string{spaceOutputFact}),
+		Scope:      SpaceScope,
+		Evidence:   append(spaceEvidence(), doublingReuseFact),
+	}
 }
 
 // proveDoubling requires the exact three-statement body the proof accounts for: a fresh

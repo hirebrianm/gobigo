@@ -54,7 +54,7 @@ has no proof for that measure. The input slice has length `n`.
 | [CountEqualPairs](pairs.go) | Θ(1 + n²) | Assuming the built-in `len`, the scan compares exactly n(n − 1)/2 pairs. The number of matches depends on the values. |
 | [CountEqualPairsMap](pairs.go) | Unknown | With the built-in `make` and successful allocation, additional space is Θ(1 + d) for d distinct values. Output space is Θ(1). |
 | [CountCarries](carries.go) | Unknown per invocation | For n > 0 increments, the inner loops together take Θ(n) time, or Θ(1) amortized per increment. There is no average for n ≤ 0. |
-| [FloorPower](doubling.go) | Θ(1 + log₂ N) | N = max(1, n). The guard p <= n/2 keeps every doubling inside the int range, so even the largest int is safe. For n ≤ 1 the body never runs and the result is 1. |
+| [FloorPower](doubling.go) | Θ(1 + log₂ N) | N = max(1, n). The guard `p <= n/2` keeps every doubling inside the `int` range, so even the largest `int` is safe. For n ≤ 1 the body never runs and the result is 1. Additional and output space are both Θ(1), proved separately from the time bound. |
 
 ## Why does the map have unknown time?
 

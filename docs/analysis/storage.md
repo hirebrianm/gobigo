@@ -27,6 +27,23 @@ includes the peak stack. Count it once. For example, a [recursion that halves it
 to zero](recursion.md#stopping-at-zero) uses logarithmic stack space even though it
 returns a single scalar.
 
+## Declaration storage for a safe doubling loop
+
+The [safe doubling loop](recursion.md#safe-doubling-loops) proves Θ(1 + log₂ N) time and,
+separately, the logical storage of one invocation of the declaration. `analyze`, `explain`
+and the annotation summary show two measures for it, both `Θ(1)`.
+
+- **Additional space** is Θ(1): one logical call frame, the one fixed-width `int` product
+  the loop reuses in place, and the bounded scalar temporaries the guard and the doubling
+  evaluate.
+- **Output space** is Θ(1): the declaration returns that one `int`.
+
+Both measures are established and unconditional, and this rule proves them from the
+declaration shape independently of the time bound. For this rule the record states no
+total, stack, cumulative allocation or per-loop storage, and no statement inside the
+declaration carries a storage measure. The wrap-prone guards and every other near miss of
+this rule stay unknown and state no storage figure.
+
 ## Total space for the canonical slice sum
 
 The supported function takes one `[]int`, initializes
