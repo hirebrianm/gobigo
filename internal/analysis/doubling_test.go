@@ -223,7 +223,8 @@ func TestSafeDoublingIsLogarithmicInBothScopes(t *testing.T) {
 					want.declaration, name, result.Halving, result.Trips, result.Cumulative)
 			}
 			if name == "declaration" {
-				requireDoublingSpace(t, want.declaration, result.Space)
+				requireLoopReuseSpace(t, want.declaration, result.Space,
+					"reuses that same fixed-width int local in place")
 			} else if result.Space != nil {
 				t.Errorf("%s loop: carries a storage record %+v the proof attaches to the declaration alone",
 					want.declaration, *result.Space)
@@ -237,12 +238,14 @@ func TestSafeDoublingIsLogarithmicInBothScopes(t *testing.T) {
 	}
 }
 
-// requireDoublingSpace states the declaration-only storage record every proved doubling
-// shape must carry: one supported record over the one invocation, both measures an
-// established unconditional Θ(1) with evidence of their own, joint evidence naming the
-// two shared storage facts and the in-place reuse this rule states, no conditional
-// measure, and no total, stack or allocation claim this proof does not make.
-func requireDoublingSpace(t *testing.T, declaration string, space *analysis.Space) {
+// requireLoopReuseSpace states the declaration-only storage record every proved loop
+// shape that updates its locals in place must carry: one supported record over the one
+// invocation, both measures an established unconditional Θ(1) with evidence of their
+// own, joint evidence naming the two shared storage facts and the in-place reuse the rule
+// states, no conditional measure, and no total, stack or allocation claim that proof does
+// not make. reuse is the substring naming that in-place reuse, which each rule words for
+// the locals its own loop updates.
+func requireLoopReuseSpace(t *testing.T, declaration string, space *analysis.Space, reuse string) {
 	t.Helper()
 	if space == nil {
 		t.Fatalf("%s: the declaration states no storage record", declaration)
@@ -283,10 +286,11 @@ func requireDoublingSpace(t *testing.T, declaration string, space *analysis.Spac
 	if output := strings.Join(space.Output.Evidence, "\n"); !strings.Contains(output, "returned") {
 		t.Errorf("%s: the output-space evidence never names the returned value: %q", declaration, output)
 	}
-	// The joint evidence carries this rule's own fact beside the two the shared records
-	// name: every pass updates the one product local, so the passes add no storage.
+	// The joint evidence carries the rule's own fact beside the two the shared records
+	// name: every pass updates the locals the shape names in place, so the passes add
+	// no storage.
 	joined := strings.Join(space.Evidence, "\n")
-	if !strings.Contains(joined, "reuses that same fixed-width int local in place") {
+	if !strings.Contains(joined, reuse) {
 		t.Errorf("%s: the joint storage evidence never names the in-place reuse: %q", declaration, joined)
 	}
 }
@@ -492,7 +496,7 @@ func TestPackageDoublingSiblingIsolation(t *testing.T) {
 				t.Errorf("%s: growth = %v, want the logarithmic class", label, result.Time.Growth)
 			}
 		}
-		requireDoublingSpace(t, decl, declaration.Space)
+		requireLoopReuseSpace(t, decl, declaration.Space, "reuses that same fixed-width int local in place")
 		if statement.Space != nil {
 			t.Errorf("loop: carries a storage record %+v the proof attaches to the declaration alone",
 				*statement.Space)

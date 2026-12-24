@@ -430,6 +430,21 @@ func spaceEvidence() []string {
 	return []string{spaceAdditionalFact, spaceOutputFact}
 }
 
+// fixedLocalSpace builds the storage record a whole-declaration loop proof earns from
+// the shape its time proof verified: one fixed logical call frame and a fixed set of
+// fixed-width integer locals updated in place, so additional and output space are Θ(1)
+// per invocation, with no total, stack or allocation claim. reuseFact is the rule's own
+// clause beside the two shared facts, naming the locals its passes reuse. The shared
+// Supported checks validate the record as they validate the scalar proof's.
+func fixedLocalSpace(reuseFact string) *Space {
+	return &Space{
+		Additional: spaceMeasure([]string{spaceAdditionalFact}),
+		Output:     spaceMeasure([]string{spaceOutputFact}),
+		Scope:      SpaceScope,
+		Evidence:   append(spaceEvidence(), reuseFact),
+	}
+}
+
 func spaceTotal(dimension Dimension) *Bound {
 	return &Bound{
 		Kind:       Theta,

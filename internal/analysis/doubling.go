@@ -32,7 +32,7 @@ func (a *analyzer) composeDoubling(declaration *ast.FuncDecl) (classification, b
 	}
 	a.statements[proof.loop] = doublingClass(proof, true)
 	classified := doublingClass(proof, false)
-	classified.space = doublingSpace()
+	classified.space = fixedLocalSpace(doublingReuseFact)
 	return classified, true
 }
 
@@ -40,23 +40,6 @@ func (a *analyzer) composeDoubling(declaration *ast.FuncDecl) (classification, b
 // shares: the loop's passes all update the one product local, so the passes add no
 // storage to the constant working set.
 const doublingReuseFact = "every doubling reuses that same fixed-width int local in place, so no pass adds storage"
-
-// doublingSpace states the declaration's logical storage from the shape the time proof
-// verified, never from the bound's growth or its rendered text: the invocation sets
-// aside one fixed logical call frame, the fresh fixed-width int product is reused in
-// place by every doubling, and the guard and the update evaluate only bounded scalar
-// temporaries, so additional space is Θ(1). The declaration returns that one product,
-// so output space is Θ(1). The record claims no total, stack, allocation or per-loop
-// storage, and the shared Supported checks validate it as every other constant storage
-// record is validated.
-func doublingSpace() *Space {
-	return &Space{
-		Additional: spaceMeasure([]string{spaceAdditionalFact}),
-		Output:     spaceMeasure([]string{spaceOutputFact}),
-		Scope:      SpaceScope,
-		Evidence:   append(spaceEvidence(), doublingReuseFact),
-	}
-}
 
 // proveDoubling requires the exact three-statement body the proof accounts for: a fresh
 // int product seeded at the integer literal one, the doubling loop, and a direct return

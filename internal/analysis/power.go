@@ -41,8 +41,19 @@ func (a *analyzer) composePower(declaration *ast.FuncDecl) (classification, bool
 		return classification{}, false
 	}
 	a.statements[loop] = powerClass(size, true)
-	return powerClass(size, false), true
+	// The verified shape also states the declaration's logical storage, proved
+	// separately from the time bound and attached to the declaration's own
+	// classification; the loop statement carries no storage measure.
+	classified := powerClass(size, false)
+	classified.space = fixedLocalSpace(powerReuseFact)
+	return classified, true
 }
+
+// powerReuseFact is the clause this rule adds to the two storage facts every record
+// shares: the loop reuses the base, the exponent and the product in place, updating
+// the product only on the odd steps that multiply, so the passes add no storage.
+const powerReuseFact = "every pass reuses the base, the exponent and the product in place, " +
+	"so no pass adds storage"
 
 // Accept grouped or separate parameters in base, exponent order.
 func (a *analyzer) powerParameters(declaration *ast.FuncDecl) (*types.Var, *types.Var, bool) {

@@ -23,6 +23,10 @@ func Raise(base, exponent int) int {
 }
 `
 
+// powerReuse is the clause of the storage record's joint evidence naming the in-place
+// reuse the square-and-multiply loop performs.
+const powerReuse = "reuses the base, the exponent and the product in place"
+
 func TestPowerScopes(t *testing.T) {
 	for _, tc := range []struct{ src, exponent, symbol string }{
 		{powerFile, "exponent", "N"},
@@ -56,12 +60,22 @@ func TestPowerScopes(t *testing.T) {
 				len(decl.Time.Evidence) <= len(loop.Time.Evidence) {
 				t.Error("the declaration must separately account for setup and return")
 			}
+			// The declaration's one expected fact is its storage record; every other
+			// result in the file carries none, and the loop the proof covers states no
+			// storage of its own.
 			for _, r := range report.Results {
-				if carriesAForeignFact(r) || (r.Time.Growth == analysis.GrowthLogarithmic &&
+				bare := r
+				bare.Space = nil
+				if carriesAForeignFact(bare) || (r.Time.Growth == analysis.GrowthLogarithmic &&
 					r.Target != decl.Target && r.Target != loop.Target) {
 					t.Errorf("unexpected result:\n%s", dumpResults(report))
 				}
+				if r.Target != decl.Target && r.Space != nil {
+					t.Errorf("the result at %v carries a storage record %+v the proof attaches to "+
+						"the declaration alone", r.Target.Range.Start, *r.Space)
+				}
 			}
+			requireLoopReuseSpace(t, "func Raise", decl.Space, powerReuse)
 		})
 	}
 }
@@ -126,8 +140,13 @@ func TestPowerRefusals(t *testing.T) {
 				t.Fatalf("invalid negative fixture: %s\n%v", src, report.TypeErrors)
 			}
 			for _, anchor := range []string{"func ", "for "} {
-				if r := resultAt(t, report, src, anchor); describeBound(r) != boundUnknown {
+				r := resultAt(t, report, src, anchor)
+				if describeBound(r) != boundUnknown {
 					t.Errorf("%s unexpectedly has a bound:\n%s", anchor, dumpResults(report))
+				}
+				if r.Space != nil {
+					t.Errorf("%s: the refusal carries a storage record %+v\n%s",
+						anchor, *r.Space, dumpResults(report))
 				}
 			}
 		})

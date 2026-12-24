@@ -13,6 +13,10 @@ import (
 const (
 	digitBound       = "Θ(1 + log₂ N)/established"
 	digitOccupiedKey = "Θ(1 + log₂ M)/established"
+
+	// digitReuse is the clause of the storage record's joint evidence naming the
+	// in-place reuse both bodies perform.
+	digitReuse = "reuses that same fixed-width int accumulator and parameter in place"
 )
 
 // digitFile holds one fixture per shape, each on one line: the two supported bodies, the
@@ -153,10 +157,20 @@ func TestDigitLoopIsLogarithmicInBothScopes(t *testing.T) {
 				t.Errorf("%s %s: %d evidence entries, assumptions %v",
 					want.declaration, name, len(result.Time.Evidence), result.Time.Assumptions)
 			}
-			if carriesAForeignFact(*result) {
+			// The declaration's one expected fact is its storage record; every other
+			// fact this proof does not establish is refused in both scopes.
+			withoutSpace := *result
+			withoutSpace.Space = nil
+			if carriesAForeignFact(withoutSpace) {
 				t.Errorf("%s %s: carries a fact this proof does not establish: halving=%v trips=%v "+
-					"cumulative=%v space=%v",
-					want.declaration, name, result.Halving, result.Trips, result.Cumulative, result.Space)
+					"cumulative=%v",
+					want.declaration, name, result.Halving, result.Trips, result.Cumulative)
+			}
+			if name == "declaration" {
+				requireLoopReuseSpace(t, want.declaration, result.Space, digitReuse)
+			} else if result.Space != nil {
+				t.Errorf("%s loop: carries a storage record %+v the proof attaches to the declaration alone",
+					want.declaration, *result.Space)
 			}
 		}
 	}
@@ -215,6 +229,9 @@ func TestDigitLoopRefusalsStayUnknown(t *testing.T) {
 			t.Errorf("%s: declaration reports %s, want it to stay unknown\n  reason: %s",
 				anchor, got, result.Reason)
 		}
+		if result.Space != nil {
+			t.Errorf("%s: the refused declaration carries a storage record %+v", anchor, *result.Space)
+		}
 	}
 	for _, anchor := range []string{
 		"for n > 0 { n /= 10; total++ }", "for n > 0 { total += n % 8; n /= 10 }",
@@ -239,6 +256,9 @@ func TestDigitLoopRefusalsStayUnknown(t *testing.T) {
 		}
 		if got := describeBound(*loop); got != boundUnknown {
 			t.Errorf("%s: loop reports %s, want it to stay unknown", anchor, got)
+		}
+		if loop.Space != nil {
+			t.Errorf("%s: the refused loop carries a storage record %+v", anchor, *loop.Space)
 		}
 	}
 }

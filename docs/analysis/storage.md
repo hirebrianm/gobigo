@@ -44,6 +44,29 @@ total, stack, cumulative allocation or per-loop storage, and no statement inside
 declaration carries a storage measure. The wrap-prone guards and every other near miss of
 this rule stay unknown and state no storage figure.
 
+## Declaration storage for the digit, bit-length and squaring loops
+
+The [fixed-base digit loop](recursion.md#fixed-base-digit-loops), its count-first
+[bit-length form](recursion.md#fixed-base-digit-loops) and
+[exponentiation by squaring](recursion.md#exponentiation-by-squaring) each prove
+Θ(1 + log₂ N) time and, separately, the logical storage of one invocation of the declaration.
+`analyze`, `explain` and the annotation summary show two measures for each, both `Θ(1)`.
+
+- **Additional space** is Θ(1): one logical call frame, the fixed-width `int` locals the loop
+  updates in place — the accumulator and the parameter for a digit or bit-length loop, the
+  product, the base and the exponent for squaring — and the bounded scalar temporaries the
+  guard and the updates evaluate.
+- **Output space** is Θ(1): the declaration returns one of those `int` locals.
+
+The number of passes changes with the input, but the same fixed set of variables suffices
+throughout, so a zero or maximum input adds no storage.
+
+Both measures are established and unconditional, and these rules prove them from the
+declaration shape independently of the time bound. As for the doubling loop, the record states
+no total, stack, cumulative allocation or per-loop storage, and no statement inside the
+declaration carries a storage measure. These rules state no storage record for a near miss of
+their shape; another rule may still prove a bound for the same declaration.
+
 ## Total space for the canonical slice sum
 
 The supported function takes one `[]int`, initializes

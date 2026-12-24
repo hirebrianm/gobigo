@@ -50,13 +50,24 @@ func (a *analyzer) proveDigitLoop(declaration *ast.FuncDecl) (digitProof, bool) 
 	return digitProof{loop: loop, dimension: halvingDimension(parameter), form: form}, true
 }
 
+// The verified shape also states the declaration's logical storage, proved separately
+// from the time bound and attached to the declaration's own classification; the loop
+// statement carries no storage measure.
 func (a *analyzer) composeDigitLoop(declaration *ast.FuncDecl) (classification, bool) {
 	proof, ok := a.proveDigitLoop(declaration)
 	if !ok {
 		return classification{}, false
 	}
-	return logarithmic(digitDeclarationEvidence(proof), proof.dimension, digitDeclarationReason(proof)), true
+	classified := logarithmic(digitDeclarationEvidence(proof), proof.dimension, digitDeclarationReason(proof))
+	classified.space = fixedLocalSpace(digitReuseFact)
+	return classified, true
 }
+
+// digitReuseFact is the clause this rule adds to the two storage facts every record
+// shares: every pass of either body updates the one accumulator and the parameter in
+// place, so the passes add no storage to the constant working set.
+const digitReuseFact = "every pass reuses that same fixed-width int accumulator and parameter in place, " +
+	"so no pass adds storage"
 
 // digitLoopBound publishes the per-entry bound only for the loop covered by the declaration proof.
 func (a *analyzer) digitLoopBound(loop *ast.ForStmt) (classification, bool) {

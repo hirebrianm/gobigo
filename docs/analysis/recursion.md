@@ -99,6 +99,8 @@ Save the example as `digits.go` and run `gobigo analyze digits.go`.
 digits.go
   func DigitTotal, line 3: Θ(1 + log₂ N)
     size: N = max(1, value), measured over one invocation of the declaration
+    additional space: Θ(1) per invocation
+    output space: Θ(1) per invocation
 ```
 
 The same bound holds per loop entry. The base changes the logarithm by a constant factor.
@@ -109,7 +111,7 @@ from 2 through 36 without separators or leading zeros, and the division may be w
 either as the compound `n /= K` or as the plain assignment `n = n / K` with the same
 parameter as both target and dividend. For a sum, the remainder must use that same base.
 The guard, both updates and the return must refer to the original parameter
-and local accumulator as shown. This rule makes no exact halving count or storage claim.
+and local accumulator as shown. This rule makes no exact halving or pass count claim.
 
 The guard admits exactly the positive integers and may be written `n > 0`, `0 < n`, `n >= 1`
 or `1 <= n`. Admitting zero would prevent progress: at zero neither a division nor a shift
@@ -145,7 +147,11 @@ which runs zero times at one; `n = 2` and `n = 3` each run twice and `n = 4` run
 because a positive one-bit shift strictly decreases toward zero. GoBigO proves Θ(1 + log₂ N) per
 loop entry and per invocation for `N = max(1, n)`, using `M` when the parameter is named `N`, and
 the evidence names the right shift, the guard, the increment and the decrease without claiming an
-exact halving count or any storage.
+exact halving count.
+
+The declaration also states Θ(1) additional and output space per invocation, covered with
+their rationale in [declaration storage for the digit, bit-length and squaring
+loops](storage.md#declaration-storage-for-the-digit-bit-length-and-squaring-loops).
 
 ### Safe doubling loops
 
@@ -249,6 +255,10 @@ This rule covers the fixed-width `int` operations shown above. Overflow can chan
 product but cannot affect the shift or the next loop test. The bound describes the work
 even when the mathematical result does not fit in an `int`. GoBigO uses `M` when the exponent
 is named `N`. If the base or result already uses the chosen symbol, the bound stays unknown.
+
+The declaration also states Θ(1) additional and output space per invocation, covered with
+their rationale in [declaration storage for the digit, bit-length and squaring
+loops](storage.md#declaration-storage-for-the-digit-bit-length-and-squaring-loops).
 
 ## Recursive calls
 
