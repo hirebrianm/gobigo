@@ -235,6 +235,70 @@ func CountPositive(values []int) int {
 	}
 }
 
+// TestConditionalAcceptsEveryIncrementForm covers the four one-step forms the rule
+// admits for the guarded increment, each with the same figures the reference shape
+// states, including a bare var declaration and a mirrored comparison.
+//
+// Every form advances the counter by exactly one, so all seven earn the same three
+// figures: the range's Θ(1 + n), the block's exact Θ(n) evaluations and the update's
+// 0 to n span under O(n). Nothing else about the shape moves between them, so a form
+// that earned fewer figures would be a step the rule misreads rather than a different
+// proof. The steps that are not one-step are refused elsewhere.
+func TestConditionalAcceptsEveryIncrementForm(t *testing.T) {
+	forms := []struct {
+		name      string
+		increment string
+		decl      string
+		condition string
+	}{
+		{"post-increment", "count++", "count := 0", "if v > 0 {"},
+		{"add-assign", "count += 1", "count := 0", "if v > 0 {"},
+		{"assign-add", "count = count + 1", "count := 0", "if v > 0 {"},
+		{"mirrored-add", "count = 1 + count", "count := 0", "if v > 0 {"},
+		{"bare-var-add", "count += 1", "var count int", "if v > 0 {"},
+		{"bare-var-post", "count++", "var count int", "if v > 0 {"},
+		{"mirrored-comparison", "count += 1", "count := 0", "if 0 < v {"},
+	}
+	for _, form := range forms {
+		t.Run(form.name, func(t *testing.T) {
+			src := strings.Replace(countPositive, "count := 0", form.decl, 1)
+			src = strings.Replace(src, "count++", form.increment, 1)
+			src = strings.Replace(src, "if v > 0 {", form.condition, 1)
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped {
+				t.Fatalf("fixture is not well typed: %v", report.TypeErrors)
+			}
+			const symbol = "n"
+			loop := resultAt(t, report, src, "for _, v := range values {")
+			if !loop.Supported() || loop.Time.Expression != "1 + n" {
+				t.Fatalf("the range states %s, want the proved linear bound", describeBound(loop))
+			}
+			block := resultAt(t, report, src, form.condition)
+			if !block.Supported() || block.Time.Expression != "1" {
+				t.Errorf("the block states %s, want its own Θ(1)", describeBound(block))
+			}
+			if block.Cumulative == nil {
+				t.Fatal("the block carries no cumulative record")
+			}
+			checkConditionalRecord(t, block.Cumulative, analysis.CumulativeConditional, analysis.Theta,
+				symbol, symbol, loop)
+			update := resultAt(t, report, src, form.increment)
+			if !update.Supported() || update.Time.Expression != "1" {
+				t.Errorf("the update states %s, want its own Θ(1)", describeBound(update))
+			}
+			if update.Cumulative == nil {
+				t.Fatal("the update carries no cumulative record")
+			}
+			checkConditionalRecord(t, update.Cumulative, analysis.CumulativeRange, analysis.BigO,
+				symbol, "0 to "+symbol, loop)
+			declaration := resultAt(t, report, src, "func CountPositive")
+			if !declaration.Supported() || declaration.Time.Expression != "1 + n" {
+				t.Errorf("the declaration states %s, want the lifted bound", describeBound(declaration))
+			}
+		})
+	}
+}
+
 // countPositiveValues is the reference shape's own body, written as ordinary Go and run
 // for real, so a proved figure can be checked against an execution and not only against
 // the analysis that produced it.
@@ -364,6 +428,30 @@ func CountPositive(values []int) int {
 	for _, count := range values {
 		if count > 0 {
 			count++
+		}
+	}
+	return count
+}
+`,
+		"a counter that is the value, written as an add-assign": `package demo
+
+func CountPositive(values []int) int {
+	count := 0
+	for _, v := range values {
+		if v > 0 {
+			v += 1
+		}
+	}
+	return count
+}
+`,
+		"a counter that is the value, written as an assign-add": `package demo
+
+func CountPositive(values []int) int {
+	count := 0
+	for _, v := range values {
+		if v > 0 {
+			v = v + 1
 		}
 	}
 	return count
@@ -522,13 +610,39 @@ func CountPositive(values []int) int {
 	return count
 }
 `,
-		"a compound assignment": `package demo
+		"a non-unit step": `package demo
 
 func CountPositive(values []int) int {
 	count := 0
 	for _, v := range values {
 		if v > 0 {
-			count += 1
+			count += 2
+		}
+	}
+	return count
+}
+`,
+		"a wrong RHS object in an assign-add": `package demo
+
+func CountPositive(values []int) int {
+	count := 0
+	other := 0
+	for _, v := range values {
+		if v > 0 {
+			count = other + 1
+		}
+	}
+	return count
+}
+`,
+		"a shadowed counter": `package demo
+
+func CountPositive(values []int) int {
+	count := 0
+	for _, v := range values {
+		if v > 0 {
+			count := count + 1
+			_ = count
 		}
 	}
 	return count

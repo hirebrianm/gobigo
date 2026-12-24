@@ -10,7 +10,7 @@ import (
 type conditionalShape struct {
 	state     traversal
 	statement *ast.IfStmt
-	increment *ast.IncDecStmt
+	increment ast.Stmt
 }
 
 // conditionalFacts checks the body shape before resolving the header.
@@ -54,11 +54,17 @@ func (a *analyzer) conditionalFacts(loop *ast.RangeStmt) (conditionalShape, bool
 	if !constantPerExecution(a.classifyExpr(condition)) {
 		return conditionalShape{}, false
 	}
-	counter := a.objectOf(increment.X)
+	incrementExpr := incrementTarget(increment)
+	counter := a.objectOf(incrementExpr)
 	if counter == nil || !isInteger(counter.Type()) || !a.declaredBeforeLoop(counter, &state) {
 		return conditionalShape{}, false
 	}
-	if a.isRangedVariable(increment.X, &state) || !constantPerExecution(a.classifyStatement(increment)) {
+	// The step is settled before the update is classified, so a statement the rule
+	// refuses leaves no classification of its own behind.
+	if a.isRangedVariable(incrementExpr, &state) || !a.counterStep(increment, counter) {
+		return conditionalShape{}, false
+	}
+	if !constantPerExecution(a.classifyStatement(increment)) {
 		return conditionalShape{}, false
 	}
 	return conditionalShape{state: state, statement: statement, increment: increment}, true
@@ -134,8 +140,10 @@ func conditionalTrips(dimension Dimension) *Trips {
 	}
 }
 
-// conditionalBody requires an if with no init and no else, and one increment in its body.
-func conditionalBody(body *ast.BlockStmt) (*ast.IfStmt, *ast.BinaryExpr, *ast.IncDecStmt, bool) {
+// conditionalBody requires an if with no init and no else, and one statement in
+// its body. The caller settles that statement's shape with incrementTarget and
+// counterStep, which is what admits every one-step spelling of the increment.
+func conditionalBody(body *ast.BlockStmt) (*ast.IfStmt, *ast.BinaryExpr, ast.Stmt, bool) {
 	if body == nil || len(body.List) != 1 {
 		return nil, nil, nil, false
 	}
@@ -148,11 +156,21 @@ func conditionalBody(body *ast.BlockStmt) (*ast.IfStmt, *ast.BinaryExpr, *ast.In
 	if !ok {
 		return nil, nil, nil, false
 	}
-	increment, ok := statement.Body.List[0].(*ast.IncDecStmt)
-	if !ok || increment.Tok != token.INC {
-		return nil, nil, nil, false
+	return statement, condition, statement.Body.List[0], true
+}
+
+// incrementTarget returns the expression the increment writes, or nil when the
+// statement has no single assignment target.
+func incrementTarget(stmt ast.Stmt) ast.Expr {
+	switch s := stmt.(type) {
+	case *ast.IncDecStmt:
+		return s.X
+	case *ast.AssignStmt:
+		if len(s.Lhs) == 1 {
+			return s.Lhs[0]
+		}
 	}
-	return statement, condition, increment, true
+	return nil
 }
 
 // objectOf returns the variable an expression denotes, or nil when it denotes none.

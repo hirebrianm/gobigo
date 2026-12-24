@@ -289,7 +289,9 @@ Consequences the analyzer must respect:
 - **Conditional increment.** The range body can consist of a single `if v > 0 { count++ }` with no initializer
   or `else`. One operand must resolve to the fresh signed integer range value, the other must be
   the literal `0` on either side of it, and the operator must be `==`, `!=`, `<`, `<=`, `>` or `>=`. The counter
-  must be a local integer declared before the loop. The usual range header and declaration checks still apply.
+  must be a local integer declared before the loop, advanced by exactly one in one of the four one-step
+  forms `count++`, `count += 1`, `count = count + 1` or `count = 1 + count`. The usual range header and
+  declaration checks still apply.
   The range costs `Θ(1 + n)`. The `if` costs `Θ(1)` each time and reports `Evaluations: n (per execution)`
   and `Cumulative time: Θ(n)`. The increment costs `Θ(1)` when reached. It reports
   `Executions: 0 to n (per execution)` and `Cumulative time: O(n)`. Both counts cover one range traversal
