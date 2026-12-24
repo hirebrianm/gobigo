@@ -196,10 +196,12 @@ func TestSpaceSupportedRefusesIncoherentRecords(t *testing.T) {
 // the canonical slice sum, in which the invocation's storage is its own Θ(1) beside
 // the Θ(n) of the elements the slice already holds.
 //
-// Each case is a renaming of the same shape, and the size it expects is the very one
-// the declaration's time bound carries, so the two measures and the bound name one
-// input size and never two. The leading 1 is what makes the measure true at a length
-// of zero, which no evaluation of a length establishes and no fixture can change.
+// Each case is a renaming or a header spelling of the same shape, and the size it
+// expects is the very one the declaration's time bound carries, so the two measures
+// and the bound name one input size and never two. The leading 1 is what makes the
+// measure true at a length of zero — a nil or empty slice gives the count zero, and
+// the fixed working storage and result remain — which no evaluation of a length
+// establishes and no fixture can change.
 func TestSpaceProvesSliceSum(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -220,6 +222,16 @@ func TestSpaceProvesSliceSum(t *testing.T) {
 		{
 			name: "parameter owns n", declName: "Sum",
 			decl:      "func Sum(n []int) int { total := 0; for _, v := range n { total += v }; return total }",
+			dimension: analysis.Dimension{Name: "n", Symbol: "m", Definition: "m = len(n)"},
+		},
+		{
+			name: "range key", declName: "IndexSum",
+			decl:      "func IndexSum(xs []int) int { total := 0; for i := range xs { total += xs[i] }; return total }",
+			dimension: analysis.Dimension{Name: "xs", Symbol: "n", Definition: "n = len(xs)"},
+		},
+		{
+			name: "range key, parameter owns n", declName: "IndexSum",
+			decl:      "func IndexSum(n []int) int { total := 0; for i := range n { total += n[i] }; return total }",
 			dimension: analysis.Dimension{Name: "n", Symbol: "m", Definition: "m = len(n)"},
 		},
 	}
@@ -289,8 +301,9 @@ func TestSpaceProvesSliceSum(t *testing.T) {
 }
 
 // TestSpaceSumRefusals keeps the third measure on the one shape. Each case is the
-// canonical sum with a single edit, and every one of them states no storage at all,
-// because the shape proof is a precondition of all three measures and not of one.
+// canonical sum or its range-key form with a single edit, and every one of them
+// states no storage at all, because the shape proof is a precondition of all three
+// measures and not of one.
 func TestSpaceSumRefusals(t *testing.T) {
 	tests := []struct{ name, src string }{
 		{"last value only", "func Sum(values []int) int { t:=0; for _, v:=range values { t=v }; return t }"},
@@ -306,6 +319,11 @@ func TestSpaceSumRefusals(t *testing.T) {
 		{"receiver", "type Box struct{ values []int }\nfunc (b Box) Sum() int { total := 0; for _, v := range b.values { total += v }; return total }"},
 		{"generic", "func Sum[T ~[]int](values T) int { total := 0; for _, v := range values { total += v }; return total }"},
 		{"key-only header", "func Sum(values []int) int { total := 0; for i := range values { total += i }; return total }"},
+		{"offset index", "func Sum(values []int) int { total := 0; for i := range values { total += values[i+1] }; return total }"},
+		{"extra operand", "func Sum(values []int) int { total := 0; for i := range values { total += values[i]+1 }; return total }"},
+		{"other slice", "var other = []int{1}\nfunc Sum(values []int) int { total := 0; for i := range values { total += other[i] }; return total }"},
+		{"shadowed key", "func Sum(values []int) int { total := 0; for i := range values { i := i; total += values[i] }; return total }"},
+		{"key shadows accumulator", "func Sum(values []int) int { total := 0; for total := range values { total += values[total] }; return total }"},
 		{"assignment header", "func Sum(values []int) int { total := 0; for _, _ = range values { total++ }; return total }"},
 		{"ranged through len", "func Sum(values []int) int { total := 0; for _, v := range values[:len(values)] { total += v }; return total }"},
 		{"ranged global", "var seed = []int{1}\nfunc Sum(values []int) int { total := 0; for _, v := range seed { total += v }; return total }"},

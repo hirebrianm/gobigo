@@ -330,6 +330,83 @@ func summaryBlock(t *testing.T, annotated, symbol string) string {
 	return annotated[start : found+stop+len(end)]
 }
 
+// indexSumFixture is the range-key sum: the canonical shape reading each element at
+// the loop's own fresh key instead of by value.
+const indexSumFixture = `package demo
+
+// IndexSum adds every element of xs by its index.
+func IndexSum(xs []int) int {
+	total := 0
+	for i := range xs {
+		total += xs[i]
+	}
+	return total
+}
+`
+
+// TestKeySumKeepsTimeAndGainsTheThreeMeasures covers the range-key variant end to
+// end: the proved Θ(1 + n) time survives the storage proof and names the same size
+// as the three measures, the generated summary carries the size, the bound and the
+// measures in canonical order, and the constant budget still reports the exceedance
+// the time bound proves.
+func TestKeySumKeepsTimeAndGainsTheThreeMeasures(t *testing.T) {
+	workspace(t, map[string]string{"demo.go": indexSumFixture})
+	stdout, stderr, code := execute(t, "analyze", "demo.go")
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	entry := entryOf(t, stdout, "func IndexSum,")
+	flat := flatten(entry)
+	for _, want := range []string{
+		"func IndexSum, line 4: Θ(1 + n)",
+		"additional space: Θ(1) per invocation",
+		"output space: Θ(1) per invocation",
+		"total space: Θ(1 + n) per invocation",
+		"size: n = len(xs), measured over one invocation of the declaration",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("the entry does not contain %q:\n%s", want, entry)
+		}
+	}
+	if strings.Contains(entry, "(conditional)") {
+		t.Errorf("the entry carries an assumption the range-key proof does not have:\n%s", entry)
+	}
+	for label, count := range map[string]int{
+		"additional space:": 1, "output space:": 1, "total space:": 1, "size:": 1,
+	} {
+		if got := strings.Count(entry, label); got != count {
+			t.Errorf("%q is stated %d times inside the entry, want %d:\n%s", label, got, count, entry)
+		}
+	}
+
+	stdout, stderr, code = execute(t, "annotate", "--dry-run", "demo.go")
+	if code != exitSuccess {
+		t.Fatalf("annotate: exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	block := strings.Join([]string{
+		"+// gobigo:begin",
+		"+// gobigo| Function: IndexSum",
+		"+// gobigo| Input size: n = len(xs)",
+		"+// gobigo| Time: Θ(1 + n)",
+		"+// gobigo| Additional space: Θ(1)",
+		"+// gobigo| Output space: Θ(1)",
+		"+// gobigo| Total space: Θ(1 + n)",
+		"+// gobigo:end:sep",
+	}, "\n")
+	if !strings.Contains(stdout, block) {
+		t.Errorf("the preview lacks the ordered summary block:\n%s\nwant\n%s", stdout, block)
+	}
+
+	stdout, stderr, code = execute(t, "check", "--max-time=constant", "demo.go")
+	if code != checkNeedsImprovement || !strings.Contains(stdout, "1 over") {
+		t.Fatalf("check returned %d, want a proven exceedance and exit %d: %s %s",
+			code, checkNeedsImprovement, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "Θ(1 + n)") {
+		t.Errorf("the finding does not state the bound:\n%s", stdout)
+	}
+}
+
 // cloneFixture pairs the slice clone with the scalar function, so the three
 // conditional measures are checked on one declaration and the two constants on
 // the other. Clone states no time bound, so its size comes from the storage proof

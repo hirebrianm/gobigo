@@ -309,8 +309,8 @@ func (a *analyzer) scalarSpace(declaration *ast.FuncDecl) (*Space, bool) {
 	}, true
 }
 
-// sumFacts checks a zeroed accumulator, one range adding each value,
-// and a final return of the same accumulator. Only one scalar value
+// sumFacts checks a zeroed accumulator, one range adding each element of the
+// ranged slice, and a final return of the same accumulator. Only one scalar value
 // and a fixed amount of loop state are needed at a time.
 func (a *analyzer) sumFacts(declaration *ast.FuncDecl) (*Space, bool) {
 	body := declaration.Body
@@ -318,7 +318,7 @@ func (a *analyzer) sumFacts(declaration *ast.FuncDecl) (*Space, bool) {
 		return nil, false
 	}
 	loop, ok := body.List[1].(*ast.RangeStmt)
-	if !ok || !sumHeader(loop) {
+	if !ok || (!sumHeader(loop) && !sumKeyHeader(loop)) {
 		return nil, false
 	}
 	state, ok := a.traversalOf(loop)
@@ -326,8 +326,21 @@ func (a *analyzer) sumFacts(declaration *ast.FuncDecl) (*Space, bool) {
 		return nil, false
 	}
 	accumulator, ok := a.zeroedAccumulator(body.List[0], declaration, loop)
-	if !ok || !a.returnsAccumulator(body.List[2], accumulator) ||
-		!a.sumBody(loop.Body, accumulator, state.ranged[0]) {
+	if !ok || !a.returnsAccumulator(body.List[2], accumulator) {
+		return nil, false
+	}
+	assign, ok := a.addendInto(loop.Body, accumulator)
+	if !ok {
+		return nil, false
+	}
+	// The addend is either the loop's own value or the parameter's element at the
+	// loop's own fresh key, each matched by the checker's object and not by name.
+	if loop.Value == nil {
+		key := a.freshRangeKey(loop)
+		if key == nil || !a.indexedTerm(assign.Rhs[0], state.parameter, key) {
+			return nil, false
+		}
+	} else if a.objectOf(assign.Rhs[0]) != state.ranged[0] {
 		return nil, false
 	}
 	dimension := state.dimension()
@@ -358,8 +371,8 @@ func (a *analyzer) sumSignature(declaration *ast.FuncDecl) bool {
 	return a.resultIsPlainInt(declaration)
 }
 
-// sumHeader requires the one range of the shape: a fresh header, a blank key, and a
-// nonblank value the body can read.
+// sumHeader requires the value-range header of the shape: a fresh header, a blank
+// key, and a nonblank value the body can read.
 func sumHeader(loop *ast.RangeStmt) bool {
 	if loop.Tok != token.DEFINE || loop.Key == nil || loop.Value == nil {
 		return false
@@ -372,17 +385,14 @@ func sumHeader(loop *ast.RangeStmt) bool {
 	return ok && value.Name != "_"
 }
 
-// sumBody requires the loop's one statement to add the ranged value into the
-// declaration's own accumulator, matched by the checker's object and not by name.
-func (a *analyzer) sumBody(body *ast.BlockStmt, accumulator, value *types.Var) bool {
-	if body == nil || len(body.List) != 1 {
+// sumKeyHeader requires the indexed header of the shape: a fresh nonblank key and
+// no value, so the body reads each element at the loop's own key.
+func sumKeyHeader(loop *ast.RangeStmt) bool {
+	if loop.Tok != token.DEFINE || loop.Key == nil || loop.Value != nil {
 		return false
 	}
-	assign, ok := body.List[0].(*ast.AssignStmt)
-	if !ok || assign.Tok != token.ADD_ASSIGN || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
-		return false
-	}
-	return a.objectOf(assign.Lhs[0]) == accumulator && a.objectOf(assign.Rhs[0]) == value
+	ident, ok := loop.Key.(*ast.Ident)
+	return ok && ident.Name != "_"
 }
 
 // spaceShape requires a complete declaration with a possible final return.
