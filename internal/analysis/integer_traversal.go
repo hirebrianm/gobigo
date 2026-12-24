@@ -245,13 +245,48 @@ func (a *analyzer) integerLoop(loop ast.Stmt, parameter, accumulator *types.Var)
 		return false
 	}
 	body := loopBody(loop)
-	if !a.carriesBody(body, accumulator) {
+	if !a.counterStepBody(body, accumulator) {
 		assign, ok := a.addendInto(body, accumulator)
 		if !ok || index == nil || a.objectOf(assign.Rhs[0]) != index {
 			return false
 		}
 	}
 	return constantPerExecution(a.classifyStatement(body.List[0]))
+}
+
+// counterStep reports whether one statement is the counter's increment spelled
+// n++, n += 1, n = n + 1 or n = 1 + n. Both operands and the written object are
+// matched by identity, so a statement writing some other variable is refused even
+// where its operands name the counter. The rune count and the integer traversal share
+// it because both proofs need the one step to advance the counter by exactly one.
+func (a *analyzer) counterStep(statement ast.Stmt, counter *types.Var) bool {
+	switch step := statement.(type) {
+	case *ast.IncDecStmt:
+		return step.Tok == token.INC && a.objectOf(step.X) == counter
+	case *ast.AssignStmt:
+		if len(step.Lhs) != 1 || len(step.Rhs) != 1 || a.objectOf(step.Lhs[0]) != counter {
+			return false
+		}
+		if step.Tok == token.ADD_ASSIGN {
+			return isIntegerLiteral(step.Rhs[0], "1")
+		}
+		sum, ok := step.Rhs[0].(*ast.BinaryExpr)
+		if step.Tok != token.ASSIGN || !ok || sum.Op != token.ADD {
+			return false
+		}
+		return (a.objectOf(sum.X) == counter && isIntegerLiteral(sum.Y, "1")) ||
+			(a.objectOf(sum.Y) == counter && isIntegerLiteral(sum.X, "1"))
+	}
+	return false
+}
+
+// counterStepBody reports whether a loop body's single statement is that counter's
+// increment, which is what fixes the pass count at the limit for both proofs.
+func (a *analyzer) counterStepBody(body *ast.BlockStmt, counter *types.Var) bool {
+	if body == nil || len(body.List) != 1 {
+		return false
+	}
+	return a.counterStep(body.List[0], counter)
 }
 
 // The counter is also the result. The strict comparison, in either of its two
@@ -270,7 +305,7 @@ func (a *analyzer) integerConditionLoop(loop ast.Stmt, parameter, accumulator *t
 	if !ok || a.objectOf(bound) != parameter {
 		return false
 	}
-	if !a.carriesBody(node.Body, accumulator) || !constantPerExecution(a.classifyExpr(condition)) {
+	if !a.counterStepBody(node.Body, accumulator) || !constantPerExecution(a.classifyExpr(condition)) {
 		return false
 	}
 	return constantPerExecution(a.classifyStatement(node.Body.List[0]))

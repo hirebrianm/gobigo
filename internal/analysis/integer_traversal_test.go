@@ -20,7 +20,10 @@ const (
 )
 
 // integerTraversalFile holds one fixture per supported and refused shape of the whole
-// declaration, each on one line so the shape it pins is readable at a glance.
+// declaration, each on one line so the shape it pins is readable at a glance. The
+// block after Conditioned spells the same one step four ways over each admitted loop
+// shape; the refusals name a wrong stride, a wrong destination, a wrong source and a
+// counter that is not short-declared from zero.
 const integerTraversalFile = `package demo
 
 type Rank int
@@ -34,6 +37,14 @@ func CountedAdd(n int) int { c := 0; for i := 0; i < n; i++ { c += i }; return c
 func Ranged(n int) int { c := 0; for range n { c++ }; return c }
 func RangedSum(n int) int { c := 0; for i := range n { c += i }; return c }
 func Conditioned(n int) int { i := 0; for i < n { i++ }; return i }
+
+func CountedPlusOne(n int) int { c := 0; for i := 0; i < n; i++ { c += 1 }; return c }
+func CountedSum(n int) int { c := 0; for i := 0; i < n; i++ { c = c + 1 }; return c }
+func CountedReverse(n int) int { c := 0; for i := 0; i < n; i++ { c = 1 + c }; return c }
+func RangedPlusOne(n int) int { c := 0; for range n { c += 1 }; return c }
+func RangedReverse(n int) int { c := 0; for range n { c = 1 + c }; return c }
+func ConditionedPlusOne(n int) int { c := 0; for c < n { c += 1 }; return c }
+func ConditionedReverse(n int) int { c := 0; for c < n { c = 1 + c }; return c }
 
 func Renamed(count int) int { sum := 0; for step := 0; step < count; step++ { sum += step }; return sum }
 func OwnsN(N int) int { c := 0; for i := 0; i < N; i++ { c++ }; return c }
@@ -68,7 +79,11 @@ func Shift(n int) int { c := 0; for i := 0; i < n; i++ { c += other }; return c 
 func Unrelated(n int) int { c := 0; for range other { c++ }; return c }
 func WrongLimit(n int) int { c := 0; for i := 0; i < other; i++ { c++ }; return c }
 func Assigned(n int) int { c := 0; for other = range n { c += other }; return c }
-func BadIndex(n int) int { c := 0; for range n { c += 1 }; return c }
+func BadStride(n int) int { c := 0; for range n { c += 2 }; return c }
+func BadSumStride(n int) int { c := 0; for i := 0; i < n; i++ { c = c + 2 }; return c }
+func BadDestination(n int) int { c := 0; for range n { other = c + 1 }; return c }
+func BadSource(n int) int { c := 0; for range n { c = other + 1 }; return c }
+func VarDeclared(n int) int { var c int; for range n { c = 1 + c }; return c }
 func Rebound(n int) int { c := 0; for n := 0; n < n; n++ { c++ }; return c }
 func Literal(n int) int { c := 0; for i := 0; i < Max; i++ { c++ }; return c }
 func Escapes(n int) int { c := 0; take := &c; for range n { *take += 1 }; return c }
@@ -81,7 +96,7 @@ func OtherLeft(n int) int { c := 0; for other < n { c++ }; return c }
 func OtherRight(n int) int { c := 0; for c < other { c++ }; return c }
 func ConditionedWithPost(n int) int { c := 0; for ; c < n; c++ { c++ }; return c }
 func ConditionedTwoStatements(n int) int { c := 0; for c < n { c++; c++ }; return c }
-func ConditionedAdd(n int) int { c := 0; for c < n { c += 1 }; return c }
+func ConditionedInclusiveSum(n int) int { c := 0; for c <= n { c = 1 + c }; return c }
 func ConditionedDecrement(n int) int { c := 0; for c < n { c-- }; return c }
 func ConditionedOther(n int) int { c := 0; for c < n { other++ }; return c }
 func ConditionedReversed(n int) int { c := 0; for n < c { c++ }; return c }
@@ -111,6 +126,15 @@ func TestIntegerTraversalIsLinearInBothScopes(t *testing.T) {
 		{"func ConditionedN", "for i < N { i++ }", occupiedBound, "M = max(0, N)"},
 		{"func CountedGreater", "for i := 0; n > i; i++ { c++ }", traversalBound, "N = max(0, n)"},
 		{"func ConditionedGreater", "for n > i { i++ }", traversalBound, "N = max(0, n)"},
+		// The one step in its other spellings, over each of the three loop shapes
+		// the rule admits.
+		{"func CountedPlusOne", "for i := 0; i < n; i++ { c += 1 }", traversalBound, "N = max(0, n)"},
+		{"func CountedSum", "for i := 0; i < n; i++ { c = c + 1 }", traversalBound, "N = max(0, n)"},
+		{"func CountedReverse", "for i := 0; i < n; i++ { c = 1 + c }", traversalBound, "N = max(0, n)"},
+		{"func RangedPlusOne", "for range n { c += 1 }", traversalBound, "N = max(0, n)"},
+		{"func RangedReverse", "for range n { c = 1 + c }", traversalBound, "N = max(0, n)"},
+		{"func ConditionedPlusOne", "for c < n { c += 1 }", traversalBound, "N = max(0, n)"},
+		{"func ConditionedReverse", "for c < n { c = 1 + c }", traversalBound, "N = max(0, n)"},
 	} {
 		declaration := findResult(t, report, integerTraversalFile, analysis.TargetFunction,
 			expectation.declaration)
@@ -191,9 +215,10 @@ func TestIntegerTraversalRefusalsStayUnknown(t *testing.T) {
 		"func Started", "func Elsewhere", "func Wrapped", "func Shadowed", "func Broken",
 		"func Literal", "func Mutate", "func Shift", "func Unrelated", "func WrongLimit",
 		"func Escapes",
-		"func Assigned", "func BadIndex", "func Rebound",
+		"func Assigned", "func BadStride", "func BadSumStride", "func BadDestination",
+		"func BadSource", "func VarDeclared", "func Rebound",
 		"func ConditionedNoCondition", "func ConditionedWithInit", "func ConditionedWithPost",
-		"func ConditionedTwoStatements", "func ConditionedAdd", "func ConditionedDecrement",
+		"func ConditionedTwoStatements", "func ConditionedInclusiveSum", "func ConditionedDecrement",
 		"func ConditionedOther", "func ConditionedReversed",
 		"func CountedCeiled", "func CountedSwapped",
 		"func ConditionedCeiled", "func ConditionedSwapped", "func ConditionedAlien",
@@ -214,7 +239,8 @@ func TestIntegerTraversalRefusalsStayUnknown(t *testing.T) {
 	for _, expectation := range []struct{ anchor, reason string }{
 		{"for i := 1; i < n; i++ { c++ }", "could not prove this loop's total cost"},
 		{"for ; c < n; c++ { c++ }", "could not prove this loop's total cost"},
-		{"for c < n { c += 1 }", "could not prove this loop's total cost"},
+		{"for c <= n { c = 1 + c }", "could not prove this loop's total cost"},
+		{"for range n { c += 2 }", "the total cost of this range loop is not established"},
 		{"for i := range n { i++; c++ }", "the total cost of this range loop is not established"},
 	} {
 		loop := findResult(t, report, integerTraversalFile, analysis.TargetStatement, expectation.anchor)
@@ -235,10 +261,11 @@ func TestIntegerTraversalRefusalsStayUnknown(t *testing.T) {
 // and its single body statement on distinct lines, so the cumulative record's loop
 // line is a fact distinct from the body's own position. Two accumulators share the
 // name c, but every anchor the tests use occurs exactly once in the file, so each
-// resolves to one construct. The four for-statement shapes carry their guards in both
+// resolves to one construct. The six for-statement shapes carry their guards in both
 // strict comparison directions, `i < n` and `n > s`, and the two range shapes have no
-// condition of their own. The refused shapes at the end name extra work, a wrong
-// limit and an inclusive guard.
+// condition of their own. The two shapes after PairCounted spell the one step as
+// `count += 1` and `total = 1 + total`. The refused shapes at the end name extra work,
+// a wrong limit and an inclusive guard.
 const integerWorkFile = `package demo
 
 func Counted(n int) int {
@@ -287,6 +314,22 @@ func PairCounted(n int) int {
 		a, b = b, a+b
 	}
 	return a
+}
+
+func SummedCondition(n int) int {
+	count := 0
+	for count < n {
+		count += 1
+	}
+	return count
+}
+
+func SummedIndex(n int) int {
+	total := 0
+	for k := 0; k < n; k++ {
+		total = 1 + total
+	}
+	return total
 }
 
 var other int
@@ -349,6 +392,11 @@ func TestIntegerTraversalRecordsBodyCumulativeWork(t *testing.T) {
 		{"func Term", "for range n {", "prev, curr = curr, prev+curr", "", "N", "N = max(0, n)"},
 		{"func OwnsN", "for i := 0; i < N; i++ {", "total++", "i < N", "M", "M = max(0, N)"},
 		{"func PairCounted", "for j := 0; n > j; j++ {", "a, b = b, a+b", "n > j", "N", "N = max(0, n)"},
+		// The one step in its equivalent spellings, over a condition-only control and
+		// an index-controlled loop.
+		{"func SummedCondition", "for count < n {", "count += 1", "count < n", "N", "N = max(0, n)"},
+		{"func SummedIndex", "for k := 0; k < n; k++ {", "total = 1 + total", "k < n", "N",
+			"N = max(0, n)"},
 	} {
 		declaration := findResult(t, report, integerWorkFile, analysis.TargetFunction, expectation.declaration)
 		loop := findResult(t, report, integerWorkFile, analysis.TargetStatement, expectation.loop)
@@ -400,6 +448,10 @@ func TestIntegerTraversalRecordsBodyCumulativeWork(t *testing.T) {
 		}
 		if len(record.Evidence) == 0 {
 			t.Errorf("%s: the record carries no evidence", expectation.body)
+		}
+		if evidence := strings.Join(record.Evidence, " "); !strings.Contains(evidence, "nonpositive limit") {
+			t.Errorf("%s: the record does not say a nonpositive limit runs the body zero times:\n%s",
+				expectation.body, evidence)
 		}
 		if record.InnerDimension.Name != "" {
 			t.Errorf("%s: the record states a second size: %+v", expectation.body, record.InnerDimension)
@@ -477,8 +529,8 @@ func TestIntegerTraversalRecordsBodyCumulativeWork(t *testing.T) {
 			t.Errorf("%s: local bound = %s, want Θ(1)/established", expectation.guard, got)
 		}
 	}
-	// No statement or expression of the file beyond the six body statements and the
-	// four guards above carries a record: the range shapes synthesize none, the
+	// No statement or expression of the file beyond the eight body statements and the
+	// six guards above carries a record: the range shapes synthesize none, the
 	// refused shapes prove none, and no initializer or post statement carries one.
 	records := 0
 	for _, result := range report.Results {
@@ -486,8 +538,8 @@ func TestIntegerTraversalRecordsBodyCumulativeWork(t *testing.T) {
 			records++
 		}
 	}
-	if records != 10 {
-		t.Errorf("the file carries %d cumulative records, want 10: six body statements and four guards",
+	if records != 14 {
+		t.Errorf("the file carries %d cumulative records, want 14: eight body statements and six guards",
 			records)
 	}
 }

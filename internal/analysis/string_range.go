@@ -138,35 +138,10 @@ func (a *analyzer) stringCounted(loop *ast.RangeStmt, parameter, counter *types.
 		return false
 	}
 	increment := loop.Body.List[0]
-	if !a.stringCountStep(increment, counter) {
+	if !a.counterStep(increment, counter) {
 		return false
 	}
 	return constantPerExecution(a.classifyStatement(increment))
-}
-
-// stringCountStep reports whether one statement is the counter's increment spelled
-// n++, n += 1, n = n + 1 or n = 1 + n. Both operands and the written object are
-// matched by identity, so a statement writing some other variable is refused even
-// where its operands name the counter.
-func (a *analyzer) stringCountStep(statement ast.Stmt, counter *types.Var) bool {
-	switch step := statement.(type) {
-	case *ast.IncDecStmt:
-		return step.Tok == token.INC && a.objectOf(step.X) == counter
-	case *ast.AssignStmt:
-		if len(step.Lhs) != 1 || len(step.Rhs) != 1 || a.objectOf(step.Lhs[0]) != counter {
-			return false
-		}
-		if step.Tok == token.ADD_ASSIGN {
-			return isIntegerLiteral(step.Rhs[0], "1")
-		}
-		sum, ok := step.Rhs[0].(*ast.BinaryExpr)
-		if step.Tok != token.ASSIGN || !ok || sum.Op != token.ADD {
-			return false
-		}
-		return (a.objectOf(sum.X) == counter && isIntegerLiteral(sum.Y, "1")) ||
-			(a.objectOf(sum.Y) == counter && isIntegerLiteral(sum.X, "1"))
-	}
-	return false
 }
 
 // stringCountReturn reports whether the closing statement hands back the counter and
