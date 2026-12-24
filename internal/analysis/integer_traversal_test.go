@@ -23,7 +23,9 @@ const (
 // declaration, each on one line so the shape it pins is readable at a glance. The
 // block after Conditioned spells the same one step four ways over each admitted loop
 // shape; the refusals name a wrong stride, a wrong destination, a wrong source and a
-// counter that is not short-declared from zero.
+// counter that is not short-declared from zero. The countdown block holds the
+// descending form's supported shapes and refusals, each named so its anchor stays
+// unique in this file.
 const integerTraversalFile = `package demo
 
 type Rank int
@@ -52,6 +54,40 @@ func ConditionedN(N int) int { i := 0; for i < N { i++ }; return i }
 
 func CountedGreater(n int) int { c := 0; for i := 0; n > i; i++ { c++ }; return c }
 func ConditionedGreater(n int) int { i := 0; for n > i { i++ }; return i }
+
+// The countdown form: a fresh index short-declared from the parameter itself, one of
+// the four guards positiveGuard admits over that very index, and that index's own
+// i--. The refusals name a wrong read or a different start, a guard that admits zero,
+// a post that is not that index's own i--, a body that writes the index or the
+// parameter, and a wrong stride.
+func Countdown(n int) int { c := 0; for i := n; i > 0; i-- { c++ }; return c }
+func AboveZero(n int) int { c := 0; for i := n; 0 < i; i-- { c++ }; return c }
+func AtLeastOne(n int) int { c := 0; for i := n; i >= 1; i-- { c++ }; return c }
+func OneAtLeast(n int) int { c := 0; for i := n; 1 <= i; i-- { c++ }; return c }
+func CountdownPlusOne(n int) int { c := 0; for i := n; i > 0; i-- { c += 1 }; return c }
+func CountdownSum(n int) int { c := 0; for i := n; i > 0; i-- { c = c + 1 }; return c }
+func CountdownReversed(n int) int { c := 0; for i := n; i > 0; i-- { c = 1 + c }; return c }
+func CountdownIndexSum(n int) int { sum := 0; for k := n; 0 < k; k-- { sum += k }; return sum }
+func Descending(count int) int { total := 0; for step := count; step > 0; step-- { total += step }; return total }
+func CountdownOwnsN(N int) int { c := 0; for i := N; i > 0; i-- { c++ }; return c }
+
+func LiteralStart(n int) int { c := 0; for i := Max; i > 0; i-- { c++ }; return c }
+func AlienStart(n int) int { c := 0; for i := other; i > 0; i-- { c++ }; return c }
+func ShiftedStart(n int) int { c := 0; for i := n + 1; i > 0; i-- { c++ }; return c }
+func NonpositiveGuard(n int) int { c := 0; for i := n; i >= 0; i-- { c++ }; return c }
+func TwoGuard(n int) int { c := 0; for i := n; i > 1; i-- { c++ }; return c }
+func AlienGuard(n int) int { c := 0; for i := n; other > 0; i-- { c++ }; return c }
+func NoPost(n int) int { c := 0; for i := n; i > 0; { c++ }; return c }
+func AssignPost(n int) int { c := 0; for i := n; i > 0; i -= 1 { c++ }; return c }
+func SpelledPost(n int) int { c := 0; for i := n; i > 0; i = i - 1 { c++ }; return c }
+func AscendingPost(n int) int { c := 0; for i := n; i > 0; i++ { c++ }; return c }
+func AlienPost(n int) int { c := 0; for i := n; i > 0; c-- { c++ }; return c }
+func CountdownWritesIndex(n int) int { c := 0; for i := n; i > 0; i-- { i--; c++ }; return c }
+func CountdownWritesParameter(n int) int { c := 0; for i := n; i > 0; i-- { n-- }; return c }
+func CountdownBadStride(n int) int { c := 0; for i := n; i > 0; i-- { c += 2 }; return c }
+func CountdownBadSumStride(n int) int { c := 0; for i := n; i > 0; i-- { c = c + 2 }; return c }
+func CountdownTwoStatements(n int) int { c := 0; for i := n; i > 0; i-- { c++; c++ }; return c }
+func WrongLoop(n int, m int) int { c := 0; for i := m; i > 0; i-- { c++ }; return c }
 
 func Second(n int, m int) int { c := 0; for i := 0; i < n; i++ { c++ }; return c }
 func Grouped(n, m int) int { c := 0; for i := 0; i < n; i++ { c++ }; return c }
@@ -135,6 +171,19 @@ func TestIntegerTraversalIsLinearInBothScopes(t *testing.T) {
 		{"func RangedReverse", "for range n { c = 1 + c }", traversalBound, "N = max(0, n)"},
 		{"func ConditionedPlusOne", "for c < n { c += 1 }", traversalBound, "N = max(0, n)"},
 		{"func ConditionedReverse", "for c < n { c = 1 + c }", traversalBound, "N = max(0, n)"},
+		// The countdown form: the four guard spellings, the one step and the sum of
+		// the index, renamed names and the occupied symbol.
+		{"func Countdown", "for i := n; i > 0; i-- { c++ }", traversalBound, "N = max(0, n)"},
+		{"func AboveZero", "for i := n; 0 < i; i-- { c++ }", traversalBound, "N = max(0, n)"},
+		{"func AtLeastOne", "for i := n; i >= 1; i-- { c++ }", traversalBound, "N = max(0, n)"},
+		{"func OneAtLeast", "for i := n; 1 <= i; i-- { c++ }", traversalBound, "N = max(0, n)"},
+		{"func CountdownPlusOne", "for i := n; i > 0; i-- { c += 1 }", traversalBound, "N = max(0, n)"},
+		{"func CountdownSum", "for i := n; i > 0; i-- { c = c + 1 }", traversalBound, "N = max(0, n)"},
+		{"func CountdownReversed", "for i := n; i > 0; i-- { c = 1 + c }", traversalBound, "N = max(0, n)"},
+		{"func CountdownIndexSum", "for k := n; 0 < k; k-- { sum += k }", traversalBound, "N = max(0, n)"},
+		{"func Descending", "for step := count; step > 0; step-- { total += step }", traversalBound,
+			"N = max(0, count)"},
+		{"func CountdownOwnsN", "for i := N; i > 0; i-- { c++ }", occupiedBound, "M = max(0, N)"},
 	} {
 		declaration := findResult(t, report, integerTraversalFile, analysis.TargetFunction,
 			expectation.declaration)
@@ -223,6 +272,11 @@ func TestIntegerTraversalRefusalsStayUnknown(t *testing.T) {
 		"func CountedCeiled", "func CountedSwapped",
 		"func ConditionedCeiled", "func ConditionedSwapped", "func ConditionedAlien",
 		"func InitReset", "func Inclusive", "func OtherLeft", "func OtherRight",
+		"func LiteralStart", "func AlienStart", "func ShiftedStart", "func NonpositiveGuard",
+		"func TwoGuard", "func AlienGuard", "func NoPost", "func AssignPost", "func SpelledPost",
+		"func AscendingPost", "func AlienPost", "func CountdownWritesIndex",
+		"func CountdownWritesParameter", "func CountdownBadStride", "func CountdownBadSumStride",
+		"func CountdownTwoStatements", "func WrongLoop",
 	} {
 		result := findResult(t, report, integerTraversalFile, analysis.TargetFunction, anchor)
 		if result == nil {
@@ -234,6 +288,9 @@ func TestIntegerTraversalRefusalsStayUnknown(t *testing.T) {
 		}
 		if result.Space != nil {
 			t.Errorf("%s: a refused shape states storage: %+v", anchor, *result.Space)
+		}
+		if result.Cumulative != nil {
+			t.Errorf("%s: a refused shape states cumulative work: %+v", anchor, *result.Cumulative)
 		}
 	}
 	for _, expectation := range []struct{ anchor, reason string }{
@@ -635,5 +692,138 @@ func TestIntegerTraversalRefusalsCarryNoBodyWork(t *testing.T) {
 			t.Errorf("%s carries a cumulative record the refusals never proved: %+v",
 				anchor, *guard.Cumulative)
 		}
+	}
+}
+
+// integerCountdownWorkFile holds one proved countdown per accumulator shape, with the
+// loop and its single body statement on distinct lines, plus one ascending traversal
+// beside them so a test can compare the two directions' evidence in one report.
+const integerCountdownWorkFile = `package demo
+
+func Countdown(n int) int {
+	c := 0
+	for i := n; i > 0; i-- {
+		c++
+	}
+	return c
+}
+
+func IndexSum(k0 int) int {
+	sum := 0
+	for k := k0; 1 <= k; k-- {
+		sum += k
+	}
+	return sum
+}
+
+func OwnsN(N int) int {
+	total := 0
+	for step := N; step >= 1; step-- {
+		total++
+	}
+	return total
+}
+
+func Upward(n int) int {
+	c := 0
+	for i := 0; i < n; i++ {
+		c++
+	}
+	return c
+}
+`
+
+// TestIntegerCountdownEvidenceDescribesTheDescent verifies that a proved countdown's
+// loop and guard evidence describes the index decreasing to zero, that the body and the
+// guard keep their exact counts and cumulative figures, and that an ascending traversal
+// in the same report keeps the upward clauses untouched.
+//
+// Reasoning: the pass count is max(0, n) in either direction, so the body's count and
+// growth are that size with no setup term, and the guard's is the mathematical
+// n + 1. Only the two clauses about where the index comes to rest are directional: a
+// descending loop says the index stops at zero, never that it ends strictly below the
+// limit, never that it starts at zero, and never that it increases toward the limit.
+func TestIntegerCountdownEvidenceDescribesTheDescent(t *testing.T) {
+	report, _ := analyzeSource(t, integerCountdownWorkFile)
+	for _, expectation := range []struct {
+		declaration string
+		loop        string
+		body        string
+		guard       string
+		symbol      string
+	}{
+		{"func Countdown", "for i := n; i > 0; i-- {", "c++", "i > 0", "N"},
+		{"func IndexSum", "for k := k0; 1 <= k; k-- {", "sum += k", "1 <= k", "N"},
+		{"func OwnsN", "for step := N; step >= 1; step-- {", "total++", "step >= 1", "M"},
+	} {
+		body := findResult(t, report, integerCountdownWorkFile, analysis.TargetStatement, expectation.body)
+		loop := findResult(t, report, integerCountdownWorkFile, analysis.TargetStatement, expectation.loop)
+		guard := findResult(t, report, integerCountdownWorkFile, analysis.TargetExpression, expectation.guard)
+		if body == nil || loop == nil || guard == nil {
+			t.Fatalf("%s: no body, loop or guard result", expectation.declaration)
+		}
+		if body.Cumulative == nil {
+			t.Fatalf("%s: the body statement carries no cumulative record", expectation.body)
+		}
+		if got := body.Cumulative.Count; got != expectation.symbol {
+			t.Errorf("%s: body count = %q, want the exact %q", expectation.body, got, expectation.symbol)
+		}
+		if got := body.Cumulative.Expression; got != expectation.symbol {
+			t.Errorf("%s: body growth = %q, want Θ(%s)", expectation.body, got, expectation.symbol)
+		}
+		if got := body.Cumulative.Loop; got != loop.Target.Range.Start.Line {
+			t.Errorf("%s: body Loop = %d, want the loop's physical line %d",
+				expectation.body, got, loop.Target.Range.Start.Line)
+		}
+		if guard.Cumulative == nil {
+			t.Fatalf("%s: the guard %q carries no cumulative record",
+				expectation.declaration, expectation.guard)
+		}
+		if got := guard.Cumulative; got.Count != expectation.symbol+" + 1" ||
+			got.Expression != "1 + "+expectation.symbol {
+			t.Errorf("%s: the guard %q does not state the exact count %s + 1 over Θ(1 + %s): %+v",
+				expectation.declaration, expectation.guard, expectation.symbol, expectation.symbol, got)
+		}
+		// The descent, the zero and maximum limits, and none of the upward claims.
+		joined := append([]string{}, loop.Time.Evidence...)
+		joined = append(joined, guard.Cumulative.Evidence...)
+		joined = append(joined, body.Cumulative.Evidence...)
+		evidence := strings.Join(joined, " ")
+		for _, want := range []string{"counts down from the limit", "stops it exactly at zero",
+			"the index never leaves the limit it started at", "skips the body for a nonpositive limit",
+			"cannot overflow even when the limit is the fixed-width integer's maximum value"} {
+			if !strings.Contains(evidence, want) {
+				t.Errorf("%s: the evidence does not say %q:\n%s", expectation.declaration, want, evidence)
+			}
+		}
+		for _, unwanted := range []string{"strictly below the limit", "starts at zero",
+			"reaches that limit exactly", "advancing it cannot overflow"} {
+			if strings.Contains(evidence, unwanted) {
+				t.Errorf("%s: the descending evidence claims %q:\n%s",
+					expectation.declaration, unwanted, evidence)
+			}
+		}
+	}
+	// The ascending traversal beside them keeps the upward clauses, so the direction
+	// selects the wording rather than replacing it.
+	loop := findResult(t, report, integerCountdownWorkFile, analysis.TargetStatement, "for i := 0; i < n; i++ {")
+	guard := findResult(t, report, integerCountdownWorkFile, analysis.TargetExpression, "i < n")
+	if loop == nil || guard == nil {
+		t.Fatal("no result for the ascending traversal")
+	}
+	if guard.Cumulative == nil {
+		t.Fatal("the ascending guard carries no cumulative record")
+	}
+	joined := append([]string{}, loop.Time.Evidence...)
+	joined = append(joined, guard.Cumulative.Evidence...)
+	evidence := strings.Join(joined, " ")
+	for _, want := range []string{"strictly below the limit", "reaches that limit exactly",
+		"starts at zero"} {
+		if !strings.Contains(evidence, want) {
+			t.Errorf("the ascending evidence lost %q:\n%s", want, evidence)
+		}
+	}
+	if strings.Contains(evidence, "counts down from the limit") {
+		t.Errorf("the ascending evidence describes a descent:\n%s", evidence)
 	}
 }

@@ -1346,6 +1346,67 @@ func Count(n int) int {
 	}
 }
 
+// countdownFixture is the descending traversal: a fresh index short-declared from the
+// parameter, the positive guard, and that index's own i--.
+const countdownFixture = `package demo
+
+func Countdown(n int) int {
+	c := 0
+	for i := n; i > 0; i-- {
+		c++
+	}
+	return c
+}
+`
+
+// TestExplainStatesACountdownTraversalAsADescent covers the countdown form as a reader
+// sees it: the same Θ(1 + N) in both scopes and the same two cumulative figures as the
+// ascending form, with the loop's stated evidence describing an index that counts down
+// from the limit and stops at zero.
+//
+// Reasoning: the pass count is max(0, n) either way, so no figure changes. Only the
+// evidence is directional, and it has to say so here rather than only inside the
+// analysis package: a descending loop that borrowed the ascending clause would tell a
+// reader the index ends strictly below the limit, which is false of this shape.
+func TestExplainStatesACountdownTraversalAsADescent(t *testing.T) {
+	workspace(t, map[string]string{"demo.go": countdownFixture})
+	stdout, stderr, code := execute(t, "explain", "demo.go")
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	declaration := flatten(entryOf(t, stdout, "func Countdown,"))
+	for _, want := range []string{
+		"Θ(1 + N)", "N = max(0, n)", "additional space: Θ(1) per invocation",
+		"output space: Θ(1) per invocation",
+	} {
+		if !strings.Contains(declaration, want) {
+			t.Errorf("the declaration does not state %q:\n%s", want, declaration)
+		}
+	}
+	loopHeading := fmt.Sprintf("statement, line %d:", lineOf(t, countdownFixture, "for i := n; i > 0; i-- {"))
+	loop := flatten(entryOf(t, stdout, loopHeading))
+	if !strings.Contains(loop, "Θ(1 + N)") {
+		t.Errorf("the loop does not state Θ(1 + N):\n%s", loop)
+	}
+	for _, want := range []string{"counts down from the limit", "stops it at zero"} {
+		if !strings.Contains(loop, want) {
+			t.Errorf("the loop's stated evidence does not say %q:\n%s", want, loop)
+		}
+	}
+	if strings.Contains(loop, "strictly below the limit") {
+		t.Errorf("the descending loop states the ascending claim:\n%s", loop)
+	}
+	for heading, want := range map[string]string{
+		fmt.Sprintf("expression, line %d:", lineOf(t, countdownFixture, "i > 0")): "cumulative work: Θ(1 + N)",
+		fmt.Sprintf("statement, line %d:", lineOf(t, countdownFixture, "c++")):    "cumulative work: Θ(N)",
+	} {
+		entry := flatten(entryOf(t, stdout, heading))
+		if !strings.Contains(entry, want) {
+			t.Errorf("%s does not state %q:\n%s", heading, want, entry)
+		}
+	}
+}
+
 // TestExplainStatesNoCumulativeWorkForARefusedIntegerLoop covers the CLI side of a
 // refusal: a loop the integer proof does not admit states no cumulative figure.
 //

@@ -198,6 +198,15 @@ exits 2 because work grows with `N`.
   [Fixed-count loops](#fixed-count-loops) lists for the counted index advances that controlling
   counter by one. With `c <= n`, incrementing the largest possible `int` could wrap the counter and
   prevent termination.
+- **A countdown from the parameter.** A fresh local index short-declared from the parameter
+  itself counts down to zero, as in `for i := n; i > 0; i--`, and the same guard written the
+  other three ways that admit exactly the positive integers: `0 < i`, `i >= 1` and `1 <= i`.
+  The post has to be that index's own `i--`; `i -= 1` and `i = i - 1` are not the one step this
+  form admits, and a literal, an expression or another object cannot stand in for the parameter
+  as the start. The body is then the same single step, `c++` or one of the other three spellings
+  above, or `sum += i`. Each pass subtracts one and the guard stops the index at zero, so the
+  index never wraps even at `n = MaxInt` and the pass count is still `N = max(0, n)`. A sum in
+  the body can still overflow; that changes nothing about the count.
 - **Two running values.** Start two fresh locals with integer literals. Update both in one
   assignment, in declaration order, then return either one after the loop. Each right-hand
   expression can read one of the locals or combine two such reads with `+`, `-` or `*`.
@@ -232,18 +241,43 @@ described in [declaration storage for the integer traversal
 loops](storage.md#declaration-storage-for-the-integer-traversal-loops), and no statement inside it
 carries one.
 
+A countdown takes the same figures, with a header of its own. Save this as `descend.go`
+and run `gobigo explain descend.go`.
+
+```go
+package demo
+
+// Sum adds the integers from 1 through n.
+func Sum(n int) int {
+    total := 0
+    for i := n; i > 0; i-- {
+        total += i
+    }
+    return total
+}
+```
+
+The loop and the function each take `Θ(1 + N)` where `N = max(0, n)`, the body statement
+carries `cumulative work` of `Θ(N)` over exactly `N` executions, and the comparison
+carries `Θ(1 + N)` over exactly `N + 1`. For `Sum(0)` and `Sum(-3)` the body runs zero
+times and the comparison runs once, while the declaration still initializes and returns
+the total.
+
 The condition expression of each proved form written as a `for` statement carries its
 own `cumulative work` record in `explain` as well, and only that explicit condition
-gets one. The strict comparison is evaluated once before every body entry and once
+gets one. The comparison is evaluated once before every body entry and once
 more when it fails, so over one entry the count is the mathematical `N + 1` — never a
-machine sum — and the growth is `Θ(1 + N)` with no setup term. A positive limit ends
-the loop at the limit itself: the loop control counter reaches that limit exactly and
-is never advanced past it, so only that counter's increment is at stake and it cannot
-overflow even at the fixed-width integer's maximum; the claim covers the loop control
-counter alone and says nothing about the body's own arithmetic. A nonpositive limit
-fails the initial check: the counter starts at zero and stays there while the loop
-makes no passes, yet the comparison is still evaluated once. The guard's record is
-explain-only, the way the halving guard's is: a generated annotation never carries it,
+machine sum — and the growth is `Θ(1 + N)` with no setup term. In an upward loop a
+positive limit ends it at the limit itself: the loop control counter reaches that limit
+exactly and is never advanced past it, so only that counter's increment is at stake and
+it cannot overflow even at the fixed-width integer's maximum. In a countdown the index
+counts down from the limit and the guard stops it exactly at zero, so only its decrement
+is at stake. Either way the claim covers the loop control index alone and says nothing
+about the body's own arithmetic. A nonpositive limit fails the initial check and the
+loop makes no passes, yet the comparison is still evaluated once: in an upward loop the
+counter stays at zero, and in a countdown the index never leaves the limit it started
+at. The guard's record is explain-only, the way the halving guard's is: a generated
+annotation never carries it,
 while the body statement's annotation keeps stating its own `Cumulative time` and
 `Executions` fields unchanged. An integer range has no condition of its own, so no
 guard record is synthesized for one, and no record lands on the initializer or the

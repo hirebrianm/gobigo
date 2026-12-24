@@ -11,10 +11,22 @@ const (
 	occupiedIntegerSymbol = "M"
 )
 
+// integerDirection records the way a proved traversal drives its loop control index,
+// which decides how the loop's and its guard's evidence words that index's progress.
+type integerDirection int
+
+const (
+	// integerCountUp counts an index from zero up to the limit.
+	integerCountUp integerDirection = iota
+	// integerCountDown counts a fresh index from the limit down to zero.
+	integerCountDown
+)
+
 type integerProof struct {
 	loop      ast.Stmt
 	dimension Dimension
 	paired    bool
+	direction integerDirection
 }
 
 // Both scopes require the full traversal. Only the accumulator or the
@@ -34,20 +46,24 @@ func (a *analyzer) proveIntegerTraversal(declaration *ast.FuncDecl) (integerProo
 	accumulator, isAccumulator := a.zeroedAccumulator(body[0], declaration, body[1])
 	first, second, isPair := a.pairInitialization(body[0])
 	paired := false
+	direction := integerCountUp
+	proved := false
 	switch {
-	case isAccumulator && a.returnsAccumulator(body[2], accumulator) &&
-		a.integerLoop(body[1], parameter, accumulator):
-	case isPair && (a.returnsAccumulator(body[2], first) || a.returnsAccumulator(body[2], second)) &&
-		a.integerPairLoop(body[1], parameter, first, second):
-		paired = true
-	default:
+	case isAccumulator && a.returnsAccumulator(body[2], accumulator):
+		direction, proved = a.integerLoop(body[1], parameter, accumulator)
+	case isPair && (a.returnsAccumulator(body[2], first) || a.returnsAccumulator(body[2], second)):
+		paired = a.integerPairLoop(body[1], parameter, first, second)
+		proved = paired
+	}
+	if !proved {
 		return integerProof{}, false
 	}
 	if !constantPerExecution(a.classifyStatement(body[0])) ||
 		!constantPerExecution(a.classifyStatement(body[2])) {
 		return integerProof{}, false
 	}
-	return integerProof{loop: body[1], dimension: integerDimension(parameter), paired: paired}, true
+	return integerProof{loop: body[1], dimension: integerDimension(parameter), paired: paired,
+		direction: direction}, true
 }
 
 // The verified shape also states the declaration's logical storage, proved separately
@@ -159,12 +175,12 @@ func (a *analyzer) integerLoopBound(loop ast.Stmt) (classification, bool) {
 		return classification{}, false
 	}
 	a.recordIntegerBodyWork(loop, proof.dimension)
-	a.recordIntegerGuardWork(loop, proof.dimension)
+	a.recordIntegerGuardWork(loop, proof.dimension, proof.direction)
 	if proof.paired {
 		return linear(integerPairLoopEvidence(proof.dimension), proof.dimension,
 			integerLoopReason(proof.dimension)), true
 	}
-	return linear(integerLoopEvidence(proof.dimension), proof.dimension,
+	return linear(integerLoopEvidence(proof.dimension, proof.direction), proof.dimension,
 		integerLoopReason(proof.dimension)), true
 }
 
@@ -193,7 +209,7 @@ func (a *analyzer) recordIntegerBodyWork(loop ast.Stmt, dimension Dimension) {
 // proved integer traversal written as a for statement, keyed by that expression's own
 // node, and records it on no other node.
 //
-// The strict comparison is evaluated once before every body entry and once more when it
+// The comparison is evaluated once before every body entry and once more when it
 // fails, so over one entry the count is the mathematical N + 1 — the sum the guard
 // performs in the mathematics of the loop, never a machine addition — and one even when
 // the limit is nonpositive and the loop makes no passes. proveIntegerTraversal has
@@ -201,7 +217,7 @@ func (a *analyzer) recordIntegerBodyWork(loop ast.Stmt, dimension Dimension) {
 // constant per-evaluation cost: a condition the rules cannot settle at a constant earns
 // no record. A range loop has no condition of its own, so no guard is synthesized for
 // one, and the initializer and the post statement carry no record either.
-func (a *analyzer) recordIntegerGuardWork(loop ast.Stmt, dimension Dimension) {
+func (a *analyzer) recordIntegerGuardWork(loop ast.Stmt, dimension Dimension, direction integerDirection) {
 	forStmt, ok := loop.(*ast.ForStmt)
 	if !ok {
 		return
@@ -219,7 +235,7 @@ func (a *analyzer) recordIntegerGuardWork(loop ast.Stmt, dimension Dimension) {
 		Expression: "1 + " + dimension.Symbol,
 		Count:      dimension.Symbol + " + 1",
 		Certainty:  CertaintyEstablished,
-		Evidence:   integerGuardWorkEvidence(dimension.Symbol),
+		Evidence:   integerGuardWorkEvidence(dimension.Symbol, direction),
 	}
 }
 
@@ -235,23 +251,65 @@ func (a *analyzer) integerSignature(declaration *ast.FuncDecl) bool {
 }
 
 // The increment and addition have separate shape checks. Both must
-// have an unconditional constant cost in the current model.
-func (a *analyzer) integerLoop(loop ast.Stmt, parameter, accumulator *types.Var) bool {
+// have an unconditional constant cost in the current model. The control index comes
+// either from the descending header the ascending shapes cannot reach or from one of
+// them; the single body statement is then checked once for either direction.
+func (a *analyzer) integerLoop(loop ast.Stmt, parameter, accumulator *types.Var) (integerDirection, bool) {
 	if a.integerConditionLoop(loop, parameter, accumulator) {
-		return true
+		return integerCountUp, true
 	}
-	index, ok := a.integerIndex(loop, parameter)
+	var index *types.Var
+	direction, ok := integerCountUp, false
+	if forStmt, isFor := loop.(*ast.ForStmt); isFor {
+		index, ok = a.integerCountdownHeader(forStmt, parameter)
+		if ok {
+			direction = integerCountDown
+		}
+	}
 	if !ok {
-		return false
+		index, ok = a.integerIndex(loop, parameter)
+	}
+	if !ok {
+		return integerCountUp, false
 	}
 	body := loopBody(loop)
 	if !a.counterStepBody(body, accumulator) {
 		assign, ok := a.addendInto(body, accumulator)
 		if !ok || index == nil || a.objectOf(assign.Rhs[0]) != index {
-			return false
+			return integerCountUp, false
 		}
 	}
-	return constantPerExecution(a.classifyStatement(body.List[0]))
+	return direction, constantPerExecution(a.classifyStatement(body.List[0]))
+}
+
+// integerCountdownHeader checks a descending loop's own header. The initializer has to
+// read the parameter itself by object identity, so a literal, another object or an
+// expression never stands in for the value the size measures. The post has to be that
+// same index's i-- and nothing else: i -= 1 and i = i - 1 are not the one step this
+// proof accepts. Each pass subtracts one and the guard stops a positive start at zero,
+// so the pass count is the size just as it is upward; a nonpositive parameter fails the
+// initial check and makes no passes at all.
+func (a *analyzer) integerCountdownHeader(loop *ast.ForStmt, parameter *types.Var) (*types.Var, bool) {
+	if loop.Init == nil || loop.Cond == nil || loop.Post == nil {
+		return nil, false
+	}
+	init, ok := loop.Init.(*ast.AssignStmt)
+	if !ok || init.Tok != token.DEFINE || len(init.Lhs) != 1 || len(init.Rhs) != 1 {
+		return nil, false
+	}
+	index, ok := a.declaredInteger(init)
+	if !ok || a.objectOf(init.Rhs[0]) != parameter {
+		return nil, false
+	}
+	condition, ok := loop.Cond.(*ast.BinaryExpr)
+	if !ok || !a.positiveGuard(condition, index) {
+		return nil, false
+	}
+	decrement, ok := loop.Post.(*ast.IncDecStmt)
+	if !ok || decrement.Tok != token.DEC || a.objectOf(decrement.X) != index {
+		return nil, false
+	}
+	return index, true
 }
 
 // counterStep reports whether one statement is the counter's increment spelled
@@ -386,10 +444,17 @@ func integerDeclarationReason(dimension Dimension) string {
 		"to initialize and return the accumulator"
 }
 
-func integerLoopEvidence(dimension Dimension) []string {
+// integerLoopEvidence ties the proved traversal's exact pass count to the constant work
+// each pass performs, one clause per fact. Only the index's own progress is directional.
+func integerLoopEvidence(dimension Dimension, direction integerDirection) []string {
+	progress := "the last index is strictly below the limit, so advancing it cannot overflow"
+	if direction == integerCountDown {
+		progress = "for a positive limit the index counts down from the limit and the guard " +
+			"stops it at zero, so decreasing it cannot overflow"
+	}
 	return []string{
 		"the loop makes " + dimension.Symbol + " passes and skips the body for a nonpositive limit",
-		"the last index is strictly below the limit, so advancing it cannot overflow",
+		progress,
 		"each pass takes constant time and a wrapped sum cannot change the iteration count",
 	}
 }
@@ -410,19 +475,31 @@ func integerBodyWorkEvidence(symbol string) []string {
 }
 
 // integerGuardWorkEvidence ties the traversal's exact guard evaluation count to the
-// condition expression's constant work per evaluation, one clause per fact.
-func integerGuardWorkEvidence(symbol string) []string {
+// condition expression's constant work per evaluation, one clause per fact. Only the two
+// clauses that describe where the index comes to rest and where a nonpositive limit
+// leaves it are directional.
+func integerGuardWorkEvidence(symbol string, direction integerDirection) []string {
+	ending := "a positive limit ends the loop at the limit itself: the loop control counter reaches that limit " +
+		"exactly and is never advanced past it, so only that counter's increment is at stake and it " +
+		"cannot overflow even when the limit is the fixed-width integer's maximum value; this claim " +
+		"covers the loop control counter alone and says nothing about the body's own arithmetic"
+	empty := "a nonpositive limit fails the initial check, so the loop control counter starts at zero and stays " +
+		"there while the loop makes no passes"
+	if direction == integerCountDown {
+		ending = "a positive limit ends the loop at zero: the index counts down from the limit and the guard " +
+			"stops it exactly at zero, so only that index's decrement is at stake and it cannot overflow " +
+			"even when the limit is the fixed-width integer's maximum value; this claim covers the loop " +
+			"control index alone and says nothing about the body's own arithmetic"
+		empty = "a nonpositive limit fails the initial check, so the index never leaves the limit it started " +
+			"at while the loop makes no passes"
+	}
 	return []string{
 		"the enclosing integer traversal is proved, so the exact number of condition evaluations one entry " +
 			"into that loop performs is established for that very loop",
 		"this comparison is evaluated once before every body entry and once more when it fails, for a total " +
 			"of " + symbol + " + 1 evaluations per entry into the loop",
-		"a positive limit ends the loop at the limit itself: the loop control counter reaches that limit " +
-			"exactly and is never advanced past it, so only that counter's increment is at stake and it " +
-			"cannot overflow even when the limit is the fixed-width integer's maximum value; this claim " +
-			"covers the loop control counter alone and says nothing about the body's own arithmetic",
-		"a nonpositive limit fails the initial check, so the loop control counter starts at zero and stays " +
-			"there while the loop makes no passes",
+		ending,
+		empty,
 		"the comparison's own inclusive time is an established unconditional Θ(1) bound with real evidence " +
 			"and no assumption, so one evaluation costs a fixed number of machine steps",
 		"the cumulative work is those per-execution costs taken over that count, so it is Θ(1 + " + symbol +

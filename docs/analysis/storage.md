@@ -91,8 +91,9 @@ cumulative allocation or per-loop storage, and no statement inside the declarati
 ## Declaration storage for the integer traversal loops
 
 The [loops over an integer parameter](loops.md#loops-over-an-integer-parameter) forms — one counter or
-sum, a counter that controls the loop, and two running values — each prove Θ(1 + N) time and,
-separately, the logical storage of one invocation of the declaration. `analyze`, `explain` and the
+sum, a counter that controls the loop, a countdown from the parameter, and two running values —
+each prove Θ(1 + N) time and, separately, the logical storage of one invocation of the
+declaration. `analyze`, `explain` and the
 annotation summary show two measures for each, both `Θ(1)`.
 
 - **Additional space** is Θ(1): one logical call frame, the fixed-width `int` locals the traversal
