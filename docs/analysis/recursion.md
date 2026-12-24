@@ -147,6 +147,62 @@ loop entry and per invocation for `N = max(1, n)`, using `M` when the parameter 
 the evidence names the right shift, the guard, the increment and the decrease without claiming an
 exact halving count or any storage.
 
+### Safe doubling loops
+
+A doubling loop is safe only while every pass keeps the product inside the value's own
+range. The guard below compares the product against the parameter halved, and that is what
+makes the bound hold for every input, including the largest `int`.
+
+```go
+package demo
+
+func FloorPower(n int) int {
+    p := 1
+    for p <= n/2 {
+        p *= 2
+    }
+    return p
+}
+```
+
+Save the example as `doubling.go` and run `gobigo explain doubling.go`. Both the function
+and the loop take **Θ(1 + log₂ N)** time for `N = max(1, n)`. A pass happens exactly while
+twice the current product is still at most `n`, so for `n = 20` the product runs 1, 2, 4, 8
+and 16: four passes and five guard evaluations. For `n <= 1` the halved value is at most
+zero while the product is one, so the body never runs and only the failed guard is paid
+for. On a 64-bit `int` the largest value is `2^63 − 1` and its halved value is `2^62 − 1`,
+so the last admitted doubling produces `2^62` and the guard then fails: 62 passes. With a
+constant-time budget, `gobigo check --max-time=constant doubling.go` reports a violation
+and exits 2.
+
+The rule requires one `int` parameter, one unnamed `int` result, and a body of exactly
+three statements: a fresh `int` local seeded with the integer literal `1`, the loop with no
+initializer or post statement, and a direct return of that local. The guard may be written
+`p <= n/2` or `n/2 >= p`, because both spellings state the same comparison. The other
+arrangement of the same two operands, `n/2 <= p`, states the reversed comparison, which does
+not imply that twice the product stays within the parameter and so cannot rule out an
+overflowing doubling. It stays unknown. The update may be written `p *= 2`, `p = p * 2`,
+`p <<= 1` or `p = p << 1`; the multiplication and the shift form double the same value, and
+the evidence names the operation the source really performs.
+
+Every operand is matched by the checker's own object identity, so a package-level variable,
+a shadowed copy of the parameter and a named constant all fall outside the rule. The
+divisor has to be the bare integer literal `2`, the initializer the bare literal `1`, and
+the doubling factor the literal `2` or, for a shift, the literal `1`; a name that denotes
+one of those values is not the literal. The declaration must also type-check without a gap,
+since a subtree the checker reported a problem in has no established cost.
+
+GoBigO uses `M` when the parameter is named `N`. A product local named with the symbol the
+size takes leaves the bound unknown, because one letter would then name two quantities.
+
+This rule claims time only. It publishes no exact pass or guard count, no cumulative work
+and no storage figure, and the growth is measured in the numeric value of the parameter
+rather than in the length of an encoding of it. A guard that admits the product up to `n`
+itself is not proved: on a 64-bit `int`, at `p = 2^62` the next doubling would pass the
+largest `int`, so a loop whose count wrapped proves nothing. Those shapes, and every other
+guard, update, divisor or initializer, stay unknown. See the
+[halving rules](#halving-an-integer) for the shrinking form.
+
 ### Exponentiation by squaring
 
 Each pass removes the lowest bit of a positive exponent. For example, an exponent of

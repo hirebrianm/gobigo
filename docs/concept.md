@@ -298,7 +298,7 @@ rule. A test expectation for a proposed rule does not imply that the analyzer pr
 | [Iterative binary search](analysis/search.md#iterative-binary-search) | Best Θ(1), worst Θ(1 + log₂(1 + n)), conditional on built-in len. |
 | Binary carries | For n > 0, fewer than n successful inner iterations across n operations. Θ(1) amortized per operation. |
 | Triangular traversal | Θ(1 + n²) assuming built-in len. Exactly n(n-1)/2 comparisons and at most as many increments. |
-| Doubling loop (proposed) | Θ(log n) under a documented termination/no-overflow assumption. |
+| [Safe doubling loop](analysis/recursion.md#safe-doubling-loops) | `Θ(1 + log₂ N)` for `N = max(1, n)`; the halved guard keeps every doubling inside the type's range. |
 | Conditional increments | Constant cost each time, with a cumulative upper bound that may be loose. |
 | Output slice creation | Θ(n) logical output storage, separate from auxiliary space. |
 | Unknown call or data-dependent loop | Explicit uncertainty instead of an invented bound. |

@@ -1,6 +1,9 @@
 package analysis_test
 
 import (
+	"math"
+	"math/bits"
+	"strings"
 	"testing"
 
 	"github.com/hirebrianm/gobigo/internal/analysis"
@@ -93,5 +96,286 @@ func TestDoublingLoopsRemainUnknown(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The safe doubling shape and then every near miss the rule refuses. Each fixture is
+// one line, and the guards and updates that overflow are the ones the test above keeps
+// unknown: this rule proves the halved guard alone.
+const doublingFile = `package demo
+
+type Rank int
+
+var other, seeded int
+
+const one = 1
+
+const two = 2
+
+func FloorPower(n int) int { p := 1; for p <= n/2 { p *= 2 }; return p }
+func HalvedGuard(n int) int { p := 1; for n/2 >= p { p *= 2 }; return p }
+func SpelledProduct(n int) int { p := 1; for p <= n/2 { p = p * 2 }; return p }
+func Shifted(n int) int { p := 1; for p <= n/2 { p <<= 1 }; return p }
+func ShiftSpelled(n int) int { p := 1; for p <= n/2 { p = p << 1 }; return p }
+func Renamed(limit int) int { product := 1; for product <= limit/2 { product *= 2 }; return product }
+func ShiftRenamed(limit int) int { product := 1; for limit/2 >= product { product = product << 1 }; return product }
+func OwnsN(N int) int { p := 1; for p <= N/2 { p *= 2 }; return p }
+func ProductM(n int) int { m := 1; for m <= n/2 { m *= 2 }; return m }
+
+func StrictGuard(n int) int { p := 1; for p < n/2 { p *= 2 }; return p }
+func ReversedGuard(n int) int { p := 1; for n/2 <= p { p *= 2 }; return p }
+func ForeignGuard(n int) int { p := 1; for p <= other/2 { p *= 2 }; return p }
+func NamedDivisor(n int) int { p := 1; for p <= n/two { p *= 2 }; return p }
+func OtherDivisor(n int) int { p := 1; for p <= n/3 { p *= 2 }; return p }
+func NestedDivisor(n int) int { p := 1; for p <= n/2/2 { p *= 2 }; return p }
+func WholeGuard(n int) int { p := 1; for p <= n { p *= 2 }; return p }
+func PlusOneGuard(n int) int { p := 1; for p <= n/2+1 { p *= 2 }; return p }
+func GuardedParameter(n int) int { p := 1; for n <= p { p *= 2 }; return p }
+func ParenGuard(n int) int { p := 1; for (p) <= n/2 { p *= 2 }; return p }
+func ShadowedGuard(n int) int { limit := n; p := 1; for p <= limit/2 { p *= 2 }; return p }
+func StrictAndAdd(n int) int { p := 1; for p <= n/2+1 { p <<= 1 }; return p }
+
+func AddUpdate(n int) int { p := 1; for p <= n/2 { p += 2 }; return p }
+func ThreeUpdate(n int) int { p := 1; for p <= n/2 { p *= 3 }; return p }
+func ShiftTwo(n int) int { p := 1; for p <= n/2 { p <<= 2 }; return p }
+func NamedFactor(n int) int { p := 1; for p <= n/2 { p = p * two }; return p }
+func SpelledAdd(n int) int { p := 1; for p <= n/2 { p = p + 2 }; return p }
+func SpelledSource(n int) int { p := 1; for p <= n/2 { p = n * 2 }; return p }
+func SpelledShiftSource(n int) int { p := 1; for p <= n/2 { p = other << 1 }; return p }
+func OtherTarget(n int) int { p := 1; for p <= n/2 { other *= 2 }; return p }
+func ExtraLoopWork(n int) int { p := 1; for p <= n/2 { p *= 2; p++ }; return p }
+func MutatedParameter(n int) int { p := 1; for p <= n/2 { n = p; p *= 2 }; return p }
+func ExtraBodyStatement(n int) int { p := 1; for p <= n/2 { p *= 2 }; p++; return p }
+func ExtraSetupStatement(n int) int { p := 1; other = 0; for p <= n/2 { p *= 2 }; return p }
+
+func SeededTwo(n int) int { p := 2; for p <= n/2 { p *= 2 }; return p }
+func SeededName(n int) int { p := one; for p <= n/2 { p *= 2 }; return p }
+func SeededPair(n int) int { p, _ := 1, 2; for p <= n/2 { p *= 2 }; return p }
+func SeededGlobal(n int) int { seeded = 1; for seeded <= n/2 { seeded *= 2 }; return seeded }
+func WrongReturn(n int) int { p := 1; for p <= n/2 { p *= 2 }; return n }
+func LoopHeader(n int) int { p := 1; for i := 0; p <= n/2; i++ { p *= 2 }; return p }
+func OwnsSize(n int) int { N := 1; for N <= n/2 { N *= 2 }; return N }
+
+func TwoParams(n int, m int) int { p := 1; for p <= n/2 { p *= 2 }; return p }
+func WidthMismatch(n int64) int { p := int64(1); for p <= n/2 { p *= 2 }; return int(p) }
+func NamedResult(n int) (value int) { p := 1; for p <= n/2 { p *= 2 }; return p }
+func (r Rank) Receiver(n int) int { p := 1; for p <= n/2 { p *= 2 }; return p }
+`
+
+// The proved shape states one size in both scopes and claims no fact this proof does not
+// establish. The symbol is N unless the parameter owns that name, and only the symbol
+// itself collides with a local: a product named m is still proved under N, while one
+// named N is not.
+func TestSafeDoublingIsLogarithmicInBothScopes(t *testing.T) {
+	report, _ := analyzeSource(t, doublingFile)
+	if report.IllTyped {
+		t.Fatalf("the fixture does not type-check: %v", report.TypeErrors)
+	}
+	for _, want := range []struct{ declaration, loop, symbol, definition string }{
+		{"func FloorPower", "for p <= n/2 { p *= 2 }", "N", "N = max(1, n)"},
+		{"func HalvedGuard", "for n/2 >= p { p *= 2 }", "N", "N = max(1, n)"},
+		{"func SpelledProduct", "for p <= n/2 { p = p * 2 }", "N", "N = max(1, n)"},
+		{"func Shifted", "for p <= n/2 { p <<= 1 }", "N", "N = max(1, n)"},
+		{"func ShiftSpelled", "for p <= n/2 { p = p << 1 }", "N", "N = max(1, n)"},
+		{"func Renamed", "for product <= limit/2 { product *= 2 }", "N", "N = max(1, limit)"},
+		{"func ShiftRenamed", "for limit/2 >= product { product = product << 1 }", "N",
+			"N = max(1, limit)"},
+		{"func OwnsN", "for p <= N/2 { p *= 2 }", "M", "M = max(1, N)"},
+		{"func ProductM", "for m <= n/2 { m *= 2 }", "N", "N = max(1, n)"},
+	} {
+		declaration := findResult(t, report, doublingFile, analysis.TargetFunction, want.declaration)
+		loop := findResult(t, report, doublingFile, analysis.TargetStatement, want.loop)
+		if declaration == nil || loop == nil {
+			t.Fatalf("%s: no declaration or loop result", want.declaration)
+		}
+		if declaration.Time.Dimension != loop.Time.Dimension {
+			t.Errorf("%s: the two scopes state different sizes", want.declaration)
+		}
+		for name, result := range map[string]*analysis.Result{"declaration": declaration, "loop": loop} {
+			if got := describeBound(*result); got != "Θ(1 + log₂ "+want.symbol+")/established" {
+				t.Errorf("%s %s: bound = %s, want an established logarithmic bound\n  reason: %s",
+					want.declaration, name, got, result.Reason)
+			}
+			if got := result.Time.Dimension.Definition; got != want.definition {
+				t.Errorf("%s %s: definition = %q, want %q", want.declaration, name, got, want.definition)
+			}
+			if result.Time.Growth != analysis.GrowthLogarithmic ||
+				result.Time.Certainty != analysis.CertaintyEstablished ||
+				len(result.Time.Assumptions) != 0 || len(result.Time.Evidence) == 0 {
+				t.Errorf("%s %s: growth %v, certainty %v, assumptions %v, evidence %d",
+					want.declaration, name, result.Time.Growth, result.Time.Certainty,
+					result.Time.Assumptions, len(result.Time.Evidence))
+			}
+			if carriesAForeignFact(*result) {
+				t.Errorf("%s %s: carries a fact this proof does not establish: halving=%v trips=%v "+
+					"cumulative=%v space=%v",
+					want.declaration, name, result.Halving, result.Trips, result.Cumulative, result.Space)
+			}
+		}
+		// Only the invocation accounts for the setup and the return.
+		if len(declaration.Time.Evidence) <= len(loop.Time.Evidence) {
+			t.Errorf("%s: the declaration does not separately account for setup and return",
+				want.declaration)
+		}
+	}
+}
+
+// The evidence has to name the operation the source carries, so a left shift is never
+// described as a multiplication and the reverse.
+func TestSafeDoublingEvidenceNamesTheOperations(t *testing.T) {
+	report, _ := analyzeSource(t, doublingFile)
+	check := func(anchor string, result *analysis.Result, shifted bool) {
+		t.Helper()
+		if result == nil {
+			t.Fatalf("no result for %q", anchor)
+		}
+		evidence := strings.Join(result.Time.Evidence, "\n")
+		for _, named := range []string{"guard", "fresh local", "cannot overflow", "constant time"} {
+			if !strings.Contains(evidence, named) {
+				t.Errorf("%s: evidence never names %q", anchor, named)
+			}
+		}
+		if shifted {
+			if !strings.Contains(evidence, "left shift") || strings.Contains(evidence, "multiplying") {
+				t.Errorf("%s: evidence does not name the left shift the source performs", anchor)
+			}
+			return
+		}
+		if !strings.Contains(evidence, "multiplying") || strings.Contains(evidence, "left shift") {
+			t.Errorf("%s: evidence does not name the multiplication the source performs", anchor)
+		}
+	}
+	for _, pair := range [][2]string{
+		{"func FloorPower", "for p <= n/2 { p *= 2 }"},
+		{"func HalvedGuard", "for n/2 >= p { p *= 2 }"},
+		{"func SpelledProduct", "for p <= n/2 { p = p * 2 }"},
+		{"func Renamed", "for product <= limit/2 { product *= 2 }"},
+		{"func ProductM", "for m <= n/2 { m *= 2 }"},
+	} {
+		check(pair[0], findResult(t, report, doublingFile, analysis.TargetFunction, pair[0]), false)
+		check(pair[1], findResult(t, report, doublingFile, analysis.TargetStatement, pair[1]), false)
+	}
+	for _, pair := range [][2]string{
+		{"func Shifted", "for p <= n/2 { p <<= 1 }"},
+		{"func ShiftSpelled", "for p <= n/2 { p = p << 1 }"},
+		{"func ShiftRenamed", "for limit/2 >= product { product = product << 1 }"},
+	} {
+		check(pair[0], findResult(t, report, doublingFile, analysis.TargetFunction, pair[0]), true)
+		check(pair[1], findResult(t, report, doublingFile, analysis.TargetStatement, pair[1]), true)
+	}
+}
+
+// Every near miss stays unknown in both scopes. The fixtures all type-check, so a
+// refusal here comes from the shape and not from a missing type.
+func TestSafeDoublingRefusalsStayUnknown(t *testing.T) {
+	report, _ := analyzeSource(t, doublingFile)
+	if report.IllTyped {
+		t.Fatalf("the fixture does not type-check: %v", report.TypeErrors)
+	}
+	for _, anchor := range []string{
+		"func StrictGuard", "func ReversedGuard", "func ForeignGuard", "func NamedDivisor",
+		"func OtherDivisor", "func NestedDivisor", "func WholeGuard", "func PlusOneGuard",
+		"func GuardedParameter", "func ParenGuard", "func ShadowedGuard", "func StrictAndAdd",
+		"func AddUpdate", "func ThreeUpdate", "func ShiftTwo", "func NamedFactor",
+		"func SpelledAdd", "func SpelledSource", "func SpelledShiftSource", "func OtherTarget",
+		"func ExtraLoopWork", "func MutatedParameter", "func ExtraBodyStatement",
+		"func ExtraSetupStatement", "func SeededTwo", "func SeededName", "func SeededPair",
+		"func SeededGlobal", "func WrongReturn", "func LoopHeader", "func OwnsSize",
+		"func TwoParams", "func WidthMismatch", "func NamedResult", "func (r Rank) Receiver",
+	} {
+		declaration := findResult(t, report, doublingFile, analysis.TargetFunction, anchor)
+		if declaration == nil {
+			t.Fatalf("no function result for %q", anchor)
+		}
+		if got := describeBound(*declaration); got != boundUnknown {
+			t.Errorf("%s: declaration reports %s, want it to stay unknown\n  reason: %s",
+				anchor, got, declaration.Reason)
+		}
+	}
+	for _, anchor := range []string{
+		"for p < n/2 { p *= 2 }", "for n/2 <= p { p *= 2 }", "for p <= other/2 { p *= 2 }",
+		"for p <= n/two { p *= 2 }", "for p <= n/3 { p *= 2 }", "for p <= n/2/2 { p *= 2 }",
+		"for p <= n { p *= 2 }", "for p <= n/2+1 { p *= 2 }", "for n <= p { p *= 2 }",
+		"for (p) <= n/2 { p *= 2 }", "for p <= limit/2 { p *= 2 }", "for p <= n/2+1 { p <<= 1 }",
+		"for p <= n/2 { p += 2 }", "for p <= n/2 { p *= 3 }", "for p <= n/2 { p <<= 2 }",
+		"for p <= n/2 { p = p * two }", "for p <= n/2 { p = p + 2 }", "for p <= n/2 { p = n * 2 }",
+		"for p <= n/2 { p = other << 1 }", "for p <= n/2 { other *= 2 }",
+		"for p <= n/2 { p *= 2; p++ }", "for p <= n/2 { n = p; p *= 2 }",
+		"for p <= n/2 { p *= 2 }; p++; return", "for i := 0; p <= n/2; i++ { p *= 2 }",
+	} {
+		loop := findResult(t, report, doublingFile, analysis.TargetStatement, anchor)
+		if loop == nil {
+			t.Fatalf("no statement result for %q", anchor)
+		}
+		if got := describeBound(*loop); got != boundUnknown {
+			t.Errorf("%s: loop reports %s, want it to stay unknown", anchor, got)
+		}
+	}
+}
+
+// The proof fails closed on a declaration the checker reported a problem in, even
+// though the loop shape is the proved one.
+func TestSafeDoublingRefusesTypeGaps(t *testing.T) {
+	const src = "package demo\n\nfunc FloorPower(n int) int { p := 1; for p <= n/2 { p *= 2 }; " +
+		"return p + missing }\n"
+	report, _ := analyzeSource(t, src)
+	if !report.IllTyped {
+		t.Fatal("the fixture is expected to carry a type error")
+	}
+	for _, target := range []struct {
+		kind   analysis.TargetKind
+		anchor string
+	}{
+		{analysis.TargetFunction, "func FloorPower"},
+		{analysis.TargetStatement, "for p <= n/2"},
+	} {
+		result := findResult(t, report, src, target.kind, target.anchor)
+		if result == nil {
+			t.Fatalf("no %s result for %q", target.kind, target.anchor)
+		}
+		if got := describeBound(*result); got != boundUnknown {
+			t.Errorf("%s: reports %s, want it to stay unknown\n  reason: %s",
+				target.anchor, got, result.Reason)
+		}
+	}
+}
+
+// The bound rests on two claims worked out here by hand rather than by the analyzer: the
+// guard admits exactly the floor of the base two logarithm of the clamped entry value as
+// passes, and every doubling that guard admits stays within the parameter's own range.
+//
+// Boundary values: negatives and zero admit no pass, one admits none either because the
+// halved value is zero, each power of two and its neighbours straddle a doubling, and
+// the largest int is the value the no-overflow claim has to survive. On a 64-bit int
+// MaxInt is 2^63 - 1, its halved value is 2^62 - 1, so the last admitted doubling
+// produces 2^62 and the guard then fails: 62 passes, one guard more.
+func TestSafeDoublingBoundaryCounts(t *testing.T) {
+	for _, value := range []int{
+		math.MinInt, -9, -2, -1, 0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 63, 64, math.MaxInt,
+	} {
+		product, passes, guards := 1, 0, 1
+		for product <= value/2 {
+			// The guard admits a positive product of at most half the value, so the
+			// doubling below cannot leave the value's own range.
+			if product < 1 || product > math.MaxInt/2 {
+				t.Fatalf("n = %d: the guard admits the overflow-prone product %d", value, product)
+			}
+			product *= 2
+			passes++
+			guards++
+			if product > value {
+				t.Fatalf("n = %d: the product %d passed the value", value, product)
+			}
+		}
+		size := max(value, 1)
+		if passes != bits.Len(uint(size))-1 {
+			t.Errorf("n = %d: %d passes, want %d", value, passes, bits.Len(uint(size))-1)
+		}
+		if guards != passes+1 {
+			t.Errorf("n = %d: %d guard evaluations, want %d", value, guards, passes+1)
+		}
+		if ended := 1 << uint(passes); product != ended {
+			t.Errorf("n = %d: the product ended at %d, want %d", value, product, ended)
+		}
 	}
 }
