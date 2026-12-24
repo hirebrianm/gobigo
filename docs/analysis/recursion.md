@@ -165,7 +165,9 @@ func FloorPower(n int) int {
 }
 ```
 
-Save the example as `doubling.go` and run `gobigo explain doubling.go`. Both the function
+Save the example as `doubling.go` and run `gobigo explain doubling.go`, or run
+`gobigo explain examples/doubling.go`, where the catalog ships this exact function as
+[examples/doubling.go](../../examples/doubling.go). Both the function
 and the loop take **Θ(1 + log₂ N)** time for `N = max(1, n)`. A pass happens exactly while
 twice the current product is still at most `n`, so for `n = 20` the product runs 1, 2, 4, 8
 and 16: four passes and five guard evaluations. For `n <= 1` the halved value is at most

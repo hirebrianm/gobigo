@@ -66,6 +66,43 @@ func TestDepth(t *testing.T) {
 	}
 }
 
+// floorPowerOracle returns the largest power of two at most max(n, 1) from the
+// integer's binary length instead of by doubling: a value above one answers
+// 2^(bits.Len(n)-1), and a value at or below one answers 1.
+func floorPowerOracle(n int) int {
+	size := max(n, 1)
+	return 1 << uint(bits.Len(uint(size))-1)
+}
+
+func TestFloorPower(t *testing.T) {
+	top := uint(bits.UintSize - 2)
+	for _, tc := range []struct{ n, want int }{
+		{math.MinInt, 1}, {-9, 1}, {-1, 1}, {0, 1}, {1, 1},
+		{2, 2}, {3, 2}, {4, 4}, {5, 4}, {7, 4}, {8, 8}, {9, 8},
+		{15, 8}, {16, 16}, {17, 16},
+		{int(1)<<top>>1 - 1, int(1) << top >> 2},
+		{int(1) << top >> 1, int(1) << top >> 1},
+		{int(1)<<top>>1 + 1, int(1) << top >> 1},
+		{int(1) << top, int(1) << top},
+		{int(1)<<top + 1, int(1) << top},
+		{math.MaxInt >> 1, int(1) << top >> 1},
+		{math.MaxInt>>1 + 1, int(1) << top},
+		{math.MaxInt, int(1) << top},
+	} {
+		if got := examples.FloorPower(tc.n); got != tc.want {
+			t.Errorf("FloorPower(%d) = %d, want %d", tc.n, got, tc.want)
+		}
+		if oracle := floorPowerOracle(tc.n); tc.want != oracle {
+			t.Errorf("FloorPower(%d) = %d, but the oracle says %d", tc.n, tc.want, oracle)
+		}
+	}
+	for n := -8; n <= 256; n++ {
+		if got := examples.FloorPower(n); got != floorPowerOracle(n) {
+			t.Errorf("FloorPower(%d) = %d, oracle says %d", n, got, floorPowerOracle(n))
+		}
+	}
+}
+
 func TestFirstIndex(t *testing.T) {
 	for _, tc := range []struct {
 		values []int

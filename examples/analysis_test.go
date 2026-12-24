@@ -79,6 +79,9 @@ var catalog = []struct {
 	{"carries.go", []want{
 		{name: "CountCarries", time: "unknown", certainty: analysis.CertaintyUnknown, amortized: "Θ(1)"},
 	}},
+	{"doubling.go", []want{
+		{name: "FloorPower", time: "Θ(1 + log₂ N)", certainty: analysis.CertaintyEstablished},
+	}},
 }
 
 func TestExampleCatalog(t *testing.T) {

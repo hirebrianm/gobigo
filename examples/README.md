@@ -1,4 +1,4 @@
-# Explore GoBigO with seven functions
+# Explore GoBigO with eight functions
 
 From the repository root, compare two ways to count equal pairs.
 
@@ -21,7 +21,7 @@ go test -count=1 -v ./examples -run '^TestExampleCatalog$'
 Alongside the per-file checks the test logs one tally read from the actual analysis:
 
 ```text
-catalog tally: declarations = 7, established single times = 3, conditional single times = 1, unknown single times = 3, search case pairs = 1, first-match statement counts = 3, cumulative records = 2
+catalog tally: declarations = 8, established single times = 4, conditional single times = 1, unknown single times = 3, search case pairs = 1, first-match statement counts = 3, cumulative records = 2
 ```
 
 The three first-match counts belong to `FirstIndex`'s loop, guard and match return.
@@ -36,7 +36,7 @@ statement count never adds to a declaration's own time: a first-match figure qua
 the two cases and its O bound is presentation that no budget reads, while a cumulative
 figure measures work across one loop entry.
 
-The tally describes this fixed sample of seven functions. It is an observation of
+The tally describes this fixed sample of eight functions. It is an observation of
 these fixtures, not a statement about how often the analyzer proves such shapes in
 general, and it changes no budget, exit code or CI policy.
 
@@ -54,6 +54,7 @@ has no proof for that measure. The input slice has length `n`.
 | [CountEqualPairs](pairs.go) | Θ(1 + n²) | Assuming the built-in `len`, the scan compares exactly n(n − 1)/2 pairs. The number of matches depends on the values. |
 | [CountEqualPairsMap](pairs.go) | Unknown | With the built-in `make` and successful allocation, additional space is Θ(1 + d) for d distinct values. Output space is Θ(1). |
 | [CountCarries](carries.go) | Unknown per invocation | For n > 0 increments, the inner loops together take Θ(n) time, or Θ(1) amortized per increment. There is no average for n ≤ 0. |
+| [FloorPower](doubling.go) | Θ(1 + log₂ N) | N = max(1, n). The guard p <= n/2 keeps every doubling inside the int range, so even the largest int is safe. For n ≤ 1 the body never runs and the result is 1. |
 
 ## Why does the map have unknown time?
 
@@ -74,6 +75,10 @@ the map function's time unknown.
   Searching for `5` takes four comparisons and returns −1.
 - Why does `Depth(9)` return three while using four frames? The calls visit 9, 4, 2 and 1.
   The last call returns zero without another halving.
+- Why does `FloorPower(20)` return 16 while `Depth(9)` returns three? Both take
+  Θ(1 + log₂ N) time but count different things: `FloorPower` doubles 1, 2, 4, 8 and 16
+  and returns the largest power of two at most 20, while `Depth` counts the halvings
+  9, 4, 2 and 1. For `n ≤ 1`, `FloorPower` returns 1 without a single pass.
 - How can `CountCarries(8)` return seven? The eight increments produce
   `0, 1, 0, 2, 0, 1, 0, 3` carries. The last costs more than the average.
 

@@ -80,7 +80,7 @@ Use [`--package`](docs/cli.md#package-analysis) to include neighboring definitio
 Conditional bounds list their assumptions. See [project progress](docs/concept.md#package-analysis-and-next-milestones)
 for the latest supported patterns.
 
-- [Run seven examples](examples/README.md) and [understand the results](docs/analysis.md).
+- [Run eight examples](examples/README.md) and [understand the results](docs/analysis.md).
 - [Check a budget](docs/check.md) or [compare two revisions](docs/check.md#compare-two-revisions).
   Exit codes are `0` for success, `1` for an error, `2` for a violation and `3` for
   an inconclusive result. A bare `gobigo check ./...` inventories declarations and
