@@ -19,13 +19,57 @@ func Sum(xs []int) int {
 }`
 	a, fn := costFixture(t, src)
 	loop := fn.Body.List[1].(*ast.ForStmt)
-	if _, ok := a.indexedSumFacts(fn); !ok {
+	if _, _, ok := a.indexedSumFacts(fn); !ok {
 		t.Fatal("valid sum rejected")
 	}
 	a.statements[loop.Body.List[0]] = unknown("missing addition cost")
-	if _, ok := a.indexedSumFacts(fn); ok {
+	if _, _, ok := a.indexedSumFacts(fn); ok {
 		t.Fatal("accepted sum without an addition cost")
 	}
+}
+
+// TestIndexedSumCountdownRequiresEveryCost varies the evidence for the descending sum's
+// length, guard, update and addition one at a time. No known shape justifies a bound
+// when any one of those costs is unknown.
+func TestIndexedSumCountdownRequiresEveryCost(t *testing.T) {
+	const src = `package p
+func Sum(xs []int) int {
+ total := 0
+ for i := len(xs); i > 0; i-- { total += xs[i-1] }
+ return total
+}`
+	a, fn := costFixture(t, src)
+	loop := fn.Body.List[1].(*ast.ForStmt)
+	if _, _, ok := a.indexedSumFacts(fn); !ok {
+		t.Fatal("valid descending sum rejected")
+	}
+	length := loop.Init.(*ast.AssignStmt).Rhs[0]
+	savedLength, savedGuard := a.expressions[length], a.expressions[loop.Cond]
+	savedUpdate, savedAddition := a.statements[loop.Post], a.statements[loop.Body.List[0]]
+
+	a.expressions[length] = unknown("missing length cost")
+	if _, _, ok := a.indexedSumFacts(fn); ok {
+		t.Error("accepted descending sum without a length cost")
+	}
+	a.expressions[length] = savedLength
+
+	a.expressions[loop.Cond] = unknown("missing guard cost")
+	if _, _, ok := a.indexedSumFacts(fn); ok {
+		t.Error("accepted descending sum without a guard cost")
+	}
+	a.expressions[loop.Cond] = savedGuard
+
+	a.statements[loop.Post] = unknown("missing update cost")
+	if _, _, ok := a.indexedSumFacts(fn); ok {
+		t.Error("accepted descending sum without an update cost")
+	}
+	a.statements[loop.Post] = savedUpdate
+
+	a.statements[loop.Body.List[0]] = unknown("missing addition cost")
+	if _, _, ok := a.indexedSumFacts(fn); ok {
+		t.Error("accepted descending sum without an addition cost")
+	}
+	a.statements[loop.Body.List[0]] = savedAddition
 }
 
 func TestIntegerTraversalRequiresEveryCost(t *testing.T) {

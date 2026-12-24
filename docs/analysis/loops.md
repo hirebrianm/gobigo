@@ -456,9 +456,17 @@ add one in any of the one-step forms [Fixed-count loops](#fixed-count-loops) adm
 writing to the slice or adding work to the body leaves the sum unproved. The rule supplies no separate
 count or space estimate.
 
-The indexed product applies that same strict header — guard and post forms alike — to each of its two
-loops, so `len(a) > i` and `len(b) > j` qualify like the canonical `i < len(a)` and `j < len(b)`. A post
-of another stride, or over another object, leaves the product unproved. See section
+The reverse direction proves the same bound: `for i := len(xs); i > 0; i-- { total += xs[i-1] }` gives
+the loop and function the same conditional **Θ(1 + n)**. The initializer must be exactly the built-in
+`len(xs)`, the guard must admit exactly the positive integers, the post must be that index's own `i--`,
+and the single `+=` must read `xs[i-1]` from the same slice. While positive the index is at most
+`len(xs)`, so subtracting one selects a position from zero through `len(xs) - 1`; the guard stops the
+index at zero, so the decrement cannot wrap, and a nil or empty slice performs no reads. An `i >= 0`
+guard, another offset, another object or a partial update leaves the sum unproved.
+
+The indexed product applies the same forward strict header — guard and post forms alike — to each of
+its two loops, so `len(a) > i` and `len(b) > j` qualify like the canonical `i < len(a)` and
+`j < len(b)`. A post of another stride, or over another object, leaves the product unproved. See section
 [7.5](../annotations/examples.md#75-nested-loops-over-independent-input-collections) for the full declaration.
 
 ### Nested slice ranges

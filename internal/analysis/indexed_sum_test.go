@@ -2,6 +2,7 @@ package analysis_test
 
 import (
 	"go/ast"
+	"strings"
 	"testing"
 
 	"github.com/hirebrianm/gobigo/internal/analysis"
@@ -17,6 +18,9 @@ func Add(values []int) int { total := 0; for k := 0; k < len(values); k++ { tota
 
 // Supported with a collision: the parameter owns n, so the size is stated in m.
 func Count(n []int) int { total := 0; for i := 0; i < len(n); i++ { total += n[i] }; return total }
+
+// Reverse sum: the fresh index starts at len(xs) and counts down, reading xs[i-1].
+func Reverse(xs []int) int { total := 0; for i := len(xs); i > 0; i-- { total += xs[i-1] }; return total }
 
 // Refused signatures: a receiver, a type parameter, a named slice type, a second name
 // in the one field, and a result that is not plain int.
@@ -45,17 +49,19 @@ func Assigned(xs []int) int { total := 0; for i := 0; i < len(xs); i++ { total =
 func OtherTotal(xs []int) int { total := 0; for i := 0; i < len(xs); i++ { i += xs[i] }; return total }
 func IllTyped(xs []int) int { total := 0; for i := 0; i < len(xs); i++ { total += xs[i] + "s" }; return total }
 
-// Never charged a constant: Sum's own bound grows, so a caller of it stays unknown.
+// Never charged a constant: the sums' own bounds grow, so a caller of either stays unknown.
 func Wrapper(xs []int) int { return Sum(xs) }
+func ReverseWrapper(xs []int) int { return Reverse(xs) }
 `
 
 // indexedSumShadowFile is the one fixture whose own file shadows the built-in len, so
-// the guard no longer reads a length and neither scope is proved.
+// neither guard nor initializer reads a length and no scope is proved.
 const indexedSumShadowFile = `package demo
 
 func len(values []int) int { return 0 }
 
 func Sum(xs []int) int { total := 0; for i := 0; i < len(xs); i++ { total += xs[i] }; return total }
+func Reverse(xs []int) int { total := 0; for i := len(xs); i > 0; i-- { total += xs[i-1] }; return total }
 `
 
 func TestIndexedSumStatesBothScopes(t *testing.T) {
@@ -68,6 +74,7 @@ func TestIndexedSumStatesBothScopes(t *testing.T) {
 		{"func Sum(", "xs", "n"},
 		{"func Add(", "values", "n"},
 		{"func Count(", "n", "m"},
+		{"func Reverse(", "xs", "n"},
 	} {
 		definition := analysis.Dimension{
 			Name:       expectation.name,
@@ -125,16 +132,17 @@ func TestIndexedSumRefusalsStayUnknown(t *testing.T) {
 	}
 
 	shadowed, _ := analyzeSource(t, indexedSumShadowFile)
-	shadow := []struct {
-		scope  string
-		result analysis.Result
-	}{
-		{"declaration", resultAt(t, shadowed, indexedSumShadowFile, "func Sum(")},
-		{"loop", loopResultAt(t, shadowed, indexedSumShadowFile, "func Sum(")},
-	}
-	for _, scope := range shadow {
-		if got := describeBound(scope.result); got != boundUnknown {
-			t.Errorf("the shadowed %s: bound = %s, want it to stay unknown", scope.scope, got)
+	for _, anchor := range []string{"func Sum(", "func Reverse("} {
+		for _, scope := range []struct {
+			scope  string
+			result analysis.Result
+		}{
+			{"declaration", resultAt(t, shadowed, indexedSumShadowFile, anchor)},
+			{"loop", loopResultAt(t, shadowed, indexedSumShadowFile, anchor)},
+		} {
+			if got := describeBound(scope.result); got != boundUnknown {
+				t.Errorf("the shadowed %s %s: bound = %s, want it to stay unknown", anchor, scope.scope, got)
+			}
 		}
 	}
 }
@@ -178,10 +186,107 @@ func TestIndexedSumGuardSpelling(t *testing.T) {
 	}
 }
 
+// TestIndexedSumCountdownHeader covers the reverse indexed sum's header: the four
+// positive-guard spellings and the exact one-step decrement against the near misses
+// beside them.
+//
+// Reasoning: for a positive i <= len(xs), 0 <= i-1 < len(xs), so every pass reads in
+// bounds and reaches the next lower index, and the guard stops the index at zero, so it
+// never wraps. A guard of i >= 0 or i > 1, an initializer that is not len(xs), an
+// inexact decrement, an xs[i] read, an offset, another object or a partial update each
+// breaks that argument.
+func TestIndexedSumCountdownHeader(t *testing.T) {
+	for _, testCase := range []struct {
+		loop string
+		want string
+	}{
+		{"for i := len(xs); i > 0; i-- { total += xs[i-1] }", "Θ(1 + n)/conditional"},
+		{"for i := len(xs); 0 < i; i-- { total += xs[i-1] }", "Θ(1 + n)/conditional"},
+		{"for i := len(xs); i >= 1; i-- { total += xs[i-1] }", "Θ(1 + n)/conditional"},
+		{"for i := len(xs); 1 <= i; i-- { total += xs[i-1] }", "Θ(1 + n)/conditional"},
+		{"for i := len(xs); i >= 0; i-- { total += xs[i-1] }", boundUnknown},
+		{"for i := len(xs); i > 1; i-- { total += xs[i-1] }", boundUnknown},
+		{"for i := len(xs); len(xs) > i; i-- { total += xs[i-1] }", boundUnknown},
+		{"for i := 0; i > 0; i-- { total += xs[i-1] }", boundUnknown},
+		{"for i := len(xs); i > 0; i -= 1 { total += xs[i-1] }", boundUnknown},
+		{"for i := len(xs); i > 0; i = i - 1 { total += xs[i-1] }", boundUnknown},
+		{"for i := len(xs); i > 0; i-- { total += xs[i] }", boundUnknown},
+		{"for i := len(xs); i > 0; i-- { total += xs[i-2] }", boundUnknown},
+		{"for i := len(xs); i > 0; i-- { total += other[i-1] }", boundUnknown},
+		{"for i := len(xs); i > 0; i-- { total = xs[i-1] }", boundUnknown},
+	} {
+		src := decl("var other []int",
+			"func Sum(xs []int) int { total := 0; "+testCase.loop+"; return total }")
+		report, _ := analyzeSource(t, src)
+		for _, scope := range []struct {
+			name   string
+			result analysis.Result
+		}{
+			{"declaration", wantResult(t, report, src, analysis.TargetFunction, "func Sum(")},
+			{"loop", loopResultAt(t, report, src, "func Sum(")},
+		} {
+			if got := describeBound(scope.result); got != testCase.want {
+				t.Errorf("%s %s: bound = %s, want %s\n  reason: %s",
+					testCase.loop, scope.name, got, testCase.want, scope.result.Reason)
+			}
+			if testCase.want != boundUnknown && len(scope.result.Time.Assumptions) != 1 {
+				t.Errorf("%s %s: assumptions = %v, want exactly one built-in precondition",
+					testCase.loop, scope.name, scope.result.Time.Assumptions)
+			}
+		}
+	}
+}
+
+// TestIndexedSumCountdownEvidenceDescribesTheDescent verifies that the descending sum's
+// loop evidence states the in-bounds access, the safe descent, the no-wrap guard and the
+// no-reads empty case, and that the forward sum beside it keeps the ascending wording.
+func TestIndexedSumCountdownEvidenceDescribesTheDescent(t *testing.T) {
+	report, _ := analyzeSource(t, indexedSumFile)
+	reverse := loopResultAt(t, report, indexedSumFile, "func Reverse(")
+	forward := loopResultAt(t, report, indexedSumFile, "func Sum(")
+	evidence := strings.Join(reverse.Time.Evidence, " ")
+	for _, want := range []string{"selects a position from zero through len(xs) - 1",
+		"reaches the next lower index", "cannot wrap", "performs no reads"} {
+		if !strings.Contains(evidence, want) {
+			t.Errorf("the descending evidence does not say %q:\n%s", want, evidence)
+		}
+	}
+	if strings.Contains(evidence, "advances from zero by one") {
+		t.Errorf("the descending evidence claims an ascent:\n%s", evidence)
+	}
+	ascending := strings.Join(forward.Time.Evidence, " ")
+	if !strings.Contains(ascending, "advances from zero by one") {
+		t.Errorf("the ascending evidence lost its direction:\n%s", ascending)
+	}
+}
+
+// TestIndexedSumCountdownEvidenceNamesNoIndex checks that the descending evidence never
+// hard-codes the index or the access: a slice parameter named i with an index named k
+// must not be described as reading i[i-1].
+func TestIndexedSumCountdownEvidenceNamesNoIndex(t *testing.T) {
+	const src = `package demo
+func Sum(i []int) int { total := 0; for k := len(i); k > 0; k-- { total += i[k-1] }; return total }
+`
+	report, _ := analyzeSource(t, src)
+	loop := loopResultAt(t, report, src, "func Sum(")
+	if got := describeBound(loop); got != "Θ(1 + n)/conditional" {
+		t.Fatalf("the descending sum with names i and k: bound = %s, want a conditional linear bound", got)
+	}
+	evidence := strings.Join(loop.Time.Evidence, " ")
+	if !strings.Contains(evidence, "len(i)") {
+		t.Errorf("the descending evidence does not name the slice:\n%s", evidence)
+	}
+	if strings.Contains(evidence, "i[i-1]") || strings.Contains(evidence, "index i ") {
+		t.Errorf("the descending evidence claims a hard-coded index:\n%s", evidence)
+	}
+}
+
 func TestIndexedSumIsNeverAConstantWrapper(t *testing.T) {
 	report, _ := analyzeSource(t, indexedSumFile)
-	if got := describeBound(resultAt(t, report, indexedSumFile, "func Wrapper(")); got != boundUnknown {
-		t.Errorf("the wrapper reports %s, want it to stay unknown", got)
+	for _, anchor := range []string{"func Wrapper(", "func ReverseWrapper("} {
+		if got := describeBound(resultAt(t, report, indexedSumFile, anchor)); got != boundUnknown {
+			t.Errorf("%s reports %s, want it to stay unknown", anchor, got)
+		}
 	}
 }
 

@@ -282,14 +282,16 @@ func (a *analyzer) integerLoop(loop ast.Stmt, parameter, accumulator *types.Var)
 	return direction, constantPerExecution(a.classifyStatement(body.List[0]))
 }
 
-// integerCountdownHeader checks a descending loop's own header. The initializer has to
-// read the parameter itself by object identity, so a literal, another object or an
-// expression never stands in for the value the size measures. The post has to be that
-// same index's i-- and nothing else: i -= 1 and i = i - 1 are not the one step this
-// proof accepts. Each pass subtracts one and the guard stops a positive start at zero,
-// so the pass count is the size just as it is upward; a nonpositive parameter fails the
-// initial check and makes no passes at all.
-func (a *analyzer) integerCountdownHeader(loop *ast.ForStmt, parameter *types.Var) (*types.Var, bool) {
+// guardedCountdownHeader checks the shape both countdown loops share: a fresh integer
+// index short-declared in the init, a guard admitting exactly the positive integers for
+// that index, and the index's own i-- as the post. Each caller supplies the one part
+// that differs — the initializer's own requirement — because the two rules read the
+// starting value from different sources: the integer traversal starts at the parameter
+// itself, while the indexed sum starts at the built-in len of the same parameter.
+//
+// Each pass subtracts one and the guard stops a positive start at zero, so the index
+// never wraps and a nonpositive start fails the initial check and makes no passes.
+func (a *analyzer) guardedCountdownHeader(loop *ast.ForStmt, start func(ast.Expr) bool) (*types.Var, bool) {
 	if loop.Init == nil || loop.Cond == nil || loop.Post == nil {
 		return nil, false
 	}
@@ -298,7 +300,7 @@ func (a *analyzer) integerCountdownHeader(loop *ast.ForStmt, parameter *types.Va
 		return nil, false
 	}
 	index, ok := a.declaredInteger(init)
-	if !ok || a.objectOf(init.Rhs[0]) != parameter {
+	if !ok || !start(init.Rhs[0]) {
 		return nil, false
 	}
 	condition, ok := loop.Cond.(*ast.BinaryExpr)
@@ -310,6 +312,15 @@ func (a *analyzer) integerCountdownHeader(loop *ast.ForStmt, parameter *types.Va
 		return nil, false
 	}
 	return index, true
+}
+
+// integerCountdownHeader checks a descending loop's own header. The initializer has to
+// read the parameter itself by object identity, so a literal, another object or an
+// expression never stands in for the value the size measures.
+func (a *analyzer) integerCountdownHeader(loop *ast.ForStmt, parameter *types.Var) (*types.Var, bool) {
+	return a.guardedCountdownHeader(loop, func(start ast.Expr) bool {
+		return a.objectOf(start) == parameter
+	})
 }
 
 // counterStep reports whether one statement is the counter's increment spelled

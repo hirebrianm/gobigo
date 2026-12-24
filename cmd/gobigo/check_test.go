@@ -370,7 +370,7 @@ func TestCheckBadTargetsAndInvalidFlagsAreDistinct(t *testing.T) {
 }
 
 // TestCheckReportsEachDeclarationsOwnReason distinguishes a conditional
-// length read, a conditional indexed sum and an unsupported loop.
+// length read, conditional indexed sums in both directions and an unsupported loop.
 func TestCheckReportsEachDeclarationsOwnReason(t *testing.T) {
 	const sources = `package demo
 
@@ -380,6 +380,14 @@ func Total(xs []int) int {
 	total := 0
 	for i := 0; i < len(xs); i++ {
 		total += xs[i]
+	}
+	return total
+}
+
+func Backward(xs []int) int {
+	total := 0
+	for i := len(xs); i > 0; i-- {
+		total += xs[i-1]
 	}
 	return total
 }
@@ -426,12 +434,13 @@ func Doubled(xs []int) int {
 	if len(current) > 0 {
 		findings = append(findings, strings.Join(current, " "))
 	}
-	if len(findings) != 3 {
-		t.Fatalf("got %d findings, want 3:\n%s", len(findings), stdout)
+	if len(findings) != 4 {
+		t.Fatalf("got %d findings, want 4:\n%s", len(findings), stdout)
 	}
 	for i, want := range [][]string{
 		{"func Length,", "Θ(1) (conditional)", "shadowed"},
 		{"func Total,", "Θ(1 + n) (conditional)", "n = len(xs)", "shadowed"},
+		{"func Backward,", "Θ(1 + n) (conditional)", "n = len(xs)", "shadowed"},
 		{"func Doubled,", "unknown", "loop"},
 	} {
 		for _, part := range want {

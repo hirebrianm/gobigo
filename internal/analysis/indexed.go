@@ -128,6 +128,37 @@ func (a *analyzer) indexedHeader(loop *ast.ForStmt, parameter *types.Var) (*type
 	return index, true
 }
 
+// indexedSumHeader accepts either direction the sum rule proves and reports which one,
+// using the same direction enum the integer traversal uses. The countdown header is
+// the only other shape this rule admits.
+func (a *analyzer) indexedSumHeader(loop *ast.ForStmt, parameter *types.Var) (*types.Var, integerDirection, bool) {
+	if index, ok := a.indexedHeader(loop, parameter); ok {
+		return index, integerCountUp, true
+	}
+	if index, ok := a.indexedCountdownHeader(loop, parameter); ok {
+		return index, integerCountDown, true
+	}
+	return nil, integerCountUp, false
+}
+
+// indexedCountdownHeader checks a descending indexed sum's own header. The fresh index
+// has to start at exactly the built-in len over the same parameter — a literal, another
+// object or an expression never stands in for the length — and each of the length call
+// and the guard has to carry its own constant cost, the way the forward header requires
+// of the guard that holds the length. The post has to be that index's own i-- and
+// nothing else: i -= 1 and i = i - 1 are not the one step this form admits, and the
+// decrement itself has to carry its constant cost too.
+func (a *analyzer) indexedCountdownHeader(loop *ast.ForStmt, parameter *types.Var) (*types.Var, bool) {
+	index, ok := a.guardedCountdownHeader(loop, func(start ast.Expr) bool {
+		return a.indexedLengthGuard(start, parameter) && constantGuardCost(a.classifyExpr(start))
+	})
+	if !ok || !constantGuardCost(a.classifyExpr(loop.Cond)) ||
+		!constantPerExecution(a.classifyStatement(loop.Post)) {
+		return nil, false
+	}
+	return index, true
+}
+
 // strictLoopHeader matches for i := 0; i < limit; i++ or the equivalent
 // spellings for i := 0; limit > i; i++ and for a post statement that adds
 // exactly one — i += 1, i = i + 1 or i = 1 + i — by object identity. Every
@@ -356,6 +387,20 @@ func (a *analyzer) indexedTerm(expr ast.Expr, parameter, index *types.Var) bool 
 	return a.objectOf(term.X) == parameter && a.objectOf(term.Index) == index
 }
 
+// Match an access immediately to the left of the given index, the one the descending
+// indexed sum reads: the same slice at the same index minus the literal 1.
+func (a *analyzer) indexedPredecessor(right ast.Expr, values, center *types.Var) bool {
+	index, ok := right.(*ast.IndexExpr)
+	if !ok || a.objectOf(index.X) != values {
+		return false
+	}
+	term, ok := index.Index.(*ast.BinaryExpr)
+	if !ok || term.Op != token.SUB || a.objectOf(term.X) != center {
+		return false
+	}
+	return isIntegerLiteral(term.Y, "1")
+}
+
 // Match an access immediately to the right of the given index.
 func (a *analyzer) indexedSuccessor(right ast.Expr, values, center *types.Var) bool {
 	index, ok := right.(*ast.IndexExpr)
@@ -476,52 +521,58 @@ func indexedDeclarationEvidence() []string {
 // indexedSumFacts checks the entire function for both scopes. Object
 // identity ties the bound and access to the same slice and index.
 // The addition also needs its own established constant cost.
-func (a *analyzer) indexedSumFacts(declaration *ast.FuncDecl) (Dimension, bool) {
+func (a *analyzer) indexedSumFacts(declaration *ast.FuncDecl) (Dimension, integerDirection, bool) {
 	if declaration.Body == nil || !a.sumSignature(declaration) || a.declarationHasProblems(declaration) {
-		return Dimension{}, false
+		return Dimension{}, integerCountUp, false
 	}
 	body := declaration.Body.List
 	if len(body) != 3 {
-		return Dimension{}, false
+		return Dimension{}, integerCountUp, false
 	}
 	loop, ok := body[1].(*ast.ForStmt)
 	if !ok {
-		return Dimension{}, false
+		return Dimension{}, integerCountUp, false
 	}
 	// sumSignature has already established one field with one name, so this is the
 	// one parameter object of the declaration.
 	parameter, ok := a.searchParameter(declaration.Type.Params.List[0])
 	if !ok {
-		return Dimension{}, false
+		return Dimension{}, integerCountUp, false
 	}
 	accumulator, ok := a.zeroedAccumulator(body[0], declaration, loop)
 	if !ok || !a.returnsAccumulator(body[2], accumulator) {
-		return Dimension{}, false
+		return Dimension{}, integerCountUp, false
 	}
-	index, ok := a.indexedHeader(loop, parameter)
+	index, direction, ok := a.indexedSumHeader(loop, parameter)
 	if !ok {
-		return Dimension{}, false
+		return Dimension{}, integerCountUp, false
 	}
 	assign, ok := a.addendInto(loop.Body, accumulator)
-	if !ok || !a.indexedTerm(assign.Rhs[0], parameter, index) ||
-		!constantPerExecution(a.classifyStatement(assign)) {
-		return Dimension{}, false
+	if !ok {
+		return Dimension{}, direction, false
 	}
-	return traversal{parameter: parameter}.dimension(), true
+	inBounds := a.indexedTerm(assign.Rhs[0], parameter, index)
+	if direction == integerCountDown {
+		inBounds = a.indexedPredecessor(assign.Rhs[0], parameter, index)
+	}
+	if !inBounds || !constantPerExecution(a.classifyStatement(assign)) {
+		return Dimension{}, direction, false
+	}
+	return traversal{parameter: parameter}.dimension(), direction, true
 }
 
 // indexedSumOfLoop accepts only a direct loop in a matching function.
-func (a *analyzer) indexedSumOfLoop(loop *ast.ForStmt) (Dimension, bool) {
+func (a *analyzer) indexedSumOfLoop(loop *ast.ForStmt) (Dimension, integerDirection, bool) {
 	declaration, ok := a.directDeclaration(loop, loop.Body)
 	if !ok {
-		return Dimension{}, false
+		return Dimension{}, integerCountUp, false
 	}
 	return a.indexedSumFacts(declaration)
 }
 
 // composeIndexedSum accounts for initialization and return as well as the loop.
 func (a *analyzer) composeIndexedSum(declaration *ast.FuncDecl) (classification, bool) {
-	dimension, ok := a.indexedSumFacts(declaration)
+	dimension, _, ok := a.indexedSumFacts(declaration)
 	if !ok {
 		return classification{}, false
 	}
@@ -541,12 +592,35 @@ func indexedSumDeclarationReason(dimension Dimension) string {
 		"to initialize and return the sum"
 }
 
-func indexedSumLoopEvidence(dimension Dimension) []string {
+// indexedSumLoopEvidence states the proved direction of the traversal: only the clauses
+// describing how the index travels and where it stops are directional, and the forward
+// wording stays exactly as it was for the ascending sum.
+func indexedSumLoopEvidence(dimension Dimension, direction integerDirection) []string {
+	if direction == integerCountDown {
+		return indexedSumCountdownLoopEvidence(dimension)
+	}
 	return []string{
 		"the index advances from zero by one while below len(" + dimension.Name + "), " +
 			"so every access is in bounds and the increment cannot overflow",
 		"each of the " + dimension.Symbol + " additions takes constant time",
 		"a nil or empty slice still requires setup and one guard check",
+	}
+}
+
+// The evidence names no index: it speaks of "the index" only, so it stays accurate
+// whatever the loop's own names are.
+func indexedSumCountdownLoopEvidence(dimension Dimension) []string {
+	return []string{
+		"the index starts at len(" + dimension.Name + ") and each pass subtracts exactly one " +
+			"while the guard keeps it positive, so each pass reaches the next lower index safely",
+		"while positive, the index is at most len(" + dimension.Name + "), so subtracting one " +
+			"selects a position from zero through len(" + dimension.Name + ") - 1 and every " +
+			"read is in bounds",
+		"the guard stops the index at zero before it can be decremented again, so the update " +
+			"cannot wrap even when the length is the integer type's maximum",
+		"a nil or empty slice starts the index at zero, the guard fails immediately and the " +
+			"loop performs no reads",
+		"each of the " + dimension.Symbol + " additions takes constant time",
 	}
 }
 

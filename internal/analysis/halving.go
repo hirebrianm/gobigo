@@ -165,8 +165,8 @@ func (a *analyzer) classifyFor(loop *ast.ForStmt) classification {
 	if shape, ok := a.indexedFacts(loop); ok {
 		return a.indexedLoop(shape)
 	}
-	if dimension, ok := a.indexedSumOfLoop(loop); ok {
-		return conditionalLinear(indexedSumLoopEvidence(dimension), indexedSumAssumptions(), dimension,
+	if dimension, direction, ok := a.indexedSumOfLoop(loop); ok {
+		return conditionalLinear(indexedSumLoopEvidence(dimension, direction), indexedSumAssumptions(), dimension,
 			indexedSumLoopReason(dimension))
 	}
 	if shape, ok := a.triangularFacts(loop); ok {
