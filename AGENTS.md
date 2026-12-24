@@ -1,0 +1,47 @@
+# Developing GoBigO
+
+GoBigO explains the time and space costs of Go code. Prefer an honest
+`unknown` to a claim the evidence cannot support.
+
+## Keep the design simple
+
+- Read the relevant [architecture](docs/architecture.md) and
+  [development](docs/development.md) guidance before changing behavior.
+- Start with a concrete example. Extend existing analysis and evidence
+  types before adding abstractions, dependencies or configuration.
+- Derive results once in the analyzer. Reports, budgets and annotations
+  should consume the same evidence. Keep presentation logic out of proofs.
+
+## Protect correctness
+
+- State the input size, assumptions and termination argument for each new
+  proof. Check Go types and object identity, including aliases, shadowing,
+  mutation and integer boundaries. Identifier spelling alone proves nothing.
+- Keep established, conditional and unknown results distinct. Missing
+  evidence cannot justify a budget pass. Preserve independently proven
+  violations when other results are inconclusive.
+- Distinguish exact counts from asymptotic bounds, local from cumulative
+  work, best from worst cases, and time from auxiliary space.
+- Preserve deterministic output, diagnostic streams, exit codes and the
+  `gobigo.check/v1` contract. Discuss compatibility changes before implementation.
+- Follow the [annotation specification](docs/annotations.md). Preserve
+  user comments and original bytes, including line endings. Test repeated
+  refresh and byte-exact removal. Refuse ambiguous ownership or stale writes.
+
+## Implement and verify
+
+- Preserve unrelated work. Keep scratch files and build outputs out of commits.
+  Update affected guides and examples alongside behavior changes.
+- For each new rule, derive expected results independently. Test a supported
+  case, a boundary and a near miss that invalidates the proof. Reproduce
+  defects with regression tests. Never weaken checks to obtain a pass.
+- Run focused tests while iterating. Format only changed Go files with
+  `gofmt -s -w`. Run `make qa` after the last edit of each implementation,
+  correction or recovery. It includes linting. Fix failures and rerun,
+  or report what remains blocked.
+- When using Qwen Handoff, Qwen owns implementation and routine QA. Codex reviews
+  the diff and proof independently, handles Git and decides acceptance.
+  Avoid duplicate QA per item. Report access refusals promptly.
+- At final acceptance, run `make build` and check CLI behavior when affected.
+  Use `make test-cover` for analyzer changes. Keep `make complexity-check` advisory.
+  Commit only when authorized. Never publish automatically.
