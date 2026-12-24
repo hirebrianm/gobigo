@@ -43,9 +43,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # Exact patch version, matching the GitLab image (golang:1.27.4-alpine)
-  # and the development environment. go.mod declares `go 1.27` as the
-  # minimum supported version; 1.27.4 satisfies it.
+  # Exact patch version, matching the GitLab image's toolchain and the
+  # development environment. go.mod declares `go 1.27` as the minimum
+  # supported version; 1.27.4 satisfies it.
   GO_VERSION: "1.27.4"
   # Never switch toolchains automatically; use exactly the version above.
   GOTOOLCHAIN: local
