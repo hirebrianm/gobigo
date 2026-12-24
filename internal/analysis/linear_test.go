@@ -53,6 +53,16 @@ func Twice(values []int) int {
 	return first + second
 }
 `,
+		"a bare var accumulator": `package demo
+
+func Summed(values []int) int {
+	var total int
+	for _, v := range values {
+		total += v
+	}
+	return total
+}
+`,
 		"a statement after the loop": `package demo
 
 func Bump(values []int) int {
@@ -174,6 +184,26 @@ func First(values []int) int {
 
 func Peeking(values []int) int {
 	total := values[0]
+	for _, v := range values {
+		total += v
+	}
+	return total
+}
+`,
+		"a var with an explicit initializer before the loop": `package demo
+
+func Summed(values []int) int {
+	var total int = 0
+	for _, v := range values {
+		total += v
+	}
+	return total
+}
+`,
+		"a grouped var before the loop": `package demo
+
+func Summed(values []int) int {
+	var (total int)
 	for _, v := range values {
 		total += v
 	}

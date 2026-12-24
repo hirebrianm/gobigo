@@ -309,9 +309,10 @@ func (a *analyzer) scalarSpace(declaration *ast.FuncDecl) (*Space, bool) {
 	}, true
 }
 
-// sumFacts checks a zeroed accumulator, one range adding each element of the
-// ranged slice, and a final return of the same accumulator. Only one scalar value
-// and a fixed amount of loop state are needed at a time.
+// sumFacts checks a zeroed accumulator — written `total := 0` or as a bare
+// `var total int` — one range adding each element of the ranged slice, and a final
+// return of the same accumulator. Only one scalar value and a fixed amount of loop
+// state are needed at a time.
 func (a *analyzer) sumFacts(declaration *ast.FuncDecl) (*Space, bool) {
 	body := declaration.Body
 	if body == nil || len(body.List) != 3 || !a.sumSignature(declaration) {
@@ -326,6 +327,9 @@ func (a *analyzer) sumFacts(declaration *ast.FuncDecl) (*Space, bool) {
 		return nil, false
 	}
 	accumulator, ok := a.zeroedAccumulator(body.List[0], declaration, loop)
+	if !ok {
+		accumulator, ok = a.varZeroedLocal(body.List[0], declaration, loop)
+	}
 	if !ok || !a.returnsAccumulator(body.List[2], accumulator) {
 		return nil, false
 	}

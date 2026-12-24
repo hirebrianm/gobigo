@@ -196,9 +196,9 @@ func TestSpaceSupportedRefusesIncoherentRecords(t *testing.T) {
 // the canonical slice sum, in which the invocation's storage is its own Θ(1) beside
 // the Θ(n) of the elements the slice already holds.
 //
-// Each case is a renaming or a header spelling of the same shape, and the size it
-// expects is the very one the declaration's time bound carries, so the two measures
-// and the bound name one input size and never two. The leading 1 is what makes the
+// Each case is a renaming, a header spelling or an accumulator spelling of the same
+// shape, and the size it expects is the very one the declaration's time bound
+// carries, so the two measures and the bound name one input size and never two. The leading 1 is what makes the
 // measure true at a length of zero — a nil or empty slice gives the count zero, and
 // the fixed working storage and result remain — which no evaluation of a length
 // establishes and no fixture can change.
@@ -227,6 +227,16 @@ func TestSpaceProvesSliceSum(t *testing.T) {
 		{
 			name: "range key", declName: "IndexSum",
 			decl:      "func IndexSum(xs []int) int { total := 0; for i := range xs { total += xs[i] }; return total }",
+			dimension: analysis.Dimension{Name: "xs", Symbol: "n", Definition: "n = len(xs)"},
+		},
+		{
+			name: "bare var accumulator", declName: "Sum",
+			decl:      "func Sum(values []int) int { var total int; for _, v := range values { total += v }; return total }",
+			dimension: analysis.Dimension{Name: "values", Symbol: "n", Definition: "n = len(values)"},
+		},
+		{
+			name: "bare var accumulator, range key", declName: "IndexSum",
+			decl:      "func IndexSum(xs []int) int { var total int; for i := range xs { total += xs[i] }; return total }",
 			dimension: analysis.Dimension{Name: "xs", Symbol: "n", Definition: "n = len(xs)"},
 		},
 		{
@@ -329,7 +339,9 @@ func TestSpaceSumRefusals(t *testing.T) {
 		{"ranged global", "var seed = []int{1}\nfunc Sum(values []int) int { total := 0; for _, v := range seed { total += v }; return total }"},
 		{"global accumulator", "var total = 0\nfunc Sum(values []int) int { for _, v := range values { total += v }; return total }"},
 		{"extra statement", "func Sum(values []int) int { total := 0; for _, v := range values { total += v }; total = 0; return total }"},
-		{"var initializer", "func Sum(values []int) int { var total int; for _, v := range values { total += v }; return total }"},
+		{"explicit var initializer", "func Sum(values []int) int { var total int = 0; for _, v := range values { total += v }; return total }"},
+		{"grouped var", "func Sum(values []int) int { var (total int); for _, v := range values { total += v }; return total }"},
+		{"bare package var", "var total int\nfunc Sum(values []int) int { for _, v := range values { total += v }; return total }"},
 		{"nonzero initializer", "func Sum(values []int) int { total := 1; for _, v := range values { total += v }; return total }"},
 		{"second loop", "func Sum(values []int) int { total := 0; for _, v := range values { total += v }; for range values { total++ }; return total }"},
 		{"body mutates input", "func Sum(values []int) int { total := 0; for _, v := range values { values[0] = v; total += v }; return total }"},

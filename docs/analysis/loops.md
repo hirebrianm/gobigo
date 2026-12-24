@@ -87,10 +87,11 @@ cumulative work as any other proved traversal. With a constant budget,
 `gobigo check --max-time=constant index_sum.go` reports the function over
 budget and exits 2 because Θ(1 + n) grows with `n`.
 
-When the body is the canonical sum — a zeroed accumulator, one `+=` of the
-element at the key and the exact return — the declaration also proves the two
-constant storage measures and a `Θ(1 + n)` total beside the time bound, as the
-value-range sum does; [total space for the canonical slice
+When the body is the canonical sum — a zeroed accumulator written `total := 0` or
+as a bare `var total int` ahead of the loop, one `+=` of the element at the key
+and the exact return — the declaration also proves the two constant storage
+measures and a `Θ(1 + n)` total beside the time bound, as the value-range sum
+does; [total space for the canonical slice
 sum](storage.md#total-space-for-the-canonical-slice-sum) covers why.
 
 The access must be the declaration's own ranged parameter at the loop's own

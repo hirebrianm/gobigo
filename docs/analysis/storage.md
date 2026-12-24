@@ -110,9 +110,10 @@ another rule may still prove a bound for the same declaration.
 
 ## Total space for the canonical slice sum
 
-The supported function takes one `[]int`, initializes a local from zero with `total := 0`,
-adds each element to that local in one range loop and returns the resulting `int`. The loop
-either adds the ranged value (`for _, v := range xs`) or the parameter's element at the
+The supported function takes one `[]int`, initializes a local from zero with `total := 0`
+or a bare `var total int`, adds each element to that local in one range loop and returns
+the resulting `int`. The loop either adds the ranged value (`for _, v := range xs`) or
+the parameter's element at the
 loop's own fresh key (`for i := range xs` with `total += xs[i]`, the same slice by identity).
 A single accumulator and one element at a time suffice, so working storage stays constant.
 Counting the existing `n` input elements once gives `Θ(1 + n)` total logical space. An empty
