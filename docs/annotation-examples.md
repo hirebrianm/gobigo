@@ -275,13 +275,16 @@ This is the default `statements` preview with tabs expanded and trailing spaces 
 ```diff
 --- a/positive.go
 +++ b/positive.go
-@@ -1,11 +1,36 @@
+@@ -1,11 +1,39 @@
  package demo
 
 +// gobigo:begin
 +// gobigo| Function: CountPositive
 +// gobigo| Input size: n = len(values)
 +// gobigo| Time: Θ(1 + n)
++// gobigo| Additional space: Θ(1)
++// gobigo| Output space: Θ(1)
++// gobigo| Total space: Θ(1 + n)
 +// gobigo:end:sep
 +
  func CountPositive(values []int) int {
@@ -318,6 +321,7 @@ The two counts differ in kind. `Evaluations` is the exact number of times the bl
 into the range, which the loop's proved body count fixes, and its figure is the tight `Θ(n)`. `Executions` is the
 span the guarded statement covers, because which elements satisfy the condition is a property of the data, so its
 figure is the upper bound `O(n)` and no exact count is claimed. The condition is an expression and not a target, so
-it carries no annotation of its own.
+it carries no annotation of its own. The declaration's block states the storage the shape proves beside the bound:
+[declaration storage for a guarded count](analysis/storage.md#declaration-storage-for-a-guarded-count).
 
 [Documentation index](README.md)

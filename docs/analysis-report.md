@@ -456,7 +456,14 @@ func CountPositive(values []int) int {
 ```text
   func CountPositive, line 3: Θ(1 + n)
     size: n = len(values), measured over one invocation of the declaration
+    additional space: Θ(1) per invocation
+    output space: Θ(1) per invocation
+    total space: Θ(1 + n) per invocation
 ```
+
+The guard decides which elements the counter takes, not how much storage the invocation sets aside, so
+[declaration storage for a guarded count](analysis/storage.md#declaration-storage-for-a-guarded-count)
+states the two constant measures beside a total that counts the input elements once.
 
 The following excerpts from `gobigo explain positive.go` show the condition and its guarded increment.
 

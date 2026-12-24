@@ -19,7 +19,8 @@ const (
 )
 
 // Space records logical storage over one invocation. Each proof separates
-// working storage from output. Only the slice sum includes total storage.
+// working storage from output. Only the slice sum and the guarded count include
+// total storage.
 // The slice clone and temporary buffer proofs count cumulative allocation.
 // Only a direct recursion states a stack measure.
 // Missing measures are unknown.
@@ -271,6 +272,9 @@ func (a *analyzer) spaceFacts(declaration *ast.FuncDecl) *Space {
 	if space, ok := a.sumFacts(declaration); ok {
 		return space
 	}
+	if space, ok := a.guardedCountSpace(declaration); ok {
+		return space
+	}
 	if space, ok := a.mapSpace(declaration); ok {
 		return space
 	}
@@ -344,14 +348,51 @@ func (a *analyzer) sumFacts(declaration *ast.FuncDecl) (*Space, bool) {
 	} else if a.objectOf(assign.Rhs[0]) != state.ranged[0] {
 		return nil, false
 	}
-	dimension := state.dimension()
+	return rangedInputSpace(state.dimension()), true
+}
+
+// guardedCountSpace checks the declaration that counts: a zeroed local, one range whose
+// whole body is a single guarded advance of that local, and a final return of it.
+//
+// The body proof is the conditional time rule's own, so every comparison and every
+// one-step spelling it admits states this record, and no data-dependent figure enters
+// any measure: the guard decides which elements the counter takes, not how much storage
+// the invocation sets aside. The guarded statement still has to advance the very object
+// the prelude zeroed and the return has to hand back that same object.
+func (a *analyzer) guardedCountSpace(declaration *ast.FuncDecl) (*Space, bool) {
+	body := declaration.Body
+	if body == nil || len(body.List) != 3 || !a.sumSignature(declaration) {
+		return nil, false
+	}
+	loop, ok := body.List[1].(*ast.RangeStmt)
+	if !ok || !sumHeader(loop) {
+		return nil, false
+	}
+	accumulator, ok := a.zeroedPrelude(body.List[0], declaration, loop)
+	if !ok || !a.returnsAccumulator(body.List[2], accumulator) {
+		return nil, false
+	}
+	shape, ok := a.conditionalFacts(loop)
+	if !ok || a.objectOf(incrementTarget(shape.increment)) != accumulator {
+		return nil, false
+	}
+	return rangedInputSpace(shape.state.dimension()), true
+}
+
+// rangedInputSpace builds the storage record the two ranged-input proofs state: the two
+// constant measures beside a total that counts the input elements once. Both walk every
+// element of the declaration's one ranged slice parameter through a single fixed-width
+// local they return — the sum adds each element into it, the count advances it only
+// under its guard — so one element at a time and one result suffice, and both state the
+// total in the very size the declaration's own traversal is measured in.
+func rangedInputSpace(dimension Dimension) *Space {
 	return &Space{
 		Additional: spaceMeasure([]string{spaceAdditionalFact}),
 		Output:     spaceMeasure([]string{spaceOutputFact}),
 		Total:      spaceTotal(dimension),
 		Scope:      SpaceScope,
 		Evidence:   append(spaceEvidence(), spaceTotalFact(dimension.Symbol)),
-	}, true
+	}
 }
 
 // sumSignature requires an ordinary nongeneric function with no receiver, exactly one

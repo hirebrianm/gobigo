@@ -120,6 +120,33 @@ Counting the existing `n` input elements once gives `Θ(1 + n)` total logical sp
 or nil slice still needs the fixed working storage and result. The estimate excludes unused
 capacity and makes no claim about runtime allocations.
 
+## Declaration storage for a guarded count
+
+The [counting example](../analysis-report.md#counting-positive-values) has the slice
+sum's signature: one plain `[]int` and one unnamed `int` result. The counter is zeroed
+with `count := 0` or a bare `var count int` ahead of the loop, the range header leaves
+its key blank and binds one fresh value, the whole body is the single `if` the
+[guarded increment](loops.md#cumulative-work-per-body-statement) rule proves, and the
+closing return hands back that same local.
+
+The guard decides which elements the counter takes and nothing about how much storage
+the invocation sets aside, so one counter and one element at a time suffice. Additional
+and output space stay `Θ(1)`, and counting the existing `n` input elements once gives
+`Θ(1 + n)` total logical space. A nil or empty slice evaluates the guard not at all and
+still needs the fixed frame and the one returned counter, which is the `1` in the total.
+The estimate excludes unused capacity and makes no claim about runtime allocations.
+
+All three measures are established and unconditional, and this rule proves them from
+the declaration shape independently of the time bound. The record states no stack,
+cumulative allocation or per-loop storage, and no statement inside the declaration
+carries a storage measure.
+
+A second parameter, a method, a named or absent result, a named or aliased slice type,
+an unsigned element, a header that names its key, a threshold other than zero, a
+step other than one, an `else` clause, a guard that advances another local, a return of
+another local, and every other near miss of the conditional shape state no storage
+figure. Another rule may still prove a bound for the same declaration.
+
 ## Cumulative allocation for a slice clone
 
 Save this example as `clone.go`.

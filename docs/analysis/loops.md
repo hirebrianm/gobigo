@@ -27,6 +27,11 @@ the other side literal `0`, with the zero on either side, using `==`, `!=`, `<`,
 The only guarded statement must advance a local integer counter declared before the loop by exactly
 one, written `count++`, `count += 1`, `count = count + 1` or `count = 1 + count`.
 
+Where the declaration also takes one plain `[]int`, returns one unnamed `int`, zeroes the counter ahead of the loop
+and hands that counter back, [declaration storage for a guarded
+count](storage.md#declaration-storage-for-a-guarded-count) states the two constant measures and a `Θ(1 + n)` total
+beside the time bound.
+
 ### Straight-line range eligibility
 
 This rule proves `Θ(1 + n)` per traversal when every direct statement in the

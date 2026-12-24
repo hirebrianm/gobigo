@@ -192,16 +192,18 @@ func TestSpaceSupportedRefusesIncoherentRecords(t *testing.T) {
 	}
 }
 
-// TestSpaceProvesSliceSum covers the one shape the rules state a third measure for:
-// the canonical slice sum, in which the invocation's storage is its own Θ(1) beside
-// the Θ(n) of the elements the slice already holds.
+// TestSpaceProvesSliceSum covers the shapes the rules state a third measure for: the
+// slice sums, in which the invocation's storage is its own Θ(1) beside the Θ(n) of the
+// elements the slice already holds, and the guarded counts, which hold the same record
+// because a guard decides which elements the counter takes and never how much storage
+// the invocation sets aside.
 //
-// Each case is a renaming, a header spelling or an accumulator spelling of the same
-// shape, and the size it expects is the very one the declaration's time bound
-// carries, so the two measures and the bound name one input size and never two. The leading 1 is what makes the
-// measure true at a length of zero — a nil or empty slice gives the count zero, and
-// the fixed working storage and result remain — which no evaluation of a length
-// establishes and no fixture can change.
+// Each case is a renaming, a header spelling or an accumulator spelling of one of those
+// shapes, and the size it expects is the very one the declaration's time bound carries,
+// so the two measures and the bound name one input size and never two. The leading 1 is
+// what makes the measure true at a length of zero — a nil or empty slice gives the count
+// zero and a guard evaluates not at all, yet the fixed working storage and the returned
+// counter remain — which no evaluation of a length establishes and no fixture can change.
 func TestSpaceProvesSliceSum(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -242,6 +244,21 @@ func TestSpaceProvesSliceSum(t *testing.T) {
 		{
 			name: "range key, parameter owns n", declName: "IndexSum",
 			decl:      "func IndexSum(n []int) int { total := 0; for i := range n { total += n[i] }; return total }",
+			dimension: analysis.Dimension{Name: "n", Symbol: "m", Definition: "m = len(n)"},
+		},
+		{
+			name: "guarded count", declName: "CountPositive",
+			decl:      "func CountPositive(values []int) int { count := 0; for _, v := range values { if v > 0 { count++ } }; return count }",
+			dimension: analysis.Dimension{Name: "values", Symbol: "n", Definition: "n = len(values)"},
+		},
+		{
+			name: "guarded count, bare var counter", declName: "CountPositive",
+			decl:      "func CountPositive(values []int) int { var count int; for _, v := range values { if v > 0 { count++ } }; return count }",
+			dimension: analysis.Dimension{Name: "values", Symbol: "n", Definition: "n = len(values)"},
+		},
+		{
+			name: "guarded count, parameter owns n", declName: "CountPositive",
+			decl:      "func CountPositive(n []int) int { count := 0; for _, v := range n { if v > 0 { count = 1 + count } }; return count }",
 			dimension: analysis.Dimension{Name: "n", Symbol: "m", Definition: "m = len(n)"},
 		},
 	}
@@ -304,6 +321,15 @@ func TestSpaceProvesSliceSum(t *testing.T) {
 			for _, entry := range space.Evidence {
 				if strings.TrimSpace(entry) == "" {
 					t.Error("the space evidence holds a blank entry")
+				}
+			}
+			// The record belongs to the declaration alone, so neither the loop the
+			// accumulation or guard sits in nor a statement inside the body carries
+			// storage of its own.
+			for _, other := range report.Results {
+				if other.Space != nil && other.Kind != analysis.TargetFunction {
+					t.Errorf("the %s result %q states storage:\n%s", other.Kind, other.Name,
+						dumpResults(report))
 				}
 			}
 		})
@@ -390,6 +416,45 @@ func TestSpaceSumShapeIsSeparateFromTime(t *testing.T) {
 	}
 	if result.Space != nil {
 		t.Errorf("Sum states storage from a supported time:\n%s", dumpResults(report))
+	}
+}
+
+// TestSpaceGuardedCountRefusals keeps the third measure off every near miss of the
+// guarded count. Each case is the canonical count or one of the forms the conditional
+// rule admits with a single edit, and every one of them states no storage at all,
+// because the shape proof is a precondition of all three measures and not of one.
+func TestSpaceGuardedCountRefusals(t *testing.T) {
+	tests := []struct{ name, src string }{
+		{"another local advanced", "func CountPositive(values []int) int { count := 0; other := 0; for _, v := range values { if v > 0 { other++ } }; return count }"},
+		{"another local returned", "func CountPositive(values []int) int { count := 0; other := 0; for _, v := range values { if v > 0 { count++ } }; return other }"},
+		{"nonzero initializer", "func CountPositive(values []int) int { count := 1; for _, v := range values { if v > 0 { count++ } }; return count }"},
+		{"second parameter", "func CountPositive(values []int, limit int) int { count := 0; for _, v := range values { if v > 0 { count++ } }; return count }"},
+		{"named result", "func CountPositive(values []int) (count int) { count = 0; for _, v := range values { if v > 0 { count++ } }; return }"},
+		{"named slice type", "type Ints []int\nfunc CountPositive(values Ints) int { count := 0; for _, v := range values { if v > 0 { count++ } }; return count }"},
+		{"alias", "type Ints = []int\nfunc CountPositive(values Ints) int { count := 0; for _, v := range values { if v > 0 { count++ } }; return count }"},
+		// Package scope shadows the predeclared name, so the signature no longer spells
+		// builtin int even though every line of the body type-checks against the alias.
+		{"shadowed int", "type int = int32\nfunc CountPositive(values []int) int { var count int; for _, v := range values { if v > 0 { count++ } }; return count }"},
+		{"unsigned element", "func CountPositive(values []uint) int { count := 0; for _, v := range values { if v > 0 { count++ } }; return count }"},
+		{"key header", "func CountPositive(values []int) int { count := 0; for i := range values { if i > 0 { count++ } }; return count }"},
+		{"nonzero threshold", "func CountPositive(values []int) int { count := 0; for _, v := range values { if v > 1 { count++ } }; return count }"},
+		{"non-unit step", "func CountPositive(values []int) int { count := 0; for _, v := range values { if v > 0 { count += 2 } }; return count }"},
+		{"an else clause", "func CountPositive(values []int) int { count := 0; for _, v := range values { if v > 0 { count++ } else { count-- } }; return count }"},
+		{"shadowed value", "func CountPositive(values []int) int { count := 0; for _, v := range values { v := v; if v > 0 { count++ } }; return count }"},
+		{"extra statement", "func CountPositive(values []int) int { count := 0; for _, v := range values { if v > 0 { count++ } }; count = 0; return count }"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, "package demo\n\n"+tt.src)
+			if report.IllTyped {
+				t.Fatalf("the fixture does not type-check: %v", report.TypeErrors)
+			}
+			for _, result := range report.Results {
+				if result.Space != nil {
+					t.Errorf("the %s result %q states space:\n%s", result.Kind, result.Name, dumpResults(report))
+				}
+			}
+		})
 	}
 }
 

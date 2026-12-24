@@ -15,8 +15,9 @@ Annotation commands analyze each file independently.
 
 For supported scalar functions, `analyze` and `explain` report `Θ(1)` additional space and `Θ(1)` output
 space per invocation. The canonical slice sum of section [7.1](examples.md#71-round-trip-before-annotated-stripped)
-adds a third measure, total logical space
-`Θ(1 + n)`, which counts its `n` input elements once beside that constant. At every detail level, `annotate`
+and the [guarded count](../analysis/storage.md#declaration-storage-for-a-guarded-count) add a third measure,
+total logical space
+`Θ(1 + n)`, which counts their `n` input elements once beside that constant. At every detail level, `annotate`
 places the proved measures in the declaration summary in the order specified by section
 [2.8](format.md#28-label-vocabulary-and-canonical-order). Incomplete
 storage evidence leaves every measure out, and no statement, loop or expression carries one.

@@ -13,8 +13,8 @@ import (
 
 // Empty fields mean the analyzer makes no such claim.
 type spaces struct {
-	additional, output, stack string
-	conditional               bool
+	additional, output, stack, total string
+	conditional                      bool
 }
 
 type want struct {
@@ -57,6 +57,7 @@ var catalog = []struct {
 	}},
 	{"traversal.go", []want{
 		{name: "CountPositive", time: "Θ(1 + n)", certainty: analysis.CertaintyEstablished,
+			space:      spaces{additional: "Θ(1)", output: "Θ(1)", total: "Θ(1 + n)"},
 			cumulative: cumulativeKinds{conditional: 1, increment: 1},
 		},
 	}},
@@ -273,12 +274,15 @@ func read(t *testing.T, report analysis.Report, decl analysis.Result) want {
 	checkAssumptions(t, decl.Name+" time", facts.certainty, decl.Time.Assumptions)
 
 	if space := decl.Space; space != nil {
-		if !space.Supported() || space.Total != nil || space.CumulativeAllocation != nil {
+		if !space.Supported() || space.CumulativeAllocation != nil {
 			t.Errorf("%s has unexpected storage evidence: %+v", decl.Name, space)
 		}
 		facts.space = spaces{additional: renderBound(space.Additional), output: renderBound(space.Output), conditional: space.ConditionalMeasure() != nil}
 		if space.Stack != nil {
 			facts.space.stack = renderBound(*space.Stack)
+		}
+		if space.Total != nil {
+			facts.space.total = renderBound(*space.Total)
 		}
 	}
 	cases := decl.Cases()

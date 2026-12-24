@@ -1505,6 +1505,19 @@ func CountPositive(values []int) int {
 	if strings.Contains(summary, "cumulative work:") || strings.Contains(summary, "O(n)") {
 		t.Errorf("the summary reports a figure it does not state:\n%s", summary)
 	}
+	// The guard decides which elements the counter takes and not how much storage the
+	// invocation sets aside, so the same declaration also proves the three measures and
+	// the summary states them beside the bound.
+	declaration := flatten(entryOf(t, summary, "func CountPositive,"))
+	for _, measure := range []string{
+		"additional space: Θ(1) per invocation",
+		"output space: Θ(1) per invocation",
+		"total space: Θ(1 + n) per invocation",
+	} {
+		if !strings.Contains(declaration, measure) {
+			t.Errorf("the summary's declaration entry lacks %q:\n%s", measure, declaration)
+		}
+	}
 	// The budget reads the declaration's own proved bound and never the cumulative
 	// upper bound, which is not a time classification and cannot enter a verdict.
 	checkOut, _, checkCode := execute(t, "check", "--max-time=constant", "demo.go")

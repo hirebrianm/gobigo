@@ -1399,7 +1399,9 @@ func TestNestedRangeAnnotationsCarryBothSizes(t *testing.T) {
 // figure is an upper bound of O(n) and its count is the span, reported under
 // `Executions`. The condition is one expression and not a target, so it carries neither
 // figure: the block already reports how often it ran. Both blocks state the size the
-// enclosing range measured, dated at range entry.
+// enclosing range measured, dated at range entry. The declaration's own block carries
+// the three storage measures a guarded count proves beside the bound, in the order the
+// summary states them, and no statement inside the body carries one.
 func TestConditionalIncrementAnnotationsStateBothFigures(t *testing.T) {
 	const src = "package demo\n" +
 		"\n" +
@@ -1422,7 +1424,10 @@ func TestConditionalIncrementAnnotationsStateBothFigures(t *testing.T) {
 		{line: 4, block: true, separator: true, fields: [][2]string{
 			{"Function", "CountPositive"},
 			{"Input size", "n = len(values)"},
-			{"Time", "Θ(1 + n)"}},
+			{"Time", "Θ(1 + n)"},
+			{"Additional space", "Θ(1)"},
+			{"Output space", "Θ(1)"},
+			{"Total space", "Θ(1 + n)"}},
 		},
 		{line: 5, block: false, separator: false, fields: [][2]string{
 			{"Time", "Θ(1)"}},
