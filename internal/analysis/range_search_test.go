@@ -62,6 +62,28 @@ func checkRangeSearch(t *testing.T, src string, strategy analysis.SearchStrategy
 			t.Errorf("cases leaked to %s", child.Kind)
 		}
 	}
+	checkRangeSpace(t, result, strategy)
+}
+
+// checkRangeSpace asserts the storage record a proved range search states beside its
+// cases: the shared declaration-only record — whose measures cite no size, so an empty
+// input and a miss add nothing — plus the rule's own clause in the joint evidence.
+func checkRangeSpace(t *testing.T, result analysis.Result, strategy analysis.SearchStrategy) {
+	t.Helper()
+	requireLoopReuseSpace(t, result.Name, result.Space, "never duplicates the input backing storage")
+	for _, measure := range []analysis.Bound{result.Space.Additional, result.Space.Output} {
+		if measure.Dimension.Name != "" || measure.Dimension.Symbol != "" ||
+			measure.Dimension.Definition != "" || measure.InnerDimension.Name != "" ||
+			measure.InnerDimension.Symbol != "" {
+			t.Errorf("the %v space measure of the %v search cites a size: %+v", strategy, result.Name, measure)
+		}
+	}
+	joined := strings.Join(result.Space.Evidence, " ")
+	for _, want := range []string{"fixed number of scalar values", "early return", "rune decoding"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("the space evidence of the %v search lacks %q: %q", strategy, want, result.Space.Evidence)
+		}
+	}
 }
 
 func TestRangeSearchCases(t *testing.T) {
@@ -195,6 +217,18 @@ func checkNoSearch(t *testing.T, src string) {
 		if result.Search != nil {
 			t.Errorf("a %s carries the cases:\n%s", result.Kind, dumpResults(report))
 		}
+	}
+}
+
+// TestRangeSearchRefusalStatesNoSpace covers the refused shape's storage: a
+// declaration the range rule rejects states no cases and no space record of its
+// own, while a helper a near miss may add keeps whatever another rule proves.
+func TestRangeSearchRefusalStatesNoSpace(t *testing.T) {
+	src := rangeFixture(replace("return -1", "return 0"))
+	report, _ := analyzeSource(t, src)
+	result := resultAt(t, report, src, "func ")
+	if result.Search != nil || result.Space != nil {
+		t.Errorf("the refused shape states cases or space:\n%s", dumpResults(report))
 	}
 }
 

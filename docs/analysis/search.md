@@ -76,6 +76,16 @@ in bytes. A range over a string visits rune starts and can skip bytes
 inside a rune. To search every byte of a string, use an
 [index scan](#scanning-by-index).
 
+Each of these range searches also proves constant logical storage. `analyze`,
+`explain` and the annotation summary report Θ(1) additional space and Θ(1)
+output space per invocation, both established and unconditional. The scan
+keeps only a fixed number of scalar values live and never duplicates the
+input backing storage, so a miss or an empty slice add nothing, and neither
+an early return nor bounded rune decoding changes either space bound. The
+record claims no total, stack or allocation measure, and no statement inside
+the declaration carries one. The explicit `len` scan, binary searches, the
+palindrome check and string selection state no such record.
+
 `gobigo check --max-time=constant find.go` exits 3. A budget requires one
 established bound for the whole declaration. Neither case alone covers every input.
 

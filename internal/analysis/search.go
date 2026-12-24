@@ -170,6 +170,14 @@ func (c SearchCase) valid(caseName string, growth Growth, expression string) boo
 	return hasEvidence(c.Evidence) && strings.TrimSpace(c.Reason) != ""
 }
 
+// rangeSearchSpaceFact is the clause a proved range search adds to the two storage
+// facts every fixedLocalSpace record carries. A range may copy an element and the
+// descriptors pass by value, so the clause names the bounded live state without
+// claiming the input is never copied, and claims no identity for the source
+// variables across iterations.
+const rangeSearchSpaceFact = "the scan keeps only a fixed number of scalar values live and never duplicates " +
+	"the input backing storage, even with an early return or rune decoding"
+
 // Only a matching declaration can carry cases. Its single time stays unknown.
 func (a *analyzer) searchCase(declaration *ast.FuncDecl) (classification, bool) {
 	if fact, ok := a.searchFacts(declaration); ok {
@@ -179,7 +187,9 @@ func (a *analyzer) searchCase(declaration *ast.FuncDecl) (classification, bool) 
 		return searchClassification(fact, binarySearchReason, binarySearchCause), true
 	}
 	if fact, ok := a.rangeSearchFacts(declaration); ok {
-		return searchClassification(fact, rangeSearchReason, rangeSearchCause), true
+		class := searchClassification(fact, rangeSearchReason, rangeSearchCause)
+		class.space = fixedLocalSpace(rangeSearchSpaceFact)
+		return class, true
 	}
 	if fact, ok := a.stringSelectionFacts(declaration); ok {
 		return searchClassification(fact, stringSelectionReason, stringSelectionCause), true

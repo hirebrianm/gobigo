@@ -831,3 +831,64 @@ func FirstIndex(values []int, target int) int {
 		}
 	}
 }
+
+// rangeScanFixture is the canonical range first-match scan: the space fact the
+// range rule proves joins the two cases the same declaration states.
+const rangeScanFixture = `package demo
+
+func Find(values []int, target int) int {
+	for i, value := range values {
+		if value == target {
+			return i
+		}
+	}
+	return -1
+}
+`
+
+// TestRangeSearchCarriesCasesAndSpace covers the coexistence of the two facts a
+// proved range search states.
+//
+// Reasoning: the range search has two costs and no single one, and its storage is
+// proved independently of them, so the declaration's entry states both established
+// cases and both constant measures, and explain adds the evidence behind the
+// measures. The summary block carries the two labelled cases and the two measures,
+// with no assumption, because the record is established.
+func TestRangeSearchCarriesCasesAndSpace(t *testing.T) {
+	root := workspace(t, map[string]string{"demo.go": rangeScanFixture})
+	stdout, stderr, code := execute(t, "explain", "demo.go")
+	if code != exitSuccess {
+		t.Fatalf("explain: exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	entry := flatten(entryOf(t, stdout, "func Find,"))
+	for _, want := range []string{
+		"two established cases", "best: Θ(1)", "worst: Θ(1 + n)",
+		"additional space: Θ(1) per invocation", "output space: Θ(1) per invocation",
+		"space evidence:", "never duplicates the input backing storage",
+	} {
+		if !strings.Contains(entry, want) {
+			t.Errorf("the entry does not state %q:\n%s", want, entry)
+		}
+	}
+	if strings.Contains(entry, "assuming:") || strings.Contains(entry, "conditional on:") {
+		t.Errorf("the entry states a condition the established facts do not carry:\n%s", entry)
+	}
+
+	if _, stderr, code := execute(t, "annotate", "--detail=summary", "demo.go"); code != exitSuccess {
+		t.Fatalf("annotate: exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	block := summaryBlock(t, readFileString(t, filepath.Join(root, "demo.go")), "// gobigo| Function: Find\n")
+	for _, want := range []string{
+		"// gobigo| Time (best): Θ(1)",
+		"// gobigo| Time (worst): Θ(1 + n)",
+		"// gobigo| Additional space: Θ(1)",
+		"// gobigo| Output space: Θ(1)",
+	} {
+		if !strings.Contains(block, want) {
+			t.Errorf("the block does not state %q:\n%s", want, block)
+		}
+	}
+	if strings.Contains(block, "Assumptions:") {
+		t.Errorf("the block states an assumption the established facts do not carry:\n%s", block)
+	}
+}
