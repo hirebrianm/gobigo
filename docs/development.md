@@ -6,8 +6,9 @@ To build the CLI without installing QA tools, see the [quickstart](../README.md#
 
 Use Go 1.27 or newer. Both CI pipelines use Go 1.27.4 with `GOTOOLCHAIN=local`.
 
-Install the three QA tools below and put [Go's binary directory](../README.md#install)
-on your `PATH`. The [Makefile](../Makefile) pins the versions for local checks and CI.
+Native development needs the three QA tools below. Install them and put [Go's binary
+directory](../README.md#install) on your `PATH`. The [Makefile](../Makefile) pins the
+versions for local checks and CI.
 
 ```bash
 make install-tools
@@ -113,7 +114,7 @@ tool itself. To isolate changes in the code under review, use the
 
 GitLab is the authoritative repository and GitHub is its public mirror. Both run the same three jobs in order.
 
-1. **QA** installs the pinned tools and runs `make qa`. A failure skips both remaining jobs.
+1. **QA** runs `make qa`. A failure skips both remaining jobs.
 2. **[Advisory self-check](#the-advisory-self-check-trial)** runs `make complexity-check`.
    The build waits for the result and can proceed even if the check fails.
 3. **Build** runs `make build` and verifies that `./bin/gobigo --help` and
@@ -123,6 +124,13 @@ GitLab is the authoritative repository and GitHub is its public mirror. Both run
 | --- | --- | --- |
 | GitLab CI (authoritative) | `.gitlab-ci.yml` | Branch pushes, tag pushes, and merge requests. An open merge request suppresses the duplicate branch pipeline. |
 | GitHub Actions (public mirror) | `.github/workflows/ci.yml` | Pushes to `main` (including commits mirrored from GitLab) and pull requests against `main`. |
+
+The GitLab jobs run on the prebuilt Go Builder image — one `default:image` reference
+pinned by tag and digest — which provides the Go toolchain, make, Git, the C toolchain
+and the QA tools, so GitLab installs nothing. GitHub Actions and native development
+install the pinned tools with `make install-tools` instead. The Makefile's tool gates
+check presence only, not versions: when the toolchain or a QA tool changes, compare the
+image's versions against the Makefile pins and bump the image tag and digest together.
 
 CI reuses the Go module and build caches. It discards temporary Git validation files.
 The [README badge](../README.md) reports the GitHub mirror's workflow status.
