@@ -23,8 +23,8 @@ const (
 // declaration, each on one line so the shape it pins is readable at a glance. The
 // block after Conditioned spells the same one step four ways over each admitted loop
 // shape; the refusals name a wrong stride, a wrong destination, a wrong source and a
-// counter that is not short-declared from zero. The countdown block holds the
-// descending form's supported shapes and refusals, each named so its anchor stays
+// prelude that is neither `c := 0` nor a bare `var c int`. The countdown block holds
+// the descending form's supported shapes and refusals, each named so its anchor stays
 // unique in this file.
 const integerTraversalFile = `package demo
 
@@ -70,6 +70,12 @@ func CountdownReversed(n int) int { c := 0; for i := n; i > 0; i-- { c = 1 + c }
 func CountdownIndexSum(n int) int { sum := 0; for k := n; 0 < k; k-- { sum += k }; return sum }
 func Descending(count int) int { total := 0; for step := count; step > 0; step-- { total += step }; return total }
 func CountdownOwnsN(N int) int { c := 0; for i := N; i > 0; i-- { c++ }; return c }
+
+// The same three shapes with the accumulator declared bare, "var total int", instead of
+// short-declared from zero. Renamed names keep each loop's text unique in this file.
+func VarCounted(count int) int { var total int; for step := 0; step < count; step++ { total++ }; return total }
+func VarConditioned(limit int) int { var passes int; for passes < limit { passes++ }; return passes }
+func VarCountdown(count int) int { var digits int; for step := count; step > 0; step-- { digits++ }; return digits }
 
 func LiteralStart(n int) int { c := 0; for i := Max; i > 0; i-- { c++ }; return c }
 func AlienStart(n int) int { c := 0; for i := other; i > 0; i-- { c++ }; return c }
@@ -119,7 +125,11 @@ func BadStride(n int) int { c := 0; for range n { c += 2 }; return c }
 func BadSumStride(n int) int { c := 0; for i := 0; i < n; i++ { c = c + 2 }; return c }
 func BadDestination(n int) int { c := 0; for range n { other = c + 1 }; return c }
 func BadSource(n int) int { c := 0; for range n { c = other + 1 }; return c }
-func VarDeclared(n int) int { var c int; for range n { c = 1 + c }; return c }
+func VarInitialized(limit int) int { var passes int = 0; for pass := 0; pass < limit; pass++ { passes++ }; return passes }
+func VarGrouped(count int) int { var total, spare int; for step := 0; step < count; step++ { total++; spare++ }; return total + spare }
+func VarForeign(count int) int { var total int; for step := 0; step < count; step++ { other += step }; return total }
+func VarNonInt(limit int) int { var tally MyInt; for index := 0; index < limit; index++ { tally++ }; return int(tally) }
+func VarPackage(count int) int { for step := 0; step < count; step++ { other++ }; return other }
 func Rebound(n int) int { c := 0; for n := 0; n < n; n++ { c++ }; return c }
 func Literal(n int) int { c := 0; for i := 0; i < Max; i++ { c++ }; return c }
 func Escapes(n int) int { c := 0; take := &c; for range n { *take += 1 }; return c }
@@ -184,6 +194,14 @@ func TestIntegerTraversalIsLinearInBothScopes(t *testing.T) {
 		{"func Descending", "for step := count; step > 0; step-- { total += step }", traversalBound,
 			"N = max(0, count)"},
 		{"func CountdownOwnsN", "for i := N; i > 0; i-- { c++ }", occupiedBound, "M = max(0, N)"},
+		// The bare `var total int` prelude. A nonpositive limit still makes no
+		// passes and a MaxInt limit still ends the countdown at the guard, so the
+		// zero and overflow reasoning is the short declaration's.
+		{"func VarCounted", "for step := 0; step < count; step++ { total++ }", traversalBound,
+			"N = max(0, count)"},
+		{"func VarConditioned", "for passes < limit { passes++ }", traversalBound, "N = max(0, limit)"},
+		{"func VarCountdown", "for step := count; step > 0; step-- { digits++ }", traversalBound,
+			"N = max(0, count)"},
 	} {
 		declaration := findResult(t, report, integerTraversalFile, analysis.TargetFunction,
 			expectation.declaration)
@@ -265,7 +283,9 @@ func TestIntegerTraversalRefusalsStayUnknown(t *testing.T) {
 		"func Literal", "func Mutate", "func Shift", "func Unrelated", "func WrongLimit",
 		"func Escapes",
 		"func Assigned", "func BadStride", "func BadSumStride", "func BadDestination",
-		"func BadSource", "func VarDeclared", "func Rebound",
+		"func BadSource", "func Rebound",
+		"func VarInitialized", "func VarGrouped", "func VarForeign", "func VarNonInt",
+		"func VarPackage",
 		"func ConditionedNoCondition", "func ConditionedWithInit", "func ConditionedWithPost",
 		"func ConditionedTwoStatements", "func ConditionedInclusiveSum", "func ConditionedDecrement",
 		"func ConditionedOther", "func ConditionedReversed",

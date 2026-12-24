@@ -274,6 +274,18 @@ func (a *analyzer) zeroedAccumulator(statement ast.Stmt, declaration *ast.FuncDe
 	return variable, true
 }
 
+// zeroedPrelude accepts either spelling of the zeroed local a proof adds up into: the
+// short declaration `c := 0` and the bare `var c int`, whose fixed-width storage the
+// language itself starts at zero. Each spelling keeps its own checks; neither is
+// broader than the other.
+func (a *analyzer) zeroedPrelude(statement ast.Stmt, declaration *ast.FuncDecl,
+	loop ast.Node) (*types.Var, bool) {
+	if variable, ok := a.zeroedAccumulator(statement, declaration, loop); ok {
+		return variable, true
+	}
+	return a.varZeroedLocal(statement, declaration, loop)
+}
+
 // resultIsPlainInt reports whether a declaration hands back exactly one unnamed
 // result written as plain int.
 func (a *analyzer) resultIsPlainInt(declaration *ast.FuncDecl) bool {

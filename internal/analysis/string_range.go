@@ -95,10 +95,7 @@ func (a *analyzer) stringCountStorage(declaration *ast.FuncDecl) (stringCount, b
 	if len(body) != 3 {
 		return stringCount{}, false
 	}
-	if variable, ok := a.zeroedAccumulator(body[0], declaration, body[1]); ok {
-		return stringCount{counter: variable, body: body[1:]}, true
-	}
-	if variable, ok := a.varZeroedLocal(body[0], declaration, body[1]); ok {
+	if variable, ok := a.zeroedPrelude(body[0], declaration, body[1]); ok {
 		return stringCount{counter: variable, body: body[1:]}, true
 	}
 	return stringCount{}, false

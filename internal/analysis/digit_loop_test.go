@@ -59,6 +59,11 @@ func AddCount(n int) int { total := 0; for n > 0 { total += 1; n /= 10 }; return
 func SumCount(n int) int { total := 0; for n > 0 { total = total + 1; n /= 10 }; return total }
 func SumFirstBits(n int) int { bits := 0; for n > 0 { bits = 1 + bits; n >>= 1 }; return bits }
 
+// The same two bodies with the accumulator declared bare, "var c int", instead of
+// short-declared from zero; renamed names keep each loop's text unique in this file.
+func Bits(n int) int { var c int; for n > 0 { c++; n >>= 1 }; return c }
+func VarDigits(count int) int { var digits int; for 0 < count { digits++; count /= 8 }; return digits }
+
 func TwoParams(n int, m int) int { total := 0; for n > 0 { total++; n /= 10 }; return total }
 func (r Rank) Method(n int) int { total := 0; for n > 0 { total++; n /= 10 }; return total }
 func Generic[T ~int](n T) int { total := 0; for n > 0 { total++; n /= 10 }; return total }
@@ -118,6 +123,8 @@ func ShiftTyped(n MyInt) int { total := 0; for n > 0 { total++; n >>= 1 }; retur
 func ShiftExtra(n int) int { total := 0; for n > 0 { total++; n >>= 1; total++ }; return total }
 func ShiftBroken(n int) int { total := 0; for n > 0 { total++; n >>= 1 }; return total + missing }
 func Broken(n int) int { total := 0; for n > 0 { total++; n /= 10 }; return total + missing }
+func VarInitialized(count int) int { var digits int = 0; for count >= 1 { digits++; count /= 8 }; return digits }
+func VarNonInt(count int) int { var digits MyInt; for 1 <= count { digits++; count /= 8 }; return int(digits) }
 `
 
 func TestDigitLoopIsLogarithmicInBothScopes(t *testing.T) {
@@ -146,6 +153,10 @@ func TestDigitLoopIsLogarithmicInBothScopes(t *testing.T) {
 		{"func AddCount", "for n > 0 { total += 1; n /= 10 }", digitBound, "N = max(1, n)"},
 		{"func SumCount", "for n > 0 { total = total + 1; n /= 10 }", digitBound, "N = max(1, n)"},
 		{"func SumFirstBits", "for n > 0 { bits = 1 + bits; n >>= 1 }", digitBound, "N = max(1, n)"},
+		// The bare `var c int` prelude. Zero and negative inputs still pay one guard
+		// check and never enter the body, as they do for the short declaration.
+		{"func Bits", "for n > 0 { c++; n >>= 1 }", digitBound, "N = max(1, n)"},
+		{"func VarDigits", "for 0 < count { digits++; count /= 8 }", digitBound, "N = max(1, count)"},
 	} {
 		declaration := findResult(t, report, digitFile, analysis.TargetFunction, want.declaration)
 		loop := findResult(t, report, digitFile, analysis.TargetStatement, want.loop)
@@ -231,6 +242,7 @@ func TestDigitLoopRefusalsStayUnknown(t *testing.T) {
 		"func ShiftSum", "func ShiftGuard", "func ShiftOrder", "func ShiftTwo",
 		"func ShiftOther", "func Shifted", "func ShiftTyped", "func ShiftExtra", "func ShiftBroken",
 		"func ShiftShadow", "func ShiftConstOne", "func ShiftForeignSource", "func ShiftLeft",
+		"func VarInitialized", "func VarNonInt",
 	} {
 		result := findResult(t, report, digitFile, analysis.TargetFunction, anchor)
 		if result == nil {

@@ -1728,6 +1728,13 @@ func Depth(n int) int {
 		"wrong guard":          change("n > 1", "count > 1"),
 		"wrong divisor":        change("n /= 2", "n /= 3"),
 		"wrong operand":        change("n /= 2", "n = count / 2"),
+		// The bare `var count int` prelude is admitted, so a near miss has to fail one
+		// of its own checks. The last case converts on the way out, which keeps the
+		// fixture well typed so the refusal rests on the counter's type alone.
+		"var with an initializer": change("count := 0", "var count int = 0"),
+		"var group":               change("count := 0", "var count, spare int; _ = spare"),
+		"var of another type": strings.Replace(change("count := 0", "var count int32"),
+			"return count", "return int(count)", 1),
 	}
 	for name, src := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -1818,6 +1825,11 @@ func TestHalvingDeclarationStatesConstantLogicalSpace(t *testing.T) {
 		},
 		"the counter form": {
 			decl:        "func Halves(n int) int { steps := 0; for n > 1 { n /= 2; steps++ }; return steps }",
+			declaration: "func Halves",
+			reuse:       halvingCounterReuse,
+		},
+		"the counter form declared with a bare var": {
+			decl:        "func Halves(n int) int { var steps int; for n > 1 { n /= 2; steps++ }; return steps }",
 			declaration: "func Halves",
 			reuse:       halvingCounterReuse,
 		},

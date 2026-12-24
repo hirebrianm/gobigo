@@ -16,9 +16,9 @@ import (
 // scalar operation the rules also bound — with at most one ordinary return, and only
 // as the body's last statement, handing back only the operands the same allowlist
 // admits. One plain `var total int` declaration ahead of a proved linear range is the
-// one exception: it is the zeroed accumulator of a sum, and the rules bound it
-// unconditionally constant. A pair of nested ranges is lifted by the same route, over
-// both of its sizes.
+// one exception: fixed-width storage the rules bound unconditionally constant,
+// summed or not. A pair of nested ranges is lifted by the same route, over both of
+// its sizes.
 //
 // Everything else refuses the lift and the declaration keeps whatever its ordinary
 // composition reports, even where the loop itself has a per-entry result: a second
@@ -46,11 +46,11 @@ func (a *analyzer) composeLoop(declaration *ast.FuncDecl) (classification, bool)
 		return classification{}, false
 	}
 	state := traversal{declaration: declaration, loop: loop, parameter: parameter}
-	// One plain `var total int` ahead of a proved linear range is the zeroed
-	// accumulator of a sum: fixed-width storage the loop adds into, classified
-	// unconditionally constant with real evidence. The exception is that prelude
-	// alone; a group, an explicit initializer, another type, a second statement or
-	// a nested lift keeps the plain allowlist.
+	// One plain `var total int` ahead of a proved linear range is fixed-width
+	// storage classified unconditionally constant with real evidence, whether or not
+	// the loop adds into it. The exception is that prelude alone; a group, an
+	// explicit initializer, another type, a second statement or a nested lift keeps
+	// the plain allowlist.
 	prelude := declaration.Body.List[:index]
 	if len(prelude) == 1 && a.classifyStatement(loop).bound.Growth == GrowthLinear {
 		if _, ok := a.varZeroedLocal(prelude[0], declaration, loop); ok &&

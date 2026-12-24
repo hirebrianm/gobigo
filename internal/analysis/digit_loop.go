@@ -34,7 +34,7 @@ func (a *analyzer) proveDigitLoop(declaration *ast.FuncDecl) (digitProof, bool) 
 		return digitProof{}, false
 	}
 	parameter, ok := a.searchParameter(declaration.Type.Params.List[0])
-	accumulator, fresh := a.zeroedAccumulator(body.List[0], declaration, body.List[1])
+	accumulator, fresh := a.zeroedPrelude(body.List[0], declaration, body.List[1])
 	loop, isLoop := body.List[1].(*ast.ForStmt)
 	if !ok || !fresh || accumulator == parameter || !isLoop || loop.Init != nil || loop.Post != nil {
 		return digitProof{}, false

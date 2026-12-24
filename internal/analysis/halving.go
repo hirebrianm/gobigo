@@ -787,7 +787,7 @@ func (a *analyzer) counterFacts(declaration *ast.FuncDecl) (halvingState, bool) 
 	if !ok {
 		return halvingState{}, false
 	}
-	counter, ok := a.zeroedAccumulator(body[0], declaration, body[1])
+	counter, ok := a.zeroedPrelude(body[0], declaration, body[1])
 	if !ok || !a.returnsAccumulator(body[2], counter) {
 		return halvingState{}, false
 	}

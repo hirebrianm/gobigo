@@ -326,10 +326,7 @@ func (a *analyzer) sumFacts(declaration *ast.FuncDecl) (*Space, bool) {
 	if !ok || len(state.ranged) != 1 {
 		return nil, false
 	}
-	accumulator, ok := a.zeroedAccumulator(body.List[0], declaration, loop)
-	if !ok {
-		accumulator, ok = a.varZeroedLocal(body.List[0], declaration, loop)
-	}
+	accumulator, ok := a.zeroedPrelude(body.List[0], declaration, loop)
 	if !ok || !a.returnsAccumulator(body.List[2], accumulator) {
 		return nil, false
 	}

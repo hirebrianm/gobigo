@@ -62,11 +62,11 @@ For `Halves(9)`, the successive values are 9, 4, 2 and 1. The division and incre
 three times. The guard runs four times. At `n <= 1` only the initial guard runs inside the loop.
 
 The counter form requires a non-generic function with one `int` parameter and one unnamed `int`
-result. A fresh counter starts at zero, advances once each pass alongside the halving and is
-returned directly. The halving step accepts the same four spellings, and the counter accepts the
-one-step increment in any of its spellings: `count++`, `count += 1`, `count = count + 1` or
-`count = 1 + count`. The two body statements may appear in either order; other work prevents this
-proof.
+result. A fresh counter starts at zero, written `steps := 0` or as a bare `var steps int`, advances
+once each pass alongside the halving and is returned directly. The halving step accepts the same
+four spellings, and the counter accepts the one-step increment in any of its spellings: `count++`,
+`count += 1`, `count = count + 1` or `count = 1 + count`. The two body statements may appear in
+either order; other work prevents this proof.
 
 | Operation | Exact count per loop entry | Cumulative time |
 | --- | --- | --- |
@@ -130,10 +130,11 @@ is matched by the checker's own object identity, so a named constant, another va
 shadowed copy falls outside the rule.
 
 The rule also recognizes a count-first bit-length loop, which keeps the same shape as the digit
-form: one `int` parameter, a fresh `int` accumulator, the loop and a direct return of that
-accumulator. It accepts the body `for n > 0 { count++; n >>= 1 }` under any parameter and
-accumulator names and any of the four guard spellings above, with the right shift written
-either as the compound `n >>= 1` or as the plain assignment `n = n >> 1`:
+form: one `int` parameter, a fresh `int` accumulator written `total := 0` or as a bare
+`var total int`, the loop and a direct return of that accumulator. It accepts the body
+`for n > 0 { count++; n >>= 1 }` under any parameter and accumulator names and any of the four
+guard spellings above, with the right shift written either as the compound `n >>= 1` or as the
+plain assignment `n = n >> 1`:
 
 ```go
 package demo

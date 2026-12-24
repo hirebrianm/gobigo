@@ -193,12 +193,12 @@ iteration count. The declaration also states Θ(1) additional and output space p
 covers their rationale. With a constant budget, `gobigo check --max-time=constant count.go`
 exits 2 because work grows with `N`.
 
-- **One counter or sum.** Start at zero and return that variable directly. The loop can use
-  `for range n` or `for i := 0; i < n; i++`, whose post may add one in any of the one-step forms
-  [Fixed-count loops](#fixed-count-loops) admits, or the same strict comparison written the other
-  way around, `for i := 0; n > i; i++`. Its only statement advances the counter by exactly
-  one — `c++`, `c += 1`, `c = c + 1` or `c = 1 + c` — or adds a fresh index with `c += i`.
-  The index sum also works with `for i := range n`.
+- **One counter or sum.** Start at zero, written `c := 0` or as a bare `var c int`, and return
+  that variable directly. The loop can use `for range n` or `for i := 0; i < n; i++`, whose post
+  may add one in any of the one-step forms [Fixed-count loops](#fixed-count-loops) admits, or the
+  same strict comparison written the other way around, `for i := 0; n > i; i++`. Its only
+  statement advances the counter by exactly one — `c++`, `c += 1`, `c = c + 1` or `c = 1 + c` — or
+  adds a fresh index with `c += i`. The index sum also works with `for i := range n`.
 - **A counter that controls the loop.** Replacing `for range n { c++ }` with
   `for c < n { c++ }` gives the same bound; `for n > c { c++ }` is the same strict
   comparison written the other way around, and each of the four one-step forms

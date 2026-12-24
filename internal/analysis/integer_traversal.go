@@ -43,7 +43,7 @@ func (a *analyzer) proveIntegerTraversal(declaration *ast.FuncDecl) (integerProo
 	if !ok {
 		return integerProof{}, false
 	}
-	accumulator, isAccumulator := a.zeroedAccumulator(body[0], declaration, body[1])
+	accumulator, isAccumulator := a.zeroedPrelude(body[0], declaration, body[1])
 	first, second, isPair := a.pairInitialization(body[0])
 	paired := false
 	direction := integerCountUp
