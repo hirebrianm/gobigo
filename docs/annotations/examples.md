@@ -190,6 +190,8 @@ package demo
 // gobigo| Function: Halve
 // gobigo| Input size: N = max(1, n)
 // gobigo| Time: Θ(1 + log₂ N)
+// gobigo| Additional space: Θ(1)
+// gobigo| Output space: Θ(1)
 // gobigo:end:sep
 
 // Halve divides n by two while n is greater than one.
@@ -225,6 +227,9 @@ Reading the example:
 - `Iterations` and `Evaluations` are emitted for the loop alone: exactly `⌊log₂ N⌋` body executions and exactly
   `⌊log₂ N⌋ + 1` condition evaluations per entry into it, each with the mandatory scope qualifier `per execution`.
   They are frequencies, not bounds, and they never become one.
+- The declaration block also carries the two constant storage measures the halving rule proves for that signature —
+  one plain `int` parameter and one unnamed plain `int` result returned explicitly — and no statement inside the
+  declaration carries one. See [declaration storage for the halving loops](../analysis/storage.md#declaration-storage-for-the-halving-loops).
 - The bound `Θ(1 + log₂ N)` is proved separately from the counts, from the loop's own two operations: one fixed setup,
   then one condition evaluation and one halving step per body entry, at unit cost for fixed-width integer operations.
   Unit cost is what makes the growth the numeric value the parameter holds and not the length of an encoding of it,

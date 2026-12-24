@@ -581,6 +581,67 @@ func TestExplainKeepsPairedTraversalStorageOnTheDeclaration(t *testing.T) {
 	}
 }
 
+// halvingStorageFixture is the plain halving loop beside its counter form.
+const halvingStorageFixture = `package demo
+
+// Halve divides n by two while n is greater than one.
+func Halve(n int) int {
+	for n > 1 {
+		n /= 2
+	}
+	return n
+}
+
+// Halves counts the halvings of n.
+func Halves(n int) int {
+	steps := 0
+	for n > 1 {
+		n /= 2
+		steps++
+	}
+	return steps
+}
+`
+
+// TestExplainKeepsHalvingStorageOnTheDeclaration covers both halving forms' storage:
+// each declaration alone states the two constant measures and the clause naming the
+// locals its own shape holds, while the loop, its guard and the body statements keep the
+// bounds and cumulative figures they already state and claim no storage of their own.
+func TestExplainKeepsHalvingStorageOnTheDeclaration(t *testing.T) {
+	workspace(t, map[string]string{"demo.go": halvingStorageFixture})
+	stdout, stderr, code := execute(t, "explain", "demo.go")
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	for _, want := range []struct{ entry, clause, absent string }{
+		{"func Halve,", "every halving reuses that same fixed-width int parameter in place", "counter"},
+		{"func Halves,", "every pass reuses that same fixed-width int parameter and counter in place",
+			"integer literal"},
+	} {
+		block := entryOf(t, stdout, want.entry)
+		flat := flatten(block)
+		for _, phrase := range []string{"additional space: Θ(1) per invocation",
+			"output space: Θ(1) per invocation", "space evidence:", want.clause} {
+			if !strings.Contains(flat, phrase) {
+				t.Errorf("%s does not state %q:\n%s", want.entry, phrase, block)
+			}
+		}
+		if strings.Contains(flat, want.absent) {
+			t.Errorf("%s states %q, which its own shape does not hold:\n%s", want.entry, want.absent, block)
+		}
+	}
+	// The plain form's loop and its halving statement keep their own figures and state
+	// no storage.
+	for _, line := range []struct{ source, anchor string }{
+		{halvingStorageFixture, "for n > 1 {"}, {halvingStorageFixture, "n /= 2"},
+	} {
+		heading := fmt.Sprintf("statement, line %d:", lineOf(t, line.source, line.anchor))
+		if block := entryOf(t, stdout, heading); strings.Contains(block, "space") {
+			t.Errorf("%s states a storage measure:\n%s", heading, block)
+		}
+	}
+}
+
 // fieldLabels returns the labels a block states, in the order the block states them,
 // as one comma-separated list. Continuation lines are not fields, so they carry no
 // label of their own.

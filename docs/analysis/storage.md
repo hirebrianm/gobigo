@@ -67,6 +67,27 @@ no total, stack, cumulative allocation or per-loop storage, and no statement ins
 declaration carries a storage measure. These rules state no storage record for a near miss of
 their shape; another rule may still prove a bound for the same declaration.
 
+## Declaration storage for the halving loops
+
+The [plain halving loop](recursion.md#halving-an-integer) and its
+[counter form](recursion.md#halving-an-integer) each prove Θ(1 + log₂ N) time and, separately, the logical storage of
+one invocation of the declaration. `analyze`, `explain` and the annotation summary show two measures for each, both
+`Θ(1)`.
+
+- **Additional space** is Θ(1): one logical call frame, the fixed-width `int` locals the loop reuses in place — the
+  parameter for the plain form, the parameter and the counter for the form that counts steps — and the bounded scalar
+  temporaries the guard and the halving step evaluate.
+- **Output space** is Θ(1): the declaration returns one fixed-width `int`, which for the plain form is the parameter
+  it halved or an integer literal, and for the form that counts steps is the counter it returns.
+
+Both measures are established and unconditional, and these rules prove them from the declaration shape independently
+of the time bound. The guard admits zero passes for `n <= 1` and the largest `int` still fits the frame, so neither
+adds storage. The plain form states its record only where the declaration takes one plain `int` parameter and returns
+one unnamed plain `int` through an explicit closing return; the counter form's shape already requires that signature.
+A second parameter, a method, a named or absent result, a wider type and a body with no closing return still keep the
+time bound the rules prove and state no storage figure. As for the doubling loop, the record states no total, stack,
+cumulative allocation or per-loop storage, and no statement inside the declaration carries a storage measure.
+
 ## Declaration storage for the integer traversal loops
 
 The [loops over an integer parameter](loops.md#loops-over-an-integer-parameter) forms — one counter or

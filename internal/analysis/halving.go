@@ -460,12 +460,14 @@ func (a *analyzer) composeHalving(declaration *ast.FuncDecl) (classification, bo
 	// The loop is the body's first statement, so nothing precedes it that could change
 	// the parameter. What may follow is nothing at all, or the one closing return.
 	rest := body[1:]
+	returned := false
 	if last := len(rest) - 1; last >= 0 {
 		if closing, ok := rest[last].(*ast.ReturnStmt); ok {
 			if !a.halvingReturnIsAllowed(closing, state.parameter) ||
 				!constantPerExecution(a.classifyStatement(closing)) {
 				return classification{}, false
 			}
+			returned = true
 			rest = rest[:last]
 		}
 	}
@@ -473,12 +475,27 @@ func (a *analyzer) composeHalving(declaration *ast.FuncDecl) (classification, bo
 		return classification{}, false
 	}
 	dimension := state.fact.Dimension
-	return logarithmic(
+	classified := logarithmic(
 		halvingDeclarationEvidence(),
 		dimension,
 		halvingDeclarationReason(dimension),
-	), true
+	)
+	// The storage claim is narrower than the time lift: only the signature the two
+	// constant measures were proved against, over the explicit closing return above.
+	if returned && a.integerSignature(declaration) {
+		classified.space = fixedLocalSpace(halvingReuseFact)
+	}
+	return classified, true
 }
+
+// The two clauses this rule adds to the shared storage facts, worded apart so each form
+// names only the locals its own shape holds.
+const (
+	halvingReuseFact = "every halving reuses that same fixed-width int parameter in place, and the closing " +
+		"return hands back that parameter or an integer literal, so no pass adds storage"
+	halvingCounterReuseFact = "every pass reuses that same fixed-width int parameter and counter in place, " +
+		"so no pass adds storage"
+)
 
 // halvingReturnIsAllowed reports whether one closing return hands back the loop's own
 // integer parameter or an integer literal, and nothing else.
@@ -860,7 +877,11 @@ func (a *analyzer) composeCounterHalving(declaration *ast.FuncDecl) (classificat
 		return classification{}, false
 	}
 	dimension := state.fact.Dimension
-	return logarithmic(counterDeclarationEvidence(), dimension, counterDeclarationReason(dimension)), true
+	// The counter facts already require that plain int signature with its explicit
+	// counter return, so both constant measures are proved for it.
+	classified := logarithmic(counterDeclarationEvidence(), dimension, counterDeclarationReason(dimension))
+	classified.space = fixedLocalSpace(halvingCounterReuseFact)
+	return classified, true
 }
 
 func (a *analyzer) counterCostsEstablished(state halvingState) bool {

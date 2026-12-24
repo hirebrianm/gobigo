@@ -976,6 +976,13 @@ func Halve(n int) int {
 				t.Errorf("%s reports a constant bound for a body holding a growing loop: %s", name,
 					describeBound(*declaration))
 			}
+			// A shape the lift refuses states no storage record either.
+			for _, result := range report.Results {
+				if result.Space != nil {
+					t.Errorf("%s: the %s result %q states a storage record %+v this shape does not prove",
+						name, result.Kind, result.Name, *result.Space)
+				}
+			}
 		})
 	}
 }
@@ -1688,6 +1695,13 @@ func Depth(n int) int {
 			if declaration := onlyFunction(t, report); declaration.Time.Growth == analysis.GrowthLogarithmic {
 				t.Errorf("%s lifts a logarithmic bound: %s", name, describeBound(*declaration))
 			}
+			// A near miss of the counter shape states no storage record either.
+			for _, result := range report.Results {
+				if result.Space != nil {
+					t.Errorf("%s: the %s result %q states a storage record %+v this shape does not prove",
+						name, result.Kind, result.Name, *result.Space)
+				}
+			}
 		})
 	}
 }
@@ -1714,6 +1728,108 @@ func Depth(n int) int {
 	}
 	if !strings.Contains(sibling.Reason, "could not prove this loop's total cost") {
 		t.Errorf("reason %q does not name the ordinary unknown for a loop", sibling.Reason)
+	}
+}
+
+// The two clauses the halving rule adds to the shared storage facts, worded apart so
+// each form names only the locals its own shape holds.
+const (
+	halvingPlainReuse   = "every halving reuses that same fixed-width int parameter in place"
+	halvingCounterReuse = "every pass reuses that same fixed-width int parameter and counter in place"
+)
+
+// TestHalvingDeclarationStatesConstantLogicalSpace covers the two constant storage
+// measures each halving shape states for its own declaration, and the shapes that keep
+// the lifted time bound without stating one.
+//
+// Reasoning: each pass updates the declaration's own fixed-width locals in place, and
+// the closing return hands back the parameter, an integer literal, or — in the counting
+// form — the counter, so the result is one fixed-width scalar. An entry the guard
+// admits zero times changes the counts and the work, never the storage. The storage
+// claim is the narrower one, so a signature or result it was not proved against keeps
+// the time bound and states no record.
+func TestHalvingDeclarationStatesConstantLogicalSpace(t *testing.T) {
+	states := map[string]struct{ decl, declaration, reuse string }{
+		"the plain form": {
+			decl:        "func Halve(n int) int { for n > 1 { n /= 2 }; return n }",
+			declaration: "func Halve", reuse: halvingPlainReuse,
+		},
+		"the shift spelling": {
+			decl:        "func Halve(n int) int { for n > 1 { n >>= 1 }; return n }",
+			declaration: "func Halve", reuse: halvingPlainReuse,
+		},
+		"a closing return of an integer literal": {
+			decl:        "func Halve(n int) int { for n > 1 { n /= 2 }; return 1 }",
+			declaration: "func Halve", reuse: halvingPlainReuse,
+		},
+		"a threshold whose body may run zero times": {
+			decl:        "func Halve(n int) int { for n >= 2 { n /= 2 }; return n }",
+			declaration: "func Halve", reuse: halvingPlainReuse,
+		},
+		"the counter form": {
+			decl:        "func Halves(n int) int { steps := 0; for n > 1 { n /= 2; steps++ }; return steps }",
+			declaration: "func Halves",
+			reuse:       halvingCounterReuse,
+		},
+	}
+	for name, testCase := range states {
+		t.Run(name, func(t *testing.T) {
+			report, _ := analyzeSource(t, "package demo\n\n"+testCase.decl)
+			declaration := onlyFunction(t, report)
+			if declaration.Time.Growth != analysis.GrowthLogarithmic {
+				t.Fatalf("%s: growth %d (%s), want the logarithmic class", name, declaration.Time.Growth,
+					describeBound(*declaration))
+			}
+			requireLoopReuseSpace(t, testCase.declaration, declaration.Space, testCase.reuse)
+			// The record names the locals this shape holds and nothing the other form's.
+			joined := strings.Join(declaration.Space.Evidence, "\n")
+			if testCase.reuse == halvingCounterReuse && strings.Contains(joined, "integer literal") {
+				t.Errorf("%s: the counter form's clause describes a return of a literal: %q", name, joined)
+			}
+			if testCase.reuse == halvingPlainReuse && strings.Contains(joined, "counter") {
+				t.Errorf("%s: the plain form's clause names a counter the shape does not hold: %q", name, joined)
+			}
+			// The record belongs to the invocation of the declaration alone.
+			withoutSpace := *declaration
+			withoutSpace.Space = nil
+			if carriesAForeignFact(withoutSpace) {
+				t.Errorf("%s: the declaration carries a fact this proof does not establish: halving=%v "+
+					"trips=%v cumulative=%v", name, declaration.Halving, declaration.Trips, declaration.Cumulative)
+			}
+			for _, result := range report.Results {
+				if result.Target != declaration.Target && result.Space != nil {
+					t.Errorf("%s: the result at %v carries a storage record %+v the proof attaches to the "+
+						"declaration alone", name, result.Target.Range.Start, *result.Space)
+				}
+			}
+		})
+	}
+
+	// Each of these lifts the same logarithmic time bound and holds too little of the
+	// shape for the storage claim.
+	timeOnly := map[string]string{
+		"a second parameter": "func Halve(n int, m int) int { for n > 1 { n /= 2 }; return n }",
+		"a named result":     "func Halve(n int) (result int) { for n > 1 { n /= 2 }; return n }",
+		"a receiver": "type box struct{ limit int }\n\n" +
+			"func (b *box) Halve(n int) int { for n > 1 { n /= 2 }; return n }",
+		"a parameter wider than plain int": "func Halve(n uint64) uint64 { for n > 1 { n /= 2 }; return n }",
+		"no closing return":                "func Halve(n int) { for n > 1 { n /= 2 } }",
+	}
+	for name, decl := range timeOnly {
+		t.Run(name, func(t *testing.T) {
+			report, _ := analyzeSource(t, "package demo\n\n"+decl)
+			declaration := onlyFunction(t, report)
+			if declaration.Time.Growth != analysis.GrowthLogarithmic {
+				t.Fatalf("%s: growth %d (%s), want the lifted logarithmic time bound", name,
+					declaration.Time.Growth, describeBound(*declaration))
+			}
+			for _, result := range report.Results {
+				if result.Space != nil {
+					t.Errorf("%s: the %s result %q states a storage record %+v this shape does not prove",
+						name, result.Kind, result.Name, *result.Space)
+				}
+			}
+		})
 	}
 }
 

@@ -221,8 +221,9 @@ bound above already names.
 
 The following `gobigo explain` output covers one halving loop, whose shape the proof and its narrow lift are
 stated for: the loop is the declaration's first statement and the closing return hands back the same parameter, so
-the declaration and the loop both report the proved logarithmic bound, the loop's line carries the two exact counts
-beside it, and the loop's two operations each carry the work they perform over one entry into it:
+the declaration and the loop both report the proved logarithmic bound, the declaration also states the two constant
+storage measures this shape proves, the loop's line carries the two exact counts beside it, and the loop's two
+operations each carry the work they perform over one entry into it:
 
 ```go
 // Halve divides n by two while n is greater than one.
@@ -257,6 +258,14 @@ func Halve(n int) int {
         unit cost is assumed for fixed-width integer operations, so the growth is in the
         numeric value the parameter holds and not in the length of an encoding of it,
         and a particular fixed-width Go type's range is finite
+    additional space: Θ(1) per invocation
+    output space: Θ(1) per invocation
+    space evidence:
+        a fixed logical call frame plus fixed-width locals, excluding inputs and results
+        one fixed-width scalar returned
+        every halving reuses that same fixed-width int parameter in place, and the
+        closing return hands back that parameter or an integer literal, so no pass adds
+        storage
     statement, line 5:2: Θ(1 + log₂ N)
       the inclusive cost of this halving loop is Θ(1 + log₂ N): one fixed setup, then
       one condition evaluation and one halving step per body entry, both at unit cost,
@@ -308,6 +317,12 @@ func Halve(n int) int {
 
 Here the loop starts with the argument passed to `Halve`, so the loop and the function share one input size.
 A preceding reassignment or a second loop can prevent a function-wide proof while leaving the local proof intact.
+
+The declaration is the only target here carrying a storage measure. Each pass halves the one parameter in place and
+the closing return hands back that parameter or an integer literal, so additional and output space are the two
+constants, proved from the declaration shape independently of the time bound.
+[Declaration storage for the halving loops](analysis/storage.md#declaration-storage-for-the-halving-loops) covers
+the rationale and the shapes that state no storage measure.
 
 For `Halve(8)`, the assignment takes `n` from 8 to 4 to 2 to 1. The fourth comparison ends the loop. For
 `Halve(1)`, only that final comparison runs. This is why the two `cumulative work` lines differ.

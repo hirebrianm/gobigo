@@ -998,6 +998,9 @@ func TestLinearAnnotationsCarrySizeAndCount(t *testing.T) {
 // loop the rules refuse — carries no count and no cumulative work. The loop's condition
 // carries none either, because it is an expression and never a target, and the loop
 // already reports that operation's count as `Evaluations`.
+//
+// The declaration's own summary also carries the two constant storage measures the
+// halving rule proves for that signature.
 func TestHalvingAnnotationsCarrySizeAndBothCounts(t *testing.T) {
 	const src = "package demo\n" +
 		"\n" +
@@ -1027,7 +1030,9 @@ func TestHalvingAnnotationsCarrySizeAndBothCounts(t *testing.T) {
 		{line: 4, block: true, separator: true, fields: [][2]string{
 			{"Function", "Halve"},
 			{"Input size", "N = max(1, n)"},
-			{"Time", "Θ(1 + log₂ N)"}},
+			{"Time", "Θ(1 + log₂ N)"},
+			{"Additional space", "Θ(1)"},
+			{"Output space", "Θ(1)"}},
 		},
 		{line: 5, block: true, separator: false, fields: [][2]string{
 			{"Input size", "N = max(1, n) at loop entry"},
@@ -1072,12 +1077,14 @@ func TestHalvingAnnotationsCarrySizeAndBothCounts(t *testing.T) {
 		want string
 	}{
 		{
-			name: "the declaration summary is a separated block carrying the size",
+			name: "the declaration summary is a separated block carrying the size and the two storage measures",
 			line: 4,
 			want: "// gobigo:begin\n" +
 				"// gobigo| Function: Halve\n" +
 				"// gobigo| Input size: N = max(1, n)\n" +
 				"// gobigo| Time: Θ(1 + log₂ N)\n" +
+				"// gobigo| Additional space: Θ(1)\n" +
+				"// gobigo| Output space: Θ(1)\n" +
 				"// gobigo:end:sep\n",
 		},
 		{

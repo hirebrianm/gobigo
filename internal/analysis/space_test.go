@@ -106,7 +106,9 @@ func TestSpaceShapes(t *testing.T) {
 		{"ill-typed", "func F(x int) int { y:=x+x; return y+\"s\" }"},
 		{"unused local", "func F(x int) int { y:=x+x; return x }"},
 		{"division", "func F(x int) int { return 1/x }"},
-		{"loop", "func F(x int) int { for x>1 { x/=2 }; return x }"},
+		// A proved halving loop with a second parameter: the time rule lifts the bound,
+		// while the storage rule states nothing for a signature it does not cover.
+		{"loop outside the storage shape", "func F(x int, y int) int { for x>1 { x/=2 }; return x }"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

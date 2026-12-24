@@ -125,13 +125,15 @@ level, with the Go indentation shown as spaces and a blank context line shown wi
 ```diff
 --- a/halve.go
 +++ b/halve.go
-@@ -1,9 +1,28 @@
+@@ -1,9 +1,30 @@
  package demo
 
 +// gobigo:begin
 +// gobigo| Function: Halve
 +// gobigo| Input size: N = max(1, n)
 +// gobigo| Time: Θ(1 + log₂ N)
++// gobigo| Additional space: Θ(1)
++// gobigo| Output space: Θ(1)
 +// gobigo:end:sep
 +
  // Halve divides n by two while n is greater than one.
@@ -156,12 +158,14 @@ level, with the Go indentation shown as spaces and a blank context line shown wi
  }
 ```
 
-The declaration block states the input size before the time, and the loop-only block adds both counts after the time,
-with the size as it stands at loop entry. The two counts are exact frequencies with the mandatory scope qualifier —
-never bounds. The halving assignment is a direct statement of that proved body, so it carries the same size, its own
-`Θ(1)`, and the cumulative work of one entry into the loop. The comparison carries none of it, because it is an
-expression and not a target, and the loop already reports its count as `Evaluations`. A declaration the lift refuses
-is annotated with whatever the ordinary composition established for it.
+The declaration block states the input size before the time and, for this signature, the two constant storage
+measures the halving rule proves for the declaration; the loop-only block adds both counts after the time, with the
+size as it stands at loop entry, and no statement inside the declaration carries a storage measure. The two counts
+are exact frequencies with the mandatory scope qualifier — never bounds. The halving assignment is a direct
+statement of that proved body, so it carries the same size, its own `Θ(1)`, and the cumulative work of one entry into
+the loop. The comparison carries none of it, because it is an expression and not a target, and the loop already
+reports its count as `Evaluations`. A declaration the lift refuses is annotated with whatever the ordinary
+composition established for it.
 
 ## Nested ranges
 

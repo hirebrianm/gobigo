@@ -37,6 +37,12 @@ For the single-statement loop, the function inherits the loop's time when the lo
 and the only following work is an optional return of that parameter or an integer literal.
 See the [worked report](../analysis-report.md#halving-an-integer).
 
+The declaration that lifts that bound also states two constant storage measures when it takes one plain `int`
+parameter and returns one unnamed plain `int` explicitly: both are `Θ(1)` per invocation, because every pass halves
+the one parameter in place and the closing return hands back that parameter or an integer literal. A second parameter,
+a method, a named or absent result and a wider type keep that time bound and state no storage measure.
+[Declaration storage for the halving loops](storage.md#declaration-storage-for-the-halving-loops) covers the details.
+
 A second form counts the steps. Save this example as `halves.go` and run `gobigo explain halves.go`.
 
 ```go
@@ -68,8 +74,9 @@ may appear in either order; other work prevents this proof.
 
 `Result.Halving` holds the counts. Each operation must also have established constant cost.
 With that evidence the loop takes `Θ(1 + log₂ N)` per entry. A matching function takes the same
-time per call and exceeds a constant budget. Growth is in the numeric value of the input under
-the fixed-width integer cost model.
+time per call and exceeds a constant budget, and it states the same two `Θ(1)` storage measures
+per invocation, its passes reusing the parameter and the counter in place. Growth is in the
+numeric value of the input under the fixed-width integer cost model.
 
 `Result.Cumulative` reports work over one loop entry, excluding setup. Statement annotations show
 `Cumulative time` and `Executions` for each body statement. The guard's cumulative time appears
