@@ -257,8 +257,9 @@ func (a *analyzer) integerLoop(loop ast.Stmt, parameter, accumulator *types.Var)
 // counterStep reports whether one statement is the counter's increment spelled
 // n++, n += 1, n = n + 1 or n = 1 + n. Both operands and the written object are
 // matched by identity, so a statement writing some other variable is refused even
-// where its operands name the counter. The rune count and the integer traversal share
-// it because both proofs need the one step to advance the counter by exactly one.
+// where its operands name the counter. The rune count, the integer traversal, the
+// halving counter and the digit and bit-length counts share it because all of those
+// proofs need the one step to advance the counter by exactly one.
 func (a *analyzer) counterStep(statement ast.Stmt, counter *types.Var) bool {
 	switch step := statement.(type) {
 	case *ast.IncDecStmt:

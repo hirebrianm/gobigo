@@ -1433,10 +1433,11 @@ func Halve(N int) int {
 
 func TestCounterHalvingLoopIsProved(t *testing.T) {
 	cases := map[string]struct {
-		src    string
-		body   string
-		name   string
-		symbol string
+		src       string
+		body      string
+		name      string
+		symbol    string
+		increment string
 	}{
 		"the divide-assign spelling": {
 			src: `package demo
@@ -1550,6 +1551,48 @@ func Depth(n int) int {
 `,
 			body: "n = n >> 1", name: "n", symbol: "N",
 		},
+		"the add-assign increment": {
+			src: `package demo
+
+func Depth(n int) int {
+	count := 0
+	for n > 1 {
+		n /= 2
+		count += 1
+	}
+	return count
+}
+`,
+			body: "n /= 2", name: "n", symbol: "N", increment: "count += 1",
+		},
+		"the sum increment, halved first": {
+			src: `package demo
+
+func Depth(n int) int {
+	count := 0
+	for n > 1 {
+		n >>= 1
+		count = count + 1
+	}
+	return count
+}
+`,
+			body: "n >>= 1", name: "n", symbol: "N", increment: "count = count + 1",
+		},
+		"the reversed sum, incremented first": {
+			src: `package demo
+
+func Depth(n int) int {
+	steps := 0
+	for n > 1 {
+		steps = 1 + steps
+		n >>= 1
+	}
+	return steps
+}
+`,
+			body: "n >>= 1", name: "n", symbol: "N", increment: "steps = 1 + steps",
+		},
 		"a parameter that already owns the symbol": {
 			src: `package demo
 
@@ -1616,7 +1659,11 @@ func Depth(N int) int {
 			// increment each exactly as often as the body ran.
 			guard := findResult(t, report, testCase.src, analysis.TargetExpression, testCase.name+" > 1")
 			halving := findResult(t, report, testCase.src, analysis.TargetStatement, testCase.body)
-			increment := findResult(t, report, testCase.src, analysis.TargetStatement, "count++")
+			incrementText := testCase.increment
+			if incrementText == "" {
+				incrementText = "count++"
+			}
+			increment := findResult(t, report, testCase.src, analysis.TargetStatement, incrementText)
 			if guard == nil || halving == nil || increment == nil {
 				t.Fatalf("the loop's operations are not all reported: guard %v halving %v increment %v",
 					guard != nil, halving != nil, increment != nil)
@@ -1657,7 +1704,10 @@ func Depth(n int) int {
 	cases := map[string]string{
 		"nonzero start":        change("count := 0", "count := 1"),
 		"decrement":            change("count++", "count--"),
-		"addition":             change("count++", "count += 1"),
+		"stride two":           change("count++", "count += 2"),
+		"summed by two":        change("count++", "count = count + 2"),
+		"summed with itself":   change("count++", "count = count + count"),
+		"two increments":       change("count++", "count++; count++"),
 		"wrong target first":   change("n /= 2\n\t\tcount++", "n++\n\t\tn /= 2"),
 		"wrong halving step":   change("n /= 2\n\t\tcount++", "count++\n\t\tn /= 3"),
 		"wrong increment":      change("count++", "n++"),

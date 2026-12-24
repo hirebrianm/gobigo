@@ -63,8 +63,10 @@ three times. The guard runs four times. At `n <= 1` only the initial guard runs 
 
 The counter form requires a non-generic function with one `int` parameter and one unnamed `int`
 result. A fresh counter starts at zero, advances once each pass alongside the halving and is
-returned directly. The halving step accepts the same four spellings, and the two body statements
-may appear in either order; other work prevents this proof.
+returned directly. The halving step accepts the same four spellings, and the counter accepts the
+one-step increment in any of its spellings: `count++`, `count += 1`, `count = count + 1` or
+`count = 1 + count`. The two body statements may appear in either order; other work prevents this
+proof.
 
 | Operation | Exact count per loop entry | Cumulative time |
 | --- | --- | --- |
@@ -113,9 +115,10 @@ digits.go
 The same bound holds per loop entry. The base changes the logarithm by a constant factor.
 Zero and negative inputs still pay for one guard check.
 
-Replace the addition with `total++` to count passes. The divisor must be a decimal literal
-from 2 through 36 without separators or leading zeros, and the division may be written
-either as the compound `n /= K` or as the plain assignment `n = n / K` with the same
+Replace the addition with a count that advances by one to count passes: `total++`, `total += 1`,
+`total = total + 1` or `total = 1 + total`, and the count stays first in the body. The divisor
+must be a decimal literal from 2 through 36 without separators or leading zeros, and the division
+may be written either as the compound `n /= K` or as the plain assignment `n = n / K` with the same
 parameter as both target and dividend. For a sum, the remainder must use that same base.
 The guard, both updates and the return must refer to the original parameter
 and local accumulator as shown. This rule makes no exact halving or pass count claim.
@@ -148,7 +151,7 @@ func BitLength(n int) int {
 The shift must move the same parameter right by the bare literal 1, written either as the compound
 `n >>= 1` or as the assignment `n = n >> 1`; `n >>= 2`, a left shift, a shift of a different object,
 a named constant and a shadowed copy of the parameter fall outside this rule, as does a counter
-advanced by a sum such as `count += n % 2` instead of a bare `count++`. The body never
+advanced by a sum such as `count += n % 2` instead of one of the one-step counts above. The body never
 runs for `n <= 0` and runs exactly once at `n = 1`, unlike the exact-halving guard `n > 1` above,
 which runs zero times at one; `n = 2` and `n = 3` each run twice and `n = 4` runs three times,
 because a positive one-bit shift strictly decreases toward zero. GoBigO proves Θ(1 + log₂ N) per

@@ -94,7 +94,7 @@ func (a *analyzer) digitLoop(loop *ast.ForStmt, parameter, accumulator *types.Va
 	var form digitForm
 	if a.shiftStep(loop.Body.List[1], parameter) {
 		form.rightShift = true
-		if !a.digitCountStep(loop.Body.List[0], accumulator) {
+		if !a.counterStep(loop.Body.List[0], accumulator) {
 			return digitForm{}, false
 		}
 	} else {
@@ -112,9 +112,10 @@ func (a *analyzer) digitLoop(loop *ast.ForStmt, parameter, accumulator *types.Va
 	return form, true
 }
 
-// digitStep accepts either a count or a sum of the discarded digits.
+// digitStep accepts either a count — the shared counter step in any of its spellings,
+// always first — or a sum of the discarded digits.
 func (a *analyzer) digitStep(statement ast.Stmt, parameter, accumulator *types.Var, radix string) bool {
-	if a.digitCountStep(statement, accumulator) {
+	if a.counterStep(statement, accumulator) {
 		return true
 	}
 	assign, ok := statement.(*ast.AssignStmt)
@@ -128,12 +129,6 @@ func (a *analyzer) digitStep(statement ast.Stmt, parameter, accumulator *types.V
 	}
 	divisor, ok := digitRadix(operation.Y)
 	return ok && divisor == radix
-}
-
-// digitCountStep accepts only the bare increment that counts passes, never a sum.
-func (a *analyzer) digitCountStep(statement ast.Stmt, accumulator *types.Var) bool {
-	increment, ok := statement.(*ast.IncDecStmt)
-	return ok && increment.Tok == token.INC && a.objectOf(increment.X) == accumulator
 }
 
 // shiftStep accepts only the parameter's own right shift by the bare literal one, written

@@ -814,11 +814,12 @@ func (a *analyzer) counterFacts(declaration *ast.FuncDecl) (halvingState, bool) 
 // the declaration's own counter, one of each and nothing else, and names the halving
 // step's operation.
 //
-// The two statements are selected locally by their own node kind and the AST is only
-// read, never reordered: either may come first, because the two writes are exact and
-// independent — one halves the guarded parameter and the other writes the declaration's
-// own counter, a distinct object that never feeds the halving or the guard — and each
-// runs once every successful pass, so neither order changes the counts.
+// The increment is the shared counter step in any of its spellings, matched by object
+// identity, and the halving step is the parameter's own: the two writes are exact and
+// independent, one halving the guarded parameter and the other advancing a distinct
+// object that never feeds the halving or the guard, and each runs once every successful
+// pass. Either statement may come first, because the AST is only read, never reordered,
+// so neither order changes the counts.
 func (a *analyzer) counterBody(body *ast.BlockStmt, parameter, counter *types.Var,
 	declaration *ast.FuncDecl) (halvingOperation, bool) {
 	if len(body.List) != 2 {
@@ -827,8 +828,8 @@ func (a *analyzer) counterBody(body *ast.BlockStmt, parameter, counter *types.Va
 	var operation halvingOperation
 	var halving, increment bool
 	for _, statement := range body.List {
-		if step, ok := statement.(*ast.IncDecStmt); ok {
-			if increment || step.Tok != token.INC || a.objectOf(step.X) != counter {
+		if a.counterStep(statement, counter) {
+			if increment {
 				return halvingOperation{}, false
 			}
 			increment = true
