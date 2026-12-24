@@ -72,17 +72,33 @@ func twice(value int) int { return value }
 				if got := describeBound(*result); got != tt.want {
 					t.Errorf("%v: got %s, want %s (%s)", result.Kind, got, tt.want, result.Reason)
 				}
-				if tt.want == boundUnknown {
-					continue
+				// The declaration's storage record is its one expected fact, checked below.
+				scoped := *result
+				scoped.Space = nil
+				if tt.want != boundUnknown {
+					symbol := "N"
+					if tt.limit == "N" {
+						symbol = "M"
+					}
+					wantSize := symbol + " = max(0, " + tt.limit + ")"
+					if bound := result.Time; bound.Dimension.Definition != wantSize ||
+						len(bound.Assumptions) > 0 || len(bound.Evidence) == 0 || carriesAForeignFact(scoped) {
+						t.Errorf("%v: expected only unconditional time in %s, got %+v",
+							result.Kind, wantSize, result)
+					}
 				}
-				symbol := "N"
-				if tt.limit == "N" {
-					symbol = "M"
+			}
+			switch {
+			case tt.want == boundUnknown:
+				if fn.Space != nil || loop.Space != nil {
+					t.Errorf("%s: a refused shape states storage: fn=%v loop=%v", tt.name, fn.Space, loop.Space)
 				}
-				wantSize := symbol + " = max(0, " + tt.limit + ")"
-				if bound := result.Time; bound.Dimension.Definition != wantSize || len(bound.Assumptions) > 0 ||
-					len(bound.Evidence) == 0 || carriesAForeignFact(*result) {
-					t.Errorf("%v: expected only unconditional time in %s, got %+v", result.Kind, wantSize, result)
+			case fn.Space == nil:
+				t.Errorf("%s: the declaration states no storage record", tt.name)
+			default:
+				requireLoopReuseSpace(t, tt.name, fn.Space, integerPairReuse)
+				if loop.Space != nil {
+					t.Errorf("%s: the loop carries a storage record the declaration alone states", tt.name)
 				}
 			}
 			if tt.want != boundUnknown {

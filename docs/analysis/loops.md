@@ -178,8 +178,10 @@ but the function still initializes and returns the counter. The size measures th
 integer. A parameter named `N` uses `M` for its size. Here `max` is mathematical notation.
 
 GoBigO recognizes these forms in a non-generic function with one `int` parameter and one
-unnamed `int` result. It reports time for the loop and the function. There is no separate
-iteration count or space estimate. With a constant budget, `gobigo check --max-time=constant count.go`
+unnamed `int` result. It reports time for the loop and the function, and there is no separate
+iteration count. The declaration also states Θ(1) additional and output space per invocation;
+[declaration storage for the integer traversal loops](storage.md#declaration-storage-for-the-integer-traversal-loops)
+covers their rationale. With a constant budget, `gobigo check --max-time=constant count.go`
 exits 2 because work grows with `N`.
 
 - **One counter or sum.** Start at zero and return that variable directly. The loop can use
@@ -219,7 +221,10 @@ not part of the body's work. The statement keeps its `Θ(1)` bound, and the cumu
 figure is that cost taken over the count rather than a replacement for it. For
 `Count(0)` and `Count(-5)` the statement executes zero times and performs zero
 cumulative work, while the function still takes `Θ(1 + N)`. The traversal states no
-separate iteration count and no space estimate.
+separate iteration count. The declaration states the two constant storage measures
+described in [declaration storage for the integer traversal
+loops](storage.md#declaration-storage-for-the-integer-traversal-loops), and no statement inside it
+carries one.
 
 The condition expression of each proved form written as a `for` statement carries its
 own `cumulative work` record in `explain` as well, and only that explicit condition

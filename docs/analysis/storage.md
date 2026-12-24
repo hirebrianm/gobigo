@@ -67,6 +67,25 @@ no total, stack, cumulative allocation or per-loop storage, and no statement ins
 declaration carries a storage measure. These rules state no storage record for a near miss of
 their shape; another rule may still prove a bound for the same declaration.
 
+## Declaration storage for the integer traversal loops
+
+The [loops over an integer parameter](loops.md#loops-over-an-integer-parameter) forms — one counter or
+sum, a counter that controls the loop, and two running values — each prove Θ(1 + N) time and,
+separately, the logical storage of one invocation of the declaration. `analyze`, `explain` and the
+annotation summary show two measures for each, both `Θ(1)`.
+
+- **Additional space** is Θ(1): one logical call frame, the fixed-width `int` locals the traversal
+  updates in place — the counter or sum, the loop's own index where the header declares one, or the
+  two running values — and the bounded scalar temporaries the guard and the updates evaluate.
+- **Output space** is Θ(1): the declaration returns one of those `int` locals.
+
+Both measures are established and unconditional, and this rule proves them from the declaration shape
+independently of the time bound. The number of passes changes with the input, but the same fixed set of
+variables suffices throughout, so neither a nonpositive limit nor the largest `int` adds storage. As for
+the doubling loop, the record states no total, stack, cumulative allocation or per-loop storage, and no
+statement inside the declaration carries a storage measure. A near miss of these shapes states nothing;
+another rule may still prove a bound for the same declaration.
+
 ## Total space for the canonical slice sum
 
 The supported function takes one `[]int`, initializes

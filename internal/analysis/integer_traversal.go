@@ -50,18 +50,32 @@ func (a *analyzer) proveIntegerTraversal(declaration *ast.FuncDecl) (integerProo
 	return integerProof{loop: body[1], dimension: integerDimension(parameter), paired: paired}, true
 }
 
+// The verified shape also states the declaration's logical storage, proved separately
+// from the time bound and attached to the declaration's own classification; the loop
+// statement carries no storage measure.
 func (a *analyzer) composeIntegerTraversal(declaration *ast.FuncDecl) (classification, bool) {
 	proof, ok := a.proveIntegerTraversal(declaration)
 	if !ok {
 		return classification{}, false
 	}
 	if proof.paired {
-		return linear(integerPairDeclarationEvidence(proof.dimension), proof.dimension,
-			integerPairDeclarationReason(proof.dimension)), true
+		classified := linear(integerPairDeclarationEvidence(proof.dimension), proof.dimension,
+			integerPairDeclarationReason(proof.dimension))
+		classified.space = fixedLocalSpace(integerPairReuseFact)
+		return classified, true
 	}
-	return linear(integerDeclarationEvidence(proof.dimension), proof.dimension,
-		integerDeclarationReason(proof.dimension)), true
+	classified := linear(integerDeclarationEvidence(proof.dimension), proof.dimension,
+		integerDeclarationReason(proof.dimension))
+	classified.space = fixedLocalSpace(integerReuseFact)
+	return classified, true
 }
+
+// The two clauses each form adds to the shared storage facts, worded apart so the
+// single-accumulator evidence never describes the paired form.
+const (
+	integerReuseFact     = "every pass reuses that same fixed-width int accumulator in place, so no pass adds storage"
+	integerPairReuseFact = "every pass reuses those same two fixed-width int locals in place, so no pass adds storage"
+)
 
 // Both variables must be fresh. A parameter reused in a short declaration
 // retains its original position and could change the loop limit.

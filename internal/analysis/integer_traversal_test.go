@@ -13,6 +13,10 @@ import (
 const (
 	traversalBound = "Θ(1 + N)/established"
 	occupiedBound  = "Θ(1 + M)/established"
+
+	// The substrings each form's storage evidence names for its reused locals.
+	integerReuse     = "reuses that same fixed-width int accumulator in place"
+	integerPairReuse = "reuses those same two fixed-width int locals in place"
 )
 
 // integerTraversalFile holds one fixture per supported and refused shape of the whole
@@ -67,6 +71,7 @@ func Assigned(n int) int { c := 0; for other = range n { c += other }; return c 
 func BadIndex(n int) int { c := 0; for range n { c += 1 }; return c }
 func Rebound(n int) int { c := 0; for n := 0; n < n; n++ { c++ }; return c }
 func Literal(n int) int { c := 0; for i := 0; i < Max; i++ { c++ }; return c }
+func Escapes(n int) int { c := 0; take := &c; for range n { *take += 1 }; return c }
 
 func ConditionedNoCondition(n int) int { c := 0; for { c++ }; return c }
 func ConditionedWithInit(n int) int { c := 0; for i := 0; i < n; { c++ }; return c }
@@ -133,8 +138,13 @@ func TestIntegerTraversalIsLinearInBothScopes(t *testing.T) {
 				t.Errorf("%s %s: the proof rests on nothing outside the file: %v",
 					expectation.declaration, scope.name, scope.result.Time.Assumptions)
 			}
-			if scope.result.Space != nil {
-				t.Errorf("%s %s: unexpected space measure", expectation.declaration, scope.name)
+			// The declaration states the two constant measures and nothing else; the
+			// loop keeps its own bound and carries no storage measure.
+			if scope.name == "declaration" {
+				requireLoopReuseSpace(t, expectation.declaration, scope.result.Space, integerReuse)
+			} else if scope.result.Space != nil {
+				t.Errorf("%s loop: carries a storage record the proof attaches to the declaration alone",
+					expectation.declaration)
 			}
 		}
 		if declaration.Time.Dimension != loop.Time.Dimension {
@@ -159,7 +169,11 @@ func TestIntegerTraversalStatesOnlyItsOwnTime(t *testing.T) {
 		if result == nil {
 			t.Fatalf("no %v result for %q", expectation.kind, expectation.anchor)
 		}
-		if carriesAForeignFact(*result) {
+		// A proved declaration states its storage record, which the linear test above
+		// checks in full; no other fact beside it belongs to this proof.
+		scoped := *result
+		scoped.Space = nil
+		if carriesAForeignFact(scoped) {
 			t.Errorf("%s carries a fact this proof does not establish: trips=%v cumulative=%v "+
 				"halving=%v indexed=%v triangular=%v nested=%v space=%v",
 				expectation.anchor, result.Trips, result.Cumulative, result.Halving, result.Indexed,
@@ -176,6 +190,7 @@ func TestIntegerTraversalRefusalsStayUnknown(t *testing.T) {
 		"func ShiftedAdd", "func ConvertedAdd", "func WritesIndex", "func WritesParameter",
 		"func Started", "func Elsewhere", "func Wrapped", "func Shadowed", "func Broken",
 		"func Literal", "func Mutate", "func Shift", "func Unrelated", "func WrongLimit",
+		"func Escapes",
 		"func Assigned", "func BadIndex", "func Rebound",
 		"func ConditionedNoCondition", "func ConditionedWithInit", "func ConditionedWithPost",
 		"func ConditionedTwoStatements", "func ConditionedAdd", "func ConditionedDecrement",
@@ -191,6 +206,9 @@ func TestIntegerTraversalRefusalsStayUnknown(t *testing.T) {
 		if got := describeBound(*result); got != boundUnknown {
 			t.Errorf("%s: declaration reports %s, want it to stay unknown\n  reason: %s",
 				anchor, got, result.Reason)
+		}
+		if result.Space != nil {
+			t.Errorf("%s: a refused shape states storage: %+v", anchor, *result.Space)
 		}
 	}
 	for _, expectation := range []struct{ anchor, reason string }{

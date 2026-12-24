@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -517,6 +518,66 @@ func TestAnnotateCarriesCloneSpaceAtEveryDetail(t *testing.T) {
 				t.Errorf("stripping did not restore the source:\n%q\nwant\n%q", got, cloneFixture)
 			}
 		})
+	}
+}
+
+// pairFixture is the paired traversal: two fresh locals advanced in one simultaneous
+// assignment, with either one returned.
+const pairFixture = `package demo
+
+func Term(n int) int {
+	prev, curr := 2, 3
+	for i := 0; i < n; i++ {
+		prev, curr = curr, prev+curr
+	}
+	return prev
+}
+`
+
+// TestExplainKeepsPairedTraversalStorageOnTheDeclaration covers the paired traversal's
+// storage: the declaration alone states the two constant measures and the clause naming
+// the two locals its passes reuse, while the loop, its guard and the paired update keep
+// the bounds and cumulative figures they already state and claim no storage of their own.
+func TestExplainKeepsPairedTraversalStorageOnTheDeclaration(t *testing.T) {
+	workspace(t, map[string]string{"demo.go": pairFixture})
+	stdout, stderr, code := execute(t, "explain", "demo.go")
+	if code != exitSuccess {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	entry := entryOf(t, stdout, "func Term,")
+	for _, want := range []string{
+		"additional space: Θ(1) per invocation", "output space: Θ(1) per invocation",
+		"space evidence:", "every pass reuses those same two fixed-width int locals in place",
+	} {
+		if !strings.Contains(flatten(entry), want) {
+			t.Errorf("the declaration does not state %q:\n%s", want, entry)
+		}
+	}
+	// Each measure is stated once, and no third one appears: the proof claims no total,
+	// stack or allocation figure.
+	for label, count := range map[string]int{
+		"additional space:": 1, "output space:": 1,
+		"total space:": 0, "stack space:": 0, "cumulative allocation:": 0,
+	} {
+		if got := strings.Count(entry, label); got != count {
+			t.Errorf("%q is stated %d times inside the entry, want %d:\n%s", label, got, count, entry)
+		}
+	}
+	// The three targets that carry the work keep it, and none of them states storage.
+	loop := lineOf(t, pairFixture, "for i := 0; i < n; i++ {")
+	update := lineOf(t, pairFixture, "prev, curr = curr, prev+curr")
+	for _, target := range []struct{ heading, phrase string }{
+		{fmt.Sprintf("statement, line %d:2:", loop), "Θ(1 + N)"},
+		{fmt.Sprintf("expression, line %d:14:", loop), "cumulative work: Θ(1 + N)"},
+		{fmt.Sprintf("statement, line %d:3:", update), "cumulative work: Θ(N)"},
+	} {
+		block := entryOf(t, stdout, target.heading)
+		if !strings.Contains(flatten(block), target.phrase) {
+			t.Errorf("%s does not state %q:\n%s", target.heading, target.phrase, block)
+		}
+		if strings.Contains(block, "space") {
+			t.Errorf("%s states a storage measure:\n%s", target.heading, block)
+		}
 	}
 }
 
