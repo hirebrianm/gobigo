@@ -802,6 +802,49 @@ func TestScanLoopAcrossFiles(t *testing.T) {
 	}
 }
 
+// TestScanLoopSiblingOuterType reaches the sibling dependency TestScanLoopAcrossFiles
+// does not: the outer parameter's named type is declared in another file while the
+// caller and the helper stay together. A boolean sibling earns the product and a string
+// sibling does not, so the proof follows that declaration rather than the file holding
+// it, and the caller alone has no such type at all.
+func TestScanLoopSiblingOuterType(t *testing.T) {
+	base := scanLoopSource("rounds", "values", "total", "count := 0")
+	widened := strings.Replace(base, scanLoopSignature, "func Work(rounds Rounds, values []int) int", 1)
+	if widened == base {
+		t.Fatalf("scanLoopSignature does not match the fixture: %q", scanLoopSignature)
+	}
+	caller := scanSum + "\n\n" + widened
+	for _, tc := range []struct{ name, element, want string }{
+		{"a boolean sibling", "bool", scanLoopProduct},
+		{"a string sibling", "string", boundUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files, set := syntax.DiscoverTogether([]source.Snapshot{
+				packageInput("rounds.go", "type Rounds []"+tc.element),
+				packageInput("caller.go", caller),
+			})
+			reports := packageReports(t, files, set)
+			for _, report := range reports {
+				if report.IllTyped {
+					t.Fatalf("invalid fixture: %v", report.TypeErrors)
+				}
+			}
+			declared := declarationOf(t, reports[1], "Work")
+			if got := describeBound(declared); got != tc.want {
+				t.Errorf("Work over a sibling type of []%s is %s, want %s\n  reason: %s",
+					tc.element, got, tc.want, declared.Reason)
+			}
+		})
+	}
+	isolated, err := analysis.Analyze(syntax.Discover([]source.Snapshot{packageInput("caller.go", caller)})[0])
+	if err != nil {
+		t.Fatalf("Analyze: %v", err)
+	}
+	if got := describeBound(declarationOf(t, isolated, "Work")); got != boundUnknown {
+		t.Errorf("the caller without its sibling type is %s, want unknown", got)
+	}
+}
+
 // TestScanLoopThroughVariable refuses a call the checker resolves to a package
 // variable rather than to a proved function. The variable holds the proved helper,
 // but the composition reads the variable's own object, so neither the declaration nor
