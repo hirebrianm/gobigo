@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -149,6 +150,119 @@ func TestCheckJSONPackageContext(t *testing.T) {
 		t.Errorf("findings = %+v, want only the target's declaration", doc.Findings)
 	}
 	requireTreeUnchanged(t, root, before)
+}
+
+// The caller keeps the proof's one hop: Count forwards to the helper, Twice to Count.
+const forwardedCountCaller = `package demo
+
+func Count(n []int) int { return sum(n) }
+func Twice(n []int) int { return Count(n) }
+`
+
+// twoPassHelper is the helper Count resolves: a zeroed accumulator, then two
+// guarded passes in sequence over its only slice parameter. The %s marks where
+// the second case narrows that parameter.
+const twoPassHelper = `package demo
+
+func sum(xs []int) int {
+	var total int
+	for _, v := range xs {
+		if v >= 0 { total += v }
+	}
+	%sfor _, v := range xs {
+		if v >= 0 { total += v }
+	}
+	return total
+}
+`
+
+// TestCheckJSONProvesOnlyTheDirectForward covers what a two-pass proof reaches in
+// package mode. Only the direct forward earns the helper's bound, so the selected
+// Count is the one declaration over the budget while Twice, one hop past the proof,
+// decides nothing; the helper is context, never assessed. Narrowing the parameter
+// between the passes hands the second walk an empty slice, so nothing is decided.
+func TestCheckJSONProvesOnlyTheDirectForward(t *testing.T) {
+	for _, tc := range []struct {
+		name, between string
+		proven        bool
+		code          int
+		outcome       string
+		counts        checkreport.Counts
+	}{
+		{name: "two guarded passes", proven: true, code: checkNeedsImprovement,
+			outcome: "needs_improvement",
+			counts:  checkreport.Counts{Evaluated: 2, Over: 1, Inconclusive: 1, Established: 1, Unknown: 1}},
+		{name: "a reslice between the passes", between: "xs = xs[:0]\n\t", code: checkInconclusive,
+			outcome: "inconclusive", counts: checkreport.Counts{Evaluated: 2, Inconclusive: 2, Unknown: 2}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := fmt.Sprintf(twoPassHelper, tc.between)
+			root := workspace(t, map[string]string{"caller.go": forwardedCountCaller, "helper.go": source})
+			before := snapshotTree(t, root)
+			stdout, stderr, code := execute(t, "check", "--json", "--package", "--max-time="+budgetToken, "caller.go")
+			requireTreeUnchanged(t, root, before)
+			if code != tc.code || stderr != "" {
+				t.Fatalf("exit code = %d, want %d (stderr %q)", code, tc.code, stderr)
+			}
+			doc := decodeCheckJSON(t, stdout)
+			if doc.Schema != "gobigo.check/v1" || doc.Mode != "package" || doc.Budget != "constant" ||
+				doc.Outcome != tc.outcome || doc.TypeGaps != 0 || doc.Counts != tc.counts {
+				t.Errorf("schema/mode/budget/outcome/type_gaps/counts = %q/%q/%q/%q/%d/%+v, want %q/%+v",
+					doc.Schema, doc.Mode, doc.Budget, doc.Outcome, doc.TypeGaps, doc.Counts, tc.outcome, tc.counts)
+			}
+			// Both keys must be present: a missing one reads as the zero entry.
+			files := filesByPath(doc)
+			caller, inCaller := files["caller.go"]
+			helper, inHelper := files["helper.go"]
+			if len(doc.Files) != 2 || !inCaller || !inHelper || !caller.Selected || helper.Selected ||
+				caller.TypeGap || helper.TypeGap {
+				t.Fatalf("files = %+v, want the selected caller and its unselected context file", doc.Files)
+			}
+			// Only the caller's declarations are assessed, nothing from its context.
+			if len(doc.Findings) != 2 || len(doc.Skipped) != 0 || len(doc.Partial) != 0 {
+				t.Fatalf("findings = %+v, skipped = %+v, partial = %+v",
+					doc.Findings, doc.Skipped, doc.Partial)
+			}
+			byName := map[string]checkreport.Finding{}
+			for _, finding := range doc.Findings {
+				byName[finding.Name] = finding
+				if finding.File != "caller.go" {
+					t.Errorf("finding %q comes from %q, want the selected file only", finding.Name, finding.File)
+				}
+			}
+			requireUnknown := func(name string) {
+				t.Helper()
+				finding := byName[name]
+				if finding.Verdict != "inconclusive" || finding.Time.Kind != "unknown" ||
+					finding.Time.Growth != "unknown" || finding.Time.Certainty != "unknown" ||
+					len(finding.Time.Dimensions) != 0 || len(finding.Time.Assumptions) != 0 ||
+					len(finding.Time.Evidence) != 0 {
+					t.Errorf("%s = %+v, want a declaration with no bound at all", name, finding)
+				}
+			}
+			// Twice sits one hop past the proof, so no bound reaches it.
+			requireUnknown("func Twice")
+			if !tc.proven {
+				requireUnknown("func Count")
+				return
+			}
+			// The bound is stated in the caller's own parameter under a symbol it
+			// reserves for itself, and its evidence names the helper's two traversals.
+			count := byName["func Count"]
+			if count.Verdict != "over" || count.Time.Growth != "linear" || count.Time.Expression != "1 + m" ||
+				count.Time.Certainty != "established" {
+				t.Errorf("Count = %+v, want an established linear bound over the budget", count)
+			}
+			if len(count.Time.Dimensions) != 1 || count.Time.Dimensions[0] !=
+				(checkreport.Dimension{Name: "n", Symbol: "m", Definition: "m = len(n)"}) {
+				t.Errorf("Count dimensions = %+v, want the caller's own n stated in m", count.Time.Dimensions)
+			}
+			if evidence := strings.Join(count.Time.Evidence, " "); !strings.Contains(evidence, "two full traversals") ||
+				!strings.Contains(evidence, "preserves its length") {
+				t.Errorf("the evidence does not name both traversals: %v", count.Time.Evidence)
+			}
+		})
+	}
 }
 
 func TestCheckJSONConditionalAndUnknown(t *testing.T) {
