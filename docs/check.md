@@ -130,6 +130,9 @@ whole-declaration verdicts and growth classes. It does not rank growth formulas,
 count a changed line number as a regression. Counts can overlap, so a newly added function that exceeds the budget
 counts as both added and newly over budget.
 
+`--protect-proven` requires a conclusive verdict for every baseline proof and still checks for new violations
+everywhere. See [protect the proofs a baseline already holds](#protect-the-proofs-a-baseline-already-holds).
+
 ### Adopt the comparison in CI
 
 This POSIX shell snippet runs from the repository root in a clean CI workspace and sets `set -e` itself. Assume a
@@ -173,6 +176,53 @@ continue anyway.
 Roll the step out under monitoring. Keep the usual build and test jobs and record the comparison result for every
 run. Treat `3` as visible manual review. Unresolved imports can leave type gaps even in a package that builds, so
 an early `3` is expected. The comparison weighs only the two reports it reads.
+
+### Protect the proofs a baseline already holds
+
+A package with four proved declarations and forty-two the analysis cannot place exits `3` even against a report of
+itself. `--protect-proven` requires a conclusive verdict for every baseline proof and still checks for new violations
+everywhere, so a repository can adopt the comparison without first proving every declaration:
+
+```bash
+gobigo compare --protect-proven before.json after.json
+```
+
+The flag reads the same two reports under the same matching. It takes no value, cannot be repeated, and goes before
+`--`, after which every remaining argument is a report name. It protects every declaration the **older** report
+proved: each unique `within` or `over` verdict, keyed by the exact file and receiver-qualified name. A proof is
+retained while the newer report still carries a unique `within` or `over` for that key, so a move from over budget to
+within budget is a retained proof. Every change, count and caution the plain comparison states is printed unchanged.
+
+| Exit | Meaning with `--protect-proven` |
+| --- | --- |
+| `2` | A new violation was proved anywhere, including on an added declaration or one that was inconclusive before. This outranks every other result. |
+| `3` | No proof is retained, a proof was lost, or the pair carries ambiguity or a type gap on either side. |
+| `0` | Every baseline proof is retained and nothing new was proved over budget. |
+
+The counts state retention of a conclusive verdict, not unchanged cost or continued compliance: an `over` proof that
+stays `over` is retained, and its violation remains. A proof is lost when its key is removed, renamed, made
+ambiguous, excluded whole, reduced to partial coverage or left inconclusive. A conditional bound is inconclusive, so
+it is never a proof to protect, and a duplicated name is never one on either side.
+
+Other incomplete declarations stay visible as `incomplete`. They may stay, appear or disappear, and they are never
+reported as within budget. They cannot block a retained-proof pass, but one proved over budget still exits `2`.
+**Exit `0` here means the baseline's proofs survived. It is not a claim that the package is within budget**, and the
+report says so beside the counts.
+
+The baseline carries the whole weight, so keep the rules from the section above: a trusted report from the same
+installed binary, the same working directory, the same targets, package mode and flags. The comparison cannot verify
+which code produced a report, so an untrusted baseline can hide a lost proof. A baseline with no proof at all exits
+`3` with nothing to protect.
+
+To adopt the flag in CI, keep the [safe recipe](#adopt-the-comparison-in-ci) and replace only its final compare
+line:
+
+```bash
+gobigo compare --protect-proven "$baseline" "$after"
+```
+
+The job then fails on a lost proof or a new violation. Read the report rather than the exit alone: the protected
+counts state what survived, and the incomplete count states what was never judged.
 
 ## How the check decides
 

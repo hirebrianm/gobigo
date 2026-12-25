@@ -38,7 +38,7 @@ Commands
                               Insert or refresh complexity comments.
   gobigo strip [--dry-run] TARGET...
                               Remove validated GoBigO comments.
-  gobigo compare BEFORE.json AFTER.json
+  gobigo compare [--protect-proven] BEFORE.json AFTER.json
                               Compare two saved constant-budget check reports.
   gobigo help                 Show this help. Also --help or -h.
   gobigo version              Print the version. Also --version or -v.
@@ -86,10 +86,13 @@ Budget checks
 
 Comparing revisions
   Compare two saved JSON reports to find new budget violations. Use the same
-  mode and targets with --max-time=constant. See gobigo compare --help.
+  mode and targets with --max-time=constant. Add --protect-proven to require
+  a conclusive verdict for every baseline proof; new violations are still
+  checked everywhere. See gobigo compare --help.
 
 Exit status
   0  Success. A comparison found no new violations. Existing ones may remain.
+     Under --protect-proven, every baseline proof must also be retained.
   1  Invalid usage or operational error.
   2  check found a proven violation, even if other results are inconclusive.
      compare found a new violation.

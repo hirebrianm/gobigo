@@ -9,6 +9,21 @@ import (
 // Compare matches decoded constant-budget reports by file and receiver-qualified name.
 // Line movement alone leaves a match unchanged. Duplicates prevent a unique match.
 func Compare(before, after Report) (Comparison, error) {
+	return compareReports(before, after, false)
+}
+
+// CompareProtected applies the opt-in policy on top of the same comparison:
+// every declaration the baseline report proved must keep a conclusive verdict,
+// and new violations are still checked everywhere. The two counts state
+// retention of conclusive verdicts, not unchanged cost or continued compliance.
+func CompareProtected(before, after Report) (Comparison, error) {
+	return compareReports(before, after, true)
+}
+
+// compareReports validates the pair, matches it and states one outcome. Under
+// protect it also tallies, during the same walk, how many baseline proofs the
+// newer report still carries a conclusive verdict for.
+func compareReports(before, after Report, protect bool) (Comparison, error) {
 	for i, report := range [...]Report{before, after} {
 		side := "before"
 		if i == 1 {
@@ -41,6 +56,17 @@ func Compare(before, after Report) (Comparison, error) {
 		if !carried {
 			afterState = State{Status: "absent"}
 		}
+		if protect && proved(beforeState) {
+			// A baseline proof is retained only while the newer report still
+			// carries a conclusive verdict for the key, ambiguous or absent
+			// included. Retention is about the verdict, not the budget: an
+			// over that stayed over or became within is still proved.
+			if proved(afterState) {
+				comparison.ProtectedProofs++
+			} else {
+				comparison.LostProofs++
+			}
+		}
 		compareKey(key, beforeState, afterState, &comparison)
 	}
 	for key, afterState := range afterStates {
@@ -54,7 +80,11 @@ func Compare(before, after Report) (Comparison, error) {
 		}
 		return cmp.Compare(a.Name, b.Name)
 	})
-	comparison.Outcome = outcomeOf(comparison)
+	if protect {
+		comparison.Outcome = protectedOutcome(comparison)
+	} else {
+		comparison.Outcome = outcomeOf(comparison)
+	}
 	return comparison, nil
 }
 
@@ -76,19 +106,22 @@ type Change struct {
 
 // Comparison summarizes changes in verdicts and coverage.
 // A new violation can also be an addition. Resolution requires an over-to-within change.
+// The two proof counts belong to CompareProtected alone: Compare leaves them zero.
 type Comparison struct {
-	Changes        []Change
-	Matched        int
-	Unchanged      int
-	NewOver        int
-	Resolved       int
-	Added          int
-	Removed        int
-	Ambiguous      int
-	Incomplete     int
-	BeforeTypeGaps int
-	AfterTypeGaps  int
-	Outcome        string
+	Changes         []Change
+	Matched         int
+	Unchanged       int
+	NewOver         int
+	Resolved        int
+	Added           int
+	Removed         int
+	Ambiguous       int
+	Incomplete      int
+	BeforeTypeGaps  int
+	AfterTypeGaps   int
+	ProtectedProofs int
+	LostProofs      int
+	Outcome         string
 }
 
 // declarationKey is one declaration's identity: the exact file and name.
@@ -191,6 +224,31 @@ func incompleteState(state State) bool {
 		return true
 	}
 	return false
+}
+
+// proved reports whether a state is a whole-declaration proof: a unique
+// within or over verdict. A repeated key is ambiguous and proves nothing, and
+// no other status certifies the declaration as a whole.
+func proved(state State) bool {
+	return state.Status == "within" || state.Status == "over"
+}
+
+// protectedOutcome states the opt-in decision. A proved violation outranks
+// everything, as it does without protection, including one proved on a
+// declaration nobody protected. Beyond that only the baseline proofs decide:
+// the run is inconclusive when no baseline proof survived, when one was lost,
+// or when ambiguity or a type gap limits either report. Other declarations
+// nobody proved take no further part, which is the point of asking.
+func protectedOutcome(comparison Comparison) string {
+	switch {
+	case comparison.NewOver > 0:
+		return "new_violations"
+	case comparison.ProtectedProofs == 0 || comparison.LostProofs > 0 ||
+		comparison.Ambiguous > 0 || comparison.BeforeTypeGaps > 0 || comparison.AfterTypeGaps > 0:
+		return "inconclusive"
+	default:
+		return "no_new_violations"
+	}
 }
 
 func outcomeOf(comparison Comparison) string {

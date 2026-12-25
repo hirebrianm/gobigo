@@ -84,7 +84,9 @@ for the latest supported patterns.
 - [Check a budget](docs/check.md) or [compare two revisions](docs/check.md#compare-two-revisions).
   Exit codes are `0` for success, `1` for an error, `2` for a violation and `3` for
   an inconclusive result. A bare `gobigo check ./...` inventories declarations and
-  exits `3` because no budget was selected.
+  exits `3` because no budget was selected. Add
+  [`--protect-proven`](docs/check.md#protect-the-proofs-a-baseline-already-holds) to
+  `gobigo compare` to protect the baseline's proved declarations without certifying the rest.
 - [Browse all guides](docs/README.md), including development, QA and design notes.
 
 ## License

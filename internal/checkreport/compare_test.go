@@ -139,6 +139,161 @@ func TestCompareAllCombinations(t *testing.T) {
 	}
 }
 
+// TestCompareProtectedProofs covers the opt-in policy over every standing a
+// baseline proof can take afterwards: retained, lost, or never proved at all.
+// A proof is the whole-declaration verdict, so an over that becomes within is
+// still proved, and an over that stays over is still proved.
+func TestCompareProtectedProofs(t *testing.T) {
+	cases := []struct {
+		before, after   string
+		protected, lost int
+		outcome         string
+	}{
+		{"within", "within", 1, 0, "no_new_violations"},
+		{"within", "over", 1, 0, "new_violations"},
+		{"within", "inconclusive", 0, 1, "inconclusive"},
+		{"within", "skipped", 0, 1, "inconclusive"},
+		{"within", "partial", 0, 1, "inconclusive"},
+		{"within", "absent", 0, 1, "inconclusive"},
+		{"over", "within", 1, 0, "no_new_violations"},
+		{"over", "over", 1, 0, "no_new_violations"},
+		{"over", "inconclusive", 0, 1, "inconclusive"},
+		{"over", "absent", 0, 1, "inconclusive"},
+		{"inconclusive", "within", 0, 0, "inconclusive"},
+		{"inconclusive", "over", 0, 0, "new_violations"},
+		{"inconclusive", "inconclusive", 0, 0, "inconclusive"},
+		{"skipped", "within", 0, 0, "inconclusive"},
+		{"partial", "within", 0, 0, "inconclusive"},
+		{"absent", "within", 0, 0, "inconclusive"},
+		{"absent", "over", 0, 0, "new_violations"},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.before+"->"+testCase.after, func(t *testing.T) {
+			comparison, err := checkreport.CompareProtected(singleReport(testCase.before, 5), singleReport(testCase.after, 9))
+			if err != nil {
+				t.Fatalf("CompareProtected: %v", err)
+			}
+			if comparison.ProtectedProofs != testCase.protected || comparison.LostProofs != testCase.lost ||
+				comparison.Outcome != testCase.outcome {
+				t.Errorf("comparison = %+v, want %d protected, %d lost, outcome %s",
+					comparison, testCase.protected, testCase.lost, testCase.outcome)
+			}
+		})
+	}
+}
+
+// TestCompareProtectedKeepsPlainCounts shows the flag changes the decision and
+// nothing else: every plain count and change survives, and declarations nobody
+// proved stay incomplete instead of turning into a pass.
+func TestCompareProtectedKeepsPlainCounts(t *testing.T) {
+	// Two proved declarations and three the budget cannot place, which is the
+	// shape that makes a plain self-comparison inconclusive.
+	proofs := func() checkreport.Report {
+		report := usableReport()
+		report.Findings = []checkreport.Finding{
+			withinFinding("Answer", 5),
+			{File: testFile, Name: "Sum", Line: 9, Verdict: "over", Time: checkreport.Time{Growth: "linear"}},
+			{File: testFile, Name: "Opaque", Line: 13, Verdict: "inconclusive"},
+			{File: testFile, Name: "AlsoOpaque", Line: 17, Verdict: "inconclusive"},
+			{File: testFile, Name: "AlsoUnknown", Line: 21, Verdict: "inconclusive"},
+		}
+		return report
+	}
+	before, after := proofs(), proofs()
+	plain, err := checkreport.Compare(before, after)
+	if err != nil {
+		t.Fatalf("Compare: %v", err)
+	}
+	protected, err := checkreport.CompareProtected(before, after)
+	if err != nil {
+		t.Fatalf("CompareProtected: %v", err)
+	}
+	if plain.Outcome != "inconclusive" || plain.Incomplete != 3 || plain.ProtectedProofs != 0 {
+		t.Fatalf("plain comparison = %+v", plain)
+	}
+	if protected.Outcome != "no_new_violations" || protected.ProtectedProofs != 2 || protected.LostProofs != 0 {
+		t.Errorf("protected comparison = %+v, want 2 protected, 0 lost, outcome no_new_violations", protected)
+	}
+	if protected.Incomplete != 3 {
+		t.Errorf("incomplete = %d, want the 3 undecided declarations to stay incomplete", protected.Incomplete)
+	}
+	// With the decision and the two proof counts set aside, the two runs agree
+	// field for field, so protection adds nothing to what the report states.
+	protected.Outcome, protected.ProtectedProofs, protected.LostProofs = "", 0, 0
+	plain.Outcome = ""
+	if !reflect.DeepEqual(protected, plain) {
+		t.Errorf("protected comparison differs from the plain one:\n%+v\n%+v", protected, plain)
+	}
+}
+
+// TestCompareProtectedRefusals covers the ways a retained proof still cannot
+// carry a run to a pass, and the identities that are not one proof.
+func TestCompareProtectedRefusals(t *testing.T) {
+	t.Run("type gap on either side", func(t *testing.T) {
+		for _, gaps := range [][2]int{{1, 0}, {0, 1}, {1, 1}} {
+			before, after := singleReport("within", 5), singleReport("within", 5)
+			before.TypeGaps, after.TypeGaps = gaps[0], gaps[1]
+			comparison, err := checkreport.CompareProtected(before, after)
+			if err != nil {
+				t.Fatalf("CompareProtected: %v", err)
+			}
+			if comparison.ProtectedProofs != 1 || comparison.LostProofs != 0 || comparison.Outcome != "inconclusive" {
+				t.Errorf("gaps %v: %+v, want 1 protected, 0 lost, outcome inconclusive", gaps, comparison)
+			}
+		}
+	})
+	t.Run("a repeated baseline key proves nothing", func(t *testing.T) {
+		before := usableReport()
+		before.Findings = []checkreport.Finding{withinFinding(testName, 5), withinFinding(testName, 7)}
+		comparison, err := checkreport.CompareProtected(before, singleReport("within", 9))
+		if err != nil {
+			t.Fatalf("CompareProtected: %v", err)
+		}
+		if comparison.Ambiguous != 1 || comparison.ProtectedProofs != 0 || comparison.LostProofs != 0 ||
+			comparison.Outcome != "inconclusive" {
+			t.Errorf("comparison = %+v, want ambiguity and no proof either way", comparison)
+		}
+	})
+	t.Run("a proof made ambiguous is lost", func(t *testing.T) {
+		after := usableReport()
+		after.Findings = []checkreport.Finding{withinFinding(testName, 5), withinFinding(testName, 9)}
+		comparison, err := checkreport.CompareProtected(singleReport("within", 5), after)
+		if err != nil {
+			t.Fatalf("CompareProtected: %v", err)
+		}
+		if comparison.Ambiguous != 1 || comparison.ProtectedProofs != 0 || comparison.LostProofs != 1 ||
+			comparison.Outcome != "inconclusive" {
+			t.Errorf("comparison = %+v, want the proof lost to ambiguity", comparison)
+		}
+	})
+	t.Run("the receiver type is part of the identity", func(t *testing.T) {
+		before, after := usableReport(), usableReport()
+		before.Findings = []checkreport.Finding{{File: testFile, Name: "(T).Run", Line: 5, Verdict: "within"}}
+		after.Findings = []checkreport.Finding{{File: testFile, Name: "Run", Line: 5, Verdict: "within"}}
+		comparison, err := checkreport.CompareProtected(before, after)
+		if err != nil {
+			t.Fatalf("CompareProtected: %v", err)
+		}
+		if comparison.ProtectedProofs != 0 || comparison.LostProofs != 1 || comparison.Outcome != "inconclusive" {
+			t.Errorf("comparison = %+v, want a renamed proof, never a retained one", comparison)
+		}
+	})
+	t.Run("a new violation outranks every gap", func(t *testing.T) {
+		before, after := singleReport("within", 5), singleReport("over", 5)
+		after.Findings = append(after.Findings, checkreport.Finding{
+			File: "b.go", Name: "Added", Line: 3, Verdict: "over",
+		})
+		before.TypeGaps, after.TypeGaps = 1, 1
+		comparison, err := checkreport.CompareProtected(before, after)
+		if err != nil {
+			t.Fatalf("CompareProtected: %v", err)
+		}
+		if comparison.NewOver != 2 || comparison.Outcome != "new_violations" {
+			t.Errorf("comparison = %+v, want the proved violations to decide", comparison)
+		}
+	})
+}
+
 func TestCompareRejectsUnusableReports(t *testing.T) {
 	cases := []struct {
 		name          string

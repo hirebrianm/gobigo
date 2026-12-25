@@ -149,6 +149,65 @@ func Total(values []int) int {
 }
 `
 
+// compareOpacity, compareWrap and compareTwice are declarations the constant
+// budget cannot place. The --protect-proven fixtures add them to the existing
+// compareV1 and compareExcluded heads: proofs beside unknowns, the shape the
+// flag exists for.
+const compareOpacity = `
+// Opacity runs a callback the rules cannot bound.
+func Opacity(f func()) {
+	f()
+}
+`
+
+const compareWrap = `
+// Wrap returns the result of a callback.
+func Wrap(f func() int) int {
+	return f()
+}
+`
+
+const compareTwice = `
+// Twice runs a callback twice.
+func Twice(f func()) {
+	f()
+	f()
+}
+`
+
+// compareMixed keeps all three unknowns beside the compareV1 proofs. A plain
+// comparison of the pair is inconclusive on the strength of the three, which
+// is the run the flag is meant to make reviewable.
+const compareMixed = compareV1 + compareOpacity + compareWrap + compareTwice
+
+// compareMixedTrimmed drops Wrap and Twice, two unprotected unknowns. An
+// unprotected unknown may disappear without costing a proof.
+const compareMixedTrimmed = compareV1 + compareOpacity
+
+// compareMixedSkipped excludes the over-budget proof whole, so that proof is
+// lost, and drops Wrap, an unprotected unknown. Both losses are stated, and
+// only the first one costs the run.
+const compareMixedSkipped = compareExcluded + compareOpacity + compareTwice
+
+// compareMixedReplaced drops the over-budget proof and adds a new declaration
+// the budget proves over, so one run carries a lost proof and a violation.
+const compareMixedReplaced = `package demo
+
+// Answer returns a constant.
+func Answer() int {
+	return 42
+}
+
+// Extra scans a slice, which the constant budget proves over.
+func Extra(values []int) int {
+	total := 0
+	for _, value := range values {
+		total += value
+	}
+	return total
+}
+` + compareOpacity + compareWrap + compareTwice
+
 // pkgContextClean supplies a well-typed declaration in an unselected sibling.
 const pkgContextClean = `package demo
 
@@ -222,7 +281,7 @@ func TestCompareHelp(t *testing.T) {
 			t.Errorf("%v: code=%d stderr=%q usage=%t", args, code, stderr, stdout == compareUsage())
 		}
 		for _, want := range []string{
-			"gobigo compare BEFORE.json AFTER.json",
+			"gobigo compare [--protect-proven] BEFORE.json AFTER.json",
 			// How the reports are made, and what the two must have in common.
 			"gobigo check --json --max-time=constant TARGET... > before.json",
 			"gobigo check --json --max-time=constant TARGET... > after.json",
@@ -237,15 +296,19 @@ func TestCompareHelp(t *testing.T) {
 			"Skipped",
 			"missing evidence",
 			"receiver type included",
+			// The flag's scope, stated without a wider claim.
+			"requires a conclusive verdict for every baseline proof",
 			// Flags and statuses.
 			"-h, --help",
+			"--protect-proven",
 			"--",
 			"Discard output on exit 1",
 			"Exit status:",
 			"0 no new violations",
-			"1 invalid invocation",
-			"2 new violations",
+			"1 operational failure",
+			"2 new violations, which outrank every inconclusive result",
 			"3 inconclusive",
+			"a baseline proof lost or absent",
 			// The command reads reports only.
 			"never reads Go source",
 		} {
@@ -259,7 +322,7 @@ func TestCompareHelp(t *testing.T) {
 		}
 	}
 	// The command is listed at the top level too.
-	if !strings.Contains(usage, "gobigo compare BEFORE.json AFTER.json") {
+	if !strings.Contains(usage, "gobigo compare [--protect-proven] BEFORE.json AFTER.json") {
 		t.Error("the top-level usage does not list compare")
 	}
 	requireTreeUnchanged(t, root, before)
@@ -671,10 +734,12 @@ func TestCompareOptions(t *testing.T) {
 	root := workspace(t, map[string]string{"demo.go": compareV1})
 	revision(t, root, "before.json", "demo.go", compareV1)
 	revision(t, root, "after.json", "demo.go", compareV2)
-	// The same two reports under other names: a leading dash and no useful
-	// extension. Names are ordinary files whatever they are spelled.
+	// The same two reports under other names: a leading dash, no useful
+	// extension, and the flag's own spelling. Names are ordinary files
+	// whatever they are spelled.
 	write(t, filepath.Join(root, "-weird.json"), readReport(t, root, "before.json"))
 	write(t, filepath.Join(root, "before.txt"), readReport(t, root, "before.json"))
+	write(t, filepath.Join(root, protectFlag), readReport(t, root, "before.json"))
 	before := snapshotTree(t, root)
 
 	accepted := [][]string{
@@ -682,6 +747,10 @@ func TestCompareOptions(t *testing.T) {
 		{"--", "before.json", "after.json"},
 		{"--", "-weird.json", "after.json"},
 		{"before.txt", "after.json"},
+		// The one flag is taken before -- and never changes the two names.
+		{"--protect-proven", "before.json", "after.json"},
+		{"--protect-proven", "--", "before.json", "after.json"},
+		{"--protect-proven", "--", protectFlag, "after.json"},
 	}
 	for _, args := range accepted {
 		_, stderr, code := execute(t, append([]string{"compare"}, args...)...)
@@ -700,12 +769,190 @@ func TestCompareOptions(t *testing.T) {
 		{""},
 		{"before.json", ""},
 		{"--", "before.json", ""},
+		// The flag is never repeated and never given a value, and only --
+		// makes a later spelling a name; three names are still too many.
+		{"--protect-proven", "--protect-proven", "before.json", "after.json"},
+		{"--protect-proven=x", "before.json", "after.json"},
+		{"--protect-proven", "before.json"},
+		{"--", "before.json", "--protect-proven", "after.json"},
 	}
 	for _, args := range refused {
 		stdout, stderr, code := execute(t, append([]string{"compare"}, args...)...)
 		if code != exitFailure || stdout != "" || stderr == "" {
 			t.Errorf("%v: code=%d stdout=%q stderr=%q, want a refusal on stderr only",
 				args, code, stdout, stderr)
+		}
+	}
+	// A duplicated flag is refused before anything is read, so the diagnostic
+	// names the flag rather than the pair of reports.
+	_, stderr, code := execute(t, "compare", "--protect-proven", "--protect-proven", "before.json", "after.json")
+	if code != exitFailure || !strings.Contains(stderr, "more than once") {
+		t.Errorf("duplicated flag: code=%d stderr=%q, want a refusal that names the flag", code, stderr)
+	}
+	requireTreeUnchanged(t, root, before)
+}
+
+// TestCompareProtectProven covers the flag end to end over real reports: the
+// scope it states, the losses it refuses to look past, and the priority a
+// proved violation keeps.
+func TestCompareProtectProven(t *testing.T) {
+	root := workspace(t, map[string]string{"demo.go": compareMixed})
+	revision(t, root, "before.json", "demo.go", compareMixed)
+	revision(t, root, "after.json", "demo.go", compareMixed)
+	revision(t, root, "trimmed.json", "demo.go", compareMixedTrimmed)
+	revision(t, root, "skipped.json", "demo.go", compareMixedSkipped)
+	revision(t, root, "replaced.json", "demo.go", compareMixedReplaced)
+	revision(t, root, "opaque.json", "demo.go", pkgOpaque)
+	revision(t, root, "opaque-again.json", "demo.go", pkgOpaque)
+	before := snapshotTree(t, root)
+
+	// The three undecided declarations keep the plain comparison inconclusive,
+	// and the plain report never states the protected scope.
+	stdout, stderr, code := execute(t, "compare", "before.json", "after.json")
+	if code != checkInconclusive {
+		t.Fatalf("plain compare: code=%d, want %d (stderr %q)", code, checkInconclusive, stderr)
+	}
+	if strings.Contains(flatten(stdout), "Protected proofs") {
+		t.Errorf("the plain comparison stated the opt-in scope:\n%s", stdout)
+	}
+
+	cases := []struct {
+		name  string
+		args  []string
+		want  int
+		wants []string
+	}{
+		{
+			name: "retained proofs carry the run",
+			args: []string{"compare", "--protect-proven", "before.json", "after.json"},
+			want: exitSuccess,
+			wants: []string{
+				"Protected proofs --protect-proven:",
+				"Requires a conclusive verdict for every baseline proof, and still checks for new violations everywhere.",
+				"Other incomplete declarations stay visible and do not establish compliance.",
+				"These counts state retention of a conclusive verdict, not unchanged cost or continued compliance.",
+				"2 of 2 baseline proofs retained, 0 lost",
+				"5 matched, 5 of them unchanged",
+				"3 incomplete",
+				"0 new over budget",
+				"Some declarations lack a conclusive verdict in one or both reports.",
+				"outcome: no new violations",
+			},
+		},
+		{
+			name: "unprotected unknowns may go",
+			args: []string{"compare", "--protect-proven", "before.json", "trimmed.json"},
+			want: exitSuccess,
+			wants: []string{
+				"2 of 2 baseline proofs retained, 0 lost",
+				"2 removed",
+				"3 incomplete",
+				"outcome: no new violations",
+			},
+		},
+		{
+			name: "a whole exclusion loses a proof",
+			args: []string{"compare", "--protect-proven", "before.json", "skipped.json"},
+			want: checkInconclusive,
+			wants: []string{
+				"demo.go: func Sum,",
+				"changed, over/linear → skipped",
+				"demo.go: func Wrap,",
+				"removed, inconclusive/unknown → absent",
+				"1 of 2 baseline proofs retained, 1 lost",
+				"1 lost baseline proof.",
+				"1 removed",
+				"outcome: inconclusive",
+			},
+		},
+		{
+			name: "a lost proof does not soften a new violation",
+			args: []string{"compare", "--protect-proven", "before.json", "replaced.json"},
+			want: checkNeedsImprovement,
+			wants: []string{
+				"demo.go: func Extra, line - → line",
+				"new violation, absent → over/linear",
+				"demo.go: func Sum,",
+				"removed, over/linear → absent",
+				"1 new over budget",
+				"1 of 2 baseline proofs retained, 1 lost",
+				"1 lost baseline proof.",
+				"outcome: new violations",
+			},
+		},
+		{
+			name: "nothing proved leaves nothing to protect",
+			args: []string{"compare", "--protect-proven", "opaque.json", "opaque-again.json"},
+			want: checkInconclusive,
+			wants: []string{
+				"0 of 0 baseline proofs retained, 0 lost",
+				"The older report proved no unique whole declaration, so there is nothing to protect.",
+				"1 incomplete",
+				"outcome: inconclusive",
+			},
+		},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			stdout, stderr, code := execute(t, testCase.args...)
+			if code != testCase.want {
+				t.Fatalf("code=%d, want %d (stderr %q)", code, testCase.want, stderr)
+			}
+			if testCase.want == exitSuccess && stderr != "" {
+				t.Errorf("stderr = %q, want empty", stderr)
+			}
+			flat := flatten(stdout)
+			for _, want := range testCase.wants {
+				if !strings.Contains(flat, want) {
+					t.Errorf("the report does not state %q:\n%s", want, stdout)
+				}
+			}
+		})
+	}
+	requireTreeUnchanged(t, root, before)
+}
+
+// TestCompareProtectProvenTypeGap keeps a type gap decisive. The one proof is
+// retained in both runs, and only the gap tells them apart.
+func TestCompareProtectProvenTypeGap(t *testing.T) {
+	root := workspace(t, map[string]string{"total.go": pkgTotalFixed, "context.go": pkgContextClean})
+	// save rewrites the unselected sibling, runs one package check over the
+	// selected total.go alone, and saves the report under name.
+	save := func(name, sibling string, want int) {
+		t.Helper()
+		write(t, filepath.Join(root, "context.go"), sibling)
+		stdout, stderr, code := execute(t, "check", "--json", "--package",
+			"--max-time="+budgetToken, "total.go")
+		if code != want {
+			t.Fatalf("check --json --package %s: code=%d, want %d (stderr %q)", name, code, want, stderr)
+		}
+		write(t, filepath.Join(root, name), stdout)
+	}
+	save("clean.json", pkgContextClean, exitSuccess)
+	save("gapped.json", pkgContextGapped, checkInconclusive)
+	before := snapshotTree(t, root)
+
+	stdout, _, code := execute(t, "compare", "--protect-proven", "clean.json", "clean.json")
+	if code != exitSuccess {
+		t.Fatalf("clean vs itself: code=%d, want %d", code, exitSuccess)
+	}
+	if !strings.Contains(flatten(stdout), "1 of 1 baseline proofs retained, 0 lost") {
+		t.Errorf("the report does not state the retained proof:\n%s", stdout)
+	}
+
+	stdout, _, code = execute(t, "compare", "--protect-proven", "clean.json", "gapped.json")
+	if code != checkInconclusive {
+		t.Fatalf("clean vs gapped: code=%d, want %d", code, checkInconclusive)
+	}
+	flat := flatten(stdout)
+	for _, want := range []string{
+		"1 of 1 baseline proofs retained, 0 lost",
+		"0 type gaps before, 1 after",
+		"Type-checking gaps limit the comparison.",
+		"outcome: inconclusive",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("the report does not state %q:\n%s", want, stdout)
 		}
 	}
 	requireTreeUnchanged(t, root, before)
@@ -885,7 +1132,7 @@ func TestComparisonCautions(t *testing.T) {
 				BeforeTypeGaps: tc.before,
 				AfterTypeGaps:  tc.after,
 			}
-			output := flatten(compareReport("package", "before.json", "after.json", comparison))
+			output := flatten(compareReport("package", "before.json", "after.json", comparison, false))
 			check := func(want bool, needle string) {
 				if got := strings.Contains(output, needle); got != want {
 					t.Errorf("Contains(%q) = %v, want %v; output: %s", needle, got, want, output)

@@ -28,7 +28,7 @@ Each command below also accepts `-h` or `--help`, as in `gobigo compare --help`.
 | `gobigo analyze [--package] TARGET...` | Time and supported space bounds per function or method call. |
 | `gobigo explain [--package] TARGET...` | Details for statements, expressions and closures, with evidence. |
 | `gobigo check [--package] [--max-time=constant] [--json] TARGET...` | A declaration inventory or a [budget check](check.md), optionally as [JSON](check.md#json-reports). |
-| `gobigo compare [--] BEFORE.json AFTER.json` | [New budget violations](check.md#compare-two-revisions) between two saved checks. |
+| `gobigo compare [--protect-proven] [--] BEFORE.json AFTER.json` | [New budget violations](check.md#compare-two-revisions) between two saved checks. |
 | `gobigo annotate [--dry-run] [--detail=LEVEL] TARGET...` | Insert or refresh complexity comments. |
 | `gobigo strip [--dry-run] TARGET...` | Remove validated GoBigO comments without analyzing the code. |
 
@@ -42,7 +42,10 @@ Flags and targets can mix until `--`. After it, even a name beginning with a das
 Source selection skips symbolic links with a notice. In default file mode, selecting only
 a link exits 0 without a report, except for `check`, which exits 3.
 `compare` requires two regular report files, oldest first. It reads no source
-and follows no path inside a report.
+and follows no path inside a report. Its one flag, `--protect-proven`, goes before
+`--` and requires a conclusive verdict for the
+[baseline's proved declarations](check.md#protect-the-proofs-a-baseline-already-holds)
+while new violations are still checked everywhere.
 
 Read-only commands write results to stdout. Diagnostics go to stderr.
 For `annotate` and `strip`, stdout contains only preview diffs.

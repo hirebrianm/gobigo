@@ -13,13 +13,19 @@ import (
 	"github.com/hirebrianm/gobigo/internal/source"
 )
 
+// protectFlag is the one optional flag compare accepts. It asks the comparison
+// to hold the baseline report's proofs in place while every declaration is
+// still checked for new violations.
+const protectFlag = "--protect-proven"
+
 // runCompare implements compare. It reads two saved gobigo.check/v1 reports,
-// hands them to checkreport.Compare, and renders what that decided. It opens
-// nothing but the two named files and never builds, executes or resolves
-// anything the reports name. The whole report is rendered before anything
-// reaches the stream, so a run that fails states no result.
+// hands them to checkreport.Compare, or to checkreport.CompareProtected under
+// --protect-proven, and renders what that decided. It opens nothing but the two
+// named files and never builds, executes or resolves anything the reports name.
+// The whole report is rendered before anything reaches the stream, so a run that
+// fails states no result.
 func runCompare(args []string, stdout, stderr io.Writer) int {
-	list, help, problem := parseCompareArgs(args)
+	list, help, protect, problem := parseCompareArgs(args)
 	if problem != "" {
 		failWriter(stderr, "gobigo: compare: "+problem)
 		return exitFailure
@@ -66,13 +72,20 @@ func runCompare(args []string, stdout, stderr io.Writer) int {
 		}
 		reports[index] = decoded
 	}
-	comparison, err := checkreport.Compare(reports[0], reports[1])
+	// Protection is a decision about the baseline's proofs, so it is taken from
+	// the same two documents under the same policy either way.
+	var comparison checkreport.Comparison
+	if protect {
+		comparison, err = checkreport.CompareProtected(reports[0], reports[1])
+	} else {
+		comparison, err = checkreport.Compare(reports[0], reports[1])
+	}
 	if err != nil {
 		r.fail("gobigo: compare: " + compareCause(strings.TrimPrefix(err.Error(), "checkreport: ")))
 		return exitFailure
 	}
 
-	payload := compareReport(reports[0].Mode, list[0], list[1], comparison)
+	payload := compareReport(reports[0].Mode, list[0], list[1], comparison, protect)
 	if !r.writeReport("compare", []byte(payload)) {
 		return exitFailure
 	}
@@ -94,44 +107,52 @@ func compareStatus(outcome string) int {
 }
 
 // parseCompareArgs validates a complete compare invocation before any report is
-// opened. Only -h, --help and -- are recognised, so no other flag is read as a
-// file, and exactly two names are taken in order: the older report first. A lone
-// "-" is a name, because it names a file. Unknown flags are never filenames.
-func parseCompareArgs(args []string) (list []string, help bool, problem string) {
+// opened. Only -h, --help, --protect-proven and -- are recognised, so no other
+// flag is read as a file, and exactly two names are taken in order: the older
+// report first. The one flag is taken before -- and never twice. A lone "-" is a
+// name, because it names a file. Unknown flags are never filenames.
+func parseCompareArgs(args []string) (list []string, help, protect bool, problem string) {
 	afterSeparator := false
 	for _, arg := range args {
 		switch {
 		case afterSeparator:
 			if arg == "" {
-				return nil, false, "empty report name is not valid"
+				return nil, false, false, "empty report name is not valid"
 			}
 			list = append(list, arg)
 		case arg == "--":
 			afterSeparator = true
 		case arg == "-h" || arg == "--help":
 			help = true
+		case arg == protectFlag:
+			if protect {
+				return nil, false, false, "flag " + protectFlag + " is given more than once"
+			}
+			protect = true
 		case arg == "":
-			return nil, false, "empty report name is not valid"
+			return nil, false, false, "empty report name is not valid"
 		case len(arg) > 1 && arg[0] == '-':
-			return nil, false, fmt.Sprintf(
-				"unknown flag %q; compare takes exactly two report files and accepts no other flag, "+
-					"use -- before a name that begins with %q", arg, "-")
+			return nil, false, false, fmt.Sprintf(
+				"unknown flag %q; compare takes exactly two report files and the optional %s, "+
+					"use -- before a name that begins with %q", arg, protectFlag, "-")
 		default:
 			list = append(list, arg)
 		}
 	}
 	if help {
-		return nil, true, ""
+		return nil, true, false, ""
 	}
 	if len(list) != 2 {
-		return nil, false, fmt.Sprintf(
+		return nil, false, false, fmt.Sprintf(
 			"compare needs exactly two report files, the older first and the newer second; got %d", len(list))
 	}
-	return list, false, ""
+	return list, false, protect, ""
 }
 
-// compareReport assembles the output after validating both reports.
-func compareReport(mode, before, after string, comparison checkreport.Comparison) string {
+// compareReport assembles the output after validating both reports. protect
+// marks the opt-in scope, which adds the proof counts and says what they cover;
+// every change and count the plain comparison states is printed either way.
+func compareReport(mode, before, after string, comparison checkreport.Comparison, protect bool) string {
 	var out strings.Builder
 	out.WriteString("Constant budget comparison\n")
 	out.WriteString("  mode: " + report.Escape(mode) + "\n")
@@ -160,8 +181,14 @@ func compareReport(mode, before, after string, comparison checkreport.Comparison
 		fmt.Sprintf("%d type gaps before, %d after", comparison.BeforeTypeGaps, comparison.AfterTypeGaps),
 	}
 	out.WriteString("\nCounts:\n" + block("  ", "", counts))
+	if protect {
+		out.WriteString("\n" + block("  ", "Protected proofs "+protectFlag, protection(comparison)))
+	}
 
 	var cautions []string
+	if protect {
+		cautions = append(cautions, protectionCautions(comparison)...)
+	}
 	if comparison.Ambiguous > 0 {
 		cautions = append(cautions, "Repeated names in the same file prevent a unique match.")
 	}
@@ -184,6 +211,34 @@ func compareReport(mode, before, after string, comparison checkreport.Comparison
 	out.WriteString("\nScope: saved reports only. Existing violations can remain.\n")
 	out.WriteString("\noutcome: " + strings.ReplaceAll(comparison.Outcome, "_", " ") + "\n")
 	return out.String()
+}
+
+// protection states what the opt-in policy requires and the two counts it
+// decides on. The counts state retention of a conclusive verdict, so they say
+// nothing about cost or compliance beyond the proofs they name.
+func protection(comparison checkreport.Comparison) []string {
+	retained, lost := comparison.ProtectedProofs, comparison.LostProofs
+	return []string{
+		"Requires a conclusive verdict for every baseline proof, and still checks for new violations everywhere.",
+		"Other incomplete declarations stay visible and do not establish compliance.",
+		fmt.Sprintf("%d of %d baseline proofs retained, %d lost",
+			retained, retained+lost, lost),
+		"These counts state retention of a conclusive verdict, not unchanged cost or continued compliance.",
+	}
+}
+
+// protectionCautions states why the protected run reached no conclusion. The
+// shared cautions already cover ambiguity and type gaps, so only the two proof
+// counts need their own words here.
+func protectionCautions(comparison checkreport.Comparison) []string {
+	if comparison.LostProofs > 0 {
+		return []string{fmt.Sprintf("%d lost %s. A proof is lost when its key is removed, renamed, ambiguous, skipped, partial or inconclusive.",
+			comparison.LostProofs, noun(comparison.LostProofs, "baseline proof", "baseline proofs"))}
+	}
+	if comparison.ProtectedProofs == 0 {
+		return []string{"The older report proved no unique whole declaration, so there is nothing to protect."}
+	}
+	return nil
 }
 
 // changeLine keeps each escaped filename and declaration together on one line.
@@ -247,7 +302,7 @@ func compareCause(cause string) string {
 
 // compareUsage renders compare's help.
 func compareUsage() string {
-	return `gobigo compare BEFORE.json AFTER.json
+	return `gobigo compare [--protect-proven] BEFORE.json AFTER.json
 
 Find new violations of the constant-time budget in two gobigo.check/v1
 reports. The command reads the two files only. It never reads Go source.
@@ -262,14 +317,24 @@ Matches use the file and name, receiver type included. Line numbers can
 change. Duplicate names are ambiguous. Skipped or partial declarations
 and missing evidence leave the comparison incomplete.
 
+--protect-proven requires a conclusive verdict for every baseline proof
+and still checks for new violations everywhere. Other incomplete
+declarations stay visible and do not establish compliance: exit 0 means
+the baseline's proofs were retained, not that the package is within
+budget.
+
 Flags:
-  -h, --help   Show this help and exit.
-  --           Treat the remaining arguments as filenames.
+  -h, --help          Show this help and exit.
+  --protect-proven    Protect the baseline's proofs; see docs/check.md.
+  --                  Treat the remaining arguments as filenames.
 
 Exit status:
-  0  no new violations, even if existing violations remain
-  1  invalid invocation, unreadable or incompatible reports, or a write error
-  2  new violations, even if some results are inconclusive
-  3  inconclusive due to gaps, ambiguity, incomplete coverage or no matches
+  0  no new violations, even if existing violations remain; under
+     --protect-proven, every baseline proof must also be retained
+  1  operational failure: invalid invocation, unreadable or incompatible
+     reports, or a write error
+  2  new violations, which outrank every inconclusive result
+  3  inconclusive: a type gap, ambiguity, incomplete coverage, no matches,
+     or under --protect-proven a baseline proof lost or absent
 `
 }
