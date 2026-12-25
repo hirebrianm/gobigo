@@ -157,37 +157,27 @@ func (a *analyzer) forwardedScanCall(declaration *ast.FuncDecl, call *ast.CallEx
 	return callee, parameter, true
 }
 
-// A positive, fixed number of complete scans preserves linear growth.
-// A zero bound would skip the scans and cannot support the same conclusion.
+// A positive, fixed number of complete scans preserves linear growth. A zero bound
+// would skip the scans and cannot support the same conclusion. repeatedScanHeader
+// reads the pass count of either accepted header, and everything after it is one
+// shared proof: a zeroed accumulator, one addition per pass, one proved scan per pass.
 func (a *analyzer) composeRepeatedScan(declaration *ast.FuncDecl) (classification, bool) {
 	body := declaration.Body
 	if body == nil || len(body.List) != 3 {
 		return classification{}, false
 	}
-	loop, ok := body.List[1].(*ast.ForStmt)
+	header, ok := a.repeatedScanHeader(body.List[1])
 	if !ok {
 		return classification{}, false
 	}
-	accumulator, ok := a.zeroedAccumulator(body.List[0], declaration, loop)
+	accumulator, ok := a.zeroedPrelude(body.List[0], declaration, header.node)
 	if !ok || !a.returnsAccumulator(body.List[2], accumulator) {
 		return classification{}, false
 	}
-	index, bound, ok := a.strictLoopHeader(loop)
-	if !ok || !a.fixedCountBound(bound, index) {
+	if header.body == nil || len(header.body.List) != 1 {
 		return classification{}, false
 	}
-	literal, ok := bound.(*ast.BasicLit)
-	if !ok {
-		return classification{}, false
-	}
-	count, err := strconv.ParseUint(literal.Value, 0, 64)
-	if err != nil || count == 0 {
-		return classification{}, false
-	}
-	if loop.Body == nil || len(loop.Body.List) != 1 {
-		return classification{}, false
-	}
-	assign, ok := loop.Body.List[0].(*ast.AssignStmt)
+	assign, ok := header.body.List[0].(*ast.AssignStmt)
 	if !ok || assign.Tok != token.ADD_ASSIGN || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
 		return classification{}, false
 	}
@@ -202,7 +192,7 @@ func (a *analyzer) composeRepeatedScan(declaration *ast.FuncDecl) (classificatio
 	if !ok {
 		return classification{}, false
 	}
-	if index == accumulator || index == parameter {
+	if header.index != nil && (header.index == accumulator || header.index == parameter) {
 		return classification{}, false
 	}
 	if !constantPerExecution(a.classifyStatement(body.List[0])) ||
@@ -212,26 +202,105 @@ func (a *analyzer) composeRepeatedScan(declaration *ast.FuncDecl) (classificatio
 	name := callee.Name()
 	callClass := a.forwardedScanClass(name, parameter)
 	dimension := callClass.bound.Dimension
-	iterations := strconv.FormatUint(count, 10)
+	iterations := strconv.FormatUint(header.count, 10)
 	assignmentClass := linear([]string{
 		name + " scans the entire slice " + parameter.Name() + " once",
 		"adding the result to the accumulator takes constant time",
 	}, dimension, "one execution includes one scan and one fixed-width addition")
-	loopClass := linear([]string{
-		"the index starts at zero and advances by one up to the exclusive limit " + iterations,
-		"each iteration calls " + name + " on the unchanged slice " + parameter.Name(),
-		"the loop control and addition take constant time per iteration",
-	}, dimension, "the loop performs one complete scan per iteration and the iteration count is fixed")
+	loopClass := linear(header.evidence(name, parameter.Name(), iterations), dimension,
+		"the loop performs one complete scan per iteration and the iteration count is fixed")
 	declarationClass := linear([]string{
 		"the fixed number of full scans by " + name + " is " + iterations,
 		"each scan visits every element of " + parameter.Name() + " once",
 		"initialization, loop control, fixed-width additions and return add only constant work",
 	}, dimension, "a fixed positive number of scans costs Θ(1 + "+dimension.Symbol+
 		") per invocation where "+dimension.Definition)
-	a.statements[loop] = loopClass
+	// The for and range rules would reach this loop after the declaration and find a body
+	// whose scan is not constant per entry, so they would report no bound at all. Record
+	// the loop's own result here, before that walk, and the walk keeps it.
+	a.statements[header.node] = loopClass
 	a.statements[assign] = assignmentClass
 	a.expressions[call] = callClass
 	return declarationClass, true
+}
+
+// repeatedScanHeader is one fixed, positive pass count read from a repeated scan's
+// loop header, together with the loop's own node and body. The index is the counted
+// spelling's fresh counter and stays nil for a bare integer range, which declares none.
+type repeatedScanHeader struct {
+	node  ast.Stmt
+	body  *ast.BlockStmt
+	count uint64
+	index *types.Var
+}
+
+// repeatedScanHeader reads the pass count of one repeated scan from either accepted
+// spelling of the header. The counted form has to declare a fresh index that starts at
+// zero, advances by one and is compared strictly against its limit, and the limit has
+// to convert to that index's type. The bare form ranges over a literal spelled as an
+// integer, with no key and no value, and the checker resolves such a literal to plain
+// int only when it fits, so an overflowing constant stays untyped and is refused here.
+// A named constant, a negative, a dynamic bound, a rune or float spelling and zero
+// admit nothing.
+func (a *analyzer) repeatedScanHeader(statement ast.Stmt) (repeatedScanHeader, bool) {
+	switch loop := statement.(type) {
+	case *ast.ForStmt:
+		index, bound, ok := a.strictLoopHeader(loop)
+		if !ok || !a.fixedCountBound(bound, index) {
+			return repeatedScanHeader{}, false
+		}
+		literal, ok := bound.(*ast.BasicLit)
+		if !ok {
+			return repeatedScanHeader{}, false
+		}
+		count, ok := repeatedScanCount(literal)
+		if !ok {
+			return repeatedScanHeader{}, false
+		}
+		return repeatedScanHeader{node: loop, body: loop.Body, count: count, index: index}, true
+	case *ast.RangeStmt:
+		literal, ok := loop.X.(*ast.BasicLit)
+		if !ok || literal.Kind != token.INT || loop.Key != nil || loop.Value != nil ||
+			!isInt(a.evidence.typeOf(literal)) {
+			return repeatedScanHeader{}, false
+		}
+		count, ok := repeatedScanCount(literal)
+		if !ok {
+			return repeatedScanHeader{}, false
+		}
+		return repeatedScanHeader{node: loop, body: loop.Body, count: count}, true
+	}
+	return repeatedScanHeader{}, false
+}
+
+// repeatedScanCount reads one positive count out of an integer literal in any of Go's
+// integer spellings, bases and separators included. A literal that does not parse names
+// no count at all, and a zero count would skip the scans, so neither admits anything.
+func repeatedScanCount(literal *ast.BasicLit) (uint64, bool) {
+	count, err := strconv.ParseUint(literal.Value, 0, 64)
+	if err != nil || count == 0 {
+		return 0, false
+	}
+	return count, true
+}
+
+// evidence states the header's own fact, the only part of the proof that differs
+// between the two spellings: a counted loop declares an index that advances by one, and
+// a bare integer range declares none. The remaining clauses are shared, because both
+// headers hand the same slice to the same helper. That hand-off fixes the length and
+// nothing about the elements, which an eligible helper may still store into, so neither
+// header may claim the contents stay as they were.
+func (header repeatedScanHeader) evidence(name, parameter, iterations string) []string {
+	fact := "the index starts at zero and advances by one up to the exclusive limit " + iterations
+	if header.index == nil {
+		fact = "the header states a fixed count of " + iterations + " iterations and declares no index"
+	}
+	return []string{
+		fact,
+		"each iteration hands the caller's slice " + parameter + " to " + name +
+			", which fixes its length while a helper may still store into its elements",
+		"the loop control and addition take constant time per iteration",
+	}
 }
 
 // forwardedScanClass states one forwarded scan's cost in the caller's own size:

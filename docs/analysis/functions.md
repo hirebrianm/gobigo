@@ -171,6 +171,31 @@ as the exclusive limit, a unit increment and a single addition to the accumulato
 The helper must be a proven scan of the same slice. An unknown callback still has
 unknown cost, even when the loop count is fixed.
 
+The same eight passes may be spelled as a bare integer range, which declares no
+counter at all. Add this function beside the two above.
+
+```go
+func EightRanges(values []int) int {
+    var total int
+    for range 8 {
+        total += sum(values)
+    }
+    return total
+}
+```
+
+The bare header fixes the pass count without an index, so the loop reports that
+count and the declaration reports the eight scans, while the call and the addition
+still report a single scan each. Only that one clause differs between the headers.
+Both hand the caller's slice to the helper, which fixes the slice's length and
+nothing about its elements: an eligible helper may still store into the elements it
+visits, so neither header's evidence claims the contents are left as they were. The
+accumulator may be written `var total int` or `total := 0` under either header.
+
+Under both headers the count is a positive integer literal and nothing else. A zero
+count, a named constant, a negative or a dynamic bound, and a count too large for
+`int` each admit no proof, and the declaration stays unknown.
+
 ### Two modeled standard operations
 
 **A modeled operation of an unloaded import is conditional.** Save this example as `bits.go`.

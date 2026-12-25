@@ -29,31 +29,149 @@ func repeatedCaller(limit string) string {
 }`
 }
 
+// bareCaller builds the same proof from the bare integer range header, which names no
+// index, with the zeroed accumulator written as `var total int`.
+func bareCaller(limit string) string {
+	return `func SumMany(xs []int) int {
+	var total int
+	for range ` + limit + ` {
+		total += sum(xs)
+	}
+	return total
+}`
+}
+
+// TestRepeatedScanCosts covers both accepted headers, and both zeroed accumulator
+// spellings, over all four scopes. Each scope reports the one scan's own linear cost, the
+// pass count reaches the declaration and the loop alone, and no scope picks up an
+// unrelated count, trip or storage fact.
 func TestRepeatedScanCosts(t *testing.T) {
-	src := "package demo\n" + repeatedScanSum + "\n" + repeatedCaller("8")
-	report, _ := analyzeSource(t, src)
-	if report.IllTyped {
-		t.Fatal(report.TypeErrors)
-	}
-	dim := analysis.Dimension{Name: "xs", Symbol: "n", Definition: "n = len(xs)"}
-	for label, result := range map[string]analysis.Result{
-		"declaration": declarationOf(t, report, "SumMany"),
-		"loop":        onlyResultAt(t, report, src, "for i := 0", analysis.TargetStatement, ""),
-		"addition":    onlyResultAt(t, report, src, "total += sum(xs)", analysis.TargetStatement, ""),
-		"call":        onlyResultAt(t, report, src, "sum(xs)", analysis.TargetExpression, ""),
+	for _, header := range []struct{ caller, prelude, loop string }{
+		{repeatedCaller("8"), "total := 0", "for i := 0"},
+		{strings.Replace(repeatedCaller("8"), "total := 0", "var total int", 1), "var total int", "for i := 0"},
+		{bareCaller("8"), "var total int", "for range 8"},
+		{strings.Replace(bareCaller("8"), "var total int", "total := 0", 1), "total := 0", "for range 8"},
 	} {
-		if describeBound(result) != linearBound || result.Time.Dimension != dim || carriesAForeignFact(result) {
-			t.Errorf("%s: unexpected cost or unrelated evidence: %+v", label, result)
+		src := "package demo\n" + repeatedScanSum + "\n" + header.caller
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped {
+			t.Fatal(report.TypeErrors)
 		}
-		multiple := strings.Contains(result.Reason, "8") || containsEvidence(result.Time.Evidence, "8")
-		if multiple != (label == "loop" || label == "declaration") {
-			t.Errorf("%s: wrong pass count: %s %v", label, result.Reason, result.Time.Evidence)
+		dim := analysis.Dimension{Name: "xs", Symbol: "n", Definition: "n = len(xs)"}
+		for label, result := range map[string]analysis.Result{
+			"declaration": declarationOf(t, report, "SumMany"),
+			"loop":        onlyResultAt(t, report, src, header.loop, analysis.TargetStatement, ""),
+			"addition":    onlyResultAt(t, report, src, "total += sum(xs)", analysis.TargetStatement, ""),
+			"call":        onlyResultAt(t, report, src, "sum(xs)", analysis.TargetExpression, ""),
+		} {
+			if describeBound(result) != linearBound || result.Time.Dimension != dim || carriesAForeignFact(result) {
+				t.Errorf("%s: unexpected cost or unrelated evidence: %+v", label, result)
+			}
+			multiple := strings.Contains(result.Reason, "8") || containsEvidence(result.Time.Evidence, "8")
+			if multiple != (label == "loop" || label == "declaration") {
+				t.Errorf("%s: wrong pass count: %s %v", label, result.Reason, result.Time.Evidence)
+			}
+		}
+		for _, anchor := range []string{header.prelude, "return total"} {
+			result := onlyResultAt(t, report, src, anchor, analysis.TargetStatement, "")
+			if describeBound(result) != establishedBound {
+				t.Errorf("%s: %s", anchor, describeBound(result))
+			}
 		}
 	}
-	for _, anchor := range []string{"total := 0", "return total"} {
-		result := onlyResultAt(t, report, src, anchor, analysis.TargetStatement, "")
-		if describeBound(result) != establishedBound {
-			t.Errorf("%s: %s", anchor, describeBound(result))
+}
+
+// TestRepeatedScanBareLimits covers the bare header's count. A positive integer literal
+// in any of Go's spellings fixes the same pass count, while a zero or negative bound, a
+// rune spelling, a named constant and a count too large for int admit nothing.
+func TestRepeatedScanBareLimits(t *testing.T) {
+	for _, limit := range []string{"1", "8", "0x10", "2_5", "0o10", "0", "0x0", "00", "0_0", "K", "len(ys)",
+		"-1", "'a'"} {
+		src := "package demo\nconst K = 8\nvar ys []int\n" + repeatedScanSum + "\n" + bareCaller(limit)
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped {
+			t.Fatalf("%s: %v", limit, report.TypeErrors)
+		}
+		want := boundUnknown
+		switch limit {
+		case "1", "8", "0x10", "2_5", "0o10":
+			want = linearBound
+		}
+		if got := describeBound(declarationOf(t, report, "SumMany")); got != want {
+			t.Errorf("limit %s: got %s, want %s", limit, got, want)
+		}
+	}
+	// A count too large for int admits nothing, whatever the digits spell. 2^63 still
+	// fits a uint64 count, which is why the header reads the resolved type as well as
+	// the literal's own text.
+	for _, limit := range []string{"9223372036854775808", "18446744073709551616"} {
+		report, _ := analyzeSource(t, "package demo\n"+repeatedScanSum+"\n"+bareCaller(limit))
+		if got := describeBound(declarationOf(t, report, "SumMany")); got != boundUnknown {
+			t.Errorf("count %s: got %s, want %s", limit, got, boundUnknown)
+		}
+	}
+}
+
+// TestRepeatedScanBareRefusals covers the bare header's near misses. An argument that is
+// not the caller's own slice and a helper whose traversal is conditional each leave all
+// four scopes without a bound, so neither leaks the scan proof it was offered.
+func TestRepeatedScanBareRefusals(t *testing.T) {
+	const helpers = `
+var other []int
+func cond(x []int) int { s:=0; for i:=0;i<len(x);i++ { s+=x[i] };return s }
+`
+	for _, argument := range []string{"sum(other)", "cond(xs)"} {
+		src := "package demo\n" + repeatedScanSum + helpers +
+			strings.Replace(bareCaller("8"), "sum(xs)", argument, 1)
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped {
+			t.Fatalf("%s: %v", argument, report.TypeErrors)
+		}
+		for label, result := range map[string]analysis.Result{
+			"declaration": declarationOf(t, report, "SumMany"),
+			"loop":        onlyResultAt(t, report, src, "for range 8", analysis.TargetStatement, ""),
+			"addition":    onlyResultAt(t, report, src, "total += "+argument, analysis.TargetStatement, ""),
+			"call":        onlyResultAt(t, report, src, argument, analysis.TargetExpression, ""),
+		} {
+			if result.Time.Supported() || len(result.Time.Evidence) != 0 {
+				t.Errorf("%s: %s leaked a scan proof: %s", argument, label, result.Reason)
+			}
+		}
+	}
+}
+
+// TestRepeatedScanMutatingHelper keeps both headers honest about an eligible helper that
+// stores into the elements it visits. Such a scan is still proved, so both headers keep
+// the bound, and neither scope may claim the contents stay as they were.
+func TestRepeatedScanMutatingHelper(t *testing.T) {
+	const bump = `func bump(xs []int) int {
+	total := 0
+	for i := range xs {
+		xs[i]++
+		total++
+	}
+	return total
+}
+`
+	for _, entry := range []struct{ caller, loop string }{
+		{repeatedCaller("8"), "for i := 0"},
+		{bareCaller("8"), "for range 8"},
+	} {
+		src := "package demo\n" + bump + "\n" + strings.Replace(entry.caller, "sum(xs)", "bump(xs)", 1)
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped {
+			t.Fatal(report.TypeErrors)
+		}
+		loops, whole := onlyResultAt(t, report, src, entry.loop, analysis.TargetStatement, ""),
+			declarationOf(t, report, "SumMany")
+		if describeBound(loops) != linearBound || describeBound(whole) != linearBound {
+			t.Fatalf("%s: a mutating helper lost the proof: %s and %s", entry.loop,
+				describeBound(loops), describeBound(whole))
+		}
+		for label, result := range map[string]analysis.Result{"loop": loops, "declaration": whole} {
+			if containsEvidence(result.Time.Evidence, "unchanged") {
+				t.Errorf("%s: %s claims unchanged contents: %v", entry.loop, label, result.Time.Evidence)
+			}
 		}
 	}
 }
@@ -143,14 +261,22 @@ type box struct{}
 	}
 }
 
+// TestRepeatedScanAcrossFiles resolves the helper from a sibling file of the same
+// selection, for both headers, and states the bound in each caller's own size.
 func TestRepeatedScanAcrossFiles(t *testing.T) {
 	files, set := syntax.DiscoverTogether([]source.Snapshot{
 		packageInput("a.go", repeatedScanSum),
 		packageInput("b.go", strings.ReplaceAll(repeatedCaller("8"), "xs", "n")),
+		packageInput("c.go", strings.ReplaceAll(strings.ReplaceAll(bareCaller("8"), "SumMany", "EightRange"),
+			"xs", "n")),
 	})
 	reports := packageReports(t, files, set)
-	result := declarationOf(t, reports[1], "SumMany")
-	if got := describeBound(result); got != "Θ(1 + m)/established" {
-		t.Errorf("SumMany: %s, want the caller's size m", got)
+	for _, want := range []struct {
+		index int
+		name  string
+	}{{1, "SumMany"}, {2, "EightRange"}} {
+		if got := describeBound(declarationOf(t, reports[want.index], want.name)); got != "Θ(1 + m)/established" {
+			t.Errorf("%s: %s, want the caller's size m", want.name, got)
+		}
 	}
 }
