@@ -262,6 +262,8 @@ func Copied(rounds, values []int) int {
 }
 ```
 
+The accumulator may be zeroed with `total := 0` or a bare `var total int` ahead of the loop.
+
 Let `n = len(rounds)` and `m = len(values)`. Each iteration copies `m` elements into a fresh buffer.
 Only the integer returned by `copy` reaches the accumulator. No reference to the buffer survives
 the iteration, so the peak includes at most one buffer.

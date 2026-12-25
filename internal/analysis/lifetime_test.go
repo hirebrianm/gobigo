@@ -13,9 +13,10 @@ import (
 var sizeLetters = []string{"n", "m", "p", "q"}
 
 // TestLifetimeProvesCopied covers the declaration-level allocation lifetime
-// proof for the Copied reference pattern. Each case is a valid shape: the pair
-// may be spelled in either order, the ranged parameter may be widened to a
-// named slice type or an alias, and the size letters may yield to names the
+// proof for the Copied reference pattern. Each case is a valid shape: the
+// accumulator may be zeroed with `total := 0` or a bare `var total int`, the
+// pair may be spelled in either order, the ranged parameter may be widened to
+// a named slice type or an alias, and the size letters may yield to names the
 // parameters already own. Every one reports three conditional measures with
 // both dimensions stated.
 func TestLifetimeProvesCopied(t *testing.T) {
@@ -81,6 +82,27 @@ func TestLifetimeProvesCopied(t *testing.T) {
 			decl:     "func Copied(n []int, m []bool) int { total := 0; for range m { tmp := make([]int, len(n)); total += copy(tmp, n) }; return total }",
 			outerDim: analysis.Dimension{Name: "m", Symbol: "p", Definition: "p = len(m)"},
 			innerDim: analysis.Dimension{Name: "n", Symbol: "q", Definition: "q = len(n)"},
+		},
+		{
+			name:     "bare var accumulator",
+			declName: "Copied",
+			decl:     "func Copied(rounds, values []int) int { var total int; for range rounds { tmp := make([]int, len(values)); total += copy(tmp, values) }; return total }",
+			outerDim: analysis.Dimension{Name: "rounds", Symbol: "n", Definition: "n = len(rounds)"},
+			innerDim: analysis.Dimension{Name: "values", Symbol: "m", Definition: "m = len(values)"},
+		},
+		{
+			name:     "bare var with the copied parameter first",
+			declName: "Copied",
+			decl:     "func Copied(values []int, rounds []bool) int { var total int; for range rounds { tmp := make([]int, len(values)); total += copy(tmp, values) }; return total }",
+			outerDim: analysis.Dimension{Name: "rounds", Symbol: "n", Definition: "n = len(rounds)"},
+			innerDim: analysis.Dimension{Name: "values", Symbol: "m", Definition: "m = len(values)"},
+		},
+		{
+			name:     "bare var with parameters that own n and m",
+			declName: "Copied",
+			decl:     "func Copied(n, m []int) int { var total int; for range n { tmp := make([]int, len(m)); total += copy(tmp, m) }; return total }",
+			outerDim: analysis.Dimension{Name: "n", Symbol: "p", Definition: "p = len(n)"},
+			innerDim: analysis.Dimension{Name: "m", Symbol: "q", Definition: "q = len(m)"},
 		},
 	}
 	for _, tt := range tests {
@@ -271,6 +293,9 @@ func TestLifetimeRefusals(t *testing.T) {
 		{"ill-typed", "func Copied(rounds, values []int) int { total := 0; for range rounds { tmp := make([]int, len(values)); total += copy(tmp, values) }; return total + \"x\" }"},
 		{"receiver", "type T int\nfunc (t T) Copied(rounds, values []int) int { total := 0; for range rounds { tmp := make([]int, len(values)); total += copy(tmp, values) }; return total }"},
 		{"generic", "func Copied[T any](rounds, values []int) int { total := 0; for range rounds { tmp := make([]int, len(values)); total += copy(tmp, values) }; return total }"},
+		{"initialized var", "func Copied(rounds, values []int) int { var total int = 0; for range rounds { tmp := make([]int, len(values)); total += copy(tmp, values) }; return total }"},
+		{"grouped var", "func Copied(rounds, values []int) int { var (total int); for range rounds { tmp := make([]int, len(values)); total += copy(tmp, values) }; return total }"},
+		{"wrong accumulator object", "var total int\nfunc Copied(rounds, values []int) int { var sum int; for range rounds { tmp := make([]int, len(values)); total += copy(tmp, values) }; return sum }"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

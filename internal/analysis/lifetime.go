@@ -39,7 +39,7 @@ func (a *analyzer) lifetimeSpace(declaration *ast.FuncDecl) (*Space, bool) {
 	if !ok {
 		return nil, false
 	}
-	accumulator, ok := a.zeroedAccumulator(body.List[0], declaration, body.List[1])
+	accumulator, ok := a.zeroedPrelude(body.List[0], declaration, body.List[1])
 	if !ok {
 		return nil, false
 	}
