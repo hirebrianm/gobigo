@@ -104,9 +104,10 @@ func provedScanTraversal(class classification, parameter *types.Var) bool {
 }
 
 // composeForwardedScan admits a declaration whose whole body is one direct call
-// that forwards the caller's slice to a proved helper, or the fixed-count
-// accumulation of such calls. Bind the cost to the caller's size. A helper proved
-// over two passes keeps the same bound and differs only in wording.
+// that forwards the caller's slice to a proved helper, the sum of two such calls,
+// or the fixed-count accumulation of such calls. Bind the cost to the caller's
+// size. A helper proved over two passes keeps the same bound and differs only in
+// wording.
 func (a *analyzer) composeForwardedScan(declaration *ast.FuncDecl) (classification, bool) {
 	if declaration.Body == nil {
 		return classification{}, false
@@ -115,6 +116,11 @@ func (a *analyzer) composeForwardedScan(declaration *ast.FuncDecl) (classificati
 		closing, ok := declaration.Body.List[0].(*ast.ReturnStmt)
 		if !ok || len(closing.Results) != 1 {
 			return classification{}, false
+		}
+		// The sum reads this body as one forwarded call with a second call added to it,
+		// so it is tried first and the single call below never sees an addition.
+		if sum, ok := a.composeScanSum(declaration, closing); ok {
+			return sum, true
 		}
 		call, ok := closing.Results[0].(*ast.CallExpr)
 		if !ok {

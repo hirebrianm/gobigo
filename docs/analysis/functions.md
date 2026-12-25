@@ -308,6 +308,50 @@ parameters are themselves named `n` or `m`, the pair takes the first two symbols
 with the symbol the pair assigned it. The helper may sit in a sibling file of the
 same package, as in the forwarding rules above.
 
+#### Two calls added in one return
+
+The two calls may be added directly instead of accumulated over a loop. Add this
+function beside `sum` and `pair` above.
+
+```go
+func Combined(a, b []int) int { return sum(b) + pair(a) }
+```
+
+For `n = len(b)` and `m = len(a)`, the two operands are two complete calls, `sum` making
+one traversal of `b` and `pair` making two of `a`, so `Combined` makes three traversals
+in all and takes **Θ(1 + n + m)**, with the two sizes named in the order the return
+spells them. The return and the addition report that same bound, while each call keeps
+its own **Θ(1 + n)** or **Θ(1 + m)** over the parameter it forwards. Each argument
+copies one slice descriptor and fixes the length that call traverses, so both lengths
+hold even where the two parameters share backing storage. Both calls are complete before
+the one fixed-width addition, and each still pays its own setup over a nil or empty
+slice, so the bound holds at zero.
+
+Both operands over one parameter state that one size instead:
+`func One(xs []int) int { return sum(xs) + pair(xs) }` takes **Θ(1 + n)** with
+`n = len(xs)`, because three complete traversals of one length still add up to a linear
+total.
+
+The declaration must be a non-generic free function with one or two distinct named
+`[]int` parameters and one unnamed `int` result, and its whole body must be one return
+of one addition whose two operands are direct calls, each handing one of those
+parameters over unchanged to a proved scan helper. Either helper may hold either pass
+count in either operand, and the same helper may hold both. Nothing else may join the
+two calls, and two parameters state two independent lengths, so both have to be
+scanned: `sum(a) + pair(a)` over `func Combined(a, b []int)` stays unknown, since it
+says nothing about `b`.
+
+Each helper is matched by the checker's own object and never by name, and each of its
+traversals has to be established. A conditional pass, a helper that only forwards, a
+call through a package variable that holds the helper, a derived argument, a
+subtraction, a third operand, a method, a named result and a third parameter each leave
+the declaration unknown. Nothing in the record claims the elements are left as they
+were, since a proved helper may store into them, and nothing claims the numeric value
+of the result. The helpers may sit in sibling files of the same package, and a
+selection that holds only one of the two leaves the declaration unknown. When the
+parameters are themselves named `n` or `m`, the pair takes the first two symbols in
+`n, m, p, q` that differ from both parameter names, in the order the return spells them.
+
 ### Two modeled standard operations
 
 **A modeled operation of an unloaded import is conditional.** Save this example as `bits.go`.
