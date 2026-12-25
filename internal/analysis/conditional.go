@@ -11,12 +11,17 @@ type conditionalShape struct {
 	state     traversal
 	statement *ast.IfStmt
 	increment ast.Stmt
+	// thresholdIsParameter records that the operand across from the guarded one was
+	// a signed integer parameter rather than the literal zero, so the evidence can
+	// name what the guard actually compares against.
+	thresholdIsParameter bool
 }
 
 // conditionalFacts checks the body shape before resolving the header.
-// The comparison must use the loop's own signed storage against literal zero,
-// with the zero on either side. The destination must resolve to integer
-// storage declared locally before this loop.
+// The comparison must use the loop's own signed storage against the literal zero
+// or against a signed integer parameter of the enclosing declaration, with the
+// threshold on either side. The destination must resolve to integer storage
+// declared locally before this loop.
 func (a *analyzer) conditionalFacts(loop *ast.RangeStmt) (conditionalShape, bool) {
 	statement, condition, increment, ok := conditionalBody(loop.Body)
 	if !ok {
@@ -29,16 +34,16 @@ func (a *analyzer) conditionalFacts(loop *ast.RangeStmt) (conditionalShape, bool
 	if !isComparison(condition.Op) {
 		return conditionalShape{}, false
 	}
-	// The literal zero may sit on either side of the comparison, and the
-	// operand across from it is the one that must be the loop's own signed
-	// storage. The condition itself is classified as written; no operator is
-	// swapped.
+	// The threshold may sit on either side of the comparison, and the operand
+	// across from it is the one that must be the loop's own signed storage. The
+	// condition itself is classified as written; no operator is swapped.
 	var operand ast.Expr
+	parameter := false
 	switch {
-	case zeroLiteral(condition.Y):
-		operand = condition.X
-	case zeroLiteral(condition.X):
-		operand = condition.Y
+	case a.thresholdOperand(condition.Y, &state):
+		operand, parameter = condition.X, !zeroLiteral(condition.Y)
+	case a.thresholdOperand(condition.X, &state):
+		operand, parameter = condition.Y, !zeroLiteral(condition.X)
 	default:
 		return conditionalShape{}, false
 	}
@@ -62,13 +67,35 @@ func (a *analyzer) conditionalFacts(loop *ast.RangeStmt) (conditionalShape, bool
 		return conditionalShape{}, false
 	}
 	return conditionalShape{
-		state:     state,
-		statement: statement,
-		increment: increment,
+		state:                state,
+		statement:            statement,
+		increment:            increment,
+		thresholdIsParameter: parameter,
 	}, true
 }
 
-// guardedOperand reports whether the operand across from the literal zero is the loop's
+// thresholdOperand reports whether one operand of the comparison may take the part the
+// literal zero takes: either that literal, or a signed integer parameter of the
+// enclosing declaration.
+//
+// A parameter qualifies by the checker's own object identity with the declaration's
+// parameter list and never by name, so a local, a package variable, a range variable,
+// an arithmetic expression and a call are each refused. Nothing here claims anything
+// about the value the parameter holds, before the loop or inside it: the guard costs
+// the same comparison either way and the counts below never depend on that value.
+func (a *analyzer) thresholdOperand(operand ast.Expr, state *traversal) bool {
+	if zeroLiteral(operand) {
+		return true
+	}
+	variable := a.objectOf(operand)
+	if variable == nil {
+		return false
+	}
+	parameter := a.declaredParameter(state.declaration, variable)
+	return parameter != nil && isSignedInteger(parameter.Type())
+}
+
+// guardedOperand reports whether the operand across from the threshold is the loop's
 // own signed storage, read once per iteration at constant cost.
 //
 // A header that binds a value guards that value itself. A header with no value guards
@@ -117,7 +144,8 @@ func (a *analyzer) conditionalRange(shape conditionalShape) classification {
 	guardReadsElement := shape.state.loop.Value == nil
 	// The block is reached by the walk after the loop, so its result is held in the
 	// memo here and the walk reuses it rather than classifying an if a second way.
-	a.statements[shape.statement] = constant(conditionalStatementEvidence(guardReadsElement),
+	a.statements[shape.statement] = constant(
+		conditionalStatementEvidence(guardReadsElement, shape.thresholdIsParameter),
 		conditionalStatementReason())
 	a.cumulative[shape.statement] = &Cumulative{
 		Loop:       a.nodes[shape.state.loop].Range.Start.Line,
@@ -287,13 +315,22 @@ func conditionalStatementReason() string {
 	return "one comparison and at most one increment, each costing Θ(1)"
 }
 
-func conditionalStatementEvidence(guardReadsElement bool) []string {
-	condition := "the condition compares the signed integer range value with zero"
+// conditionalStatementEvidence names the two halves of the guard: what is compared, and
+// the one operation the comparison guards. The threshold is named as written, so a
+// parameter is never reported as the literal zero it is not.
+func conditionalStatementEvidence(guardReadsElement, thresholdIsParameter bool) []string {
+	operand, threshold := "the signed integer range value", "zero"
 	if guardReadsElement {
-		condition = "the condition compares one element of the ranged slice, read at the loop's own " +
-			"fresh key, with the literal zero"
+		operand = "one element of the ranged slice, read at the loop's own fresh key"
+		threshold = "the literal zero"
 	}
-	return []string{condition, "the only guarded operation increments a local fixed-width integer"}
+	if thresholdIsParameter {
+		threshold = "a signed integer parameter of the enclosing declaration"
+	}
+	return []string{
+		"the condition compares " + operand + " with " + threshold,
+		"the only guarded operation increments a local fixed-width integer",
+	}
 }
 
 func conditionalEvaluationEvidence(symbol string) []string {

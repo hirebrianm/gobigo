@@ -229,6 +229,193 @@ func TestConditionalKeyedFiguresMatchRealExecutions(t *testing.T) {
 	}
 }
 
+// countAboveValue and countAboveKeyed are the reference shape with the guard taken
+// against a signed integer parameter of the enclosing declaration instead of the literal
+// zero, one per header. The rows of the table below each move one thing at a time — the
+// header, the side the threshold sits on, or the spelling of the signed types — and
+// every row earns the same three figures the literal-zero rows earn, because which
+// elements satisfy the condition is exactly what neither figure claims.
+const (
+	countAboveValue = `package demo
+
+func CountAbove(values []int, limit int) int {
+	count := 0
+	for _, v := range values {
+		if v > limit {
+			count++
+		}
+	}
+	return count
+}
+`
+	countAboveKeyed = `package demo
+
+func CountAbove(xs []int, limit int) int {
+	c := 0
+	for i := range xs {
+		if xs[i] > limit {
+			c += 1
+		}
+	}
+	return c
+}
+`
+	// namedThreshold writes the same guard over a named element type and a named
+	// threshold type. Turning the declaration into an alias of int leaves the
+	// fixture otherwise untouched, which is how the second row shows the proof
+	// resting on the resolved type rather than on the spelling.
+	namedThreshold = `package demo
+
+type Rank int
+
+func CountAbove(xs []Rank, limit Rank) int {
+	c := 0
+	for i := range xs {
+		if xs[i] > limit {
+			c += 1
+		}
+	}
+	return c
+}
+`
+)
+
+// TestConditionalAcceptsAParameterThreshold covers a guard taken against a signed
+// integer parameter of the enclosing declaration, in both headers, on both sides of the
+// comparison, and over named and aliased signed types.
+//
+// The range keeps its proved Θ(1 + n) and its exact count, the block keeps its own
+// Θ(1) and its exact Θ(n) evaluations, and the guarded update keeps its 0 to n span
+// under O(n). Nothing about the threshold's value enters any of them: the parameter is
+// matched as the declaration's own object, read as an ordinary variable each time, and
+// never assumed to hold any particular figure before the loop or inside it.
+func TestConditionalAcceptsAParameterThreshold(t *testing.T) {
+	cases := []struct {
+		name      string
+		src       string
+		loop      string
+		guard     string
+		increment string
+	}{
+		{"value header", countAboveValue, "for _, v := range values {", "if v > limit {", "count++"},
+		{"value header, threshold first", strings.Replace(countAboveValue, "v > limit", "limit < v", 1),
+			"for _, v := range values {", "if limit < v {", "count++"},
+		{"keyed header", countAboveKeyed, "for i := range xs {", "if xs[i] > limit {", "c += 1"},
+		{"keyed header, threshold first", strings.Replace(countAboveKeyed, "xs[i] > limit", "limit < xs[i]", 1),
+			"for i := range xs {", "if limit < xs[i] {", "c += 1"},
+		{"a named element and threshold", namedThreshold, "for i := range xs {", "if xs[i] > limit {", "c += 1"},
+		{"aliased element and threshold", strings.Replace(namedThreshold, "type Rank int", "type Rank = int", 1),
+			"for i := range xs {", "if xs[i] > limit {", "c += 1"},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, testCase.src)
+			if report.IllTyped {
+				t.Fatalf("fixture is not well typed: %v", report.TypeErrors)
+			}
+			const symbol = "n"
+			loop := resultAt(t, report, testCase.src, testCase.loop)
+			if !loop.Supported() || loop.Time.Expression != "1 + "+symbol {
+				t.Fatalf("the range states %s, want the proved linear bound", describeBound(loop))
+			}
+			if loop.Trips == nil || loop.Trips.Certainty != analysis.CertaintyEstablished {
+				t.Errorf("the range states no established count of its own: %+v", loop.Trips)
+			}
+			block := resultAt(t, report, testCase.src, testCase.guard)
+			if !block.Supported() || block.Time.Expression != "1" {
+				t.Errorf("the block states %s, want its own Θ(1)", describeBound(block))
+			}
+			if block.Cumulative == nil {
+				t.Fatal("the block carries no cumulative record")
+			}
+			checkConditionalRecord(t, block.Cumulative, analysis.CumulativeConditional, analysis.Theta,
+				symbol, symbol, loop)
+			update := resultAt(t, report, testCase.src, testCase.increment)
+			if !update.Supported() || update.Time.Expression != "1" {
+				t.Errorf("the update states %s, want its own Θ(1)", describeBound(update))
+			}
+			if update.Cumulative == nil {
+				t.Fatal("the update carries no cumulative record")
+			}
+			checkConditionalRecord(t, update.Cumulative, analysis.CumulativeRange, analysis.BigO,
+				symbol, "0 to "+symbol, loop)
+			if declaration := resultAt(t, report, testCase.src, "func CountAbove"); !declaration.Supported() ||
+				declaration.Time.Expression != "1 + "+symbol {
+				t.Errorf("the declaration states %s, want the lifted bound", describeBound(declaration))
+			}
+		})
+	}
+}
+
+// TestConditionalEvidenceNamesTheThreshold checks that the guard's evidence says what the
+// guard compares against. Both zero forms keep the wording the rule has always stated and
+// the parameter form names the enclosing declaration's parameter, in either header, so a
+// reader is never told a parameter was the literal zero.
+func TestConditionalEvidenceNamesTheThreshold(t *testing.T) {
+	cases := []struct {
+		name  string
+		src   string
+		guard string
+		want  string
+	}{
+		{"value header, zero", countPositive, "if v > 0 {", "with zero"},
+		{"keyed header, zero", countKeyed, "if xs[i] > 0 {", "with the literal zero"},
+		{"value header, parameter", countAboveValue, "if v > limit {",
+			"with a signed integer parameter of the enclosing declaration"},
+		{"keyed header, parameter", countAboveKeyed, "if xs[i] > limit {",
+			"with a signed integer parameter of the enclosing declaration"},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, testCase.src)
+			block := resultAt(t, report, testCase.src, testCase.guard)
+			if !block.Supported() {
+				t.Fatalf("the block states %s, want it supported", describeBound(block))
+			}
+			found := false
+			for _, clause := range block.Time.Evidence {
+				if !strings.HasPrefix(clause, "the condition compares ") {
+					continue
+				}
+				found = true
+				if !strings.HasSuffix(clause, testCase.want) {
+					t.Errorf("evidence clause %q does not end %q", clause, testCase.want)
+				}
+			}
+			if !found {
+				t.Error("the block's evidence never names what the condition compares")
+			}
+		})
+	}
+}
+
+// TestConditionalRefusesAnUnidentifiedThreshold covers what may not stand in for the
+// threshold. Each fixture is valid Go with nothing for the checker to report, so every
+// refusal is the rule's alone, and each leaves the file with no growing bound and no
+// cumulative record.
+func TestConditionalRefusesAnUnidentifiedThreshold(t *testing.T) {
+	cases := map[string]string{
+		// The parameter is matched by the checker's own object, never by name, so a
+		// range variable that shares the threshold's name is not that parameter.
+		"a threshold the range key shadows":              "func CountAbove(xs []int, limit int) int { c := 0; for limit := range xs { if xs[limit] > limit { c += 1 } }; return c }",
+		"a local variable standing in for the threshold": "func CountAbove(xs []int) int { c := 0; limit := 0; for i := range xs { if xs[i] > limit { c += 1 } }; return c }",
+		"a package variable standing in for the threshold": "var limit int\n\n" +
+			"func CountAbove(xs []int) int { c := 0; for i := range xs { if xs[i] > limit { c += 1 } }; return c }",
+		"an expression as the threshold": "func CountAbove(xs []int, limit int) int { c := 0; for i := range xs { if xs[i] > limit+1 { c += 1 } }; return c }",
+		"a call as the threshold": "func CountAbove(xs []int) int { c := 0; for i := range xs { if xs[i] > threshold() { c += 1 } }; return c }\n\n" +
+			"func threshold() int { return 0 }",
+	}
+	for name, src := range cases {
+		t.Run(name, func(t *testing.T) {
+			report, _ := analyzeSource(t, "package demo\n\n"+src)
+			if report.IllTyped {
+				t.Fatalf("refusal fixture is not well typed: %v", report.TypeErrors)
+			}
+			checkUnproved(t, report)
+		})
+	}
+}
+
 // countKeyedFigures runs the keyed body for real with its two counts made visible, so a
 // proved figure can be checked against an execution and not only against the analysis
 // that produced it.
