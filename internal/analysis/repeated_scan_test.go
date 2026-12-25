@@ -339,6 +339,53 @@ func TestRepeatedScanTwoPassesSingleCall(t *testing.T) {
 	}
 }
 
+// TestRepeatedScanTwoPassesIntCeiling pins the upper int boundary of the two-pass
+// proof. The strict header stops before it increments past MaxInt64, so that is the
+// largest count either fixed header can hold: both keep the caller's established linear
+// cost, state that exact decimal count of calls, and hold the two traversals of one call
+// apart from it instead of multiplying them. One past MaxInt64 is not an int the checker
+// accepts, so neither header admits a bound there.
+func TestRepeatedScanTwoPassesIntCeiling(t *testing.T) {
+	const ceiling, doubled = "9223372036854775807", "18446744073709551614"
+	for _, header := range twoPassCallers(ceiling) {
+		src := "package demo\n" + scanTwice + "\n" + header.caller
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped {
+			t.Fatalf("%s: %v", header.loop, report.TypeErrors)
+		}
+		whole := declarationOf(t, report, "SumMany")
+		for label, result := range map[string]analysis.Result{
+			"declaration": whole,
+			"loop":        onlyResultAt(t, report, src, header.loop, analysis.TargetStatement, ""),
+		} {
+			if describeBound(result) != linearBound || carriesAForeignFact(result) {
+				t.Errorf("%s: %s: unexpected cost or unrelated evidence: %+v", header.loop, label, result)
+			}
+			if counted := strings.Contains(result.Reason, ceiling) ||
+				containsEvidence(result.Time.Evidence, ceiling); !counted {
+				t.Errorf("%s: %s: the record drops the exact count: %s %v",
+					header.loop, label, result.Reason, result.Time.Evidence)
+			}
+			if strings.Contains(result.Reason, doubled) || containsEvidence(result.Time.Evidence, doubled) {
+				t.Errorf("%s: %s: the record multiplies the calls by the passes: %s %v",
+					header.loop, label, result.Reason, result.Time.Evidence)
+			}
+		}
+		if !strings.Contains(whole.Reason, ceiling+" calls with two full traversals each") {
+			t.Errorf("%s: the declaration does not keep the passes apart from the count: %s",
+				header.loop, whole.Reason)
+		}
+	}
+	for _, header := range twoPassCallers("9223372036854775808") {
+		report, _ := analyzeSource(t, "package demo\n"+scanTwice+"\n"+header.caller)
+		whole := declarationOf(t, report, "SumMany")
+		if got := describeBound(whole); got != boundUnknown {
+			t.Errorf("%s over MaxInt64: got %s, want %s\n  reason: %s",
+				header.loop, got, boundUnknown, whole.Reason)
+		}
+	}
+}
+
 // TestRepeatedScanAcrossFiles resolves the helper from a sibling file of the same
 // selection, for both headers, and states the bound in each caller's own size.
 func TestRepeatedScanAcrossFiles(t *testing.T) {
