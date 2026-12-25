@@ -44,7 +44,7 @@ func AnalyzePackage(files []syntax.File, fset *token.FileSet) ([]Report, error) 
 	// analyzer checks its own declarations with its own syntax and diagnostics.
 	prepared := make([]*analyzer, len(selected))
 	leaves := map[*types.Func]bool{}
-	helpers := map[*types.Func]bool{}
+	helpers := map[*types.Func]int{}
 	for _, index := range order {
 		a := preparePackageFile(fset, &selected[index], shared, leaves, helpers)
 		a.indexScalarLeaves(selected[index].parsed)
@@ -254,7 +254,7 @@ func mark(evidence *evidence, position syntax.Position) {
 // modeling, backed by the shared checker maps and the one leaf and scan helper
 // index of the selection.
 func preparePackageFile(fset *token.FileSet, selected *packageFile, shared evidence,
-	scalarLeaves, scanHelpers map[*types.Func]bool,
+	scalarLeaves map[*types.Func]bool, scanHelpers map[*types.Func]int,
 ) *analyzer {
 	selected.evidence.types = shared.types
 	selected.evidence.defs = shared.defs

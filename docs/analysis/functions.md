@@ -147,6 +147,39 @@ Move `sum` to `sum.go` in the same package. Now use
 `gobigo explain --package total.go` to resolve the helper. The report still
 shows only the selected file. Without `--package`, the caller's cost is unknown.
 
+#### A helper proved over two passes
+
+The helper may make two sequential passes over its one parameter instead of one. Save
+this beside `Total` above and run `gobigo explain total.go`.
+
+```go
+func Twice(values []int) int { return pair(values) }
+
+func pair(items []int) int {
+    first := 0
+    for _, v := range items {
+        first += v
+    }
+    second := 0
+    for _, v := range items {
+        second += v
+    }
+    return first + second
+}
+```
+
+`Twice` still takes **Θ(1 + n)** with `n = len(values)`, because both passes visit the
+length `values` defines. Only the record differs, and it keeps the two counts apart:
+the call and the return name the two full traversals of one call. Substituting
+`pair(values)` for `sum(values)` in the fixed-header examples below makes the loop and
+the declaration report eight calls with two full traversals each, never one multiplied
+number. Nothing in the record claims the elements are left as they were, since a proved
+helper may still store into them.
+
+Two passes count only where the rules prove both. A reslice between the two, a third
+traversal, a pass whose cost is only conditional, and a helper that itself only
+forwards each leave the caller unknown.
+
 #### A fixed number of scans
 
 Eight passes over a slice still take linear time. Add this function beside `sum` above.

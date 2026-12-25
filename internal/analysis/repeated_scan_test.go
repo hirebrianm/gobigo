@@ -119,8 +119,9 @@ func TestRepeatedScanBareRefusals(t *testing.T) {
 	const helpers = `
 var other []int
 func cond(x []int) int { s:=0; for i:=0;i<len(x);i++ { s+=x[i] };return s }
+func pair(x []int) int { s:=0; for i:=0;i<len(x);i++ { s+=x[i] }; for i:=0;i<len(x);i++ { s+=x[i] };return s }
 `
-	for _, argument := range []string{"sum(other)", "cond(xs)"} {
+	for _, argument := range []string{"sum(other)", "cond(xs)", "pair(xs)"} {
 		src := "package demo\n" + repeatedScanSum + helpers +
 			strings.Replace(bareCaller("8"), "sum(xs)", argument, 1)
 		report, _ := analyzeSource(t, src)
@@ -257,6 +258,83 @@ type box struct{}
 		call := onlyResultAt(t, report, src, tc.call, analysis.TargetExpression, "")
 		if call.Time.Supported() || declarationOf(t, report, "SumMany").Time.Supported() {
 			t.Errorf("%q admitted an unproved scan", tc.to)
+		}
+	}
+}
+
+// twoPassCallers builds the repeated scan over the two-pass helper under both accepted
+// headers, with the loop limit spelled as given.
+func twoPassCallers(limit string) []struct{ caller, loop string } {
+	return []struct{ caller, loop string }{
+		{strings.ReplaceAll(repeatedCaller(limit), "sum(xs)", "twice(xs)"), "for i := 0"},
+		{strings.ReplaceAll(bareCaller(limit), "sum(xs)", "twice(xs)"), "for range " + limit},
+	}
+}
+
+// TestRepeatedScanTwoPasses covers a fixed number of calls to a helper the rules prove
+// over two sequential traversals, under both headers. Every level names the passes of
+// one call, and the loop and the declaration are the only levels that count the calls:
+// the two counts are never multiplied into one number, so the record still states eight
+// calls with two full traversals each rather than a product of them.
+func TestRepeatedScanTwoPasses(t *testing.T) {
+	dim := analysis.Dimension{Name: "xs", Symbol: "n", Definition: "n = len(xs)"}
+	for _, header := range twoPassCallers("8") {
+		src := "package demo\n" + scanTwice + "\n" + header.caller
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped {
+			t.Fatal(report.TypeErrors)
+		}
+		for label, result := range map[string]analysis.Result{
+			"declaration": declarationOf(t, report, "SumMany"),
+			"loop":        onlyResultAt(t, report, src, header.loop, analysis.TargetStatement, ""),
+			"addition":    onlyResultAt(t, report, src, "total += twice(xs)", analysis.TargetStatement, ""),
+			"call":        onlyResultAt(t, report, src, "twice(xs)", analysis.TargetExpression, ""),
+		} {
+			if describeBound(result) != linearBound || result.Time.Dimension != dim || carriesAForeignFact(result) {
+				t.Errorf("%s: unexpected cost or unrelated evidence: %+v", label, result)
+			}
+			if !strings.Contains(result.Reason, "two full") {
+				t.Errorf("%s: the reason does not name the two passes: %s", label, result.Reason)
+			}
+			if strings.Contains(result.Reason, "16") || containsEvidence(result.Time.Evidence, "16") {
+				t.Errorf("%s: the record multiplies the calls by the passes: %s %v",
+					label, result.Reason, result.Time.Evidence)
+			}
+			counts := strings.Contains(result.Reason, "8") || containsEvidence(result.Time.Evidence, "8")
+			if counts != (label == "loop" || label == "declaration") {
+				t.Errorf("%s: wrong call count: %s %v", label, result.Reason, result.Time.Evidence)
+			}
+		}
+		if whole := declarationOf(t, report, "SumMany"); !strings.Contains(whole.Reason,
+			"8 calls with two full traversals each") {
+			t.Errorf("%s: the declaration does not spell the calls and the passes apart: %s",
+				header.loop, whole.Reason)
+		}
+	}
+}
+
+// TestRepeatedScanTwoPassesSingleCall keeps the two-pass wording grammatical at the
+// smallest count: a header of one reads as one call with two full traversals, never as
+// "1 calls", and the two traversals of that call stay spelled apart from its count.
+func TestRepeatedScanTwoPassesSingleCall(t *testing.T) {
+	for _, header := range twoPassCallers("1") {
+		src := "package demo\n" + scanTwice + "\n" + header.caller
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped {
+			t.Fatal(report.TypeErrors)
+		}
+		whole := declarationOf(t, report, "SumMany")
+		if describeBound(whole) != linearBound {
+			t.Fatalf("%s: %s\n  reason: %s", header.loop, describeBound(whole), whole.Reason)
+		}
+		if !strings.Contains(whole.Reason, "one call with two full traversals costs") {
+			t.Errorf("%s: the declaration does not read as one call: %s", header.loop, whole.Reason)
+		}
+		if strings.Contains(whole.Reason, "1 calls") {
+			t.Errorf("%s: the declaration pluralizes one call: %s", header.loop, whole.Reason)
+		}
+		if !containsEvidence(whole.Time.Evidence, "the loop makes one call to twice") {
+			t.Errorf("%s: the evidence does not count the one call: %v", header.loop, whole.Time.Evidence)
 		}
 	}
 }

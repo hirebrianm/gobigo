@@ -9,8 +9,8 @@ import (
 	"github.com/hirebrianm/gobigo/internal/syntax"
 )
 
-// The two proven helper shapes a forwarded scan may call: a range sum and a
-// simple for-range counter.
+// The proven helper shapes a forwarded scan may call: a range sum, a simple
+// for-range counter, and one parameter the rules prove over two traversals.
 const (
 	scanSum = `func total(items []int) int {
 	s := 0
@@ -25,6 +25,30 @@ const (
 		c++
 	}
 	return c
+}`
+	// scanTwice is the two-pass helper: one parameter the rules prove over two
+	// sequential traversals, admitted by that proof and not by its spelling.
+	scanTwice = `func twice(items []int) int {
+	first := 0
+	for _, v := range items {
+		first += v
+	}
+	second := 0
+	for _, v := range items {
+		second += v
+	}
+	return first + second
+}`
+	// scanTwiceShared keeps the same two passes over one accumulator.
+	scanTwiceShared = `func twice(items []int) int {
+	s := 0
+	for _, v := range items {
+		s += v
+	}
+	for _, v := range items {
+		s += v
+	}
+	return s
 }`
 )
 
@@ -126,6 +150,130 @@ func Count(xs []int) int { return count(xs) }
 	}
 }
 
+// TestForwardedScanTwoPasses covers the helper the rules prove over two sequential
+// traversals of its one parameter. Both passes visit the length the caller's own
+// parameter defines, so the bound is the same Θ(1 + symbol) and only the record
+// differs: every level names the two passes of one call and the length it forwards.
+func TestForwardedScanTwoPasses(t *testing.T) {
+	const src = "package demo\n\n" + scanTwice + "\n\nfunc Count(xs []int) int { return twice(xs) }\n"
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("invalid fixture: %v", report.TypeErrors)
+	}
+	for label, result := range map[string]analysis.Result{
+		"return":   onlyResultAt(t, report, src, "return twice(xs)", analysis.TargetStatement, ""),
+		"call":     onlyResultAt(t, report, src, "twice(xs)", analysis.TargetExpression, ""),
+		"declared": declarationOf(t, report, "Count"),
+	} {
+		if got := describeBound(result); got != linearBound {
+			t.Errorf("%s is %s, want %s\n  reason: %s", label, got, linearBound, result.Reason)
+		}
+		if !strings.Contains(result.Reason, "two full") {
+			t.Errorf("%s: the reason does not name the two passes: %s", label, result.Reason)
+		}
+		if carriesAForeignFact(result) {
+			t.Errorf("%s: the record carries an unrelated fact: %+v", label, result)
+		}
+		if !containsEvidence(result.Time.Evidence, "preserves its length") {
+			t.Errorf("%s: the record does not state the length it forwards: %v", label, result.Time.Evidence)
+		}
+		if !containsEvidence(result.Time.Evidence, "two full traversals") {
+			t.Errorf("%s: the record does not state both traversals: %v", label, result.Time.Evidence)
+		}
+		if strings.Contains(result.Reason, "items") {
+			t.Errorf("%s: the helper's own spelling appears in the caller's record: %s", label, result.Reason)
+		}
+	}
+}
+
+// TestForwardedScanTwoPassesOwnsItsSymbol is the same proof over a caller whose
+// parameter is itself spelled n: the size is stated in m, so the symbol cannot drift
+// into the caller's own slice and the helper's spelling stays out of the record. Both
+// accumulator spellings of the helper take the same proof.
+func TestForwardedScanTwoPassesOwnsItsSymbol(t *testing.T) {
+	for _, helper := range []string{scanTwice, scanTwiceShared} {
+		src := "package demo\n" + helper + "\nfunc Count(n []int) int { return twice(n) }\n"
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped {
+			t.Fatalf("invalid fixture: %v", report.TypeErrors)
+		}
+		declared := onlyResultAt(t, report, src, "func Count", analysis.TargetFunction, "")
+		if got := describeBound(declared); got != "Θ(1 + m)/established" {
+			t.Errorf("Count is %s, want Θ(1 + m)/established\n  reason: %s", got, declared.Reason)
+		}
+		want := analysis.Dimension{Name: "n", Symbol: "m", Definition: "m = len(n)"}
+		if declared.Time.Dimension != want {
+			t.Errorf("Count dimension = %+v, want %+v", declared.Time.Dimension, want)
+		}
+	}
+}
+
+// TestForwardedScanTwoPassesAcrossFiles resolves the two-pass helper from a sibling
+// file of the same selection, in either input order, and states the bound in the
+// caller's own size.
+func TestForwardedScanTwoPassesAcrossFiles(t *testing.T) {
+	const caller = "func Count(xs []int) int { return twice(xs) }"
+	for _, layout := range [][]source.Snapshot{
+		{packageInput("a.go", scanTwice), packageInput("b.go", caller)},
+		{packageInput("a.go", caller), packageInput("b.go", scanTwice)},
+	} {
+		files, set := syntax.DiscoverTogether(layout)
+		reports := packageReports(t, files, set)
+		var found bool
+		for _, report := range reports {
+			for _, result := range report.Results {
+				if result.Kind == analysis.TargetFunction && result.Name == "Count" {
+					found = true
+					if got := describeBound(result); got != linearBound {
+						t.Errorf("Count is %s, want %s\n  reason: %s", got, linearBound, result.Reason)
+					}
+					if !strings.Contains(result.Reason, "two full") {
+						t.Errorf("Count does not name the two passes: %s", result.Reason)
+					}
+				}
+			}
+		}
+		if !found {
+			t.Error("the caller was not classified")
+		}
+	}
+}
+
+// TestForwardedScanTwoPassRefusals keeps the two-pass admission narrow. Only a pair of
+// traversals the rules proved over the helper's own parameter counts, so a reslice
+// between the two and a helper that is itself a forwarder both leave the caller at the
+// ordinary unknown with no proof leaked into its record.
+func TestForwardedScanTwoPassRefusals(t *testing.T) {
+	for _, tc := range []struct{ name, helper, caller, anchor string }{
+		{
+			name: "a reslice between the two passes", anchor: "twice(xs)",
+			helper: "func twice(items []int) int { s := 0; for _, v := range items { s += v }; items = items[1:]; " +
+				"for _, v := range items { s += v }; return s }",
+			caller: "func Count(xs []int) int { return twice(xs) }",
+		},
+		{
+			name: "a helper that forwards is no helper", anchor: "wrap(xs)",
+			helper: scanTwice + "\nfunc wrap(items []int) int { return twice(items) }",
+			caller: "func Count(xs []int) int { return wrap(xs) }",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := "package p\n" + tc.helper + "\n" + tc.caller + "\n"
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped {
+				t.Fatalf("invalid fixture: %v", report.TypeErrors)
+			}
+			call := onlyResultAt(t, report, src, tc.anchor, analysis.TargetExpression, "")
+			if call.Time.Supported() || len(call.Time.Evidence) != 0 {
+				t.Errorf("the call is %s and leaked %v", describeBound(call), call.Time.Evidence)
+			}
+			if got := declarationOf(t, report, "Count"); got.Time.Supported() {
+				t.Errorf("Count gained a bound: %+v", got.Time)
+			}
+		})
+	}
+}
+
 // TestForwardedScanAcrossFiles checks the package mode: the helper may sit in the
 // caller's own file or in a selected sibling, in either input order, and the
 // selection earns the same bound the combined file does, still stated in the
@@ -212,9 +360,9 @@ func TestForwardedScanRefusals(t *testing.T) {
 			caller: "func Count(xs []int) int { return total(xs) }", reason: "this file declares it",
 		},
 		{
-			name: "the helper is not a complete traversal", anchor: "total(xs)",
+			name: "the helper makes three traversals", anchor: "total(xs)",
 			helper: "func total(items []int) int { s := 0; for _, v := range items { s += v }; " +
-				"for _, v := range items { s += v }; return s }",
+				"for _, v := range items { s += v }; for _, v := range items { s += v }; return s }",
 			caller: "func Count(xs []int) int { return total(xs) }", reason: "this file declares it",
 		},
 		{

@@ -34,13 +34,15 @@ type analyzer struct {
 	// Analyze holds one index of the file it was given; AnalyzePackage shares one
 	// index of the whole selection, filled before any traversal begins.
 	scalarLeaves map[*types.Func]bool
-	// scanHelpers marks the functions declared with a body whose complete scalar
-	// slice traversal the rules proved, kept separate from scalar leaf eligibility.
-	// It is prepared after the scalar leaves and before any file is classified, and
-	// AnalyzePackage shares one index of the whole selection across its prepared
-	// analyzers. A forwarded scan resolves the callee by this object identity and
-	// reads the parameter it ranges over from the callee's own signature.
-	scanHelpers map[*types.Func]bool
+	// scanHelpers maps the functions declared with a body whose complete scalar slice
+	// traversals the rules proved to the number of them, which is one for a single
+	// range and two for a proved pair over the same parameter. It is kept separate
+	// from scalar leaf eligibility. It is prepared after the scalar leaves and before
+	// any file is classified, and AnalyzePackage shares one index of the whole
+	// selection across its prepared analyzers. A forwarded scan resolves the callee by
+	// this object identity, reads the parameter it ranges over from the callee's own
+	// signature, and reads its pass count here. A missing key has no proved traversal.
+	scanHelpers map[*types.Func]int
 	// normalizeHelpers maps each free function this file declares with a body that
 	// is exactly one of the two modeled normalization shapes to the recognized
 	// form of that body, so the composer publishes a helper's proof from this
@@ -145,7 +147,7 @@ func analyze(file syntax.File, usage *FileUsage) (Report, error) {
 			"cannot be gathered", file.Path)
 	}
 
-	a := newAnalyzer(file, collectEvidence(parsed, fset), map[*types.Func]bool{}, map[*types.Func]bool{})
+	a := newAnalyzer(file, collectEvidence(parsed, fset), map[*types.Func]bool{}, map[*types.Func]int{})
 	indexBrokenStructs(fset, parsed, a.evidence, a.problems)
 	a.modelsMathBits = modelsMathBitsImport(parsed)
 	a.indexScalarLeaves(parsed)
@@ -173,7 +175,9 @@ func validatedTree(file syntax.File) (*ast.File, error) {
 
 // Only the helper indexes and checker bindings can be shared between files.
 // Keep syntax nodes, diagnostics and classifications local to each analyzer.
-func newAnalyzer(file syntax.File, ev evidence, scalarLeaves, scanHelpers map[*types.Func]bool) *analyzer {
+func newAnalyzer(file syntax.File, ev evidence, scalarLeaves map[*types.Func]bool,
+	scanHelpers map[*types.Func]int,
+) *analyzer {
 	a := &analyzer{
 		evidence:     ev,
 		nodes:        make(map[ast.Node]*syntax.Node, len(file.Nodes)),

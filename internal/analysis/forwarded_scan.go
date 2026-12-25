@@ -7,8 +7,19 @@ import (
 	"strconv"
 )
 
+// The pass counts a helper may be indexed with. They are the two shapes the rules
+// already prove over one parameter, so nothing here recognizes a body by its syntax.
+const (
+	scanPassesOnce  = 1
+	scanPassesTwice = 2
+)
+
 // indexScanHelpers records only complete traversals proved in their
 // defining file. Requiring a direct range excludes forwarding chains.
+//
+// The count is the traversals the proved body makes over the helper's own parameter.
+// Each shape is tried on its own, so a third traversal, a reslice between the two, a
+// helper that forwards or a body the rules cannot prove leaves the helper unindexed.
 func (a *analyzer) indexScanHelpers(parsed *ast.File) {
 	for _, declaration := range parsed.Decls {
 		funcDecl, ok := declaration.(*ast.FuncDecl)
@@ -19,14 +30,15 @@ func (a *analyzer) indexScanHelpers(parsed *ast.File) {
 		if !ok {
 			continue
 		}
-		class, ok := a.composeLoop(funcDecl)
-		if !ok {
-			continue
+		passes := 0
+		if class, ok := a.composeLoop(funcDecl); ok && provedScanTraversal(class, parameter) {
+			passes = scanPassesOnce
+		} else if class, ok := a.composeSequentialRanges(funcDecl); ok && provedScanTraversal(class, parameter) {
+			passes = scanPassesTwice
 		}
-		if !provedScanTraversal(class, parameter) {
-			continue
+		if passes > 0 {
+			a.scanHelpers[function] = passes
 		}
-		a.scanHelpers[function] = true
 	}
 }
 
@@ -68,7 +80,8 @@ func (a *analyzer) scanDeclaration(decl *ast.FuncDecl) (*types.Func, *types.Var,
 }
 
 // provedScanTraversal requires an unconditional bound over the helper's
-// own parameter. A conditional traversal cannot certify its caller.
+// own parameter. A conditional traversal cannot certify its caller. Either proved
+// shape has to pass this same gate.
 func provedScanTraversal(class classification, parameter *types.Var) bool {
 	bound := class.bound
 	if !bound.Supported() || bound.Kind != Theta || bound.Growth != GrowthLinear {
@@ -92,7 +105,8 @@ func provedScanTraversal(class classification, parameter *types.Var) bool {
 
 // composeForwardedScan admits a declaration whose whole body is one direct call
 // that forwards the caller's slice to a proved helper, or the fixed-count
-// accumulation of such calls. Bind the cost to the caller's size.
+// accumulation of such calls. Bind the cost to the caller's size. A helper proved
+// over two passes keeps the same bound and differs only in wording.
 func (a *analyzer) composeForwardedScan(declaration *ast.FuncDecl) (classification, bool) {
 	if declaration.Body == nil {
 		return classification{}, false
@@ -106,11 +120,11 @@ func (a *analyzer) composeForwardedScan(declaration *ast.FuncDecl) (classificati
 		if !ok {
 			return classification{}, false
 		}
-		callee, parameter, ok := a.forwardedScanCall(declaration, call)
+		callee, parameter, passes, ok := a.forwardedScanCall(declaration, call)
 		if !ok {
 			return classification{}, false
 		}
-		class := a.forwardedScanClass(callee.Name(), parameter)
+		class := a.forwardedScanClass(callee.Name(), parameter, passes)
 		// The walk visits the return and call after the declaration.
 		a.statements[closing] = class
 		a.expressions[call] = class
@@ -120,47 +134,55 @@ func (a *analyzer) composeForwardedScan(declaration *ast.FuncDecl) (classificati
 }
 
 // forwardedScanCall checks one direct call that hands the declaration's own
-// slice parameter, unchanged, to a proved helper of the same signature.
-func (a *analyzer) forwardedScanCall(declaration *ast.FuncDecl, call *ast.CallExpr) (*types.Func, *types.Var, bool) {
+// slice parameter, unchanged, to a proved helper of the same signature, and
+// reports how many complete traversals that helper proved.
+func (a *analyzer) forwardedScanCall(declaration *ast.FuncDecl,
+	call *ast.CallExpr,
+) (*types.Func, *types.Var, int, bool) {
 	if len(call.Args) != 1 || call.Ellipsis.IsValid() {
-		return nil, nil, false
+		return nil, nil, 0, false
 	}
 	ident, ok := call.Fun.(*ast.Ident)
 	if !ok {
-		return nil, nil, false
+		return nil, nil, 0, false
 	}
 	callee, ok := a.evidence.object(ident).(*types.Func)
-	if !ok || !a.scanHelpers[callee] {
-		return nil, nil, false
+	if !ok {
+		return nil, nil, 0, false
+	}
+	passes := a.scanHelpers[callee]
+	if passes == 0 {
+		return nil, nil, 0, false
 	}
 	caller, parameter, ok := a.scanDeclaration(declaration)
 	if !ok || caller == callee {
-		return nil, nil, false
+		return nil, nil, 0, false
 	}
 	argument, ok := call.Args[0].(*ast.Ident)
 	if !ok {
-		return nil, nil, false
+		return nil, nil, 0, false
 	}
 	passed, ok := a.evidence.object(argument).(*types.Var)
 	if !ok || passed != parameter {
-		return nil, nil, false
+		return nil, nil, 0, false
 	}
 	// The helper was held to the same signature when it was indexed, so its one
 	// parameter is the storage the caller's argument has to match.
 	helper := callee.Signature().Params()
 	if helper.Len() != 1 || !types.Identical(parameter.Type(), helper.At(0).Type()) {
-		return nil, nil, false
+		return nil, nil, 0, false
 	}
 	if a.declarationHasProblems(declaration) {
-		return nil, nil, false
+		return nil, nil, 0, false
 	}
-	return callee, parameter, true
+	return callee, parameter, passes, true
 }
 
 // A positive, fixed number of complete scans preserves linear growth. A zero bound
 // would skip the scans and cannot support the same conclusion. repeatedScanHeader
 // reads the pass count of either accepted header, and everything after it is one
-// shared proof: a zeroed accumulator, one addition per pass, one proved scan per pass.
+// shared proof: a zeroed accumulator, one addition per pass, one forwarded call per
+// pass.
 func (a *analyzer) composeRepeatedScan(declaration *ast.FuncDecl) (classification, bool) {
 	body := declaration.Body
 	if body == nil || len(body.List) != 3 {
@@ -188,7 +210,7 @@ func (a *analyzer) composeRepeatedScan(declaration *ast.FuncDecl) (classificatio
 	if !ok {
 		return classification{}, false
 	}
-	callee, parameter, ok := a.forwardedScanCall(declaration, call)
+	callee, parameter, passes, ok := a.forwardedScanCall(declaration, call)
 	if !ok {
 		return classification{}, false
 	}
@@ -200,21 +222,38 @@ func (a *analyzer) composeRepeatedScan(declaration *ast.FuncDecl) (classificatio
 		return classification{}, false
 	}
 	name := callee.Name()
-	callClass := a.forwardedScanClass(name, parameter)
+	callClass := a.forwardedScanClass(name, parameter, passes)
 	dimension := callClass.bound.Dimension
 	iterations := strconv.FormatUint(header.count, 10)
+	scanned := name + " scans the entire slice " + parameter.Name() + " once"
+	addition := "one execution includes one scan and one fixed-width addition"
+	loops := "the loop performs one complete scan per iteration and the iteration count is fixed"
+	calls := "the fixed number of full scans by " + name + " is " + iterations
+	unit, summary := "scan", "a fixed positive number of scans costs"
+	if passes == scanPassesTwice {
+		// Each level keeps the calls it makes apart from the traversals of one call.
+		counted := scanCallCount(header.count)
+		scanned = name + " makes two full traversals of the entire slice " + parameter.Name() + " in one call"
+		addition = "one execution includes one call, its two full traversals and one fixed-width addition"
+		loops = "the loop performs two full traversals per iteration and the iteration count is fixed"
+		calls = "the loop makes " + counted + " to " + name + ", and each call makes two full traversals"
+		unit, summary = "traversal", counted+" with two full traversals"
+		if header.count == 1 {
+			summary += " costs"
+		} else {
+			summary += " each cost"
+		}
+	}
 	assignmentClass := linear([]string{
-		name + " scans the entire slice " + parameter.Name() + " once",
+		scanned,
 		"adding the result to the accumulator takes constant time",
-	}, dimension, "one execution includes one scan and one fixed-width addition")
-	loopClass := linear(header.evidence(name, parameter.Name(), iterations), dimension,
-		"the loop performs one complete scan per iteration and the iteration count is fixed")
+	}, dimension, addition)
+	loopClass := linear(header.evidence(name, parameter.Name(), iterations, passes), dimension, loops)
 	declarationClass := linear([]string{
-		"the fixed number of full scans by " + name + " is " + iterations,
-		"each scan visits every element of " + parameter.Name() + " once",
+		calls,
+		"each " + unit + " visits every element of " + parameter.Name() + " once",
 		"initialization, loop control, fixed-width additions and return add only constant work",
-	}, dimension, "a fixed positive number of scans costs Θ(1 + "+dimension.Symbol+
-		") per invocation where "+dimension.Definition)
+	}, dimension, summary+" Θ(1 + "+dimension.Symbol+") per invocation where "+dimension.Definition)
 	// The for and range rules would reach this loop after the declaration and find a body
 	// whose scan is not constant per entry, so they would report no bound at all. Record
 	// the loop's own result here, before that walk, and the walk keeps it.
@@ -273,6 +312,15 @@ func (a *analyzer) repeatedScanHeader(statement ast.Stmt) (repeatedScanHeader, b
 	return repeatedScanHeader{}, false
 }
 
+// scanCallCount spells the fixed iteration count as a count of calls, which reads
+// grammatically at one as well as at many.
+func scanCallCount(count uint64) string {
+	if count == 1 {
+		return "one call"
+	}
+	return strconv.FormatUint(count, 10) + " calls"
+}
+
 // repeatedScanCount reads one positive count out of an integer literal in any of Go's
 // integer spellings, bases and separators included. A literal that does not parse names
 // no count at all, and a zero count would skip the scans, so neither admits anything.
@@ -289,23 +337,30 @@ func repeatedScanCount(literal *ast.BasicLit) (uint64, bool) {
 // a bare integer range declares none. The remaining clauses are shared, because both
 // headers hand the same slice to the same helper. That hand-off fixes the length and
 // nothing about the elements, which an eligible helper may still store into, so neither
-// header may claim the contents stay as they were.
-func (header repeatedScanHeader) evidence(name, parameter, iterations string) []string {
+// header may claim the contents stay as they were. The helper's own pass count is
+// stated inside one iteration, never as a product with the iteration count.
+func (header repeatedScanHeader) evidence(name, parameter, iterations string, passes int) []string {
 	fact := "the index starts at zero and advances by one up to the exclusive limit " + iterations
 	if header.index == nil {
 		fact = "the header states a fixed count of " + iterations + " iterations and declares no index"
 	}
+	handoff := "each iteration hands the caller's slice " + parameter + " to " + name +
+		", which fixes its length while a helper may still store into its elements"
+	if passes == scanPassesTwice {
+		handoff = "each iteration makes one call to " + name + ", which completes two full traversals of " +
+			"the caller's slice " + parameter + " and fixes its length while it may still store into its elements"
+	}
 	return []string{
 		fact,
-		"each iteration hands the caller's slice " + parameter + " to " + name +
-			", which fixes its length while a helper may still store into its elements",
+		handoff,
 		"the loop control and addition take constant time per iteration",
 	}
 }
 
 // forwardedScanClass states one forwarded scan's cost in the caller's own size:
-// the slice parameter as one fresh size symbol.
-func (a *analyzer) forwardedScanClass(name string, parameter *types.Var) classification {
+// the slice parameter as one fresh size symbol. A helper proved over two passes keeps
+// that bound and differs only in the clauses naming its traversals.
+func (a *analyzer) forwardedScanClass(name string, parameter *types.Var, passes int) classification {
 	symbol := dimensionSymbolFor(parameter.Name())
 	dimension := Dimension{
 		Name:       parameter.Name(),
@@ -316,9 +371,27 @@ func (a *analyzer) forwardedScanClass(name string, parameter *types.Var) classif
 		"the call resolves to " + name + " in " + a.calleeScope(),
 		"the argument " + parameter.Name() + " is the caller's own slice parameter, and passing it copies " +
 			"one slice descriptor and preserves its length",
-		name + " completes one linear traversal, and its cost includes that traversal once",
+		forwardedScanEvidence(name, passes),
 	}
-	reason := "the invocation forwards " + parameter.Name() + " to " + name + ", which completes one linear " +
-		"traversal, so the whole call costs Θ(1 + " + dimension.Symbol + ") where " + dimension.Definition
+	reason := "the invocation forwards " + parameter.Name() + " to " + name + ", which " +
+		forwardedScanPasses(passes) + ", so the whole call costs Θ(1 + " + dimension.Symbol +
+		") where " + dimension.Definition
 	return linear(evidence, dimension, reason)
+}
+
+// forwardedScanEvidence and forwardedScanPasses name the traversals one call to the
+// helper makes. Both state that call's own work only, never a product with the
+// caller's repetition count and never a claim about the elements.
+func forwardedScanEvidence(name string, passes int) string {
+	if passes == scanPassesTwice {
+		return name + " completes two full traversals of the slice in sequence, and its cost includes both"
+	}
+	return name + " completes one linear traversal, and its cost includes that traversal once"
+}
+
+func forwardedScanPasses(passes int) string {
+	if passes == scanPassesTwice {
+		return "completes two full linear traversals of the slice in sequence"
+	}
+	return "completes one linear traversal"
 }
