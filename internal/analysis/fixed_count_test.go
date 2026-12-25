@@ -300,18 +300,24 @@ func Probe(n int) int {
 }
 
 func TestFixedBodyRangeScopes(t *testing.T) {
-	for _, body := range []string{
-		"for _,v:=range xs {for i:=0;i<4;i++ {total+=i*v}}",
-		"for range xs {for i:=0;i<3;i++ {total+=i}}",
-		"for k,v:=range xs {for i:=0;i<2;i++ {total+=k+v+i}}",
-		"for range xs {for i:=0;i<0;i++ {total++}}",
-		"for k:=range xs {for i:=0;i<4;i++ {total+=k}}",
+	for _, testCase := range []struct{ body, inner string }{
+		{"for _,v:=range xs {for i:=0;i<4;i++ {total+=i*v}}", "for i:=0"},
+		{"for range xs {for i:=0;i<3;i++ {total+=i}}", "for i:=0"},
+		{"for k,v:=range xs {for i:=0;i<2;i++ {total+=k+v+i}}", "for i:=0"},
+		{"for range xs {for i:=0;i<0;i++ {total++}}", "for i:=0"},
+		{"for k:=range xs {for i:=0;i<4;i++ {total+=k}}", "for i:=0"},
+		{"for _,v:=range xs {for j:=range 4 {total+=j*v}}", "for j:=range 4"},
+		{"for _,v:=range xs {for range 4 {total+=v}}", "for range 4"},
+		{"for _,v:=range xs {for j:=range 0x4 {total+=j*v}}", "for j:=range 0x4"},
+		{"for range xs {for j:=range 0 {total+=j}}", "for j:=range 0"},
+		{"for k,v:=range xs {for j:=range 2 {total+=k+v+j}}", "for j:=range 2"},
 	} {
+		body := testCase.body
 		src := decl("func F(xs []int)int{total:=0;" + body + ";return total}")
 		report, _ := analyzeSource(t, src)
 		f := declarationOf(t, report, "F")
 		outer := resultAt(t, report, src, "for ")
-		inner := resultAt(t, report, src, "for i:=0")
+		inner := resultAt(t, report, src, testCase.inner)
 		statement := resultAt(t, report, src, "total+")
 		if describeBound(f) != linearBound || carriesAForeignFact(f) ||
 			len(f.Time.Evidence) == 0 || len(f.Time.Assumptions) != 0 {
@@ -340,25 +346,50 @@ func TestFixedBodyRangeScopes(t *testing.T) {
 	}
 }
 
+// TestFixedBodyRangeRefusals states what the fixed-work-per-element proof declines. Every
+// body except those marked illTyped type-checks, so for the others the refusal is this
+// rule's own and not the checker's.
 func TestFixedBodyRangeRefusals(t *testing.T) {
 	const prefix = "func F(xs []int,limit int)int{total:=0;"
-	for _, body := range []string{
-		"for _,v:=range xs {for i:=0;i<4;i++ {total+=i*v};total++}",
-		"for range xs {for i:=0;i<4;i++ {for j:=0;j<2;j++ {total+=i*j}}}",
-		"for range xs {for i:=0;i<limit;i++ {total+=i}}",
-		"for range xs {for i:=1;i<4;i++ {total+=i}}",
-		"for _,v:=range xs {for i:=0;i<4;i++ {v=i;total+=v}}",
-		"for k,v:=range xs {for i:=0;i<4;i++ {k=i;total+=v+k}}",
-		"for range xs {for i:=0;i<4;i++ {i=0;total+=i}}",
-		"for range xs {for i:=0;i<4;i++ {total+=twice(i)}}",
-		"for range xs {for i:=0;i<4;i++ {total+=xs[i]}}",
-		"for range xs {for i:=0;i<4;i++ {if i>1{total+=i}}}",
-		"for range xs {for i:=0;i<4;i++ {total+=i}};total+=missing",
-		"var i int;for i=range xs {for j:=0;j<4;j++ {total+=i+j}}",
-		"local:=xs;for range local {for i:=0;i<4;i++ {total+=i}}",
+	for _, testCase := range []struct {
+		body string
+		// illTyped marks a body the checker refuses on its own, an undefined name and a
+		// limit literal too large for an int, which is unproved before this rule is
+		// reached and so proves nothing about the rule.
+		illTyped bool
+	}{
+		{"for _,v:=range xs {for i:=0;i<4;i++ {total+=i*v};total++}", false},
+		{"for range xs {for i:=0;i<4;i++ {for j:=0;j<2;j++ {total+=i*j}}}", false},
+		{"for range xs {for i:=0;i<limit;i++ {total+=i}}", false},
+		{"for range xs {for i:=1;i<4;i++ {total+=i}}", false},
+		{"for _,v:=range xs {for i:=0;i<4;i++ {v=i;total+=v}}", false},
+		{"for k,v:=range xs {for i:=0;i<4;i++ {k=i;total+=v+k}}", false},
+		{"for range xs {for i:=0;i<4;i++ {i=0;total+=i}}", false},
+		{"for range xs {for i:=0;i<4;i++ {total+=twice(i)}}", false},
+		{"for range xs {for i:=0;i<4;i++ {total+=xs[i]}}", false},
+		{"for range xs {for i:=0;i<4;i++ {if i>1{total+=i}}}", false},
+		{"for range xs {for i:=0;i<4;i++ {total+=i}};total+=missing", true},
+		{"var i int;for i=range xs {for j:=0;j<4;j++ {total+=i+j}}", false},
+		{"local:=xs;for range local {for i:=0;i<4;i++ {total+=i}}", false},
+		// The same refusals for the shorter range form of the inner loop: a limit that
+		// is not an integer literal, an index the header does not declare fresh, a write
+		// to any loop variable of either loop, and an indexed read no key licenses.
+		{"for range xs {for range limit {total++}}", false},
+		{"for _,v:=range xs {for range 'x' {total+=v}}", false},
+		{"var j int;for range xs {for j=range 4 {total+=j}}", false},
+		{"for range xs {for j:=range 9223372036854775808 {total+=j}}", true},
+		{"for _,v:=range xs {for j:=range 4 {v=j;total+=v}}", false},
+		{"for k,v:=range xs {for j:=range 4 {k=j;total+=v+k}}", false},
+		{"for _,v:=range xs {for j:=range 4 {j=0;total+=j+v}}", false},
+		{"for range xs {for j:=range 4 {total+=xs[j]}}", false},
+		{"for k:=range xs {for range 3 {total+=xs[k]}}", false},
 	} {
+		body := testCase.body
 		src := decl("func twice(n int)int{return n+n}", prefix+body+";return total}")
 		report, _ := analyzeSource(t, src)
+		if report.IllTyped != testCase.illTyped {
+			t.Errorf("%s: type diagnostics = %v, want ill-typed %v", body, report.TypeErrors, testCase.illTyped)
+		}
 		f := declarationOf(t, report, "F")
 		loop := resultAt(t, report, src, "for ")
 		if f.Supported() || len(f.Time.Assumptions) != 0 || loop.Supported() || loop.Trips != nil || loop.Cumulative != nil ||

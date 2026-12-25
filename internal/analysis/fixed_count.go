@@ -33,7 +33,7 @@ func (a *analyzer) fixedCountLoop(loop *ast.ForStmt, state traversal) (classific
 // classifyFixedBodyRange proves a complete traversal with constant work
 // per element. Only the inner loop receives a cumulative count.
 func (a *analyzer) classifyFixedBodyRange(loop *ast.RangeStmt) (classification, bool) {
-	inner, ok := innerLoopOf(loop.Body)
+	inner, ok := innerStatementOf(loop.Body)
 	if !ok {
 		return classification{}, false
 	}
@@ -41,7 +41,7 @@ func (a *analyzer) classifyFixedBodyRange(loop *ast.RangeStmt) (classification, 
 	if !ok || a.declarationHasProblems(state.declaration) {
 		return classification{}, false
 	}
-	class, ok := a.fixedCountLoop(inner, state)
+	class, ok := a.fixedBodyInner(inner, state)
 	if !ok {
 		return classification{}, false
 	}
@@ -55,13 +55,26 @@ func (a *analyzer) classifyFixedBodyRange(loop *ast.RangeStmt) (classification, 
 	return lifted, true
 }
 
-// innerLoopOf requires a for loop as the body's only statement.
-func innerLoopOf(body *ast.BlockStmt) (*ast.ForStmt, bool) {
+// innerStatementOf requires the body to hold exactly one statement and returns it.
+func innerStatementOf(body *ast.BlockStmt) (ast.Stmt, bool) {
 	if body == nil || len(body.List) != 1 {
 		return nil, false
 	}
-	inner, ok := body.List[0].(*ast.ForStmt)
-	return inner, ok
+	return body.List[0], true
+}
+
+// fixedBodyInner proves the only statement of a counted range body: a counted for loop,
+// or a range over an integer literal checked with the traversal's own facts. Every other
+// statement is refused here, so this is the only place the body's shape is decided.
+func (a *analyzer) fixedBodyInner(inner ast.Stmt, state traversal) (classification, bool) {
+	switch loop := inner.(type) {
+	case *ast.ForStmt:
+		return a.fixedCountLoop(loop, state)
+	case *ast.RangeStmt:
+		return a.intRangeBody(loop, state)
+	default:
+		return classification{}, false
+	}
 }
 
 func fixedBodyTrips(state traversal) *Trips {
@@ -71,7 +84,7 @@ func fixedBodyTrips(state traversal) *Trips {
 		Dimension: state.dimension(),
 		Certainty: CertaintyEstablished,
 		Evidence: traversalEvidence(symbol,
-			"the body's only statement is a fixed-count for loop over a literal limit, so every entry "+
+			"the body's only statement is a fixed-count loop over a literal limit, so every entry "+
 				"performs one fixed block of work and no path leaves the traversal early"),
 	}
 }
@@ -84,7 +97,7 @@ func fixedBodyReason(symbol string) string {
 
 func fixedBodyTimeEvidence(symbol string) []string {
 	return append(linearTimeEvidence(symbol),
-		"the body's only statement is a fixed-count for loop proved Θ(1) per entry, so that is what each of the "+
+		"the body's only statement is a fixed-count loop proved Θ(1) per entry, so that is what each of the "+
 			symbol+" body entries costs")
 }
 
@@ -95,10 +108,27 @@ func (a *analyzer) classifyIntRange(loop *ast.RangeStmt) (classification, bool) 
 	if !ok || a.declarationHasProblems(declaration) {
 		return classification{}, false
 	}
+	return a.intRangeBody(loop, traversal{declaration: declaration})
+}
+
+// intRangeBody proves the Θ(1) per entry of a range over an integer literal, given the
+// facts its enclosing rule already established.
+//
+// The literal alone fixes the number of passes, so the only remaining question is what
+// the body does. The limit must be written as a plain integer literal: a rune, a float,
+// a named constant and a dynamic limit are refused here, and one too large for an int
+// never type-checks, so the enclosing declaration's health check refuses it. The loop's
+// own variables are added to the ones the state already protects rather than replacing
+// them, so the straight-line check covers every loop variable in scope, and the state
+// carries no key, so no indexed read of the ranged parameter is admitted.
+func (a *analyzer) intRangeBody(loop *ast.RangeStmt, state traversal) (classification, bool) {
+	literal, ok := loop.X.(*ast.BasicLit)
+	if !ok || literal.Kind != token.INT {
+		return classification{}, false
+	}
 	if !declaresFreshVariables(loop) {
 		return classification{}, false
 	}
-	state := traversal{declaration: declaration}
 	if !a.collectRangedVariables(loop, &state) {
 		return classification{}, false
 	}

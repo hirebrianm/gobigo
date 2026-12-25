@@ -201,6 +201,14 @@ This proof requires the counted loop to be the only statement in the range
 body. Its limit must be a literal. The body may read the iteration variables
 but cannot assign to them. An input-dependent limit needs a separate proof.
 
+The inner loop may also be the shorter range form over an integer literal, as in
+`for _, x := range xs { for j := range 4 { total += j * x } }`, or with no index at all,
+`for range 4 { total += x }`. It carries the same restrictions: an integer literal that fits
+an `int`, a fresh index or no index, and a body that cannot assign to any loop variable of
+either loop. Zero is allowed, so `for range 0` still costs one fixed block per entry. The Θ(n)
+above is the cumulative work of the inner loop over `n` entries; the whole scan, setup included,
+stays Θ(1 + n).
+
 ### Loops over an integer parameter
 
 Save this example as `count.go` and run `gobigo explain count.go`.
