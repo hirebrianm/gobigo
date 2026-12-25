@@ -472,6 +472,16 @@ scope where it appears. Sharing a backing array does not change how many element
 each loop visits. An early exit, a change to either slice length or an unknown call
 prevents this proof. The additive bound above covers two distinct parameters.
 
+Either pass may be proved by the straight-line traversal, by the [guarded
+update](#cumulative-work-per-body-statement) or by one [fixed inner
+loop](#fixed-work-per-slice-element). The composition reads the established `Θ(1 + n)`
+bound and body count each of those rules already published for the loop and never
+proves its body again, so a body only one of them covers still composes. Neither rule
+lets a body write the slice or its length: the guarded destination is a local integer
+declared ahead of the loop, and the fixed inner loop's own body stays on the
+straight-line allowlist. What a guard decides remains `0 to n` on its own record, so
+only the visits enter the bound.
+
 ### Two passes over one slice
 
 Save this example as `twice.go` and run `gobigo explain twice.go`.
@@ -501,7 +511,10 @@ The two loops are matched to the same parameter by the checker's own object iden
 and never by name. The evidence states that both traversals run in sequence over that
 one slice and that the work around them leaves its length unchanged. It claims nothing
 about the elements, so a body that stores through the loop's own key keeps this bound.
-Each loop still keeps its own proof, its own size and its own count.
+Each loop still keeps its own proof, its own size and its own count. A pass proved by
+the [guarded update](#cumulative-work-per-body-statement) or by one [fixed inner
+loop](#fixed-work-per-slice-element) composes the same way, since each still visits
+every element of the slice.
 
 A third loop, that same input nested inside itself, a reslice between the two passes,
 an early exit or an unknown call leaves the declaration unproved.

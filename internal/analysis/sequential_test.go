@@ -222,6 +222,129 @@ func TestSequentialSameSliceRefusals(t *testing.T) {
 	}
 }
 
+// TestSequentialComposesGuardedAndFixedPasses covers two passes whose bodies the
+// straight-line allowlist refuses: one guarded update and one fixed inner loop whose
+// limit is the literal zero, so that inner body never runs.
+//
+// Reasoning: the composition adds up two proofs, not two bodies. Each of those rules
+// states a complete traversal — every element visited once, constant work per element —
+// so both passes contribute their whole length and, over one parameter, the visits add
+// to 2n. What the guard decides stays the at-most span its own record states, so only
+// the visits are exact in the bound.
+func TestSequentialComposesGuardedAndFixedPasses(t *testing.T) {
+	src := decl(`func Twice(xs []int) int {
+  total:=0
+  for _,v:=range xs{if v>0{total++}}
+  for _,w:=range xs{for k:=0;k<0;k++{total+=w}}
+  return total
+ }`)
+	report, _ := analyzeSource(t, src)
+	f := declarationOf(t, report, "Twice")
+	dimension := analysis.Dimension{Name: "xs", Symbol: "n", Definition: "n = len(xs)"}
+	if f.Time.Growth != analysis.GrowthLinear || f.Time.Kind != analysis.Theta ||
+		f.Time.Expression != "1 + n" || f.Time.Certainty != analysis.CertaintyEstablished ||
+		len(f.Time.Assumptions) > 0 || len(f.Time.Evidence) == 0 || carriesAForeignFact(f) ||
+		f.Time.Dimension != dimension || f.Time.InnerDimension != (analysis.Dimension{}) {
+		t.Errorf("%s %+v", f.Reason, f.Time)
+	}
+	if !evidenceStates(f.Time.Evidence, "add to 2n") {
+		t.Errorf("the evidence does not state the 2n visits: %v", f.Time.Evidence)
+	}
+	// Each pass keeps the proof the composition consumed: the guarded update states its
+	// own complete traversal, and the fixed pass names the fixed-count loop it runs.
+	for _, anchor := range []struct{ loop, evidence string }{
+		{"for _,v:=range xs", "visits all n elements"},
+		{"for _,w:=range xs", "fixed-count loop"},
+	} {
+		loop := resultAt(t, report, src, anchor.loop)
+		if loop.Time.Growth != analysis.GrowthLinear || loop.Time.Expression != "1 + n" ||
+			loop.Trips == nil || loop.Trips.Dimension != dimension ||
+			!evidenceStates(loop.Time.Evidence, anchor.evidence) {
+			t.Errorf("%s lost its own proof: %+v", anchor.loop, loop.Time)
+		}
+	}
+	// The zero limit is what leaves the fixed pass scaling with the outer count alone.
+	inner := resultAt(t, report, src, "for k:=0")
+	if inner.Time.Growth != analysis.GrowthConstant || inner.Time.Expression != "1" {
+		t.Errorf("the zero-trip inner loop is not Θ(1) per entry: %+v", inner.Time)
+	}
+	// The exact figure is the visits; the update the guard admits stays the at-most span
+	// its own proof states.
+	work := resultAt(t, report, src, "total++").Cumulative
+	if work == nil || work.Kind != analysis.BigO || work.Expression != "n" || work.Count != "0 to n" ||
+		work.Dimension != dimension {
+		t.Errorf("the guarded update does not stay at-most: %+v", work)
+	}
+}
+
+// TestSequentialComposesGuardedAndFixedSizesAdd keeps the two sizes apart when the
+// passes read different parameters, with the fixed pass first.
+//
+// Reasoning: the bound sums the two proved lengths in traversal order, so the first
+// pass's size lands on Dimension and the second's on InnerDimension. Neither body shape
+// enters the sum: a guarded update and a fixed inner loop each still visit every element
+// of their own slice, and sharing storage would not change that.
+func TestSequentialComposesGuardedAndFixedSizesAdd(t *testing.T) {
+	src := decl(`func Windows(xs,ys []int) int {
+  total:=0
+  for range xs{for k:=0;k<2;k++{total++}}
+  for _,v:=range ys{if v>0{total+=v}}
+  return total
+ }`)
+	report, _ := analyzeSource(t, src)
+	f := declarationOf(t, report, "Windows")
+	first := analysis.Dimension{Name: "xs", Symbol: "n", Definition: "n = len(xs)"}
+	second := analysis.Dimension{Name: "ys", Symbol: "m", Definition: "m = len(ys)"}
+	if f.Time.Growth != analysis.GrowthSequentialRanges || f.Time.Kind != analysis.Theta ||
+		f.Time.Expression != "1 + n + m" || f.Time.Certainty != analysis.CertaintyEstablished ||
+		len(f.Time.Assumptions) > 0 || len(f.Time.Evidence) == 0 || carriesAForeignFact(f) ||
+		f.Time.Dimension != first || f.Time.InnerDimension != second {
+		t.Errorf("%s %+v", f.Reason, f.Time)
+	}
+	for _, anchor := range []struct{ loop, name string }{
+		{"for range xs", "xs"}, {"for _,v:=range ys", "ys"},
+	} {
+		loop := resultAt(t, report, src, anchor.loop)
+		if loop.Time.Growth != analysis.GrowthLinear || loop.Trips == nil ||
+			loop.Trips.Dimension.Name != anchor.name {
+			t.Errorf("%s lost its own proof: %+v", anchor.loop, loop.Time)
+		}
+	}
+}
+
+// TestSequentialComposedPassRefusals keeps the near misses beside the composed passes.
+//
+// Reasoning: every fixture type-checks, and each breaks one fact the composition rests
+// on — a path out of a body, a guard that reads neither the element nor the loop's own
+// storage, an else the rule does not admit, a change to a slice length between the
+// passes, or inner work the rules cannot cost. A refusal here is the proof failing
+// closed, not the shape being unavailable.
+func TestSequentialComposedPassRefusals(t *testing.T) {
+	const guarded = "for _,v:=range xs{if v>0{total++}};"
+	const fixed = "for _,w:=range xs{for k:=0;k<2;k++{total+=w}};"
+	for _, body := range []string{
+		"for _,v:=range xs{if v>0{return v}};" + fixed,
+		"for _,v:=range xs{if v>0{break};total++};" + fixed,
+		"for range xs{if total>0{total++}};" + fixed,
+		"for _,v:=range xs{if v>0{total++}else{total--}};" + fixed,
+		guarded + "xs=xs[:0];" + fixed,
+		guarded + "for _,w:=range ys{for k:=0;k<len(ys);k++{total+=w}};",
+		guarded + "for range ys{for k:=0;k<3;k++{total+=unknown(k)}};",
+		guarded + "for _,w:=range ys{for k:=0;k<2;k++{ys[k]=w}};",
+	} {
+		src := decl("func unknown(int) int", "func F(xs,ys []int) int {total:=0;"+body+"return total}")
+		report, _ := analyzeSource(t, src)
+		// A refusal has to come from the rules, so the fixture must type-check first.
+		if report.IllTyped {
+			t.Errorf("%s: the fixture does not type-check: %v", body, report.TypeErrors)
+			continue
+		}
+		if f := declarationOf(t, report, "F"); f.Supported() {
+			t.Errorf("%s: %s", body, f.Reason)
+		}
+	}
+}
+
 func TestSequentialRequiresTwoProvedLoops(t *testing.T) {
 	for _, sig := range []string{"(xs []any,ys []int)", "[T any](xs,ys []T)", "(xs,ys []string)"} {
 		src := decl("func F" + sig + "int{c:=0;for range xs{c++};for range ys{c++};return c}")

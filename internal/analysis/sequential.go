@@ -6,8 +6,9 @@ import (
 
 // A sum requires two complete, direct traversals, over distinct parameters or over
 // one parameter proved twice. Each pass reads its own length even if the backing
-// arrays overlap. The ordinary traversal proof admits straight-line fixed-width work
-// in the body, including stores through the loop's own key. Validate the surrounding
+// arrays overlap. Whichever rule proved a pass admits its body: the ordinary traversal
+// proof, with its straight-line fixed-width work including stores through the loop's
+// own key, the one guarded update, or one fixed inner loop. Validate the surrounding
 // work against both original slice parameters.
 func (a *analyzer) composeSequentialRanges(declaration *ast.FuncDecl) (classification, bool) {
 	if declaration.Body == nil || a.declarationHasProblems(declaration) {
@@ -32,20 +33,13 @@ func (a *analyzer) composeSequentialRanges(declaration *ast.FuncDecl) (classific
 	}
 	var states [2]traversal
 	for i, loop := range loops {
-		// The loop's own proof is cached, so only the eligibility and the shape of
-		// the established bound are asked here; the body is not re-proved.
-		class := a.classifyStatement(loop)
-		if !class.bound.Supported() || class.bound.Growth != GrowthLinear ||
-			class.bound.Certainty != CertaintyEstablished || len(class.bound.Assumptions) > 0 ||
-			!hasEvidence(class.bound.Evidence) ||
-			class.trips == nil || class.trips.Certainty != CertaintyEstablished {
-			return classification{}, false
-		}
-		state, ok := a.traversalOf(loop)
-		if !ok {
-			return classification{}, false
-		}
-		if class.trips.Dimension.Name != state.parameter.Name() {
+		// The loop's own proof is cached, so only its shape is read here and its body
+		// is not proved a second time. The header recovers the slice identity and stops
+		// before the body, which is what admits a body the straight-line allowlist
+		// refuses. It activates no key, so no indexed access is admitted outside a
+		// proved body either.
+		state, ok := a.traversalHeader(loop)
+		if !ok || !composedPass(a.classifyStatement(loop), state) {
 			return classification{}, false
 		}
 		states[i] = state
@@ -92,6 +86,28 @@ func (a *analyzer) composeSequentialRanges(declaration *ast.FuncDecl) (classific
 	second := nestedDimension(states[1].parameter, symbols[1])
 	return sequentialRanges(sequentialDeclarationEvidence(symbols[0], symbols[1]),
 		first, second, sequentialDeclarationReason(first, second)), true
+}
+
+// composedPass reports whether one loop's cached proof is the shape this composition
+// adds up: an established unconditional Θ(1 + symbol) time and an established body
+// count, both stated over this very loop's own slice parameter.
+//
+// The body is not asked here, and those two halves are what replace that question. A
+// complete traversal states its count as the whole length, so a body that could leave
+// early would state a count the traversal never performs, and a constant cost per
+// element summed over that count is what the linear bound says. Every rule publishing
+// that pair also leaves the parameter and its length alone: the guarded update writes a
+// local integer declared ahead of its loop, and the fixed inner loop's own body is held
+// to the plain allowlist over a state carrying no key.
+func composedPass(class classification, state traversal) bool {
+	bound := class.bound
+	if !bound.Supported() || bound.Growth != GrowthLinear || bound.Certainty != CertaintyEstablished ||
+		len(bound.Assumptions) > 0 || !hasEvidence(bound.Evidence) || bound.Dimension != state.dimension() {
+		return false
+	}
+	trips := class.trips
+	return trips != nil && trips.Certainty == CertaintyEstablished && hasEvidence(trips.Evidence) &&
+		trips.Dimension == state.dimension()
 }
 
 func sequentialDeclarationReason(first, second Dimension) string {
