@@ -257,9 +257,9 @@ exits 2 because work grows with `N`.
 - **A countdown from the parameter.** A fresh local index short-declared from the parameter
   itself counts down to zero, as in `for i := n; i > 0; i--`, and the same guard written the
   other three ways that admit exactly the positive integers: `0 < i`, `i >= 1` and `1 <= i`.
-  The post has to be that index's own `i--`; `i -= 1` and `i = i - 1` are not the one step this
-  form admits, and a literal, an expression or another object cannot stand in for the parameter
-  as the start. The body is then the same single step, `c++` or one of the other three spellings
+  The post has to be that index's own one-step decrement — `i--`, `i -= 1` or `i = i - 1` — and a
+  literal, an expression or another object cannot stand in for the parameter as the start. The
+  body is then the same single step, `c++` or one of the other three spellings
   above, or `sum += i`. Each pass subtracts one and the guard stops the index at zero, so the
   index never wraps even at `n = MaxInt` and the pass count is still `N = max(0, n)`. A sum in
   the body can still overflow; that changes nothing about the count.
@@ -514,19 +514,21 @@ count or space estimate.
 
 The reverse direction proves the same bound: `for i := len(xs); i > 0; i-- { total += xs[i-1] }` gives
 the loop and function the same conditional **Θ(1 + n)**. The initializer must be exactly the built-in
-`len(xs)`, the guard must admit exactly the positive integers, the post must be that index's own `i--`,
-and the single `+=` must read `xs[i-1]` from the same slice. While positive the index is at most
-`len(xs)`, so subtracting one selects a position from zero through `len(xs) - 1`; the guard stops the
-index at zero, so the decrement cannot wrap, and a nil or empty slice performs no reads. An `i >= 0`
+`len(xs)`, the guard must admit exactly the positive integers, the post must be that index's own one-step
+decrement — `i--`, `i -= 1` or `i = i - 1` — and the single `+=` must read `xs[i-1]` from the same
+slice. While positive the index is at most `len(xs)`, so subtracting one selects a position from
+zero through `len(xs) - 1`; the guard stops the index at zero, so the decrement cannot wrap, and a
+nil or empty slice performs no reads. An `i >= 0`
 guard, another offset, another object or a partial update leaves the sum unproved.
 
 The loop that starts at the last element proves the same bound:
 `for k := len(xs) - 1; k >= 0; k-- { total += xs[k] }`, with the mirrored guard `0 <= k`, gives the loop
 and function the same conditional **Θ(1 + n)**. The initializer must be exactly the built-in
 `len(xs) - 1`, the guard must admit exactly the nonnegative integers, the post must be that index's own
-`k--`, and the single `+=` must read `xs[k]` from the same slice. A nonnegative index is at most
-`len(xs) - 1`, so every read is in bounds; the guard stops the index at `-1`, so the decrement cannot
-wrap even where the length is the integer type's maximum; a nil or empty slice starts the index at `-1`,
+one-step decrement — `k--`, `k -= 1` or `k = k - 1` — and the single `+=` must read `xs[k]` from the
+same slice. A nonnegative index is at most `len(xs) - 1`, so every read is in bounds; the guard
+stops the index at `-1`, so the decrement cannot wrap even where the length is the integer type's
+maximum; a nil or empty slice starts the index at `-1`,
 fails its first guard and performs no reads. `k > -1`, `k <= 0`, another start or offset, another object,
 a post over another index and a partial update each leave the sum unproved. The two descending headers
 keep their own access, so `xs[k-1]` under this one and a bare `xs[k]` under the other are each refused.

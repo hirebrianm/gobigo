@@ -57,9 +57,10 @@ func ConditionedGreater(n int) int { i := 0; for n > i { i++ }; return i }
 
 // The countdown form: a fresh index short-declared from the parameter itself, one of
 // the four guards positiveGuard admits over that very index, and that index's own
-// i--. The refusals name a wrong read or a different start, a guard that admits zero,
-// a post that is not that index's own i--, a body that writes the index or the
-// parameter, and a wrong stride.
+// one-step decrement, i--, i -= 1 or i = i - 1. The refusals name a wrong read or a
+// different start, a guard that admits zero, a post that is not that index's own
+// decrement — a reversed subtraction, a stride other than one or a statement writing
+// the parameter — and a body that writes the index or the parameter or steps by two.
 func Countdown(n int) int { c := 0; for i := n; i > 0; i-- { c++ }; return c }
 func AboveZero(n int) int { c := 0; for i := n; 0 < i; i-- { c++ }; return c }
 func AtLeastOne(n int) int { c := 0; for i := n; i >= 1; i-- { c++ }; return c }
@@ -86,6 +87,11 @@ func AlienGuard(n int) int { c := 0; for i := n; other > 0; i-- { c++ }; return 
 func NoPost(n int) int { c := 0; for i := n; i > 0; { c++ }; return c }
 func AssignPost(n int) int { c := 0; for i := n; i > 0; i -= 1 { c++ }; return c }
 func SpelledPost(n int) int { c := 0; for i := n; i > 0; i = i - 1 { c++ }; return c }
+func PostReversed(n int) int { c := 0; for i := n; i > 0; i = 1 - i { c++ }; return c }
+func PostReadsParameter(n int) int { c := 0; for i := n; i > 0; i = n - 1 { c++ }; return c }
+func PostWritesParameter(n int) int { c := 0; for i := n; i > 0; n = i - 1 { c++ }; return c }
+func PostAssignStride(n int) int { c := 0; for i := n; i > 0; i -= 2 { c++ }; return c }
+func PostSpelledStride(n int) int { c := 0; for i := n; i > 0; i = i - 2 { c++ }; return c }
 func AscendingPost(n int) int { c := 0; for i := n; i > 0; i++ { c++ }; return c }
 func AlienPost(n int) int { c := 0; for i := n; i > 0; c-- { c++ }; return c }
 func CountdownWritesIndex(n int) int { c := 0; for i := n; i > 0; i-- { i--; c++ }; return c }
@@ -181,9 +187,11 @@ func TestIntegerTraversalIsLinearInBothScopes(t *testing.T) {
 		{"func RangedReverse", "for range n { c = 1 + c }", traversalBound, "N = max(0, n)"},
 		{"func ConditionedPlusOne", "for c < n { c += 1 }", traversalBound, "N = max(0, n)"},
 		{"func ConditionedReverse", "for c < n { c = 1 + c }", traversalBound, "N = max(0, n)"},
-		// The countdown form: the four guard spellings, the one step and the sum of
-		// the index, renamed names and the occupied symbol.
+		// The countdown form: the four guard spellings, the one step in its three
+		// spellings, the sum of the index, renamed names and the occupied symbol.
 		{"func Countdown", "for i := n; i > 0; i-- { c++ }", traversalBound, "N = max(0, n)"},
+		{"func AssignPost", "for i := n; i > 0; i -= 1 { c++ }", traversalBound, "N = max(0, n)"},
+		{"func SpelledPost", "for i := n; i > 0; i = i - 1 { c++ }", traversalBound, "N = max(0, n)"},
 		{"func AboveZero", "for i := n; 0 < i; i-- { c++ }", traversalBound, "N = max(0, n)"},
 		{"func AtLeastOne", "for i := n; i >= 1; i-- { c++ }", traversalBound, "N = max(0, n)"},
 		{"func OneAtLeast", "for i := n; 1 <= i; i-- { c++ }", traversalBound, "N = max(0, n)"},
@@ -293,7 +301,9 @@ func TestIntegerTraversalRefusalsStayUnknown(t *testing.T) {
 		"func ConditionedCeiled", "func ConditionedSwapped", "func ConditionedAlien",
 		"func InitReset", "func Inclusive", "func OtherLeft", "func OtherRight",
 		"func LiteralStart", "func AlienStart", "func ShiftedStart", "func NonpositiveGuard",
-		"func TwoGuard", "func AlienGuard", "func NoPost", "func AssignPost", "func SpelledPost",
+		"func TwoGuard", "func AlienGuard", "func NoPost", "func PostReversed",
+		"func PostReadsParameter", "func PostWritesParameter", "func PostAssignStride",
+		"func PostSpelledStride",
 		"func AscendingPost", "func AlienPost", "func CountdownWritesIndex",
 		"func CountdownWritesParameter", "func CountdownBadStride", "func CountdownBadSumStride",
 		"func CountdownTwoStatements", "func WrongLoop",
@@ -341,10 +351,11 @@ func TestIntegerTraversalRefusalsStayUnknown(t *testing.T) {
 // resolves to one construct. The six for-statement shapes carry their guards in both
 // strict comparison directions, `i < n` and `n > s`, and the two range shapes have no
 // condition of their own. The two shapes after PairCounted spell the one step as
-// `count += 1` and `total = 1 + total`, and the shape after SummedIndex writes the
-// counted index's own post as `i = i + 1` under the reversed guard `limit > i`. The
-// refused shapes at the end name extra work, a wrong limit, an inclusive guard and a
-// post that writes the index but reads another object.
+// `count += 1` and `total = 1 + total`, the shape after SummedIndex writes the
+// counted index's own post as `i = i + 1` under the reversed guard `limit > i`, and the
+// two shapes after PostAssign are countdowns whose posts subtract one by assignment,
+// `i -= 1` and `k = k - 1`. The refused shapes at the end name extra work, a wrong
+// limit, an inclusive guard and a post that writes the index but reads another object.
 const integerWorkFile = `package demo
 
 func Counted(n int) int {
@@ -419,6 +430,22 @@ func PostAssign(limit int) int {
 	return passes
 }
 
+func AssignCountdown(n int) int {
+	moves := 0
+	for i := n; i > 0; i -= 1 {
+		moves++
+	}
+	return moves
+}
+
+func SpelledCountdown(n int) int {
+	counts := 0
+	for k := n; k > 0; k = k - 1 {
+		counts++
+	}
+	return counts
+}
+
 var other int
 
 func ExtraWork(n int) int {
@@ -468,11 +495,11 @@ func PostAlienRead(limit int) int {
 // count is the mathematical symbol + 1 — never a machine sum — and one even over a
 // nonpositive limit, which is why its growth carries the 1 and the body's does not.
 // Both strict comparison directions appear, `i < n` and `n > s`, and the two range
-// shapes have no condition of their own, so no guard is synthesized for them. One
-// shape writes its post statement as `i = i + 1`; the post advances the index and
-// carries no record of its own either. The local costs stay Θ(1) and each cumulative
-// figure is its cost taken over its count, with no setup term and zero body work
-// over a nonpositive limit.
+// shapes have no condition of their own, so no guard is synthesized for them. Three
+// shapes write their post statements by assignment, `i = i + 1`, `i -= 1` and
+// `k = k - 1`; each post advances or retreats its index by one and carries no record
+// of its own either. The local costs stay Θ(1) and each cumulative figure is its cost
+// taken over its count, with no setup term and zero body work over a nonpositive limit.
 func TestIntegerTraversalRecordsBodyCumulativeWork(t *testing.T) {
 	report, _ := analyzeSource(t, integerWorkFile)
 	for _, expectation := range []struct {
@@ -496,6 +523,11 @@ func TestIntegerTraversalRecordsBodyCumulativeWork(t *testing.T) {
 			"N = max(0, n)"},
 		{"func PostAssign", "for i := 0; limit > i; i = i + 1 {", "passes++", "limit > i", "N",
 			"N = max(0, limit)"},
+		// The countdown's own one step in its other two spellings.
+		{"func AssignCountdown", "for i := n; i > 0; i -= 1 {", "moves++", "i > 0", "N",
+			"N = max(0, n)"},
+		{"func SpelledCountdown", "for k := n; k > 0; k = k - 1 {", "counts++", "k > 0", "N",
+			"N = max(0, n)"},
 	} {
 		declaration := findResult(t, report, integerWorkFile, analysis.TargetFunction, expectation.declaration)
 		loop := findResult(t, report, integerWorkFile, analysis.TargetStatement, expectation.loop)
@@ -628,17 +660,20 @@ func TestIntegerTraversalRecordsBodyCumulativeWork(t *testing.T) {
 			t.Errorf("%s: local bound = %s, want Θ(1)/established", expectation.guard, got)
 		}
 	}
-	// The proved traversal whose post statement adds one by assignment states nothing on
-	// that post: the index's own update is not work the traversal accumulates over.
-	post := findResult(t, report, integerWorkFile, analysis.TargetStatement, "i = i + 1")
-	if post == nil {
-		t.Fatal("no statement result for the post statement i = i + 1")
+	// The proved traversals whose post statements advance or retreat the index by
+	// assignment state nothing on either post: the index's own update is not work the
+	// traversal accumulates over.
+	for _, anchor := range []string{"i = i + 1", "i -= 1", "k = k - 1"} {
+		post := findResult(t, report, integerWorkFile, analysis.TargetStatement, anchor)
+		if post == nil {
+			t.Fatalf("no statement result for the post statement %q", anchor)
+		}
+		if post.Cumulative != nil {
+			t.Errorf("the post statement %q carries a cumulative record: %+v", anchor, *post.Cumulative)
+		}
 	}
-	if post.Cumulative != nil {
-		t.Errorf("the post statement carries a cumulative record: %+v", *post.Cumulative)
-	}
-	// No statement or expression of the file beyond the nine body statements and the
-	// seven guards above carries a record: the range shapes synthesize none, the
+	// No statement or expression of the file beyond the eleven body statements and the
+	// nine guards above carries a record: the range shapes synthesize none, the
 	// refused shapes prove none, and no initializer or post statement carries one.
 	records := 0
 	for _, result := range report.Results {
@@ -646,8 +681,8 @@ func TestIntegerTraversalRecordsBodyCumulativeWork(t *testing.T) {
 			records++
 		}
 	}
-	if records != 16 {
-		t.Errorf("the file carries %d cumulative records, want 16: nine body statements and seven guards",
+	if records != 20 {
+		t.Errorf("the file carries %d cumulative records, want 20: eleven body statements and nine guards",
 			records)
 	}
 }

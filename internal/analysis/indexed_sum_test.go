@@ -193,14 +193,14 @@ func TestIndexedSumGuardSpelling(t *testing.T) {
 }
 
 // TestIndexedSumCountdownHeader covers the reverse indexed sum's header: the four
-// positive-guard spellings and the exact one-step decrement against the near misses
-// beside them.
+// positive-guard spellings and the one-step decrement in its three spellings against
+// the near misses beside them.
 //
 // Reasoning: for a positive i <= len(xs), 0 <= i-1 < len(xs), so every pass reads in
 // bounds and reaches the next lower index, and the guard stops the index at zero, so it
-// never wraps. A guard of i >= 0 or i > 1, an initializer that is not len(xs), an
-// inexact decrement, an xs[i] read, an offset, another object or a partial update each
-// breaks that argument.
+// never wraps. A guard of i >= 0 or i > 1, an initializer that is not len(xs), a
+// reversed subtraction, a stride other than one, an xs[i] read, an offset, another
+// object or a partial update each breaks that argument.
 func TestIndexedSumCountdownHeader(t *testing.T) {
 	for _, testCase := range []struct {
 		loop string
@@ -214,8 +214,12 @@ func TestIndexedSumCountdownHeader(t *testing.T) {
 		{"for i := len(xs); i > 1; i-- { total += xs[i-1] }", boundUnknown},
 		{"for i := len(xs); len(xs) > i; i-- { total += xs[i-1] }", boundUnknown},
 		{"for i := 0; i > 0; i-- { total += xs[i-1] }", boundUnknown},
-		{"for i := len(xs); i > 0; i -= 1 { total += xs[i-1] }", boundUnknown},
-		{"for i := len(xs); i > 0; i = i - 1 { total += xs[i-1] }", boundUnknown},
+		{"for i := len(xs); i > 0; i -= 1 { total += xs[i-1] }", "Θ(1 + n)/conditional"},
+		{"for i := len(xs); i > 0; i = i - 1 { total += xs[i-1] }", "Θ(1 + n)/conditional"},
+		{"for i := len(xs); i > 0; i = 1 - i { total += xs[i-1] }", boundUnknown},
+		{"for i := len(xs); i > 0; i -= 2 { total += xs[i-1] }", boundUnknown},
+		{"for i := len(xs); i > 0; i = i - 2 { total += xs[i-1] }", boundUnknown},
+		{"for i := len(xs); i > 0; total-- { total += xs[i-1] }", boundUnknown},
 		{"for i := len(xs); i > 0; i-- { total += xs[i] }", boundUnknown},
 		{"for i := len(xs); i > 0; i-- { total += xs[i-2] }", boundUnknown},
 		{"for i := len(xs); i > 0; i-- { total += other[i-1] }", boundUnknown},
@@ -248,9 +252,9 @@ func TestIndexedSumCountdownHeader(t *testing.T) {
 //
 // Reasoning: for 0 <= i <= len(xs) - 1 the read xs[i] is in bounds, and the guard stops
 // the index at -1, so the decrement never wraps even where len(xs) is the integer type's
-// maximum and the start is one below it. A start that is not len(xs) - 1, another
-// operator, an offset read, another object or a post over another index each breaks that
-// argument, so each stays unknown.
+// maximum and the start is one below it. A start that is not len(xs) - 1, a reversed
+// subtraction, a stride other than one, an offset read, another object or a post over
+// another index each breaks that argument, so each stays unknown.
 func TestIndexedSumInclusiveHeader(t *testing.T) {
 	for _, testCase := range []struct {
 		loop string
@@ -258,6 +262,8 @@ func TestIndexedSumInclusiveHeader(t *testing.T) {
 	}{
 		{"for k := len(xs) - 1; k >= 0; k-- { total += xs[k] }", "Θ(1 + n)/conditional"},
 		{"for k := len(xs) - 1; 0 <= k; k-- { total += xs[k] }", "Θ(1 + n)/conditional"},
+		{"for k := len(xs) - 1; k >= 0; k -= 1 { total += xs[k] }", "Θ(1 + n)/conditional"},
+		{"for k := len(xs) - 1; k >= 0; k = k - 1 { total += xs[k] }", "Θ(1 + n)/conditional"},
 		{"for k := len(xs); k >= 0; k-- { total += xs[k] }", boundUnknown},
 		{"for k := len(xs) - 2; k >= 0; k-- { total += xs[k] }", boundUnknown},
 		{"for k := len(other) - 1; k >= 0; k-- { total += xs[k] }", boundUnknown},
@@ -266,8 +272,9 @@ func TestIndexedSumInclusiveHeader(t *testing.T) {
 		{"for k := len(xs) - 1; k <= 0; k-- { total += xs[k] }", boundUnknown},
 		{"for k := len(xs) - 1; k >= 1; k-- { total += xs[k] }", boundUnknown},
 		{"for k := len(xs) - 1; k >= 0; k++ { total += xs[k] }", boundUnknown},
-		{"for k := len(xs) - 1; k >= 0; k -= 1 { total += xs[k] }", boundUnknown},
-		{"for k := len(xs) - 1; k >= 0; k = k - 1 { total += xs[k] }", boundUnknown},
+		{"for k := len(xs) - 1; k >= 0; k = 1 - k { total += xs[k] }", boundUnknown},
+		{"for k := len(xs) - 1; k >= 0; k -= 2 { total += xs[k] }", boundUnknown},
+		{"for k := len(xs) - 1; k >= 0; k = k - 2 { total += xs[k] }", boundUnknown},
 		{"for k := len(xs) - 1; k >= 0; otherIndex-- { total += xs[k] }", boundUnknown},
 		{"for k := len(xs) - 1; k >= 0; k-- { total += xs[k-1] }", boundUnknown},
 		{"for k := len(xs) - 1; k >= 0; k-- { total += other[k] }", boundUnknown},

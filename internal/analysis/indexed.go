@@ -148,15 +148,13 @@ func (a *analyzer) indexedSumHeader(loop *ast.ForStmt, parameter *types.Var) (*t
 // has to start at exactly the built-in len over the same parameter — a literal, another
 // object or an expression never stands in for the length — and each of the length call
 // and the guard has to carry its own constant cost, the way the forward header requires
-// of the guard that holds the length. The post has to be that index's own i-- and
-// nothing else: i -= 1 and i = i - 1 are not the one step this form admits, and the
-// decrement itself has to carry its constant cost too.
+// of the guard that holds the length. The post is that index's own one-step decrement
+// the shared header admits, which has already checked its established constant cost.
 func (a *analyzer) indexedCountdownHeader(loop *ast.ForStmt, parameter *types.Var) (*types.Var, bool) {
 	index, ok := a.guardedCountdownHeader(loop, func(start ast.Expr) bool {
 		return a.indexedLengthGuard(start, parameter) && constantGuardCost(a.classifyExpr(start))
 	}, a.positiveGuard)
-	if !ok || !constantGuardCost(a.classifyExpr(loop.Cond)) ||
-		!constantPerExecution(a.classifyStatement(loop.Post)) {
+	if !ok || !constantGuardCost(a.classifyExpr(loop.Cond)) {
 		return nil, false
 	}
 	return index, true
@@ -168,14 +166,14 @@ func (a *analyzer) indexedCountdownHeader(loop *ast.ForStmt, parameter *types.Va
 // the searches' upper endpoint requires it — so a literal, another object, another offset
 // or the bare length never stands in for it. Each of the length call, the guard and the
 // decrement has to carry its own constant cost, the way the other two indexed headers do.
-// The guard has to admit exactly the nonnegative integers and the post has to be that
-// index's own i--.
+// The guard has to admit exactly the nonnegative integers, and the post is that index's
+// own one-step decrement the shared header admits, which has already checked its
+// established constant cost.
 func (a *analyzer) indexedInclusiveHeader(loop *ast.ForStmt, parameter *types.Var) (*types.Var, bool) {
 	index, ok := a.guardedCountdownHeader(loop, func(start ast.Expr) bool {
 		return a.lengthMinusOne(start, parameter) && constantGuardCost(a.classifyExpr(start))
 	}, a.nonNegativeGuard)
-	if !ok || !constantGuardCost(a.classifyExpr(loop.Cond)) ||
-		!constantPerExecution(a.classifyStatement(loop.Post)) {
+	if !ok || !constantGuardCost(a.classifyExpr(loop.Cond)) {
 		return nil, false
 	}
 	return index, true

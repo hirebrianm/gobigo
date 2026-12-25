@@ -288,8 +288,9 @@ func (a *analyzer) integerLoop(loop ast.Stmt, parameter, accumulator *types.Var)
 
 // guardedCountdownHeader checks the shape all three countdown loops share: a fresh integer
 // index short-declared in the init, a guard that admits exactly the indices the caller's
-// predicate accepts, and the index's own i-- as the post. Each caller supplies the two
-// parts that differ, because the rules read the starting value and the admitted range
+// predicate accepts, and the index's own one-step decrement as the post — i--, i -= 1 or
+// i = i - 1 — which has to carry an established constant cost. Each caller supplies the
+// two parts that differ, because the rules read the starting value and the admitted range
 // from different sources: the integer traversal starts at the parameter itself and stops
 // before zero, the descending indexed sum starts at the built-in len of the same
 // parameter and also stops before zero, and the reverse indexed sum starts one below that
@@ -314,8 +315,7 @@ func (a *analyzer) guardedCountdownHeader(loop *ast.ForStmt, start func(ast.Expr
 	if !ok || !admitted(condition, index) {
 		return nil, false
 	}
-	decrement, ok := loop.Post.(*ast.IncDecStmt)
-	if !ok || decrement.Tok != token.DEC || a.objectOf(decrement.X) != index {
+	if !a.countdownStep(loop.Post, index) || !constantPerExecution(a.classifyStatement(loop.Post)) {
 		return nil, false
 	}
 	return index, true
@@ -366,6 +366,33 @@ func (a *analyzer) counterStepBody(body *ast.BlockStmt, counter *types.Var) bool
 		return false
 	}
 	return a.counterStep(body.List[0], counter)
+}
+
+// countdownStep reports whether one statement is the countdown index's decrement spelled
+// i--, i -= 1 or i = i - 1. The written object and, where the subtraction is explicit,
+// the read operand are matched by identity against the index and the subtracted literal
+// is exactly the text 1, so a reversed subtraction such as i = 1 - i, another literal,
+// another object and a statement writing some other variable are each refused even where
+// the statement's operands name the index. The shared countdown header uses it because
+// each of the three proofs needs the one step to advance its index by exactly one.
+func (a *analyzer) countdownStep(statement ast.Stmt, index *types.Var) bool {
+	switch step := statement.(type) {
+	case *ast.IncDecStmt:
+		return step.Tok == token.DEC && a.objectOf(step.X) == index
+	case *ast.AssignStmt:
+		if len(step.Lhs) != 1 || len(step.Rhs) != 1 || a.objectOf(step.Lhs[0]) != index {
+			return false
+		}
+		if step.Tok == token.SUB_ASSIGN {
+			return isIntegerLiteral(step.Rhs[0], "1")
+		}
+		difference, ok := step.Rhs[0].(*ast.BinaryExpr)
+		if step.Tok != token.ASSIGN || !ok || difference.Op != token.SUB {
+			return false
+		}
+		return a.objectOf(difference.X) == index && isIntegerLiteral(difference.Y, "1")
+	}
+	return false
 }
 
 // The counter is also the result. The strict comparison, in either of its two
