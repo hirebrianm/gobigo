@@ -357,6 +357,62 @@ func Zero(n int) int {
 }
 `
 
+// scanEditHead is the part all three revisions of the invisible-edit regression
+// share: one proved declaration and the callback the analysis cannot bound.
+// Work calls that callback, so Work stays inconclusive.
+const scanEditHead = `package demo
+
+// Inc adds one.
+func Inc(x int) int {
+	return x + 1
+}
+
+// hook is callback work no rule can bound.
+var hook func()
+`
+
+// scanEditZero is the baseline Work: the callback and a constant.
+const scanEditZero = `
+// Work returns zero after the callback.
+func Work(xs []int) int {
+	hook()
+	return 0
+}
+`
+
+// scanEditInline is the second Work: the same callback, then a traversal of xs
+// inside Work's own body.
+const scanEditInline = `
+// Work sums a slice after the callback.
+func Work(xs []int) int {
+	hook()
+	sum := 0
+	for _, x := range xs {
+		sum += x
+	}
+	return sum
+}
+`
+
+// scanEditHelper is the third Work: it keeps the callback and delegates the same
+// traversal to Total, which that revision adds.
+const scanEditHelper = `
+// Work returns a helper's total after the callback.
+func Work(xs []int) int {
+	hook()
+	return Total(xs)
+}
+
+// Total sums a slice.
+func Total(xs []int) int {
+	sum := 0
+	for _, x := range xs {
+		sum += x
+	}
+	return sum
+}
+`
+
 // pkgContextClean supplies a well-typed declaration in an unselected sibling.
 const pkgContextClean = `package demo
 
@@ -1491,6 +1547,94 @@ func TestCompareValidatedSwitchCrossesBudget(t *testing.T) {
 	}
 	// compare reads the saved reports and nothing else.
 	requireTreeUnchanged(t, root, beforeTree)
+}
+
+// TestCompareProtectProvenInvisibleBodyEdit covers what a saved report cannot
+// state: it carries verdicts and no source, so a traversal added inside a body
+// the analysis already leaves inconclusive is not a change at all, and the
+// protected comparison exits 0 on it. The same traversal becomes a proved
+// violation only once a later revision moves it into a declaration of its own.
+func TestCompareProtectProvenInvisibleBodyEdit(t *testing.T) {
+	baseline := scanEditHead + scanEditZero
+	scanned := scanEditHead + scanEditInline
+	delegated := scanEditHead + scanEditHelper
+
+	root := workspace(t, map[string]string{"demo.go": baseline})
+	if code := revision(t, root, "baseline.json", "demo.go", baseline); code != checkInconclusive {
+		t.Fatalf("baseline check: code=%d, want %d", code, checkInconclusive)
+	}
+	if code := revision(t, root, "scanned.json", "demo.go", scanned); code != checkInconclusive {
+		t.Fatalf("scanned check: code=%d, want %d", code, checkInconclusive)
+	}
+	if code := revision(t, root, "delegated.json", "demo.go", delegated); code != checkNeedsImprovement {
+		t.Fatalf("delegated check: code=%d, want %d", code, checkNeedsImprovement)
+	}
+	before := snapshotTree(t, root)
+
+	cases := []struct {
+		name   string
+		before string
+		after  string
+		want   int
+		wants  []string
+	}{
+		{
+			// The report states verdicts, not bodies. The added traversal is
+			// inside a declaration that was inconclusive before and after, so
+			// neither side of the comparison changed and nothing is lost.
+			name:   "a scan added to an unproved body states no change",
+			before: "baseline.json",
+			after:  "scanned.json",
+			want:   exitSuccess,
+			wants: []string{
+				"Changes: none",
+				"1 incomplete",
+				"0 new over budget",
+				"1 of 1 baseline proofs retained, 0 lost",
+				"outcome: no new violations",
+			},
+		},
+		{
+			// The same traversal now belongs to Total, a declaration of its
+			// own, so it is proved over and decides the run. Work is still
+			// incomplete, and the retained proof is the one Inc always was.
+			name:   "the same scan behind a new declaration is a violation",
+			before: "scanned.json",
+			after:  "delegated.json",
+			want:   checkNeedsImprovement,
+			wants: []string{
+				"demo.go: func Total,",
+				"new violation, absent → over/linear",
+				"1 new over budget",
+				"1 incomplete",
+				"1 of 1 baseline proofs retained, 0 lost",
+				"outcome: new violations",
+			},
+		},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			stdout, stderr, code := execute(t, "compare", "--protect-proven", testCase.before, testCase.after)
+			if code != testCase.want {
+				t.Fatalf("code=%d, want %d (stderr %q)", code, testCase.want, stderr)
+			}
+			if stderr != "" {
+				t.Errorf("stderr = %q, want empty", stderr)
+			}
+			flat := flatten(stdout)
+			for _, want := range testCase.wants {
+				if !strings.Contains(flat, want) {
+					t.Errorf("the report does not state %q:\n%s", want, stdout)
+				}
+			}
+			// Neither run lost a proof, so no change line carries the marker.
+			if strings.Contains(stdout, lostProofMarker) {
+				t.Errorf("the report marked a lost proof:\n%s", stdout)
+			}
+		})
+	}
+	// compare reads the saved reports and nothing else.
+	requireTreeUnchanged(t, root, before)
 }
 
 // TestCompareProtectProvenTypeGap keeps a type gap decisive and names the file

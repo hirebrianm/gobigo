@@ -251,6 +251,26 @@ baseline report and the candidate run. The baseline proves `ScanAll` and `Put` a
   the string's byte length, which exceeds the constant budget: exit `2`. `Valid` now carries a proven over-budget
   verdict it did not have before.
 
+### Review the loops a report cannot see
+
+A `gobigo.check/v1` report records verdicts without the function bodies. Suppose a function calls a callback of
+unknown cost. Adding a slice sum can leave its verdict inconclusive. If another proof survives and nothing else
+blocks the comparison, `--protect-proven` can still exit `0`. Moving that same sum into a new helper can expose a
+linear scan and produce exit `2`. Both versions scan the slice once when the callback returns.
+
+To review loop edits even on exit `0`, run this optional command at the repository root with `base` and `candidate`
+set to trusted commit IDs.
+
+```bash
+git --no-pager diff --no-ext-diff --no-textconv --no-renames --diff-filter=M \
+    --name-only -G '^[[:space:]]*for([[:space:]]|[{])' \
+    "$base" "$candidate" -- '*.go' ':(exclude)*_test.go'
+```
+
+This lists modified Go files with added or removed lines that look like loop headers. It excludes tests and new
+files. It can match text in comments and miss unusual formatting or changes inside an existing loop. Review the
+diff and run `gobigo explain --package` on the relevant candidate files. A matching line alone proves no cost.
+
 ## How the check decides
 
 Place `--max-time=constant` before or after your targets. This is the only budget.
