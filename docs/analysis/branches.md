@@ -156,6 +156,65 @@ declaration shadows `int`. The proof covers the whole method. The switch,
 fallback return and call stay unknown individually. No storage bound follows,
 and `check --max-time=constant` remains inconclusive.
 
+### A validation scan before a switch
+
+A parser can run a [complete validation scan](values.md#checking-every-rune-of-a-string)
+before the switch that selects its result. Save this as `parse.go`.
+
+```go
+package demo
+
+type Kind uint8
+
+const Invalid Kind = 0
+
+const Ping Kind = 1
+
+func Parse(s string) Kind {
+    ok := true
+    for _, r := range s {
+        if r < ' ' || r == 127 {
+            ok = false
+        }
+    }
+    if !ok {
+        return Invalid
+    }
+    switch s {
+    case "ping":
+        return Ping
+    default:
+        return Invalid
+    }
+}
+```
+
+Run `./bin/gobigo explain parse.go`. `Parse` takes Θ(1 + n) time per invocation
+for `n = len(s)` in bytes. The scan is the growing part and carries the
+validation proof: each step consumes one to four bytes, an invalid UTF-8
+encoding advances by one byte, and the setup runs even for an empty string.
+The guard and the switch add constant work on every path: the guard negates
+the scan's own flag and returns one constant, and the switch selects one
+constant from source-fixed labels, its default included.
+
+The rule covers a non-generic free function with one named plain `string`
+parameter and one unnamed result whose type is an integer, including a named
+enum. The body must be exactly the fresh `bool` local initialized with the
+predeclared `true`, the validation scan, one `if` that negates that same local
+by the checker's own object, with no init statement and no `else`, and returns
+one constant, and a final switch on the same parameter with no initializer.
+Every case label must be a fixed string, and every clause including the default
+must return one constant directly. A named result, a guard over another value,
+a call or variable result, an early exit and any other statement stay outside
+this rule, and so does a declaration the checker reported a problem in. The
+guard and the switch keep their own unknown bounds in isolation, and the proof
+states no storage and no exact step count.
+
+A [constant-time budget](../check.md) accepts the switch-only revision of this
+signature as a constant and flags the revision with the scan, exiting 2. A
+protected [`compare`](../check.md#compare-two-revisions) run over the two names
+the change as a new violation.
+
 ### One scalar guard return
 
 Consider a function that returns the larger of two integers.

@@ -249,6 +249,59 @@ func Opaque(f func()) {
 }
 `
 
+// parseSwitch is the older revision of one parser signature: Parse selects a
+// named enum constant from a fixed list of string cases, which the rules prove
+// constant and the budget accepts.
+const parseSwitch = `package demo
+
+type Kind uint8
+
+const Invalid Kind = 0
+
+const Ping Kind = 1
+
+// Parse selects one kind from a fixed list of words.
+func Parse(s string) Kind {
+	switch s {
+	case "ping":
+		return Ping
+	default:
+		return Invalid
+	}
+}
+`
+
+// parseValidatedSwitch is the newer revision: the same name, file and signature,
+// now preceded by the complete validation scan and its negative guard, which the
+// rules prove linear and the constant budget proves over.
+const parseValidatedSwitch = `package demo
+
+type Kind uint8
+
+const Invalid Kind = 0
+
+const Ping Kind = 1
+
+// Parse rejects control runes and the delete rune before it selects one kind.
+func Parse(s string) Kind {
+	ok := true
+	for _, r := range s {
+		if r < ' ' || r == 127 {
+			ok = false
+		}
+	}
+	if !ok {
+		return Invalid
+	}
+	switch s {
+	case "ping":
+		return Ping
+	default:
+		return Invalid
+	}
+}
+`
+
 // stmtGuardBaseline is the statement-over regression's baseline: one
 // established constant, the single proof the protected comparisons retain.
 const stmtGuardBaseline = `package demo
@@ -1077,6 +1130,60 @@ func TestCompareValidationScanCrossesBudget(t *testing.T) {
 		"1 new over budget",
 		"1 incomplete",
 		"Some declarations lack a conclusive verdict in one or both reports.",
+		"outcome: new violations",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("the report does not state %q:\n%s", want, stdout)
+		}
+	}
+	// compare reads the saved reports and nothing else.
+	requireTreeUnchanged(t, root, beforeTree)
+}
+
+// TestCompareValidatedSwitchCrossesBudget checks the validated parser rule end to
+// end over one signature: the switch-only revision is an established constant the
+// budget accepts, and the revision that adds the complete validation scan and its
+// guard is proved over, so the protected comparison states the new violation the
+// constant switch became.
+func TestCompareValidatedSwitchCrossesBudget(t *testing.T) {
+	root := workspace(t, map[string]string{"demo.go": parseSwitch})
+	if code := revision(t, root, "before.json", "demo.go", parseSwitch); code != exitSuccess {
+		t.Fatalf("baseline check: code=%d, want %d", code, exitSuccess)
+	}
+	if code := revision(t, root, "after.json", "demo.go", parseValidatedSwitch); code != checkNeedsImprovement {
+		t.Fatalf("scan check: code=%d, want %d", code, checkNeedsImprovement)
+	}
+	before := decodeCheckJSON(t, readReport(t, root, "before.json"))
+	after := decodeCheckJSON(t, readReport(t, root, "after.json"))
+	parsed := func(doc checkreport.Report, name string) checkreport.Finding {
+		t.Helper()
+		for _, found := range doc.Findings {
+			if found.Name == name {
+				return found
+			}
+		}
+		t.Fatalf("the report holds no finding for %q", name)
+		return checkreport.Finding{}
+	}
+	if f := parsed(before, "func Parse"); f.Verdict != "within" || f.Time.Growth != "constant" {
+		t.Errorf("baseline Parse = %q/%q, want within/constant", f.Verdict, f.Time.Growth)
+	}
+	if f := parsed(after, "func Parse"); f.Verdict != "over" || f.Time.Growth != "linear" {
+		t.Errorf("scan Parse = %q/%q, want over/linear", f.Verdict, f.Time.Growth)
+	}
+	beforeTree := snapshotTree(t, root)
+
+	stdout, stderr, code := execute(t, "compare", "--protect-proven", "before.json", "after.json")
+	if code != checkNeedsImprovement {
+		t.Fatalf("compare --protect-proven: code=%d, want %d (stderr %q)", code, checkNeedsImprovement, stderr)
+	}
+	flat := flatten(stdout)
+	for _, want := range []string{
+		"Protected proofs --protect-proven:",
+		"demo.go: func Parse,",
+		"new violation, within/constant → over/linear",
+		"1 of 1 baseline proofs retained, 0 lost",
+		"1 new over budget",
 		"outcome: new violations",
 	} {
 		if !strings.Contains(flat, want) {

@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"go/ast"
+	gobconstant "go/constant"
 	"go/token"
 	"go/types"
 )
@@ -415,5 +416,128 @@ func stringValidationDeclarationEvidence(dimension Dimension) []string {
 		"every invocation checks every rune of the original string parameter with one source-fixed condition per step",
 		stringStepEvidence(dimension),
 		"initializing and returning the flag take constant time, including for empty input",
+	}
+}
+
+// composeValidatedSwitch proves the string-to-enum parser: the complete validation
+// scan, then a negative guard over the scan's flag, then a bounded switch over the
+// same parameter.
+//
+//	func Parse(s string) Kind {
+//	    ok := true
+//	    for _, r := range s {
+//	        if r < ' ' || r == 127 {
+//	            ok = false
+//	        }
+//	    }
+//	    if !ok {
+//	        return Invalid
+//	    }
+//	    switch s {
+//	    case "ping":
+//	        return Ping
+//	    default:
+//	        return Invalid
+//	    }
+//	}
+//
+// The scan is the growing part and carries the validation proof itself: Θ(1 + n)
+// over the original bytes, one step per one to four bytes, including empty and
+// invalid UTF-8 input. The guard and the switch run after it: the guard negates
+// that very flag and returns one constant, and the switch selects one constant
+// from source-fixed labels, its default included. Both take constant time on
+// every path, so the declaration stays Θ(1 + n). It states no storage, no exact
+// step count and no search cases, and the guard and the switch keep their own
+// unknown bounds.
+func (a *analyzer) composeValidatedSwitch(declaration *ast.FuncDecl) (classification, bool) {
+	if declaration.Body == nil || declaration.Recv != nil || !a.validatedSwitchSignature(declaration) ||
+		a.declarationHasProblems(declaration) {
+		return classification{}, false
+	}
+	parameter, ok := a.searchParameter(declaration.Type.Params.List[0])
+	if !ok {
+		return classification{}, false
+	}
+	body := declaration.Body.List
+	if len(body) != 4 {
+		return classification{}, false
+	}
+	flag, ok := a.validationFlag(body[0], declaration, body[1])
+	if !ok {
+		return classification{}, false
+	}
+	loop, ok := body[1].(*ast.RangeStmt)
+	if !ok || !a.validationScanned(loop, parameter, flag) {
+		return classification{}, false
+	}
+	if !a.validatedSwitchGuard(body[2], flag) {
+		return classification{}, false
+	}
+	switchStmt, ok := body[3].(*ast.SwitchStmt)
+	if !ok || switchStmt.Body == nil || switchStmt.Init != nil {
+		return classification{}, false
+	}
+	tag, ok := switchStmt.Tag.(*ast.Ident)
+	if !ok || a.evidence.object(tag) != parameter {
+		return classification{}, false
+	}
+	fallback, ok := a.switchClauses(switchStmt.Body.List, true, gobconstant.Int, nil)
+	if !ok || !a.switchReturn(fallback, gobconstant.Int) {
+		return classification{}, false
+	}
+	dimension := stringCountDimension(parameter, flag)
+	// The loop's own per-entry cost is this very proof, so it is recorded for the
+	// statement the traversal reaches afterwards instead of being left unknown.
+	a.statements[loop] = linear(stringValidationLoopEvidence(dimension), dimension,
+		stringValidationLoopReason(dimension))
+	return linear(validatedSwitchDeclarationEvidence(dimension), dimension,
+		validatedSwitchDeclarationReason(dimension)), true
+}
+
+// validatedSwitchSignature requires the predeclared string by object identity and
+// one unnamed result whose type is an integer, including a named enum, which is
+// what the guard's and the switch's constant returns hand back.
+func (a *analyzer) validatedSwitchSignature(declaration *ast.FuncDecl) bool {
+	typ := declaration.Type
+	if typ.TypeParams != nil {
+		return false
+	}
+	params := typ.Params.List
+	if len(params) != 1 || len(params[0].Names) != 1 || params[0].Names[0].Name == "_" ||
+		!a.isPredeclared(params[0].Type, types.Typ[types.String]) {
+		return false
+	}
+	results := typ.Results
+	return results != nil && len(results.List) == 1 && len(results.List[0].Names) == 0 &&
+		isInteger(a.evidence.typeOf(results.List[0].Type))
+}
+
+// validatedSwitchGuard reports whether the statement after the scan is the
+// negative guard: one if with no init and no else whose condition negates that
+// very flag by object identity, so a shadowed spelling is refused, and whose
+// single statement returns one checked constant.
+func (a *analyzer) validatedSwitchGuard(statement ast.Stmt, flag *types.Var) bool {
+	guard, ok := statement.(*ast.IfStmt)
+	if !ok || guard.Init != nil || guard.Else != nil || guard.Body == nil || len(guard.Body.List) != 1 {
+		return false
+	}
+	test, ok := guard.Cond.(*ast.UnaryExpr)
+	if !ok || test.Op != token.NOT || a.objectOf(test.X) != flag {
+		return false
+	}
+	return a.switchReturn(guard.Body.List[0], gobconstant.Int)
+}
+
+func validatedSwitchDeclarationReason(dimension Dimension) string {
+	return "one complete pass over " + dimension.Name +
+		" plus constant work to initialize and test the flag and to select one constant from the switch's fixed cases"
+}
+
+func validatedSwitchDeclarationEvidence(dimension Dimension) []string {
+	return []string{
+		"every invocation checks every rune of the original string parameter with one source-fixed condition per step",
+		stringStepEvidence(dimension),
+		"initializing the flag, testing it after the scan and selecting one constant from the switch's fixed cases " +
+			"take constant time, including for empty input",
 	}
 }
