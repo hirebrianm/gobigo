@@ -176,6 +176,16 @@ the index. Replacing `i` in `total += i` with a call to an unknown function leav
 even though the bound is still 12.
 The rule supplies no separate iteration count or space estimate.
 
+A loop in this direct position may count in either direction. A countdown header states the same
+fixed count at the fresh index's start, admits exactly the positive integers through the guard —
+`i > 0`, `0 < i`, `i >= 1` or `1 <= i` — and decrements that index by one in one of three forms:
+`i--`, `i -= 1` or `i = i - 1`. Each pass subtracts one and the guard stops the index at zero, so
+the index never wraps even where the count is the integer type's maximum, and a zero count runs no
+passes while the setup still runs. The loop's own record words the descent: the count fixes the
+passes, the decrements and the guard checks it states.
+[Fixed work per slice element](#fixed-work-per-slice-element) and
+[the fixed number of scans](functions.md#a-fixed-number-of-scans) read this same header.
+
 The shorter `for i := range 12 { total += i }` gives the same result. A loop that needs no index,
 such as `for range 5 { x += 2 }`, also qualifies. Both forms require a nonnegative integer limit and
 the same restrictions on the body.
@@ -227,6 +237,17 @@ fits an `int`, a fresh index or no index, and a body that cannot assign to any l
 either loop. Zero is allowed, so `for range 0` still costs one fixed block per entry. The Θ(n)
 above is the cumulative work of the inner loop over `n` entries; the whole scan, setup included,
 stays Θ(1 + n).
+
+The counted inner loop may also run downward:
+`for _, x := range xs { for i := 4; i > 0; i-- { total += i * x } }` carries the same proof.
+Its fresh index starts at a fixed limit the way [Fixed-count loops](#fixed-count-loops) reads
+the limit — an integer literal or a named constant that fits an `int` — the guard admits exactly
+the positive integers, `i > 0`, `0 < i`, `i >= 1` or `1 <= i`, and the post is that index's own
+one-step decrement, `i--`, `i -= 1` or `i = i - 1`. Each pass subtracts one and the guard stops
+the index at zero, so the index never wraps even where the limit is the integer type's maximum,
+and a zero limit runs no inner passes while the entry still pays its setup. The body keeps the
+same restrictions, and the loop's own record words the descent: the limit fixes the passes, the
+decrements and the guard checks it states.
 
 ### Loops over an integer parameter
 

@@ -78,6 +78,9 @@ func VarCounted(count int) int { var total int; for step := 0; step < count; ste
 func VarConditioned(limit int) int { var passes int; for passes < limit { passes++ }; return passes }
 func VarCountdown(count int) int { var digits int; for step := count; step > 0; step-- { digits++ }; return digits }
 
+// LiteralStart is the fixed-count rule's descending shape rather than this
+// traversal's, whose countdown must start at the parameter itself; Literal below is
+// its ascending counterpart. TestIntegerTraversalFileFixedCountFunctions covers both.
 func LiteralStart(n int) int { c := 0; for i := Max; i > 0; i-- { c++ }; return c }
 func AlienStart(n int) int { c := 0; for i := other; i > 0; i-- { c++ }; return c }
 func ShiftedStart(n int) int { c := 0; for i := n + 1; i > 0; i-- { c++ }; return c }
@@ -288,7 +291,7 @@ func TestIntegerTraversalRefusalsStayUnknown(t *testing.T) {
 		"func (r Rank) Method", "func Generic", "func TwoStatements", "func AddsParameter",
 		"func ShiftedAdd", "func ConvertedAdd", "func WritesIndex", "func WritesParameter",
 		"func Started", "func Elsewhere", "func Wrapped", "func Shadowed", "func Broken",
-		"func Literal", "func Mutate", "func Shift", "func Unrelated", "func WrongLimit",
+		"func Mutate", "func Shift", "func Unrelated", "func WrongLimit",
 		"func Escapes",
 		"func Assigned", "func BadStride", "func BadSumStride", "func BadDestination",
 		"func BadSource", "func Rebound",
@@ -300,7 +303,7 @@ func TestIntegerTraversalRefusalsStayUnknown(t *testing.T) {
 		"func CountedCeiled", "func CountedSwapped",
 		"func ConditionedCeiled", "func ConditionedSwapped", "func ConditionedAlien",
 		"func InitReset", "func Inclusive", "func OtherLeft", "func OtherRight",
-		"func LiteralStart", "func AlienStart", "func ShiftedStart", "func NonpositiveGuard",
+		"func AlienStart", "func ShiftedStart", "func NonpositiveGuard",
 		"func TwoGuard", "func AlienGuard", "func NoPost", "func PostReversed",
 		"func PostReadsParameter", "func PostWritesParameter", "func PostAssignStride",
 		"func PostSpelledStride",
@@ -340,6 +343,51 @@ func TestIntegerTraversalRefusalsStayUnknown(t *testing.T) {
 		if !strings.Contains(loop.Reason, expectation.reason) {
 			t.Errorf("%s: reason %q does not name the ordinary unknown for a loop",
 				expectation.anchor, loop.Reason)
+		}
+	}
+}
+
+// TestIntegerTraversalFileFixedCountFunctions covers the two fixtures the fixed-count
+// rule proves at the declaration level: Literal counts up to the named constant Max and
+// LiteralStart counts down from it. Neither is an integer traversal — the loop's bound
+// and start are constants, not the parameter — so both scopes report the dimensionless
+// Θ(1) with no assumption and no foreign fact, and only the loop's own evidence words
+// the direction. The anchors carry the '(' because "func Literal" is a prefix of
+// "func LiteralStart" and resolves to that line first.
+func TestIntegerTraversalFileFixedCountFunctions(t *testing.T) {
+	report, _ := analyzeSource(t, integerTraversalFile)
+	for _, expectation := range []struct {
+		anchor  string
+		loop    string
+		advance string
+		retreat string
+	}{
+		{"func Literal(", "for i := 0; i < Max; i++ { c++ }", "increases by one", "decreases by one"},
+		{"func LiteralStart(", "for i := Max; i > 0; i-- { c++ }", "decreases by one", "increases by one"},
+	} {
+		for label, result := range map[string]*analysis.Result{
+			"declaration": findResult(t, report, integerTraversalFile, analysis.TargetFunction, expectation.anchor),
+			"loop":        findResult(t, report, integerTraversalFile, analysis.TargetStatement, expectation.loop),
+		} {
+			if result == nil {
+				t.Fatalf("%s: no %s result", expectation.anchor, label)
+			}
+			if got := describeBound(*result); got != establishedBound {
+				t.Errorf("%s %s: bound = %s, want %s\n  reason: %s",
+					expectation.anchor, label, got, establishedBound, result.Reason)
+			}
+			if result.Time.Dimension != (analysis.Dimension{}) {
+				t.Errorf("%s %s: dimension = %+v, want none", expectation.anchor, label, result.Time.Dimension)
+			}
+			if len(result.Time.Assumptions) != 0 || carriesAForeignFact(*result) {
+				t.Errorf("%s %s: unexpected assumptions or additional facts: %+v",
+					expectation.anchor, label, *result)
+			}
+		}
+		evidence := strings.Join(findResult(t, report, integerTraversalFile,
+			analysis.TargetStatement, expectation.loop).Time.Evidence, " ")
+		if !strings.Contains(evidence, expectation.advance) || strings.Contains(evidence, expectation.retreat) {
+			t.Errorf("%s: the loop does not word its direction: %s", expectation.anchor, evidence)
 		}
 	}
 }

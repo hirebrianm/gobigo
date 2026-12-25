@@ -206,6 +206,15 @@ stricter demand, because a zero count skips every scan and supports no conclusio
 variable hiding a constant therefore states no count here, and another supported proof may
 still cover the declaration.
 
+The same eight passes may be spelled as a countdown: `for i := 8; i > 0; i--`. A fresh
+index starts at the count, the guard admits exactly the positive integers — `i > 0`, `0 < i`,
+`i >= 1` or `1 <= i` — and the post is that index's own one-step decrement, `i--`, `i -= 1` or
+`i = i - 1`. The guard stops the index at zero, so the index never wraps even where the count
+is the integer type's maximum, and the stricter demand still refuses a zero count. The count
+may again be a named constant. The loop's record states the count in decimal and words the
+descent: 8 passes, 8 decrements and 8 + 1 guard checks, counted mathematically; at a count of
+one the figures read one pass, one decrement and 1 + 1 guard checks.
+
 The same eight passes may be spelled as a bare integer range, which declares no counter at
 all, and the count may be a named constant. Add this function beside the two above.
 

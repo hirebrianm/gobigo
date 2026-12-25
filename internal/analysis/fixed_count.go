@@ -7,8 +7,10 @@ import (
 	"go/types"
 )
 
-// classifyFixedCount proves constant time per entry. The iteration count
-// is independent of inputs even when the body reads a parameter.
+// classifyFixedCount proves constant time per entry for a loop that is a
+// direct statement of a non-generic declaration's body. The iteration count
+// is independent of inputs even when the body reads a parameter, and the
+// proof is the one fixedCountLoop shares with the inner-loop rule.
 func (a *analyzer) classifyFixedCount(loop *ast.ForStmt) (classification, bool) {
 	declaration, ok := a.directDeclaration(loop, loop.Body)
 	if !ok || a.declarationHasProblems(declaration) {
@@ -17,18 +19,56 @@ func (a *analyzer) classifyFixedCount(loop *ast.ForStmt) (classification, bool) 
 	return a.fixedCountLoop(loop, traversal{declaration: declaration})
 }
 
-// fixedCountLoop protects the index and any enclosing range variables
-// from writes. The shared header check requires a zero start and unit step.
+// fixedCountLoop proves the counted for loop a fixed-count rule admits, in
+// either direction: the sole statement of a slice traversal's body or a
+// direct statement of a declaration body. The header states the count and
+// the direction the index travels; the body proof is one and the same.
 func (a *analyzer) fixedCountLoop(loop *ast.ForStmt, state traversal) (classification, bool) {
-	index, bound, ok := a.strictLoopHeader(loop)
-	if !ok || !a.fixedCountBound(bound, index) {
+	header, ok := a.fixedCountHeader(loop)
+	if !ok {
 		return classification{}, false
 	}
-	state.ranged = append(state.ranged, index)
+	state.ranged = append(state.ranged, header.index)
 	if !a.straightLine(loop.Body.List, &state) {
 		return classification{}, false
 	}
-	return constant(fixedCountEvidence(), fixedCountReason()), true
+	return constant(fixedCountEvidence(header.direction), fixedCountReason(header.direction)), true
+}
+
+// fixedCountHeader is one counted for loop's fixed iteration count, the
+// fresh index that drives it, and the direction that index travels, read
+// from either accepted direction: the ascending header over the zero start
+// and the one-step increment, then the descending header over the fixed
+// count start, the exact positive guard and the one-step decrement. Both
+// name the count as an integer literal or a supported named int constant,
+// so a dynamic start, a shadowed name, a rune, a float, a wider or named
+// integer type and inline arithmetic at the start each name no count here.
+func (a *analyzer) fixedCountHeader(loop *ast.ForStmt) (fixedCountHeader, bool) {
+	if index, bound, ok := a.strictLoopHeader(loop); ok {
+		count, ok := a.fixedCountBound(bound, index)
+		if !ok {
+			return fixedCountHeader{}, false
+		}
+		return fixedCountHeader{index: index, count: count, direction: integerCountUp}, true
+	}
+	var count uint64
+	var admitted bool
+	index, ok := a.guardedCountdownHeader(loop, func(expr ast.Expr) bool {
+		count, admitted = a.nonnegativeCount(expr)
+		return admitted
+	}, a.positiveGuard)
+	if !ok {
+		return fixedCountHeader{}, false
+	}
+	return fixedCountHeader{index: index, count: count, direction: integerCountDown}, true
+}
+
+// fixedCountHeader is one counted for loop's fixed iteration count, the
+// fresh index that drives it, and the direction that index travels.
+type fixedCountHeader struct {
+	index     *types.Var
+	count     uint64
+	direction integerDirection
 }
 
 // classifyFixedBodyRange proves a complete traversal with constant work
@@ -193,21 +233,44 @@ func (a *analyzer) nonnegativeCount(bound ast.Expr) (uint64, bool) {
 }
 
 // fixedCountBound requires an integer bound the shared reader reads as a nonnegative
-// count and the checker resolved to the index type. A leading minus would make the
-// operand a unary expression.
-func (a *analyzer) fixedCountBound(operand ast.Expr, index *types.Var) bool {
-	if _, ok := a.nonnegativeCount(operand); !ok {
-		return false
+// count and the checker resolved to the index type, and reports the count the reader
+// reads. A leading minus would make the operand a unary expression.
+func (a *analyzer) fixedCountBound(operand ast.Expr, index *types.Var) (uint64, bool) {
+	count, ok := a.nonnegativeCount(operand)
+	if !ok {
+		return 0, false
 	}
-	return types.Identical(underlyingOf(a.evidence.typeOf(operand)), underlyingOf(index.Type()))
+	if !types.Identical(underlyingOf(a.evidence.typeOf(operand)), underlyingOf(index.Type())) {
+		return 0, false
+	}
+	return count, true
 }
 
-func fixedCountReason() string {
+// fixedCountReason states the loop's inclusive time per entry and the
+// exact figures of one entry: one setup, K + 1 comparisons, one step of the
+// index per pass and K constant-time passes through the body. Only the
+// step's direction is directional, and the figures are the mathematics of
+// the loop, never a machine computation.
+func fixedCountReason(direction integerDirection) string {
+	step := "K increments"
+	if direction == integerCountDown {
+		step = "K decrements"
+	}
 	return "the loop takes Θ(1) per entry. For a fixed limit K it performs one setup, " +
-		"K + 1 comparisons, K increments and K constant-time passes through the body"
+		"K + 1 comparisons, " + step + " and K constant-time passes through the body"
 }
 
-func fixedCountEvidence() []string {
+func fixedCountEvidence(direction integerDirection) []string {
+	if direction == integerCountDown {
+		return []string{
+			"the fresh index starts at K and decreases by one while it is strictly above zero, " +
+				"so the guard admits exactly the positive integers",
+			"K fits in the index type, and the guard stops the index at zero, so the decrement " +
+				"cannot overflow even for K at the index type's maximum. At K = 0 the body never " +
+				"runs and only setup and the first comparison run",
+			"each body statement completes in constant time and leaves the index unchanged",
+		}
+	}
 	return []string{
 		"the fresh index starts at zero and increases by one while it is strictly below K",
 		"K fits in the index type, so the increment cannot overflow. At K = 0 only setup and the first comparison run",

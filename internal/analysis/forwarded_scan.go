@@ -495,34 +495,34 @@ func scanLoopDeclarationReason(outer, inner Dimension, iteration string) string 
 
 // repeatedScanHeader is one fixed, positive pass count read from a repeated scan's
 // loop header, together with the loop's own node and body. The index is the counted
-// spelling's fresh counter and stays nil for a bare integer range, which declares none.
+// spelling's fresh counter and stays nil for a bare integer range, which declares none;
+// the direction records which way a counted header drives that index.
 type repeatedScanHeader struct {
-	node  ast.Stmt
-	body  *ast.BlockStmt
-	count uint64
-	index *types.Var
+	node      ast.Stmt
+	body      *ast.BlockStmt
+	count     uint64
+	index     *types.Var
+	direction integerDirection
 }
 
 // repeatedScanHeader reads the pass count of one repeated scan from either accepted
-// spelling of the header. The counted form has to declare a fresh index that starts at
-// zero, advances by one and is compared strictly against its limit; that index is a
-// plain int, declared from the literal zero. The bare form ranges over an integer
-// bound, with no key and no value. repeatedScanCount reads the count of either bound,
-// and the checker resolves a bound to plain int only when the count fits, so an
-// overflowing bound stays untyped and is refused there. A negative, a dynamic bound, a
-// rune or float spelling, a variable, an unresolved name and zero admit nothing.
+// spelling of the header. A counted for loop states its count and the direction its
+// fresh index travels through the shared fixedCountHeader, which both rules admit;
+// this rule adds one stricter demand of its own, because a zero count skips every
+// scan and supports no conclusion. The bare form ranges over an integer bound, with
+// no key and no value, and reads its count through repeatedScanCount. The checker
+// resolves a bound to plain int only when the count fits, so an overflowing bound
+// stays untyped and is refused there. A negative, a dynamic bound, a rune or float
+// spelling, a variable, an unresolved name and zero admit nothing.
 func (a *analyzer) repeatedScanHeader(statement ast.Stmt) (repeatedScanHeader, bool) {
 	switch loop := statement.(type) {
 	case *ast.ForStmt:
-		index, bound, ok := a.strictLoopHeader(loop)
-		if !ok {
+		header, ok := a.fixedCountHeader(loop)
+		if !ok || header.count == 0 {
 			return repeatedScanHeader{}, false
 		}
-		count, ok := a.repeatedScanCount(bound)
-		if !ok {
-			return repeatedScanHeader{}, false
-		}
-		return repeatedScanHeader{node: loop, body: loop.Body, count: count, index: index}, true
+		return repeatedScanHeader{node: loop, body: loop.Body, count: header.count,
+			index: header.index, direction: header.direction}, true
 	case *ast.RangeStmt:
 		if loop.Key != nil || loop.Value != nil {
 			return repeatedScanHeader{}, false
@@ -531,6 +531,7 @@ func (a *analyzer) repeatedScanHeader(statement ast.Stmt) (repeatedScanHeader, b
 		if !ok {
 			return repeatedScanHeader{}, false
 		}
+		// A bare range declares no index, so no direction is read for it.
 		return repeatedScanHeader{node: loop, body: loop.Body, count: count}, true
 	}
 	return repeatedScanHeader{}, false
@@ -559,16 +560,25 @@ func (a *analyzer) repeatedScanCount(bound ast.Expr) (uint64, bool) {
 }
 
 // evidence states the header's own fact, the only part of the proof that differs
-// between the two spellings: a counted loop declares an index that advances by one, and
-// a bare integer range declares none. The remaining clauses are shared, because both
-// headers hand the same slice to the same helper. That hand-off fixes the length and
-// nothing about the elements, which an eligible helper may still store into, so neither
-// header may claim the contents stay as they were. The helper's own pass count is
-// stated inside one iteration, never as a product with the iteration count.
+// between the spellings: an ascending counted loop declares an index that advances by
+// one, a descending counted loop declares an index that counts down by one, and a bare
+// integer range declares none. The remaining clauses are shared, because every header
+// hands the same slice to the same helper. That hand-off fixes the length and nothing
+// about the elements, which an eligible helper may still store into, so no header may
+// claim the contents stay as they were. The helper's own pass count is stated inside
+// one iteration, never as a product with the iteration count.
 func (header repeatedScanHeader) evidence(name, parameter, iterations string, passes int) []string {
 	fact := "the index starts at zero and advances by one up to the exclusive limit " + iterations
 	if header.index == nil {
 		fact = "the header states a fixed count of " + iterations + " iterations and declares no index"
+	} else if header.direction == integerCountDown {
+		figures := iterations + " passes, " + iterations + " decrements"
+		if header.count == 1 {
+			figures = "one pass, one decrement"
+		}
+		fact = "the index starts at " + iterations + " and counts down by one while the guard admits " +
+			"exactly the positive integers, so the loop makes " + figures +
+			" and " + iterations + " + 1 guard checks, counted mathematically"
 	}
 	handoff := "each iteration hands the caller's slice " + parameter + " to " + name +
 		", which fixes its length while a helper may still store into its elements"

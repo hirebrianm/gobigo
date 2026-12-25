@@ -286,15 +286,16 @@ func (a *analyzer) integerLoop(loop ast.Stmt, parameter, accumulator *types.Var)
 	return direction, constantPerExecution(a.classifyStatement(body.List[0]))
 }
 
-// guardedCountdownHeader checks the shape all three countdown loops share: a fresh integer
+// guardedCountdownHeader checks the shape every countdown loop shares: a fresh integer
 // index short-declared in the init, a guard that admits exactly the indices the caller's
 // predicate accepts, and the index's own one-step decrement as the post — i--, i -= 1 or
 // i = i - 1 — which has to carry an established constant cost. Each caller supplies the
 // two parts that differ, because the rules read the starting value and the admitted range
 // from different sources: the integer traversal starts at the parameter itself and stops
 // before zero, the descending indexed sum starts at the built-in len of the same
-// parameter and also stops before zero, and the reverse indexed sum starts one below that
-// length and counts down to and through zero.
+// parameter and also stops before zero, the reverse indexed sum starts one below that
+// length and counts down to and through zero, and the fixed-count rule starts at an
+// integer literal or a supported named int constant and stops before zero.
 //
 // Each pass subtracts one, so the guard decides both where a start inside the admitted
 // range ends up and whether a start outside it makes any passes at all.
@@ -374,7 +375,7 @@ func (a *analyzer) counterStepBody(body *ast.BlockStmt, counter *types.Var) bool
 // is exactly the text 1, so a reversed subtraction such as i = 1 - i, another literal,
 // another object and a statement writing some other variable are each refused even where
 // the statement's operands name the index. The shared countdown header uses it because
-// each of the three proofs needs the one step to advance its index by exactly one.
+// every countdown proof needs the one step to advance its index by exactly one.
 func (a *analyzer) countdownStep(statement ast.Stmt, index *types.Var) bool {
 	switch step := statement.(type) {
 	case *ast.IncDecStmt:

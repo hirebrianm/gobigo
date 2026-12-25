@@ -209,6 +209,81 @@ func TestFixedCountLoopRefusalsKeepTheOrdinaryReason(t *testing.T) {
 	}
 }
 
+// TestFixedCountDescendingLoop covers the direct position's descending header: a
+// fresh index counts down from a fixed start through one of the four positive guards
+// and one of the three one-step decrements. The zero and MaxInt starts are the
+// boundaries — the first runs no passes and only setup runs, the second is the
+// largest start the guard stops at zero without a wrap — and both keep the proof.
+// Each scope reports the same established Θ(1), and the loop's evidence words the
+// descent and never the ascent.
+func TestFixedCountDescendingLoop(t *testing.T) {
+	for _, testCase := range []struct{ decl, fn string }{
+		{"", "func Fixed() int { total := 0; for i := 4; i > 0; i-- { total += i }; return total }"},
+		{"", "func Fixed() int { total := 0; for i := 4; 0 < i; i-- { total += i }; return total }"},
+		{"", "func Fixed() int { total := 0; for i := 4; i >= 1; i -= 1 { total += i }; return total }"},
+		{"", "func Fixed() int { total := 0; for i := 4; 1 <= i; i = i - 1 { total += i }; return total }"},
+		{"const Passes = 2 * 4", "func Fixed() int { total := 0; for i := Passes; i > 0; i-- { total += i }; return total }"},
+		// The boundaries: a zero start runs no passes and only setup runs, and a start
+		// at the integer type's maximum is the largest the guard stops at zero.
+		{"", "func Fixed() int { total := 0; for i := 0; i > 0; i-- { total += i }; return total }"},
+		{"", "func Fixed() int { total := 0; for i := 9223372036854775807; i > 0; i-- { total += i }; return total }"},
+	} {
+		src := decl(testCase.decl, testCase.fn)
+		checkFixtureClean(t, src)
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped {
+			t.Fatalf("%s: %v", testCase.fn, report.TypeErrors)
+		}
+		for label, result := range map[string]analysis.Result{
+			"declaration": declarationOf(t, report, "Fixed"),
+			"loop":        resultAt(t, report, src, "for i := "),
+		} {
+			if got := describeBound(result); got != establishedBound {
+				t.Errorf("%s %s: bound = %s, want %s\n  reason: %s",
+					testCase.fn, label, got, establishedBound, result.Reason)
+			}
+			if len(result.Time.Evidence) == 0 || len(result.Time.Assumptions) != 0 ||
+				carriesAForeignFact(result) {
+				t.Errorf("%s %s: unexpected evidence or additional facts: %+v",
+					testCase.fn, label, result)
+			}
+		}
+		evidence := strings.Join(resultAt(t, report, src, "for i := ").Time.Evidence, " ")
+		if !strings.Contains(evidence, "decreases by one") || strings.Contains(evidence, "increases by one") ||
+			strings.Contains(evidence, "starts at zero") {
+			t.Errorf("%s: the loop does not word its descent: %s", testCase.fn, evidence)
+		}
+	}
+}
+
+// TestFixedCountDescendingLoopRefusals states what the direct position's descending
+// header declines when no other rule can apply: a dynamic start in a declaration the
+// integer traversal rule cannot claim, a start the checker resolves to a shadowing
+// local instead of the constant, and a body that writes the index. Each leaves the
+// declaration and the loop unknown, and the loop keeps the ordinary unknown for a
+// loop.
+func TestFixedCountDescendingLoopRefusals(t *testing.T) {
+	for _, testCase := range []struct{ decl, fn string }{
+		{"", "func Fixed(n, limit int) int { total := 0; for i := limit; i > 0; i-- { total += i }; return total }"},
+		{"const Passes = 2", "func Fixed() int { Passes := 3; total := 0; for i := Passes; i > 0; i-- { total += i }; return total }"},
+		{"", "func Fixed() int { total := 0; for i := 4; i > 0; i-- { i = 0; total += i }; return total }"},
+	} {
+		src := decl(testCase.decl, testCase.fn)
+		checkFixtureClean(t, src)
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped {
+			t.Fatalf("%s: %v", testCase.fn, report.TypeErrors)
+		}
+		f := declarationOf(t, report, "Fixed")
+		loop := resultAt(t, report, src, "for i := ")
+		if describeBound(f) != boundUnknown || describeBound(loop) != boundUnknown ||
+			len(f.Time.Assumptions) != 0 || len(loop.Time.Assumptions) != 0 ||
+			!strings.Contains(loop.Reason, "could not prove this loop's total cost") {
+			t.Errorf("%s: unexpected proof: %s / %s", testCase.fn, f.Reason, loop.Reason)
+		}
+	}
+}
+
 // TestFixedCountGuardSpelling covers the fixed-count header's strict comparison in its
 // two spellings, against the canonical control, the zero and one boundaries and the
 // near misses beside them.
@@ -520,6 +595,105 @@ func TestFixedCountNamedLimitRefusals(t *testing.T) {
 				t.Errorf("%s %s: bound = %s, want %s\n  reason: %s",
 					testCase.decl, label, got, boundUnknown, result.Reason)
 			}
+		}
+	}
+}
+
+// TestFixedBodyCountdownInner covers the descending fixed inner loop: the sole
+// statement of a slice traversal's body counts down from a fixed start through
+// one of the four positive guards and one of the three one-step decrements.
+// Each supported row keeps the traversal's own linear proof, the inner loop's
+// established Θ(1) per entry and its cumulative work, and words the descent in
+// the inner loop's own evidence — never the ascending index's wording.
+func TestFixedBodyCountdownInner(t *testing.T) {
+	const prefix = "func F(xs []int)int{total:=0;"
+	for _, testCase := range []struct{ body, inner string }{
+		{"for _,v:=range xs {for i:=4;i>0;i-- {total+=i*v}}", "for i:=4"},
+		{"for _,v:=range xs {for i:=4;0<i;i-- {total+=i*v}}", "for i:=4"},
+		{"for _,v:=range xs {for i:=4;i>=1;i-- {total+=i*v}}", "for i:=4"},
+		{"for _,v:=range xs {for i:=4;1<=i;i-- {total+=i*v}}", "for i:=4"},
+		{"for _,v:=range xs {for i:=4;i>0;i-=1 {total+=i*v}}", "for i:=4"},
+		{"for _,v:=range xs {for i:=4;i>0;i=i-1 {total+=i*v}}", "for i:=4"},
+		// Zero is a fixed inner start too: the block never runs and the entry
+		// still pays its setup, so the outer scan keeps its own count.
+		{"for _,v:=range xs {for i:=0;i>0;i-- {total+=i*v}}", "for i:=0"},
+		// A named constant fixes the start the same way a literal does.
+		{"for _,v:=range xs {for i:=Passes;i>0;i-- {total+=i*v}}", "for i:=Passes"},
+		// The guard stops the index at zero, so the largest start cannot wrap.
+		{"for _,v:=range xs {for i:=9223372036854775807;i>0;i-- {total+=i*v}}", "for i:=9223372036854775807"},
+	} {
+		src := decl("const Passes = 2", prefix+testCase.body+";return total}")
+		checkFixtureClean(t, src)
+		report, _ := analyzeSource(t, src)
+		f := declarationOf(t, report, "F")
+		outer := resultAt(t, report, src, "for ")
+		inner := resultAt(t, report, src, testCase.inner)
+		if describeBound(f) != linearBound || carriesAForeignFact(f) || len(f.Time.Evidence) == 0 ||
+			len(f.Time.Assumptions) != 0 {
+			t.Fatalf("%s: declaration: %+v", testCase.body, f)
+		}
+		if describeBound(outer) != linearBound || outer.Trips == nil || outer.Trips.Dimension != f.Time.Dimension ||
+			len(outer.Time.Evidence) == 0 || len(outer.Time.Assumptions) != 0 ||
+			outer.Cumulative != nil || outer.NestedRanges != nil || outer.Space != nil {
+			t.Fatalf("%s: traversal: %+v", testCase.body, outer)
+		}
+		if !strings.Contains(strings.Join(outer.Trips.Evidence, " "), "fixed-count") {
+			t.Errorf("%s: traversal evidence: %v", testCase.body, outer.Trips.Evidence)
+		}
+		work := inner.Cumulative
+		if describeBound(inner) != establishedBound || work == nil || work.Count != "n" ||
+			work.Expression != "n" || inner.Trips != nil || inner.NestedRanges != nil || inner.Space != nil ||
+			len(inner.Time.Assumptions) != 0 {
+			t.Fatalf("%s: counted loop: %+v, work: %+v", testCase.body, inner, work)
+		}
+		evidence := strings.Join(inner.Time.Evidence, " ")
+		if !strings.Contains(evidence, "decreases by one") || strings.Contains(evidence, "increases by one") ||
+			strings.Contains(evidence, "starts at zero") {
+			t.Errorf("%s: the inner loop does not word its descent: %s", testCase.body, evidence)
+		}
+	}
+}
+
+// TestFixedBodyCountdownRefusals states what the descending inner loop declines:
+// a post that ascends, an ascending guard over a descending start, a guard that
+// is not exactly the positive integers, a stride other than one, a dynamic or
+// shadowed start, a write to the index, and a float start the checker refuses on
+// its own. Every well typed row keeps the whole proof out: the declaration, the
+// outer traversal and the inner loop stay unknown.
+func TestFixedBodyCountdownRefusals(t *testing.T) {
+	const prefix = "func F(xs []int,limit int)int{total:=0;"
+	for _, testCase := range []struct {
+		body     string
+		inner    string
+		illTyped bool
+	}{
+		{"for _,v:=range xs {for i:=4;i>0;i++ {total+=i*v}}", "for i:=4", false},
+		{"for _,v:=range xs {for i:=0;i<4;i-- {total+=i*v}}", "for i:=0", false},
+		{"for _,v:=range xs {for i:=4;i>1;i-- {total+=i*v}}", "for i:=4", false},
+		{"for _,v:=range xs {for i:=4;i>=0;i-- {total+=i*v}}", "for i:=4", false},
+		{"for _,v:=range xs {for i:=4;i>0;i-=2 {total+=i*v}}", "for i:=4", false},
+		{"for _,v:=range xs {for i:=limit;i>0;i-- {total+=i*v}}", "for i:=limit", false},
+		{"for _,v:=range xs {for i:=4;i>0;i-- {i=0;total+=i*v}}", "for i:=4", false},
+		{"Passes:=2;for _,v:=range xs {for i:=Passes;i>0;i-- {total+=i*v}}", "for i:=Passes", false},
+		{"for _,v:=range xs {for i:=4.0;i>0;i-- {total+=i*v}}", "for i:=4.0", true},
+	} {
+		src := decl("const Passes = 2", prefix+testCase.body+";return total}")
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped != testCase.illTyped {
+			t.Errorf("%s: type diagnostics = %v, want ill-typed %v", testCase.body,
+				report.TypeErrors, testCase.illTyped)
+		}
+		f := declarationOf(t, report, "F")
+		loop := resultAt(t, report, src, "for ")
+		if f.Supported() || len(f.Time.Assumptions) != 0 || loop.Supported() || loop.Trips != nil ||
+			loop.Cumulative != nil ||
+			!strings.Contains(loop.Reason, "the total cost of this range loop is not established") {
+			t.Errorf("%s: unexpected declaration or loop proof: %s / %s", testCase.body, f.Reason, loop.Reason)
+		}
+		inner := resultAt(t, report, src, testCase.inner)
+		if describeBound(inner) != boundUnknown || inner.Trips != nil || inner.Cumulative != nil ||
+			inner.Space != nil || len(inner.Time.Assumptions) != 0 {
+			t.Errorf("%s: the inner loop leaked a proof: %+v", testCase.body, inner)
 		}
 	}
 }

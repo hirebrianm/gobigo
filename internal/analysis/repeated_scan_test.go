@@ -534,3 +534,177 @@ func TestRepeatedScanAcrossFiles(t *testing.T) {
 		}
 	}
 }
+
+// countdownCaller builds the accepted shape with a descending loop header, so
+// the header alone varies between rows.
+func countdownCaller(loop string) string {
+	return `func SumMany(xs []int) int {
+	total := 0
+	` + loop + ` {
+		total += sum(xs)
+	}
+	return total
+}`
+}
+
+// TestRepeatedScanCountdown covers the repeated scan's descending header: a
+// fresh index that starts at the fixed count and counts down by one through
+// one of the four positive guards and one of the three one-step decrements.
+// The loop and the declaration keep the same linear bound as the ascending
+// header and state the same decimal count, and the loop's own evidence words
+// the descent — never the ascending index's wording.
+func TestRepeatedScanCountdown(t *testing.T) {
+	dim := analysis.Dimension{Name: "xs", Symbol: "n", Definition: "n = len(xs)"}
+	for _, testCase := range []struct{ decl, loop, count string }{
+		{"", "for i := 8; i > 0; i--", "8"},
+		{"", "for i := 8; 0 < i; i--", "8"},
+		{"", "for i := 8; i >= 1; i--", "8"},
+		{"", "for i := 8; 1 <= i; i--", "8"},
+		{"", "for i := 8; i > 0; i -= 1", "8"},
+		{"", "for i := 8; i > 0; i = i - 1", "8"},
+		{"const Passes = 2 * 4", "for i := Passes; i > 0; i--", "8"},
+		{"", "for i := 9223372036854775807; i > 0; i--", "9223372036854775807"},
+	} {
+		src := "package demo\n" + testCase.decl + "\n" + repeatedScanSum + "\n" + countdownCaller(testCase.loop)
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped {
+			t.Fatalf("%s: %v", testCase.loop, report.TypeErrors)
+		}
+		for label, result := range map[string]analysis.Result{
+			"declaration": declarationOf(t, report, "SumMany"),
+			"loop":        onlyResultAt(t, report, src, "for i :=", analysis.TargetStatement, ""),
+			"addition":    onlyResultAt(t, report, src, "total += sum(xs)", analysis.TargetStatement, ""),
+			"call":        onlyResultAt(t, report, src, "sum(xs)", analysis.TargetExpression, ""),
+		} {
+			if describeBound(result) != linearBound || result.Time.Dimension != dim ||
+				carriesAForeignFact(result) || len(result.Time.Assumptions) != 0 {
+				t.Errorf("%s: %s: unexpected cost or unrelated evidence: %+v", testCase.loop, label, result)
+			}
+			counted := strings.Contains(result.Reason, testCase.count) ||
+				containsEvidence(result.Time.Evidence, testCase.count)
+			if counted != (label == "loop" || label == "declaration") {
+				t.Errorf("%s: %s: wrong pass count %q: %s %v", testCase.loop, label, testCase.count,
+					result.Reason, result.Time.Evidence)
+			}
+		}
+		evidence := strings.Join(onlyResultAt(t, report, src, "for i :=", analysis.TargetStatement, "").
+			Time.Evidence, " ")
+		if !strings.Contains(evidence, "counts down by one") || strings.Contains(evidence, "advances by one") ||
+			strings.Contains(evidence, "starts at zero") {
+			t.Errorf("%s: the loop does not word its descent: %s", testCase.loop, evidence)
+		}
+	}
+}
+
+// TestRepeatedScanCountdownSingleCall keeps the descending header's figures
+// grammatical at the smallest count: a count of one reads as one pass and one
+// decrement, never as "1 passes" or "1 decrements", and the guard checks stay the
+// mathematical 1 + 1.
+func TestRepeatedScanCountdownSingleCall(t *testing.T) {
+	dim := analysis.Dimension{Name: "xs", Symbol: "n", Definition: "n = len(xs)"}
+	src := "package demo\n" + repeatedScanSum + "\n" + countdownCaller("for i := 1; i > 0; i--")
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatal(report.TypeErrors)
+	}
+	whole := declarationOf(t, report, "SumMany")
+	if describeBound(whole) != linearBound || carriesAForeignFact(whole) ||
+		len(whole.Time.Assumptions) != 0 {
+		t.Fatalf("declaration: %s\n  reason: %s", describeBound(whole), whole.Reason)
+	}
+	loop := onlyResultAt(t, report, src, "for i := 1", analysis.TargetStatement, "")
+	if describeBound(loop) != linearBound || loop.Time.Dimension != dim || carriesAForeignFact(loop) ||
+		len(loop.Time.Assumptions) != 0 {
+		t.Fatalf("loop: %+v", loop)
+	}
+	evidence := strings.Join(loop.Time.Evidence, " ")
+	if !strings.Contains(evidence, "one pass") || !strings.Contains(evidence, "one decrement") ||
+		!strings.Contains(evidence, "1 + 1 guard checks") ||
+		strings.Contains(evidence, "1 passes") || strings.Contains(evidence, "1 decrements") {
+		t.Errorf("the loop does not read as one pass and one decrement: %s", evidence)
+	}
+}
+
+// TestRepeatedScanCountdownRefusals covers the descending header's near misses:
+// a zero count, which skips every scan, a dynamic bound at the start, a post
+// that ascends, an ascending guard over a descending start, a stride other than
+// one, guards that are not exactly the positive integers, a start that is not a
+// constant, and a body that writes the index instead of the accumulator. Each
+// leaves the declaration unknown.
+func TestRepeatedScanCountdownRefusals(t *testing.T) {
+	for _, testCase := range []struct{ decl, caller string }{
+		{"", countdownCaller("for i := 0; i > 0; i--")},
+		{"", countdownCaller("for i := -8; i > 0; i--")},
+		{"", countdownCaller("for i := len(xs); i > 0; i--")},
+		{"", countdownCaller("for i := 8; i > 0; i++")},
+		{"", countdownCaller("for i := 0; i < 8; i--")},
+		{"", countdownCaller("for i := 8; i > 0; i -= 2")},
+		{"", countdownCaller("for i := 8; i > 1; i--")},
+		{"", countdownCaller("for i := 8; i >= 0; i--")},
+		{"var Passes = 8", countdownCaller("for i := Passes; i > 0; i--")},
+		{"", strings.Replace(countdownCaller("for i := 8; i > 0; i--"),
+			"total += sum(xs)", "i += sum(xs)", 1)},
+	} {
+		src := "package demo\n" + testCase.decl + "\n" + repeatedScanSum + "\n" + testCase.caller
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped {
+			t.Fatalf("%s: %v", testCase.caller, report.TypeErrors)
+		}
+		whole := declarationOf(t, report, "SumMany")
+		if got := describeBound(whole); got != boundUnknown {
+			t.Errorf("%s: got %s, want %s\n  reason: %s", testCase.caller, got, boundUnknown, whole.Reason)
+		}
+	}
+}
+
+// TestRepeatedScanCountdownTwoPasses keeps the two-pass record honest under a
+// descending header: the declaration states the calls and the two full
+// traversals of one call apart, the loop keeps its own descent wording, and
+// neither level multiplies the calls by the passes.
+func TestRepeatedScanCountdownTwoPasses(t *testing.T) {
+	dim := analysis.Dimension{Name: "xs", Symbol: "n", Definition: "n = len(xs)"}
+	for _, testCase := range []struct{ loop, count, doubled string }{
+		{"for i := 8; i > 0; i--", "8", "16"},
+		{"for i := 9223372036854775807; i > 0; i--", "9223372036854775807", "18446744073709551614"},
+	} {
+		caller := strings.Replace(countdownCaller(testCase.loop), "sum(xs)", "twice(xs)", 1)
+		src := "package demo\n" + scanTwice + "\n" + caller
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped {
+			t.Fatal(report.TypeErrors)
+		}
+		for label, result := range map[string]analysis.Result{
+			"declaration": declarationOf(t, report, "SumMany"),
+			"loop":        onlyResultAt(t, report, src, "for i :=", analysis.TargetStatement, ""),
+			"addition":    onlyResultAt(t, report, src, "total += twice(xs)", analysis.TargetStatement, ""),
+			"call":        onlyResultAt(t, report, src, "twice(xs)", analysis.TargetExpression, ""),
+		} {
+			if describeBound(result) != linearBound || result.Time.Dimension != dim || carriesAForeignFact(result) {
+				t.Errorf("%s: %s: unexpected cost or unrelated evidence: %+v", testCase.loop, label, result)
+			}
+			if !strings.Contains(result.Reason, "two full") {
+				t.Errorf("%s: %s: the reason does not name the two passes: %s", testCase.loop, label, result.Reason)
+			}
+			if strings.Contains(result.Reason, testCase.doubled) ||
+				containsEvidence(result.Time.Evidence, testCase.doubled) {
+				t.Errorf("%s: %s: the record multiplies the calls by the passes: %s %v",
+					testCase.loop, label, result.Reason, result.Time.Evidence)
+			}
+			counted := strings.Contains(result.Reason, testCase.count) ||
+				containsEvidence(result.Time.Evidence, testCase.count)
+			if counted != (label == "loop" || label == "declaration") {
+				t.Errorf("%s: %s: wrong call count: %s %v", testCase.loop, label, result.Reason, result.Time.Evidence)
+			}
+		}
+		whole := declarationOf(t, report, "SumMany")
+		if !strings.Contains(whole.Reason, testCase.count+" calls with two full traversals each") {
+			t.Errorf("%s: the declaration does not spell the calls and the passes apart: %s",
+				testCase.loop, whole.Reason)
+		}
+		evidence := strings.Join(onlyResultAt(t, report, src, "for i :=", analysis.TargetStatement, "").
+			Time.Evidence, " ")
+		if !strings.Contains(evidence, "counts down by one") {
+			t.Errorf("%s: the loop does not word its descent: %s", testCase.loop, evidence)
+		}
+	}
+}
