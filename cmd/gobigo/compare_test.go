@@ -913,6 +913,197 @@ func TestComparePackageUnselectedTypeGap(t *testing.T) {
 	requireTreeUnchanged(t, root, before)
 }
 
+// TestCompareProtectProvenUnselectedConstantKind covers a proof an unselected
+// file costs: the sibling's Passes stops being a constant while keeping the same
+// count, so neither loop that reads it holds a verdict any more, and the
+// protected comparison retains the one untouched proof and marks the two losses.
+func TestCompareProtectProvenUnselectedConstantKind(t *testing.T) {
+	const loops = `package demo
+
+// Fixed counts down from the fixed pass count.
+func Fixed() int {
+	total := 0
+	for i := Passes; i > 0; i-- {
+		total += i
+	}
+	return total
+}
+
+// Repeated scans xs once per pass.
+func Repeated(xs []int) int {
+	total := 0
+	for i := Passes; i > 0; i-- {
+		total += sum(xs)
+	}
+	return total
+}
+
+// sum adds a slice.
+func sum(items []int) int {
+	s := 0
+	for _, v := range items {
+		s += v
+	}
+	return s
+}
+`
+
+	// passes.go is the unselected sibling both loops read; passesVariable keeps the
+	// declaration and the count and gives up only the word that made it a constant.
+	const passes = `package demo
+
+// Passes is the count both loops in loops.go run.
+const Passes = 2
+`
+
+	const passesVariable = `package demo
+
+// Passes is the count both loops in loops.go run.
+var Passes = 2
+`
+
+	root := workspace(t, map[string]string{"loops.go": loops, "passes.go": passes})
+
+	// save rewrites the sibling, runs one package check over the selected loops.go
+	// alone, and saves and decodes the report under name.
+	save := func(name, sibling string) checkreport.Report {
+		t.Helper()
+		write(t, filepath.Join(root, "passes.go"), sibling)
+		stdout, stderr, code := execute(t, "check", "--json", "--package",
+			"--max-time="+budgetToken, "loops.go")
+		if code != checkNeedsImprovement || stderr != "" {
+			t.Fatalf("check --json --package %s: code=%d, want %d (stderr %q)",
+				name, code, checkNeedsImprovement, stderr)
+		}
+		write(t, filepath.Join(root, name), stdout)
+		return decodeCheckJSON(t, stdout)
+	}
+	baseline := save("before.json", passes)
+	changed := save("after.json", passesVariable)
+
+	// Each report lists exactly loops.go and the unselected sibling, with no type
+	// gap in either. Both runs are decided by the same over, the sum: while Passes
+	// is a constant both loops hold a verdict as well, the one word later only
+	// the sum does.
+	for _, testCase := range []struct {
+		name  string
+		doc   checkreport.Report
+		wants [][2]string
+	}{
+		{"const Passes", baseline, [][2]string{
+			{"func Fixed", "within/constant"},
+			{"func Repeated", "over/linear"},
+			{"func sum", "over/linear"},
+		}},
+		{"var Passes", changed, [][2]string{
+			{"func Fixed", "inconclusive/unknown"},
+			{"func Repeated", "inconclusive/unknown"},
+			{"func sum", "over/linear"},
+		}},
+	} {
+		if testCase.doc.TypeGaps != 0 {
+			t.Errorf("the %s report carries %d type gaps, want none", testCase.name, testCase.doc.TypeGaps)
+		}
+		files := filesByPath(testCase.doc)
+		if len(files) != 2 {
+			t.Fatalf("the %s report lists %d files, want loops.go and passes.go", testCase.name, len(files))
+		}
+		sibling, ok := files["passes.go"]
+		if !ok || sibling.Selected || sibling.TypeGap {
+			t.Errorf("the %s report lists passes.go as %+v (listed: %t), want unselected with no gap",
+				testCase.name, sibling, ok)
+		}
+		selected, ok := files["loops.go"]
+		if !ok || !selected.Selected || selected.TypeGap {
+			t.Errorf("the %s report lists loops.go as %+v (listed: %t), want selected with no gap",
+				testCase.name, selected, ok)
+		}
+		found := findingsByName(t, testCase.doc, []string{"func Fixed", "func Repeated", "func sum"})
+		for _, want := range testCase.wants {
+			if got := found[want[0]].Verdict + "/" + found[want[0]].Time.Growth; got != want[1] {
+				t.Errorf("%s: %s = %q, want %q", testCase.name, want[0], got, want[1])
+			}
+		}
+	}
+
+	before := snapshotTree(t, root)
+
+	// The protected comparison retains the one proof the edit cannot reach and
+	// marks exactly the two losses; the baseline against itself changes nothing.
+	for _, testCase := range []struct {
+		name   string
+		after  string
+		want   int
+		proofs string
+		lost   []string
+		wants  []string
+	}{
+		{
+			name:   "lost",
+			after:  "after.json",
+			want:   checkInconclusive,
+			proofs: "1 of 3 baseline proofs retained, 2 lost",
+			lost:   []string{"loops.go: func Fixed,", "loops.go: func Repeated,"},
+			wants: []string{
+				"2 lost baseline proofs.",
+				"3 matched, 1 of them unchanged",
+				"2 incomplete",
+				"0 added", "0 removed", "0 ambiguous", "0 resolved",
+				"0 new over budget", "0 type gaps before, 0 after",
+				"outcome: inconclusive",
+			},
+		},
+		{
+			name:   "self",
+			after:  "before.json",
+			want:   exitSuccess,
+			proofs: "3 of 3 baseline proofs retained, 0 lost",
+			wants: []string{
+				"Changes: none",
+				"3 matched, 3 of them unchanged",
+				"0 incomplete", "0 new over budget",
+				"outcome: no new violations",
+			},
+		},
+	} {
+		stdout, stderr, code := execute(t, "compare", "--protect-proven", "before.json", testCase.after)
+		if code != testCase.want {
+			t.Fatalf("%s: compare --protect-proven: code=%d, want %d (stderr %q)",
+				testCase.name, code, testCase.want, stderr)
+		}
+		if stderr != "" {
+			t.Errorf("%s: the protected comparison wrote to stderr: %q", testCase.name, stderr)
+		}
+		flat := flatten(stdout)
+		for _, want := range append([]string{"mode: package", testCase.proofs}, testCase.wants...) {
+			if !strings.Contains(flat, want) {
+				t.Errorf("%s: the report does not state %q:\n%s", testCase.name, want, stdout)
+			}
+		}
+		if strings.Contains(flat, "Files with a type gap") {
+			t.Errorf("%s: a gapless pair lists a gap file:\n%s", testCase.name, stdout)
+		}
+		var marked []string
+		for _, line := range strings.Split(stdout, "\n") {
+			if strings.HasSuffix(line, lostProofMarker) {
+				marked = append(marked, strings.TrimSpace(line))
+			}
+		}
+		if len(marked) != len(testCase.lost) {
+			t.Fatalf("%s: the report marks %d changes, want %v:\n%s",
+				testCase.name, len(marked), testCase.lost, stdout)
+		}
+		for index, want := range testCase.lost {
+			if !strings.HasPrefix(marked[index], want) {
+				t.Errorf("%s: marked change %d = %q, want it to state %q", testCase.name, index, marked[index], want)
+			}
+		}
+	}
+
+	// compare reads the saved reports and nothing else.
+	requireTreeUnchanged(t, root, before)
+}
+
 func TestCompareRefusesUnusableReports(t *testing.T) {
 	root := workspace(t, map[string]string{"demo.go": compareV1})
 	revision(t, root, "before.json", "demo.go", compareV1)
