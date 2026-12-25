@@ -134,6 +134,19 @@ name cannot inherit its proof. Neither index follows a chain of calls.
 Imports remain unloaded. The caller chooses which snapshots belong together.
 Single-file analysis and annotation continue to use the original file alone.
 
+The loader's output is also the trust input.
+[`AnalyzeDirectory`](../internal/analysis/directory.go) checks the loaded set and
+verifies through [`Intact`](../internal/packageinput/load.go) that the caller still
+holds exactly the ordered set the loader returned, so a fabricated, truncated or
+substituted selection settles nothing. Within an intact set, a supported conditional
+`Θ(1)` whose only remaining assumption is the nil shadow becomes established with the
+active-set evidence in place of it. A type gap, an active `import "C"`, a dot import,
+an import aliased `nil` or a declaration binding the name `nil` refuses the settlement.
+A bound that keeps other assumptions stays conditional, and a shadowed `nil` may leave
+the proof absent rather than conditional. The claim covers the active non-test files
+the loader selected, not compiler-generated files. `AnalyzePackage` keeps the
+unchecked-sibling wording, because its caller may supply an arbitrary subset.
+
 ## How analysis builds a report
 
 [`analysis.Analyze`](../internal/analysis/analyzer.go) requires a complete parse,

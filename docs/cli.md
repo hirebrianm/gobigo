@@ -87,6 +87,15 @@ The budget command can exit 2 or 3 even when the analysis ran successfully.
 - **Failures.** A candidate source symlink, conflicting package names or invalid active
   syntax fails that directory. Other directories can still report results. A type error
   in any active file prevents a budget pass, even in a file used only for context.
+- **Nil proofs.** When the active set resolves `nil` to the predeclared identifier, the
+  nil-shadow assumption behind nil comparisons, guard returns, direct nil returns and
+  nil-guarded setters is replaced by the evidence that every active non-test file was
+  checked together. A bound becomes an established `Θ(1)`, recognized by a constant
+  budget, only when that was its last assumption. A type error anywhere in the checked
+  set, an active `import "C"`, a dot import, an import aliased `nil` or a declaration of
+  the name `nil` refuses settlement, and when `nil` is actually shadowed the nil proof
+  may be absent rather than conditional. See
+  [comparisons with nil](analysis/branches.md#comparisons-with-nil).
 
 Use `--package` once before `--`, without a value. It is available only on
 `analyze`, `explain` and `check`.

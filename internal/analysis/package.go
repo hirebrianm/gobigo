@@ -20,10 +20,31 @@ import (
 // The checker sees trees in path order. Reports follow the input order,
 // retain the original nodes and use physical positions. A type error is
 // a finding. An invalid selection returns no reports and an error.
+//
+// The caller may supply an arbitrary subset of the package, so the reports
+// keep the unchecked-sibling wording for the built-ins. AnalyzeDirectory is
+// the entry point for the complete active set of one directory.
 func AnalyzePackage(files []syntax.File, fset *token.FileSet) ([]Report, error) {
-	selected, order, err := selectPackage(files, fset)
+	reports, _, _, err := checkPackage(files, fset)
 	if err != nil {
 		return nil, err
+	}
+	scopeBuiltInAssumptions(reports)
+	return reports, nil
+}
+
+// checkPackage runs the check both package entry points share: the one
+// go/types pass over the selection, the helper indexes and the per-file
+// classification. It returns the reports before the built-in wording is
+// scoped, together with the checked selection and the shared checker
+// evidence the run produced. A caller that knows the selection is the
+// complete active set of one directory can settle what the checker already
+// resolved before scopeBuiltInAssumptions restates the unchecked-sibling
+// wording. Nothing is read or checked a second time.
+func checkPackage(files []syntax.File, fset *token.FileSet) ([]Report, []packageFile, evidence, error) {
+	selected, order, err := selectPackage(files, fset)
+	if err != nil {
+		return nil, nil, evidence{}, err
 	}
 	shared := newEvidence()
 	// One owner per token file, built once, so a diagnostic is attributed by a map
@@ -58,8 +79,7 @@ func AnalyzePackage(files []syntax.File, fset *token.FileSet) ([]Report, error) 
 		prepared[index].classify(selected[index].parsed)
 		reports[index] = prepared[index].report(selected[index].file)
 	}
-	scopeBuiltInAssumptions(reports)
-	return reports, nil
+	return reports, selected, shared, nil
 }
 
 // The caller may supply a subset of the package. A proof can only

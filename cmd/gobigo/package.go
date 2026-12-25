@@ -105,7 +105,9 @@ func (r *runner) runPackage(files []string, emit func(packageEvidence)) {
 			// Context alone cannot satisfy a target.
 			continue
 		}
-		reports, err := analysis.AnalyzePackage(loaded.Files, loaded.FileSet)
+		// The loader supplied the whole active set of the directory, so the
+		// analysis may settle what that completeness establishes.
+		reports, err := analysis.AnalyzeDirectory(loaded)
 		if err != nil {
 			r.failDirectory(group.dir, err)
 			continue

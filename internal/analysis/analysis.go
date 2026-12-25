@@ -3,7 +3,10 @@
 // [Analyze] checks one file. [AnalyzeWithUsage] also collects type dependencies
 // during the same pass. [AnalyzePackage] checks files from one package together
 // using the shared file set from [syntax.DiscoverTogether]. Callers select the
-// files. Analysis does no file I/O, loads no imports and executes no source.
+// files. [AnalyzeDirectory] takes the active non-test set one directory loader
+// selected, verifies the caller still holds exactly that set, and settles what
+// the completeness establishes for nil checks.
+// Analysis does no file I/O, loads no imports and executes no source.
 //
 // Each [Report] holds a [Result] per target in discovery order. Results refer to
 // the original nodes and physical source positions. Calls retain no shared state.

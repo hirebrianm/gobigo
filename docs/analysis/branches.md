@@ -552,6 +552,24 @@ The test and both returns take constant time. The bound for `Size` is conditiona
 because an unchecked file could shadow `nil`. A test on a field such as `p.next == nil`
 does not count as a test on `p`.
 
+Under [`--package`](../cli.md#package-analysis) the loader checks the active non-test
+files of the directory together, and the analysis settles a bound only when the checked
+selection is exactly the ordered set the loader returned. When that set resolves `nil`
+to the predeclared identifier, the nil-shadow assumption is replaced by the evidence
+that every active file was checked together. A bound becomes an established `Θ(1)`,
+recognized by the constant-time budget, only when that was its last assumption. A bound
+that keeps other assumptions, such as the storage precondition of a guarded constructor,
+stays conditional with the active-set evidence recorded. Settlement covers nil
+comparisons, guard returns, direct nil returns and nil-guarded setters.
+
+A type error in a checked file, an active `import "C"`, a dot import, an import aliased
+`nil`, or a declaration binding the name `nil` refuses settlement for the directory.
+When `nil` is actually shadowed, the checker resolves the reference to the shadowing
+declaration and the nil proof may be absent rather than conditional. Isolated analysis,
+arbitrary subsets of a package and selections the loader did not return always keep the
+assumption. The claim covers the active non-test files the loader selected from the
+directory. It makes no claim about compiler-generated files.
+
 The tests may sit in different guards of a chain, including an `else if`, and one
 condition may combine several of them.
 

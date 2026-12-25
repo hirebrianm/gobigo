@@ -24,11 +24,45 @@ import (
 )
 
 // Package is the loaded content of one directory. Snapshots and Files are
-// aligned by index, and FileSet is the one file set they share.
+// aligned by index, and FileSet is the one file set they share. A successful
+// load also retains the ordered AST file roots it returned, which Intact
+// compares a caller's selection against.
 type Package struct {
 	Snapshots []source.Snapshot
 	Files     []syntax.File
 	FileSet   *token.FileSet
+
+	// roots holds the parsed file root of every loaded file, in Files order.
+	// It is unexported, so only Load can carry it.
+	roots []*ast.File
+}
+
+// Intact reports whether files is exactly the ordered set Load returned: the
+// same length and the same AST file root at every position. It compares the
+// retained roots and nothing else — no source is read and nothing is hashed —
+// so a caller cannot present a subset, a substitution or a fabricated
+// selection as the whole active set. A Package from a failed load retains no
+// roots and matches only an empty selection.
+func (p Package) Intact(files []syntax.File) bool {
+	if len(files) != len(p.roots) {
+		return false
+	}
+	for i, file := range files {
+		if fileRoot(file) != p.roots[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// fileRoot returns the parsed file root a discovery result holds, or nil when
+// it holds none, its first node is nil or its first node is not a file.
+func fileRoot(file syntax.File) *ast.File {
+	if len(file.Nodes) == 0 || file.Nodes[0] == nil {
+		return nil
+	}
+	root, _ := file.Nodes[0].Node.(*ast.File)
+	return root
 }
 
 // Load selects ordinary, non-test sources using the default build context.
@@ -71,7 +105,11 @@ func load(dir string, ctx build.Context) (Package, error) {
 	if err := checkGroup(files); err != nil {
 		return Package{}, err
 	}
-	return Package{Snapshots: eligible, Files: files, FileSet: fset}, nil
+	roots := make([]*ast.File, len(files))
+	for i, file := range files {
+		roots[i] = fileRoot(file)
+	}
+	return Package{Snapshots: eligible, Files: files, FileSet: fset, roots: roots}, nil
 }
 
 // MatchFile can reject a platform suffix without reading the source.
@@ -179,7 +217,7 @@ func checkGroup(files []syntax.File) error {
 
 // A complete discovery result starts with the file root.
 func packageOf(file syntax.File) string {
-	root, _ := file.Nodes[0].Node.(*ast.File)
+	root := fileRoot(file)
 	if root == nil || root.Name == nil {
 		return ""
 	}

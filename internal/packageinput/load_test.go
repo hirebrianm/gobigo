@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/hirebrianm/gobigo/internal/paths"
+	"github.com/hirebrianm/gobigo/internal/syntax"
 )
 
 func directory(t *testing.T) string {
@@ -73,6 +74,44 @@ func TestBuildSelection(t *testing.T) {
 				t.Errorf("cgo=%t: expected original bytes and tree for %s at %d, got %s", enabled, name, i, snapshot.Path)
 			}
 		}
+	}
+}
+
+// TestIntactSet covers the loader's intact record: the loaded set matches
+// itself, while a truncated, substituted or fabricated selection does not.
+func TestIntactSet(t *testing.T) {
+	d := directory(t)
+	write(t, d, "a.go", "package p\n")
+	write(t, d, "b.go", "package p\n")
+	p, err := Load(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.Intact(p.Files) {
+		t.Error("the loaded set does not match itself")
+	}
+	if p.Intact(p.Files[:1]) {
+		t.Error("a truncated selection matches the loaded set")
+	}
+	if p.Intact([]syntax.File{p.Files[1], p.Files[0]}) {
+		t.Error("a same-length substitution matches the loaded set")
+	}
+	if p.Intact(nil) {
+		t.Error("an empty selection matches the loaded set")
+	}
+	// A fabricated Package retains no roots and matches only an empty
+	// selection.
+	var zero Package
+	if !zero.Intact(nil) || zero.Intact(p.Files) {
+		t.Error("a zero Package does not match only an empty selection")
+	}
+	// A result that holds no nodes yields no root and panics nowhere.
+	if fileRoot(syntax.File{}) != nil {
+		t.Error("fileRoot invented a root for a nodeless result")
+	}
+	// A nil first node is no root either, and must not panic.
+	if fileRoot(syntax.File{Nodes: []*syntax.Node{nil}}) != nil {
+		t.Error("fileRoot invented a root for a nil first node")
 	}
 }
 
