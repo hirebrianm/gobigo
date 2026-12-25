@@ -24,9 +24,8 @@ func (w *Window) Span() (uint64, uint64, int) {
 `
 
 // TestPackageScalarConversionSettles covers the conversion key: the package run
-// settles the narrowing conversion over the whole active directory and the
-// constant budget passes it, the isolated run keeps its assumption, and the
-// settled bound records the active set beside the predeclared type it names.
+// settles the narrowing conversion over the whole active directory. The settled
+// JSON evidence and the isolated run are covered by TestPackageJSONEvidence.
 func TestPackageScalarConversionSettles(t *testing.T) {
 	workspace(t, map[string]string{"window.go": conversionWindowSource})
 	span := fmt.Sprintf("func (*Window) Span, line %d:", lineOf(t, conversionWindowSource, "func (w *Window) Span("))
@@ -38,31 +37,5 @@ func TestPackageScalarConversionSettles(t *testing.T) {
 	if !strings.Contains(flatten(out), span+" Θ(1)") ||
 		strings.Contains(flatten(out), span+" Θ(1) (conditional)") {
 		t.Errorf("analyze --package: %q not established in %s", span, out)
-	}
-
-	out, _, code = execute(t, "check", "--package", "--json", "--max-time="+budgetToken, "window.go")
-	if code != exitSuccess {
-		t.Fatalf("exit %d\n%s", code, out)
-	}
-	doc := decodeCheckJSON(t, out)
-	if len(doc.Findings) != 1 {
-		t.Fatalf("findings = %+v, want one entry", doc.Findings)
-	}
-	finding := doc.Findings[0]
-	if finding.Name != "func (*Window) Span" || finding.Verdict != "within" ||
-		finding.Time.Certainty != "established" || len(finding.Time.Assumptions) != 0 {
-		t.Fatalf("%s = %+v, want an established assumption-free bound", finding.Name, finding)
-	}
-	evidence := strings.Join(finding.Time.Evidence, " ")
-	if !strings.Contains(evidence, nilSettledClause) || !strings.Contains(evidence, "predeclared type int") {
-		t.Errorf("the evidence does not record the settled conversion: %v", finding.Time.Evidence)
-	}
-
-	out, _, code = execute(t, "check", "--json", "--max-time="+budgetToken, "window.go")
-	if code != checkInconclusive {
-		t.Fatalf("isolated exit %d, want %d", code, checkInconclusive)
-	}
-	if !strings.Contains(out, "no unchecked source shadows the predeclared type int") {
-		t.Errorf("the isolated JSON report lost the conversion assumption:\n%s", out)
 	}
 }

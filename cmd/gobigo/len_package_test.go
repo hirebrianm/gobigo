@@ -5,8 +5,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/hirebrianm/gobigo/internal/checkreport"
 )
 
 // lenDescriptorSource is one self-contained clean package: a slice length and
@@ -56,10 +54,6 @@ const lenCountsSource = `package p
 // Count reports the map size.
 func (r *Page) Count() int { return len(r.M) }
 `
-
-// lenSettledClause is the active-set evidence the package run states in place
-// of the unchecked-sibling assumption for the len and cap reads.
-const lenSettledClause = "every active non-test Go file of the directory was checked together"
 
 // lenMapCountAssumption is what a map length read keeps beside the settled
 // evidence.
@@ -118,7 +112,7 @@ func TestPackageLenProofVersusIsolated(t *testing.T) {
 	if code != exitSuccess {
 		t.Fatalf("exit %d", code)
 	}
-	if !strings.Contains(flatten(out), lenSettledClause) {
+	if !strings.Contains(flatten(out), packageSettledClause) {
 		t.Errorf("explain --package does not record the active set: %s", out)
 	}
 	if strings.Contains(flatten(out), "conditional on the predeclared built-in") {
@@ -166,47 +160,20 @@ func TestPackageMapLenStaysConditional(t *testing.T) {
 	}
 }
 
-// TestPackageLenJSONEvidence verifies the settled bounds and their active-set
-// evidence reach check --json, the map read keeps its entry-count assumption,
-// and the isolated run keeps its assumption.
-func TestPackageLenJSONEvidence(t *testing.T) {
+// TestPackageMapCountJSONEvidence keeps the map read special case beside the
+// descriptor package: the settled len evidence is recorded, but the
+// entry-count assumption keeps the bound conditional and the constant budget
+// inconclusive.
+func TestPackageMapCountJSONEvidence(t *testing.T) {
 	workspace(t, map[string]string{"heap.go": lenDescriptorSource, "counts.go": lenCountsSource})
-	out, _, code := execute(t, "check", "--package", "--json", "--max-time="+budgetToken, "heap.go")
-	if code != exitSuccess {
-		t.Fatalf("exit %d\n%s", code, out)
-	}
-	doc := decodeCheckJSON(t, out)
-	if doc.Mode != "package" || doc.Outcome != "pass" {
-		t.Errorf("mode/outcome = %q/%q, want package/pass", doc.Mode, doc.Outcome)
-	}
-	byName := map[string]checkreport.Finding{}
-	for _, finding := range doc.Findings {
-		byName[finding.Name] = finding
-	}
-	for _, name := range []string{"func (*Heap) Len", "func (*Heap) Size", "func Fit", "func (*Page) Ready"} {
-		finding := byName[name]
-		if finding.Verdict != "within" || finding.Time.Certainty != "established" ||
-			len(finding.Time.Assumptions) != 0 {
-			t.Errorf("%s = %+v, want an established assumption-free bound", name, finding)
-			continue
-		}
-		evidence := strings.Join(finding.Time.Evidence, " ")
-		if !strings.Contains(evidence, lenSettledClause) {
-			t.Errorf("%s evidence does not record the active set: %v", name, finding.Time.Evidence)
-		}
-	}
-	if evidence := strings.Join(byName["func (*Heap) Size"].Time.Evidence, " "); !strings.Contains(evidence, "predeclared cap") {
-		t.Errorf("Size evidence does not name the settled cap: %v", byName["func (*Heap) Size"].Time.Evidence)
-	}
-	if evidence := strings.Join(byName["func (*Heap) Len"].Time.Evidence, " "); !strings.Contains(evidence, "predeclared len") {
-		t.Errorf("Len evidence does not name the settled len: %v", byName["func (*Heap) Len"].Time.Evidence)
-	}
-
-	out, _, code = execute(t, "check", "--package", "--json", "--max-time="+budgetToken, "counts.go")
+	out, _, code := execute(t, "check", "--package", "--json", "--max-time="+budgetToken, "counts.go")
 	if code != checkInconclusive {
 		t.Fatalf("exit %d, want %d\n%s", code, checkInconclusive, out)
 	}
-	doc = decodeCheckJSON(t, out)
+	doc := decodeCheckJSON(t, out)
+	if doc.Outcome != "inconclusive" {
+		t.Errorf("outcome = %q, want inconclusive", doc.Outcome)
+	}
 	if len(doc.Findings) != 1 {
 		t.Fatalf("findings = %+v, want one entry", doc.Findings)
 	}
@@ -215,31 +182,8 @@ func TestPackageLenJSONEvidence(t *testing.T) {
 		count.Time.Certainty != "conditional" || !slices.Equal(count.Time.Assumptions, []string{lenMapCountAssumption}) {
 		t.Errorf("Count = %+v, want a conditional bound keeping the entry-count assumption", count)
 	}
-	if evidence := strings.Join(count.Time.Evidence, " "); !strings.Contains(evidence, lenSettledClause) {
+	if evidence := strings.Join(count.Time.Evidence, " "); !strings.Contains(evidence, packageSettledClause) {
 		t.Errorf("Count evidence does not record the active set: %v", count.Time.Evidence)
-	}
-
-	out, _, code = execute(t, "check", "--json", "--max-time="+budgetToken, "heap.go")
-	if code != checkInconclusive {
-		t.Fatalf("isolated exit %d, want %d", code, checkInconclusive)
-	}
-	doc = decodeCheckJSON(t, out)
-	isolated := map[string]checkreport.Finding{}
-	for _, finding := range doc.Findings {
-		isolated[finding.Name] = finding
-	}
-	length := isolated["func (*Heap) Len"]
-	if length.Time.Certainty != "conditional" || length.Verdict != "inconclusive" {
-		t.Fatalf("isolated Len = %+v, want a conditional inconclusive bound", length)
-	}
-	kept := false
-	for _, assumption := range length.Time.Assumptions {
-		if strings.Contains(assumption, "another file of the same package") {
-			kept = true
-		}
-	}
-	if !kept {
-		t.Errorf("the isolated JSON report lost the len assumption: %+v", length)
 	}
 }
 
