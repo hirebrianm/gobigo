@@ -27,9 +27,10 @@ It checks formatting, runs `go vet`, lints Go and Markdown, runs gosec
 and the race tests, and checks whitespace. It leaves source files unchanged.
 
 Review the staged changes before committing and confirm they match the
-validated work. Staging unchanged content does not require repeating
-full QA. If the proposed commit differs from the validated work,
-validate the proposed changes before acceptance.
+validated work. Stage only the intended changes so unrelated work stays out of
+the commit. Staging unchanged content does not require repeating full QA. If
+the proposed commit differs from the validated work, validate the proposed
+changes before acceptance.
 
 Use `make help` to list all targets.
 
@@ -121,6 +122,10 @@ tool itself. To isolate changes in the code under review, use the
 name that identifies its purpose. Avoid reusing historical branch names.
 Reserve tags for releases and significant project milestones.
 
+- **Commits** land locally once the work is complete, validated and
+  independently accepted within its assigned scope. Routine local commits need
+  no further approval. Pushes, merges, rebases, tagging, publication, branch
+  deletion and Git cleanup stay with the repository owner.
 - **On GitLab**, keep published branches after merging so their names continue
   to identify the original work. Deleting a remote branch requires an explicit
   decision by the repository owner.
