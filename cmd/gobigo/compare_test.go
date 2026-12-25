@@ -249,6 +249,61 @@ func Opaque(f func()) {
 }
 `
 
+// stmtGuardBaseline is the statement-over regression's baseline: one
+// established constant, the single proof the protected comparisons retain.
+const stmtGuardBaseline = `package demo
+
+// OK returns x.
+func OK(x int) int {
+	return x
+}
+`
+
+// stmtGuardSum is the partially checked Sum the newer revisions append: the
+// directive exempts the initializer, so the assessed statements are the loop
+// and the return, and the budget proves the loop over. The over lives only in
+// the statement tally, never in a whole verdict, which is what let a protected
+// comparison exit 0 on this pair.
+const stmtGuardSum = `
+// Sum adds a slice.
+func Sum(xs []int) int {
+
+	//gobigo:skip-check the initializer is exempt
+	sum := 0
+	for _, x := range xs {
+		sum += x
+	}
+	return sum
+}
+`
+
+// stmtGuardExtra is the new whole-declaration violation the both revision
+// appends on top of stmtGuardSum, so the proved violation must win with exit
+// 2 while the tally caution still stands.
+const stmtGuardExtra = `
+// Extra scans a slice.
+func Extra(values []int) int {
+	total := 0
+	for _, value := range values {
+		total += value
+	}
+	return total
+}
+`
+
+// stmtGuardZero is the no-over partial control the clean revision appends: an
+// exempt initializer beside an assessed constant, so the newer report stays
+// partial without a single over-budget statement.
+const stmtGuardZero = `
+// Zero returns a constant past an exempt initializer.
+func Zero(n int) int {
+
+	//gobigo:skip-check the initializer is exempt
+	total := 0
+	return total
+}
+`
+
 // pkgContextClean supplies a well-typed declaration in an unselected sibling.
 const pkgContextClean = `package demo
 
@@ -1055,6 +1110,153 @@ func TestCompareProtectProvenTypeGap(t *testing.T) {
 			t.Errorf("the report does not state %q:\n%s", want, stdout)
 		}
 	}
+	requireTreeUnchanged(t, root, before)
+}
+
+// TestCompareProtectProvenStatementOver is the regression for a false green:
+// a protected comparison exited 0 on a pair whose newer report carried an
+// assessed statement over budget, because statements cannot be matched across
+// reports. The protected run now states both report tallies and stays
+// inconclusive at exit 3, unless a proved whole-declaration violation wins
+// with exit 2. A partial without an over statement still cannot block a
+// retained-proof pass. Every report here is the real JSON output of a
+// constant-budget check over real source.
+func TestCompareProtectProvenStatementOver(t *testing.T) {
+	partial := stmtGuardBaseline + stmtGuardSum
+	both := partial + stmtGuardExtra
+	clean := stmtGuardBaseline + stmtGuardZero
+	root := workspace(t, map[string]string{"demo.go": stmtGuardBaseline})
+	for _, fixture := range []struct {
+		name, source string
+		want         int
+	}{
+		{"before.json", stmtGuardBaseline, exitSuccess},
+		{"partial.json", partial, checkNeedsImprovement},
+		{"both.json", both, checkNeedsImprovement},
+		{"clean.json", clean, exitSuccess},
+	} {
+		if code := revision(t, root, fixture.name, "demo.go", fixture.source); code != fixture.want {
+			t.Fatalf("check %s: code=%d, want %d", fixture.name, code, fixture.want)
+		}
+	}
+	// The reports must really carry what the comparison is meant to judge:
+	// only the partial and both revisions hold one over-budget assessed
+	// statement, only the both revision holds a whole over, and the clean
+	// one stays partial without either.
+	for _, tally := range []struct {
+		name                                string
+		statementsOver, wholeOver, partials int
+	}{
+		{"partial.json", 1, 0, 1},
+		{"both.json", 1, 1, 1},
+		{"clean.json", 0, 0, 1},
+	} {
+		doc := decodeCheckJSON(t, readReport(t, root, tally.name))
+		if doc.Statements.Over != tally.statementsOver || doc.Counts.Over != tally.wholeOver ||
+			len(doc.Partial) != tally.partials {
+			t.Errorf("%s carries %d over statements, %d whole overs and %d partials, want %d, %d and %d",
+				tally.name, doc.Statements.Over, doc.Counts.Over, len(doc.Partial),
+				tally.statementsOver, tally.wholeOver, tally.partials)
+		}
+	}
+	before := snapshotTree(t, root)
+
+	cases := []struct {
+		name string
+		args []string
+		want int
+		// wants states the phrases the run must print; notWants the phrases
+		// it must never print, so a plain or informational run cannot borrow
+		// the protected scope or the tally caution.
+		wants    []string
+		notWants []string
+	}{
+		{
+			name: "a plain comparison states no protected scope",
+			args: []string{"compare", "before.json", "partial.json"},
+			want: checkInconclusive,
+			wants: []string{
+				"1 incomplete",
+				"0 new over budget",
+				"0 resolved",
+				"outcome: inconclusive",
+			},
+			notWants: []string{"Protected proofs", "Assessed statements over budget"},
+		},
+		{
+			name: "an over statement on the newer report holds the run at 3",
+			args: []string{"compare", "--protect-proven", "before.json", "partial.json"},
+			want: checkInconclusive,
+			wants: []string{
+				"Assessed statements over budget: 0 before, 1 after",
+				"cannot be matched across reports to identify new or resolved violations",
+				"1 of 1 baseline proofs retained, 0 lost",
+				"0 new over budget",
+				"0 resolved",
+				"outcome: inconclusive",
+			},
+		},
+		{
+			name: "an over statement on the baseline holds the run at 3",
+			args: []string{"compare", "--protect-proven", "partial.json", "before.json"},
+			want: checkInconclusive,
+			wants: []string{
+				"Assessed statements over budget: 1 before, 0 after",
+				"1 of 1 baseline proofs retained, 0 lost",
+				"0 new over budget",
+				"0 resolved",
+				"outcome: inconclusive",
+			},
+		},
+		{
+			name: "a proved whole violation outranks the tallies",
+			args: []string{"compare", "--protect-proven", "before.json", "both.json"},
+			want: checkNeedsImprovement,
+			wants: []string{
+				"demo.go: func Extra, line - → line",
+				"new violation, absent → over/linear",
+				"Assessed statements over budget: 0 before, 1 after",
+				"1 new over budget",
+				"1 of 1 baseline proofs retained, 0 lost",
+				"outcome: new violations",
+			},
+		},
+		{
+			name: "a partial without an over stays informational",
+			args: []string{"compare", "--protect-proven", "before.json", "clean.json"},
+			want: exitSuccess,
+			wants: []string{
+				"1 of 1 baseline proofs retained, 0 lost",
+				"1 incomplete",
+				"0 new over budget",
+				"outcome: no new violations",
+			},
+			notWants: []string{"Assessed statements over budget"},
+		},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			stdout, stderr, code := execute(t, testCase.args...)
+			if code != testCase.want {
+				t.Fatalf("code=%d, want %d (stderr %q)", code, testCase.want, stderr)
+			}
+			if testCase.want == exitSuccess && stderr != "" {
+				t.Errorf("stderr = %q, want empty", stderr)
+			}
+			flat := flatten(stdout)
+			for _, want := range testCase.wants {
+				if !strings.Contains(flat, want) {
+					t.Errorf("the report does not state %q:\n%s", want, stdout)
+				}
+			}
+			for _, notWant := range testCase.notWants {
+				if strings.Contains(flat, notWant) {
+					t.Errorf("the report states %q, which it must not:\n%s", notWant, stdout)
+				}
+			}
+		})
+	}
+	// compare reads the saved reports and nothing else.
 	requireTreeUnchanged(t, root, before)
 }
 

@@ -188,6 +188,11 @@ func compareReport(mode, before, after string, comparison checkreport.Comparison
 	var cautions []string
 	if protect {
 		cautions = append(cautions, protectionCautions(comparison)...)
+		if comparison.BeforeStatementsOver > 0 || comparison.AfterStatementsOver > 0 {
+			cautions = append(cautions, fmt.Sprintf(
+				"Assessed statements over budget: %d before, %d after. Statements cannot be matched across reports to identify new or resolved violations. Review these statements separately.",
+				comparison.BeforeStatementsOver, comparison.AfterStatementsOver))
+		}
 	}
 	if comparison.Ambiguous > 0 {
 		cautions = append(cautions, "Repeated names in the same file prevent a unique match.")
@@ -321,7 +326,9 @@ and missing evidence leave the comparison incomplete.
 and still checks for new violations everywhere. Other incomplete
 declarations stay visible and do not establish compliance: exit 0 means
 the baseline's proofs were retained, not that the package is within
-budget.
+budget. Assessed statements over budget in either report also hold the
+run at exit 3, unless a new whole-declaration violation wins with exit
+2, because statements cannot be matched across the two reports.
 
 Flags:
   -h, --help          Show this help and exit.
@@ -330,11 +337,13 @@ Flags:
 
 Exit status:
   0  no new violations, even if existing violations remain; under
-     --protect-proven, every baseline proof must also be retained
+     --protect-proven, every baseline proof must also be retained and
+     no assessed statement over budget in either report
   1  operational failure: invalid invocation, unreadable or incompatible
      reports, or a write error
   2  new violations, which outrank every inconclusive result
   3  inconclusive: a type gap, ambiguity, incomplete coverage, no matches,
-     or under --protect-proven a baseline proof lost or absent
+     or under --protect-proven a baseline proof lost or absent or an
+     assessed statement over budget in either report
 `
 }

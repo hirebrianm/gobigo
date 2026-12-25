@@ -217,9 +217,11 @@ func TestCompareProtectedKeepsPlainCounts(t *testing.T) {
 	if protected.Incomplete != 3 {
 		t.Errorf("incomplete = %d, want the 3 undecided declarations to stay incomplete", protected.Incomplete)
 	}
-	// With the decision and the two proof counts set aside, the two runs agree
-	// field for field, so protection adds nothing to what the report states.
+	// With the decision, the two proof counts and the two statement tallies
+	// protection alone carries set aside, the two runs agree field for field,
+	// so protection changes no plain count the comparison states.
 	protected.Outcome, protected.ProtectedProofs, protected.LostProofs = "", 0, 0
+	protected.BeforeStatementsOver, protected.AfterStatementsOver = 0, 0
 	plain.Outcome = ""
 	if !reflect.DeepEqual(protected, plain) {
 		t.Errorf("protected comparison differs from the plain one:\n%+v\n%+v", protected, plain)
@@ -290,6 +292,83 @@ func TestCompareProtectedRefusals(t *testing.T) {
 		}
 		if comparison.NewOver != 2 || comparison.Outcome != "new_violations" {
 			t.Errorf("comparison = %+v, want the proved violations to decide", comparison)
+		}
+	})
+}
+
+// TestCompareProtectedStatementOverBudget covers the report-level statement
+// tally under protection. An assessed statement over budget carries no
+// comparison identity: it is never new, resolved or matched, on either side
+// it holds the protected run at inconclusive, and a proved whole-declaration
+// violation still wins with new_violations. A partial without an over
+// statement stays informational.
+func TestCompareProtectedStatementOverBudget(t *testing.T) {
+	// pair builds two reports around one retained proof, F within on both
+	// sides, and one partially checked declaration G that only the newer
+	// report carries, so every case keeps the same standing apart from the
+	// statement tallies it sets.
+	pair := func(beforeOver, afterOver int) (before, after checkreport.Report) {
+		before, after = usableReport(), usableReport()
+		before.Findings = []checkreport.Finding{withinFinding(testName, 5)}
+		after.Findings = []checkreport.Finding{withinFinding(testName, 5)}
+		after.Partial = []checkreport.Partial{{File: testFile, Name: "G", Line: 9}}
+		before.Statements.Over, after.Statements.Over = beforeOver, afterOver
+		return before, after
+	}
+	cases := []struct {
+		name                       string
+		beforeOver, afterOver      int
+		newWholeOver               bool
+		outcome                    string
+		wantProtected, wantNewOver int
+	}{
+		{"a partial without an over stays informational", 0, 0, false, "no_new_violations", 1, 0},
+		{"an over statement on the newer report holds the run", 0, 1, false, "inconclusive", 1, 0},
+		{"an over statement on the baseline holds the run", 1, 0, false, "inconclusive", 1, 0},
+		{"an over statement retained on both sides holds the run", 1, 1, false, "inconclusive", 1, 0},
+		{"a proved whole violation outranks the tallies", 0, 1, true, "new_violations", 1, 1},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			before, after := pair(testCase.beforeOver, testCase.afterOver)
+			if testCase.newWholeOver {
+				after.Findings = []checkreport.Finding{
+					{File: testFile, Name: testName, Line: 9, Verdict: "over", Time: checkreport.Time{Growth: "linear"}},
+				}
+			}
+			comparison, err := checkreport.CompareProtected(before, after)
+			if err != nil {
+				t.Fatalf("CompareProtected: %v", err)
+			}
+			if comparison.BeforeStatementsOver != testCase.beforeOver || comparison.AfterStatementsOver != testCase.afterOver {
+				t.Errorf("statement tallies = %d before, %d after, want %d and %d",
+					comparison.BeforeStatementsOver, comparison.AfterStatementsOver, testCase.beforeOver, testCase.afterOver)
+			}
+			if comparison.Outcome != testCase.outcome {
+				t.Errorf("outcome = %q, want %q", comparison.Outcome, testCase.outcome)
+			}
+			if comparison.ProtectedProofs != testCase.wantProtected || comparison.LostProofs != 0 {
+				t.Errorf("proofs = %d retained, %d lost, want %d and 0",
+					comparison.ProtectedProofs, comparison.LostProofs, testCase.wantProtected)
+			}
+			if comparison.NewOver != testCase.wantNewOver || comparison.Resolved != 0 {
+				t.Errorf("new over = %d, resolved = %d; a statement over is never new or resolved",
+					comparison.NewOver, comparison.Resolved)
+			}
+		})
+	}
+	t.Run("the plain comparison carries no tallies", func(t *testing.T) {
+		before, after := pair(1, 1)
+		comparison, err := checkreport.Compare(before, after)
+		if err != nil {
+			t.Fatalf("Compare: %v", err)
+		}
+		if comparison.BeforeStatementsOver != 0 || comparison.AfterStatementsOver != 0 {
+			t.Errorf("plain comparison carried statement tallies %d and %d, want zero",
+				comparison.BeforeStatementsOver, comparison.AfterStatementsOver)
+		}
+		if comparison.Outcome != "inconclusive" || comparison.NewOver != 0 || comparison.Resolved != 0 {
+			t.Errorf("plain comparison = %+v, want the unchanged inconclusive result", comparison)
 		}
 	})
 }

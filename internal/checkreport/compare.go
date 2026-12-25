@@ -16,13 +16,18 @@ func Compare(before, after Report) (Comparison, error) {
 // every declaration the baseline report proved must keep a conclusive verdict,
 // and new violations are still checked everywhere. The two counts state
 // retention of conclusive verdicts, not unchanged cost or continued compliance.
+// Assessed statements over budget in either report are report tallies with no
+// comparison identity: they are never new, resolved or matched, and while
+// either report carries one the protected run stays inconclusive, which only a
+// new whole-declaration violation outranks.
 func CompareProtected(before, after Report) (Comparison, error) {
 	return compareReports(before, after, true)
 }
 
 // compareReports validates the pair, matches it and states one outcome. Under
 // protect it also tallies, during the same walk, how many baseline proofs the
-// newer report still carries a conclusive verdict for.
+// newer report still carries a conclusive verdict for, and carries the two
+// reports' over-budget statement tallies into the decision.
 func compareReports(before, after Report, protect bool) (Comparison, error) {
 	for i, report := range [...]Report{before, after} {
 		side := "before"
@@ -47,6 +52,13 @@ func compareReports(before, after Report, protect bool) (Comparison, error) {
 		Changes:        make([]Change, 0),
 		BeforeTypeGaps: before.TypeGaps,
 		AfterTypeGaps:  after.TypeGaps,
+	}
+	if protect {
+		// The statement tallies are facts the two reports carry about their
+		// partially checked declarations, so they are stated as they stand
+		// and the walk below never reads or changes them.
+		comparison.BeforeStatementsOver = before.Statements.Over
+		comparison.AfterStatementsOver = after.Statements.Over
 	}
 	// Every key the before report carries, then every key only the after
 	// report carries. Nothing else can differ, and no key is visited twice.
@@ -106,7 +118,10 @@ type Change struct {
 
 // Comparison summarizes changes in verdicts and coverage.
 // A new violation can also be an addition. Resolution requires an over-to-within change.
-// The two proof counts belong to CompareProtected alone: Compare leaves them zero.
+// The two proof counts and the two statement-over tallies belong to
+// CompareProtected alone: Compare leaves them zero. A statement-over tally is
+// a report fact about assessed statements, which carry no comparison identity,
+// so it never enters Changes, NewOver or Resolved.
 type Comparison struct {
 	Changes         []Change
 	Matched         int
@@ -121,7 +136,11 @@ type Comparison struct {
 	AfterTypeGaps   int
 	ProtectedProofs int
 	LostProofs      int
-	Outcome         string
+	// BeforeStatementsOver and AfterStatementsOver are the two reports'
+	// assessed statements over budget, stated as the reports carry them.
+	BeforeStatementsOver int
+	AfterStatementsOver  int
+	Outcome              string
 }
 
 // declarationKey is one declaration's identity: the exact file and name.
@@ -235,16 +254,21 @@ func proved(state State) bool {
 
 // protectedOutcome states the opt-in decision. A proved violation outranks
 // everything, as it does without protection, including one proved on a
-// declaration nobody protected. Beyond that only the baseline proofs decide:
-// the run is inconclusive when no baseline proof survived, when one was lost,
-// or when ambiguity or a type gap limits either report. Other declarations
-// nobody proved take no further part, which is the point of asking.
+// declaration nobody protected. Beyond that the baseline proofs and the
+// statement tallies decide: the run is inconclusive when no baseline proof
+// survived, when one was lost, when ambiguity or a type gap limits either
+// report, or when either report carries an assessed statement over budget.
+// Such a statement has no comparison identity, so it is never matched,
+// counted as new or resolved, nor cleared by a retained proof. Other
+// declarations nobody proved take no further part, which is the point of
+// asking.
 func protectedOutcome(comparison Comparison) string {
 	switch {
 	case comparison.NewOver > 0:
 		return "new_violations"
 	case comparison.ProtectedProofs == 0 || comparison.LostProofs > 0 ||
-		comparison.Ambiguous > 0 || comparison.BeforeTypeGaps > 0 || comparison.AfterTypeGaps > 0:
+		comparison.Ambiguous > 0 || comparison.BeforeTypeGaps > 0 || comparison.AfterTypeGaps > 0 ||
+		comparison.BeforeStatementsOver > 0 || comparison.AfterStatementsOver > 0:
 		return "inconclusive"
 	default:
 		return "no_new_violations"

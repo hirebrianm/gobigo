@@ -195,9 +195,9 @@ within budget is a retained proof. Every change, count and caution the plain com
 
 | Exit | Meaning with `--protect-proven` |
 | --- | --- |
-| `2` | A new violation was proved anywhere, including on an added declaration or one that was inconclusive before. This outranks every other result. |
-| `3` | No proof is retained, a proof was lost, or the pair carries ambiguity or a type gap on either side. |
-| `0` | Every baseline proof is retained and nothing new was proved over budget. |
+| `2` | A new violation was proved anywhere, including on an added declaration or one that was inconclusive before. This outranks every other result, over-budget assessed statements included. |
+| `3` | No proof is retained, a proof was lost, the pair carries ambiguity or a type gap on either side, or an assessed statement is over budget in either report. |
+| `0` | Every baseline proof is retained, nothing new was proved over budget, and no assessed statement is over budget in either report. |
 
 The counts state retention of a conclusive verdict, not unchanged cost or continued compliance: an `over` proof that
 stays `over` is retained, and its violation remains. A proof is lost when its key is removed, renamed, made
@@ -205,14 +205,17 @@ ambiguous, excluded whole, reduced to partial coverage or left inconclusive. A c
 it is never a proof to protect, and a duplicated name is never one on either side.
 
 Other incomplete declarations stay visible as `incomplete`. They may stay, appear or disappear, and they are never
-reported as within budget. They cannot block a retained-proof pass, but one proved over budget still exits `2`.
-**Exit `0` here means the baseline's proofs survived. It is not a claim that the package is within budget**, and the
-report says so beside the counts.
+reported as within budget. An incomplete declaration that is not a baseline proof cannot block a retained-proof pass,
+but a new whole-declaration violation proved over budget still exits `2`. Assessed statements are tallied per report
+and never matched across the two, so one is never counted new, resolved or cleared: while either report carries an
+assessed statement over budget, the protected run is inconclusive at `3` unless a new whole-declaration violation
+wins with `2`. **Exit `0` here means the baseline's proofs survived and no assessed statement is over budget. It
+is not a claim that the package is within budget**, and the report says so beside the counts.
 
 The baseline carries the whole weight, so keep the rules from the section above: a trusted report from the same
 installed binary, the same working directory, the same targets, package mode and flags. The comparison cannot verify
-which code produced a report, so an untrusted baseline can hide a lost proof. A baseline with no proof at all exits
-`3` with nothing to protect.
+which code produced a report, so an untrusted baseline can hide a lost proof. A baseline with no proof at all leaves
+nothing to protect, and the run exits `3` unless a new whole-declaration violation wins with `2`.
 
 To adopt the flag in CI, keep the [safe recipe](#adopt-the-comparison-in-ci) and replace only its final compare
 line:
@@ -221,8 +224,10 @@ line:
 gobigo compare --protect-proven "$baseline" "$after"
 ```
 
-The job then fails on a lost proof or a new violation. Read the report rather than the exit alone: the protected
-counts state what survived, and the incomplete count states what was never judged.
+The job then fails on a lost proof, a new violation or an over-budget assessed statement. Read the report rather
+than the exit alone: the protected counts state what survived, the incomplete count states what was never judged,
+and the statement caution gives the over-budget assessed statement count of each report; those statements are
+never listed individually, because they cannot be matched across the two reports.
 
 ## How the check decides
 
