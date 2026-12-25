@@ -106,6 +106,15 @@ The budget command can exit 2 or 3 even when the analysis ran successfully.
   cloud the whole checked set listed above still refuse all of them. See
   [slice capacity](analysis/values.md#slice-capacity) and
   [reading a string length](analysis/values.md#reading-a-string-length).
+- **Conversion proofs.** The same settlement covers a conversion to a predeclared
+  fixed-width scalar type: its shadow assumption is replaced by the evidence that every
+  active non-test file was checked together, and the bound becomes an established `Θ(1)`
+  when that was its last assumption. Settlement covers the names go/types resolves in
+  its own Universe scope, `byte` and `rune` included. A declaration or an explicit import
+  alias binding the name a conversion writes refuses that name's settlement alone, and
+  the refusals that cloud the whole checked set listed above still refuse all of them. A
+  conversion to a non-scalar such as `string` keeps its own assumption. See
+  [fixed-width scalar conversions](analysis/values.md#fixed-width-scalar-conversions).
 
 Use `--package` once before `--`, without a value. It is available only on
 `analyze`, `explain` and `check`.

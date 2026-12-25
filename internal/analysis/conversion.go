@@ -9,6 +9,29 @@ import (
 // conversionReason states the cost one supported conversion carries.
 const conversionReason = "explicit conversion between fixed-width scalar types"
 
+// conversionTypeShadowAssumption states the fact one supported conversion to a
+// predeclared type rests on. It is the single wording the classification and
+// the intact active-set settlement share, so the two cannot drift apart.
+func conversionTypeShadowAssumption(name string) string {
+	return "no unchecked source shadows the predeclared type " + name
+}
+
+// predeclaredScalarTypeNames returns the names of the fixed-width scalar types
+// go/types resolves in its own Universe scope, which is the whole candidate set
+// for a conversion shadow key. The test reads the checker's own objects rather
+// than a list of spellings, so it covers the byte and rune aliases the same as
+// the basic kinds they name, and refuses every other name: a non-scalar such as
+// string or error, a type parameter, and any name a package declares for itself.
+func predeclaredScalarTypeNames() []string {
+	var names []string
+	for _, name := range types.Universe.Names() {
+		if object, ok := types.Universe.Lookup(name).(*types.TypeName); ok && isFixedWidthScalar(object.Type()) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 // Include the cost and the preconditions of evaluating the operand.
 func (a *analyzer) classifyConversion(ident *ast.Ident, call *ast.CallExpr) classification {
 	name := ident.Name
@@ -27,7 +50,7 @@ func (a *analyzer) classifyConversion(ident *ast.Ident, call *ast.CallExpr) clas
 	// An unchecked file can shadow a predeclared name with a function.
 	if object := a.evidence.object(ident); object != nil && object.Parent() == types.Universe {
 		return conditionalConstant(class.bound.Evidence,
-			appendAssumptions(operand.assumptions, "no unchecked source shadows the predeclared type "+name),
+			appendAssumptions(operand.assumptions, conversionTypeShadowAssumption(name)),
 			class.reason)
 	}
 	return class

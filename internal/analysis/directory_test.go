@@ -410,6 +410,199 @@ func TestAnalyzeDirectoryRefusesSettlement(t *testing.T) {
 	}
 }
 
+// The scalar conversion fixtures: the Window span whose third return narrows a
+// field to int, one nested conversion, a conversion to each of the byte and
+// rune aliases, one conversion over a capacity read, and one conversion to a
+// non-scalar name.
+const conversionTypes = "type Window struct{ count, next uint64 }\n"
+
+const conversionUse = `func (w *Window) Span() (uint64, uint64, int) {
+	if w.count == 0 {
+		return 0, 0, 0
+	}
+	return w.next - w.count, w.next - 1, int(w.count)
+}
+func Nested(v float64) int { return int(int(v)) }
+func AsByte(v rune) byte { return byte(v) }
+func AsRune(v byte) rune { return rune(v) }
+func Wide(xs []int) int { return int(cap(xs)) }
+func Text(s string) string { return string(s) }
+`
+
+// conversionShadowWord is the unchecked-sibling wording a conversion to a
+// predeclared type keeps. It is a prefix, so one expectation can name any type.
+const conversionShadowWord = "no unchecked source shadows the predeclared type "
+
+// conversionSettledClause is the active-set clause that replaces it, naming the
+// same predeclared type.
+func conversionSettledClause(name string) string {
+	return "so no unchecked file can shadow the predeclared type " + name + " in this build context"
+}
+
+// TestAnalyzeDirectorySettlesScalarConversions covers the conversion keys the
+// complete active set settles: a narrowing conversion inside a guard, a nested
+// conversion, a conversion to each of the byte and rune aliases, and a
+// conversion over a capacity read, which records both settled facts, each
+// becoming an established Θ(1) whose evidence records the active set. A
+// conversion to a non-scalar keeps its own wording, and AnalyzePackage and
+// isolated analysis both keep the assumption, because neither caller
+// establishes the completeness of the checked set.
+func TestAnalyzeDirectorySettlesScalarConversions(t *testing.T) {
+	loaded := directoryLoad(t, packageInput("types.go", conversionTypes), packageInput("span.go", conversionUse))
+	report := directoryReport(t, loaded, "span.go")
+	for _, tc := range []struct {
+		name     string
+		evidence []string
+	}{
+		{"Span", []string{conversionSettledClause("int")}},
+		{"Nested", []string{conversionSettledClause("int")}},
+		{"AsByte", []string{conversionSettledClause("byte")}},
+		{"AsRune", []string{conversionSettledClause("rune")}},
+		{"Wide", []string{conversionSettledClause("int"), directorySettledCap}},
+	} {
+		result := declarationOf(t, report, tc.name)
+		if describeBound(result) != establishedBound || len(result.Time.Assumptions) != 0 {
+			t.Errorf("%s: %s, assumptions %q", tc.name, describeBound(result), result.Time.Assumptions)
+			continue
+		}
+		text := strings.Join(result.Time.Evidence, " ")
+		for _, want := range tc.evidence {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s: evidence %q lacks %q", tc.name, text, want)
+			}
+		}
+	}
+	// A conversion to a non-scalar is not a fixed-width scalar key, so the
+	// active set settles nothing for it.
+	named := declarationOf(t, report, "Text")
+	if describeBound(named) != conditionalBound ||
+		!slices.Equal(named.Time.Assumptions, []string{conversionShadowWord + "string"}) {
+		t.Errorf("Text: %s, assumptions %q", describeBound(named), named.Time.Assumptions)
+	}
+
+	partial, err := analysis.AnalyzePackage(loaded.Files, loaded.FileSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	partialUse := analysis.Report{}
+	for _, candidate := range partial {
+		if filepath.Base(candidate.Path) == "span.go" {
+			partialUse = candidate
+		}
+	}
+	for _, tc := range []struct{ name, assumption string }{
+		{"Span", conversionShadowWord + "int"},
+		{"Nested", conversionShadowWord + "int"},
+		{"AsByte", conversionShadowWord + "byte"},
+		{"AsRune", conversionShadowWord + "rune"},
+		{"Wide", conversionShadowWord + "int"},
+		{"Text", conversionShadowWord + "string"},
+	} {
+		result := declarationOf(t, partialUse, tc.name)
+		if describeBound(result) != conditionalBound ||
+			!slices.Contains(result.Time.Assumptions, tc.assumption) {
+			t.Errorf("AnalyzePackage %s: %s, assumptions %q", tc.name, describeBound(result),
+				result.Time.Assumptions)
+		}
+	}
+
+	combined := syntax.Discover([]source.Snapshot{
+		packageInput("all.go", conversionTypes+conversionUse),
+	})[0]
+	isolated, err := analysis.Analyze(combined)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"Span", "Nested", "AsByte", "AsRune", "Wide"} {
+		result := declarationOf(t, isolated, name)
+		kept := slices.ContainsFunc(result.Time.Assumptions,
+			func(assumption string) bool { return strings.HasPrefix(assumption, conversionShadowWord) })
+		if describeBound(result) != conditionalBound || !kept {
+			t.Errorf("isolated %s: %s, assumptions %q", name, describeBound(result), result.Time.Assumptions)
+		}
+	}
+}
+
+// TestAnalyzeDirectoryRefusesConversionSettlement covers the refusals for the
+// conversion keys. A type gap anywhere in the checked set clouds the whole
+// view, so every conversion keeps its own key. A name bound inside the checked
+// set — an explicit import alias in a sibling, or a local binding in an
+// unrelated function — refuses its own conversion key alone, exactly as it
+// refuses the len and cap keys, so the conversions to the other predeclared
+// types keep settling.
+func TestAnalyzeDirectoryRefusesConversionSettlement(t *testing.T) {
+	canary := packageInput("span.go", conversionUse)
+	for _, tc := range []struct {
+		name  string
+		other source.Snapshot
+		// settled lists the conversions whose keys the checked set keeps free.
+		settled []string
+		// conditional lists the conversions that keep the unchecked-sibling
+		// wording naming their own predeclared type.
+		conditional []string
+	}{
+		{
+			name:        "a type gap in a context file",
+			other:       packageInput("gap.go", "var Bad = missing\n"),
+			conditional: []string{"Span", "Nested", "AsByte", "AsRune", "Wide"},
+		},
+		{
+			// The aliasing file never spells int as a type, so it reports no
+			// gap of its own: the refusal is the name gate alone.
+			name:        "an import aliased int in a sibling",
+			other:       packageInput("alias.go", "import int \"strings\"\n\nfunc Alias() uint64 { return 1 }\n"),
+			settled:     []string{"AsByte", "AsRune"},
+			conditional: []string{"Span", "Nested", "Wide"},
+		},
+		{
+			name:        "a local binding of byte in an unrelated function",
+			other:       packageInput("local.go", "func Uses() uint64 { byte := 1; _ = byte; return 0 }\n"),
+			settled:     []string{"Span", "Nested", "AsRune", "Wide"},
+			conditional: []string{"AsByte"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			loaded := directoryLoad(t, packageInput("types.go", conversionTypes), tc.other, canary)
+			report := directoryReport(t, loaded, "span.go")
+			for _, name := range tc.settled {
+				if got := describeBound(declarationOf(t, report, name)); got != establishedBound {
+					t.Errorf("%s: %s, want established", name, got)
+				}
+			}
+			for _, name := range tc.conditional {
+				result := declarationOf(t, report, name)
+				if describeBound(result) != conditionalBound {
+					t.Errorf("%s: %s, want conditional", name, describeBound(result))
+					continue
+				}
+				if !slices.ContainsFunc(result.Time.Assumptions,
+					func(assumption string) bool { return strings.HasPrefix(assumption, conversionShadowWord) }) {
+					t.Errorf("%s: assumptions %q keep no conversion key", name, result.Time.Assumptions)
+				}
+			}
+		})
+	}
+}
+
+// TestAnalyzeDirectoryRefusesUserFunctionShadow covers the well-typed near
+// miss: a package-level function named int turns the int(v) call into a call to
+// that function, so the checker resolves no predeclared type at that position
+// and states no conversion key at all. Nothing settles for it, while a
+// conversion to another predeclared type in the same checked set still does.
+func TestAnalyzeDirectoryRefusesUserFunctionShadow(t *testing.T) {
+	loaded := directoryLoad(t,
+		packageInput("shadows.go", "func int(v uint64) uint64 {\n\tfor v > 1 {\n\t\tv--\n\t}\n\treturn v\n}\n"),
+		packageInput("use.go", "func Use(v uint64) uint64 { return int(v) }\n"+
+			"func AsRune(v byte) rune { return rune(v) }\n"))
+	report := directoryReport(t, loaded, "use.go")
+	if result := declarationOf(t, report, "Use"); result.Time.Supported() {
+		t.Errorf("Use: %s kept a bound beside the user function", describeBound(result))
+	}
+	if got := describeBound(declarationOf(t, report, "AsRune")); got != establishedBound {
+		t.Errorf("AsRune: %s, want established", got)
+	}
+}
+
 // TestAnalyzeDirectoryRequiresIntactSet covers the loader-backed guard: the
 // intact set settles, but a fabricated Package, a real load truncated to omit
 // a sibling, a same-length substitution and a foreign file all keep the

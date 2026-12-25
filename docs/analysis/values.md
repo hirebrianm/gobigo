@@ -26,6 +26,19 @@ resolves `Count` to the type declared here. `Narrow` takes Θ(1). The bound for
 `AsByte` is conditional because an unchecked file could declare a function named
 `byte`. A conditional result cannot pass a constant-time budget on its own.
 
+Under [`--package`](../cli.md#package-analysis) the loader checks the active non-test
+files of the directory together, and the analysis settles a bound only when the checked
+selection is exactly the ordered set the loader returned. `AsByte` then becomes an
+established `Θ(1)` whose evidence records the active set in place of the shadow
+assumption, and a conversion that narrows a field inside a guard settles the same way.
+Settlement covers the predeclared scalar type names go/types resolves in its own
+Universe scope, `byte` and `rune` included. A declaration or an explicit import alias
+binding the name a conversion writes refuses that name's settlement alone, exactly as it
+does for `len` and `cap`. A conversion to a non-scalar such as `string` keeps its own
+assumption, a type error anywhere in the checked set refuses the settlement, and
+isolated analysis, arbitrary subsets and selections the loader did not return keep the
+assumption.
+
 The operand has to qualify too. For example, `Count(fetch())` has unknown cost
 when the cost of `fetch` is unknown. This rule covers numeric and boolean scalar
 types, including named types and aliases. It excludes strings, slices, interfaces,

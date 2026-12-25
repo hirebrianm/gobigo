@@ -145,11 +145,15 @@ an import aliased `nil` or a declaration binding the name `nil` refuses the sett
 The `len` and `cap` shadow assumptions settle only when the checked set keeps those
 names free of an explicit import alias and of any declaration binding them; such a
 binding refuses its own name's settlement alone and never the nil one, and a struct
-field or a method never binds a name for value references. A bound that keeps other
-assumptions, such as the map entry count, stays conditional, and a shadowed name may
-leave the proof absent rather than conditional. The claim covers the active non-test
-files the loader selected, not compiler-generated files. `AnalyzePackage` keeps the
-unchecked-sibling wording, because its caller may supply an arbitrary subset.
+field or a method never binds a name for value references. The predeclared fixed-width
+scalar conversion keys carry that same per-name gate, one key per type name go/types
+resolves in its own Universe scope, so a conversion to a non-scalar such as `string`
+keeps its assumption. A bound that keeps other assumptions, such as the map entry
+count, stays conditional, and a shadowed name may leave the proof absent rather than
+conditional.
+The claim covers the active non-test files the loader selected, not compiler-generated
+files. `AnalyzePackage` keeps the unchecked-sibling wording, because its caller may
+supply an arbitrary subset.
 
 ## How analysis builds a report
 
