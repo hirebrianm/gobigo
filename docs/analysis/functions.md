@@ -253,35 +253,54 @@ record keeps the one call an iteration makes apart from the traversals that call
 completes.
 
 The declaration must be a non-generic free function with two distinct named
-parameters in this order and one unnamed `int` result. The header must be a bare
-range over the first parameter, and the body must be exactly one `+=` of one direct
-call to a proved scan helper — one pass or two — over the second parameter. The
-accumulator may be written `total := 0` or `var total int` ahead of the loop, and
-the declaration returns it unchanged.
+parameters and one unnamed `int` result. The header must be a bare range over one
+parameter, and the body must be exactly one `+=` of one direct call to a proved scan
+helper — one pass or two — over the other. The accumulator may be written
+`total := 0` or `var total int` ahead of the loop, and the declaration returns it
+unchanged.
 
-The outer parameter may be a slice of numeric or boolean elements, including a
-named slice or an alias. For example, `rounds []byte` and `type Rounds []bool`
-with `rounds Rounds` both qualify. A bare range fixes the iteration count at
-entry without reading elements. GoBigO limits this rule to those scalar types,
-so `[]string` and `[]*int` remain outside it.
+The roles follow that use and never the declaration order: the range operand is the
+outer size and the helper argument is the inner one. This spelling reports the same
+**Θ(1 + n·(m + 1))** with `n = len(rounds)` and `m = len(values)`, and every record
+names each size under the role it plays.
 
-The scanned parameter must be written and resolved as `[]int`. For example,
-Go permits passing a value of `type IDs []int` to the helper, but this rule
-does not accept `values IDs`.
+```go
+func Reversed(values []int, rounds []bool) int {
+    total := 0
+    for range rounds {
+        total += sum(values)
+    }
+    return total
+}
+```
+
+The outer parameter, whichever of the two the range counts, may be a slice of numeric
+or boolean elements, including a named slice or an alias. For example, `rounds []byte`
+and `type Rounds []bool` with `rounds Rounds` both qualify. A bare range fixes the
+iteration count at entry without reading elements. GoBigO limits this rule to those
+scalar types, so `[]string` and `[]*int` remain outside it.
+
+The scanned parameter, whichever of the two the call is handed, must be written and
+resolved as `[]int`. For example, Go permits passing a value of `type IDs []int` to the
+helper, but this rule does not accept `values IDs`, in either position.
+
+Neither parameter may be variadic. The checker resolves `rounds ...bool` to `[]bool`,
+but the signature spells it as an ellipsis and not as a slice type, so a variadic
+parameter stays outside the rule in either position.
 
 Each iteration hands `values` to the helper as a copy of one slice descriptor, which
 fixes the length it traverses, so that length holds across iterations even where the
 two parameters share backing storage or the helper stores into its elements. Nothing
 in the record claims the elements are left as they were.
 
-Scanning the range's own slice, ranging over the scanned slice, keeping a range key,
-an addend beyond the bare call, another statement in the body, rewriting either
-descriptor before the loop, a conditional or forwarding helper, a call through a
-package variable that holds the helper, a method and a named result each leave the
-declaration unknown. When the parameters are themselves named `n` or `m`, the pair
-takes the first two symbols in `n, m, p, q` that differ from both parameter names,
-and every record states a size with the symbol the pair assigned it. The helper may
-sit in a sibling file of the same package, as in the forwarding rules above.
+Scanning the range's own slice, keeping a range key, an addend beyond the bare call,
+another statement in the body, rewriting either descriptor before the loop, a
+conditional or forwarding helper, a call through a package variable that holds the
+helper, a method and a named result each leave the declaration unknown. When the
+parameters are themselves named `n` or `m`, the pair takes the first two symbols in
+`n, m, p, q` that differ from both parameter names, and every record states a size
+with the symbol the pair assigned it. The helper may sit in a sibling file of the
+same package, as in the forwarding rules above.
 
 ### Two modeled standard operations
 

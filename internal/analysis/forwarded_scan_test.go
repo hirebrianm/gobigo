@@ -565,10 +565,10 @@ func TestForwardedScanNeedsValidCaller(t *testing.T) {
 	}
 }
 
-// The scan loop composition: a bare range over the caller's first slice parameter,
-// one proved scan of the second parameter added into a zeroed local per iteration,
-// and that local returned. The declaration and the loop carry the product of the two
-// sizes; the call and the addition alone are linear in the scanned size.
+// The scan loop composition: a bare range over one of the caller's slice parameters,
+// one proved scan of the other added into a zeroed local per iteration, and that local
+// returned. The declaration and the loop carry the product of the two sizes; the call
+// and the addition alone are linear in the scanned size.
 
 // scanLoopProduct and scanLoopScanned are how describeBound renders the composition's
 // two bounds over the default parameter names rounds and values.
@@ -689,6 +689,88 @@ func TestScanLoop(t *testing.T) {
 				if strings.Contains(clause, "items") {
 					t.Errorf("the helper's own spelling appears in the caller's record: %q", clause)
 				}
+			}
+		})
+	}
+}
+
+// TestScanLoopReversed keeps each role with the syntax that uses it: the range operand
+// fixes the outer size and the direct argument the inner one. A declaration that spells
+// the scanned parameter first, or that ranges over the second parameter of a grouped
+// pair, earns the same proof. TestScanLoop and TestScanLoopSymbolCollisions carry the
+// bounds, reasons and evidence of the composition, so these cases check only which
+// parameter each record states.
+func TestScanLoopReversed(t *testing.T) {
+	for _, tc := range []struct {
+		name, caller, helper, callee, ranged, scanned, expression string
+		outer, inner                                              analysis.Dimension
+	}{
+		{
+			name: "the grouped pair takes the roles in the other order",
+			caller: "func Work(rounds, values []int) int { count := 0; for range values { " +
+				"count += total(rounds) }; return count }",
+			helper: scanSum, callee: "total", ranged: "values", scanned: "rounds",
+			expression: "1 + n·(m + 1)",
+			outer:      analysis.Dimension{Name: "values", Symbol: "n", Definition: "n = len(values)"},
+			inner:      analysis.Dimension{Name: "rounds", Symbol: "m", Definition: "m = len(rounds)"},
+		},
+		{
+			name: "the scanned parameter is declared first",
+			caller: "func Work(values []int, rounds []bool) int { count := 0; for range rounds { " +
+				"count += total(values) }; return count }",
+			helper: scanSum, callee: "total", ranged: "rounds", scanned: "values",
+			expression: "1 + n·(m + 1)",
+			outer:      analysis.Dimension{Name: "rounds", Symbol: "n", Definition: "n = len(rounds)"},
+			inner:      analysis.Dimension{Name: "values", Symbol: "m", Definition: "m = len(values)"},
+		},
+		{
+			name: "a named outer slice and a two-pass helper",
+			caller: "func Work(values []int, rounds Rounds) int { count := 0; for range rounds { " +
+				"count += twice(values) }; return count }",
+			helper: scanSum + "\n" + scanTwice + "\ntype Rounds []byte",
+			callee: "twice", ranged: "rounds", scanned: "values",
+			expression: "1 + n·(m + 1)",
+			outer:      analysis.Dimension{Name: "rounds", Symbol: "n", Definition: "n = len(rounds)"},
+			inner:      analysis.Dimension{Name: "values", Symbol: "m", Definition: "m = len(values)"},
+		},
+		{
+			name: "the parameters are named n and m in the other order",
+			caller: "func Work(n []int, m []bool) int { count := 0; for range m { " +
+				"count += total(n) }; return count }",
+			helper: scanSum, callee: "total", ranged: "m", scanned: "n",
+			expression: "1 + p·(q + 1)",
+			outer:      analysis.Dimension{Name: "m", Symbol: "p", Definition: "p = len(m)"},
+			inner:      analysis.Dimension{Name: "n", Symbol: "q", Definition: "q = len(n)"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := "package demo\n\n" + tc.helper + "\n\n" + tc.caller + "\n"
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped {
+				t.Fatalf("invalid fixture: %v", report.TypeErrors)
+			}
+			declared := declarationOf(t, report, "Work")
+			if got := describeBound(declared); got != "Θ("+tc.expression+")/established" {
+				t.Errorf("Work is %s, want Θ(%s)/established\n  reason: %s", got, tc.expression, declared.Reason)
+			}
+			if declared.Time.Growth != analysis.GrowthNestedRanges {
+				t.Errorf("Work growth = %v, want GrowthNestedRanges", declared.Time.Growth)
+			}
+			if declared.Time.Dimension != tc.outer || declared.Time.InnerDimension != tc.inner {
+				t.Errorf("Work dimensions = %+v and %+v, want %+v and %+v",
+					declared.Time.Dimension, declared.Time.InnerDimension, tc.outer, tc.inner)
+			}
+			if !strings.Contains(declared.Reason, tc.outer.Definition) ||
+				!strings.Contains(declared.Reason, tc.inner.Definition) {
+				t.Errorf("Work does not state both sizes with their roles: %s", declared.Reason)
+			}
+			loop := onlyResultAt(t, report, src, "for range "+tc.ranged, analysis.TargetStatement, "")
+			if loop.Time.Dimension != tc.outer {
+				t.Errorf("the loop is stated in %+v, want the ranged size %+v", loop.Time.Dimension, tc.outer)
+			}
+			call := onlyResultAt(t, report, src, tc.callee+"("+tc.scanned+")", analysis.TargetExpression, "")
+			if call.Time.Dimension != tc.inner {
+				t.Errorf("the call is stated in %+v, want the scanned size %+v", call.Time.Dimension, tc.inner)
 			}
 		})
 	}
@@ -878,11 +960,6 @@ func TestScanLoopRefusals(t *testing.T) {
 				"count += total(rounds) }; return count }",
 		},
 		{
-			name: "the range is over the scanned slice",
-			caller: "func Work(rounds, values []int) int { count := 0; for range values { " +
-				"count += total(rounds) }; return count }",
-		},
-		{
 			name: "the range keeps a key",
 			caller: "func Work(rounds, values []int) int { count := 0; for _ = range rounds { " +
 				"count += total(values) }; return count }",
@@ -936,6 +1013,11 @@ func TestScanLoopRefusals(t *testing.T) {
 				"count += total(values) }; return count }",
 		},
 		{
+			name: "the outer slice holds strings, declared second",
+			caller: "func Work(values []int, rounds []string) int { count := 0; for range rounds { " +
+				"count += total(values) }; return count }",
+		},
+		{
 			name:   "a named outer slice holds strings",
 			helper: scanSum + "\ntype Words []string",
 			caller: "func Work(rounds Words, values []int) int { count := 0; for range rounds { " +
@@ -947,11 +1029,27 @@ func TestScanLoopRefusals(t *testing.T) {
 				"count += total(values) }; return count }",
 		},
 		{
+			// Well typed: the checker resolves rounds to []bool, but the signature
+			// spells it `...bool` and not as a slice type, so the outer role
+			// refuses it by spelling.
+			name: "the outer parameter is variadic",
+			caller: "func Work(values []int, rounds ...bool) int { count := 0; for range rounds { " +
+				"count += total(values) }; return count }",
+		},
+		{
 			// Well typed: IDs has underlying []int, so Go permits passing a value of
 			// it to total, but this rule requires the literal []int spelling.
 			name:   "the scanned parameter is a named slice",
 			helper: scanSum + "\ntype IDs []int",
 			caller: "func Work(rounds []byte, values IDs) int { count := 0; for range rounds { " +
+				"count += total(values) }; return count }",
+		},
+		{
+			// The same near miss with the scanned parameter declared first, so the
+			// spelling rule follows the role and not the position.
+			name:   "the scanned parameter is a named slice, declared first",
+			helper: scanSum + "\ntype IDs []int",
+			caller: "func Work(values IDs, rounds []byte) int { count := 0; for range rounds { " +
 				"count += total(values) }; return count }",
 		},
 		{

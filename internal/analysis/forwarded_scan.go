@@ -276,17 +276,19 @@ func (a *analyzer) composeRepeatedScan(declaration *ast.FuncDecl) (classificatio
 	return declarationClass, true
 }
 
-// composeScanLoop admits a declaration that zeroes a local, ranges bare over the
-// first of its two distinct slice parameters, adds one proved scan of the second
-// parameter into that local once per iteration, and returns that local. Each
-// iteration makes one direct call, so the invocation costs the fixed setup plus one
-// call plus one addition per iteration the range counts.
+// composeScanLoop admits a declaration that zeroes a local, ranges bare over one of
+// its two distinct slice parameters, adds one proved scan of the other parameter into
+// that local once per iteration, and returns that local. Each iteration makes one
+// direct call, so the invocation costs the fixed setup plus one call plus one addition
+// per iteration the range counts.
 //
-// The two sizes travel in the collision-safe symbols NestedSymbols assigns to the
-// pair, so a parameter named n or m never borrows the other size's letter, and every
-// scope states a size with the letter the pair assigned it. The scanned length is
-// stable across iterations, since each call copies one slice descriptor and nothing
-// in the body rewrites either parameter.
+// Which parameter plays which role comes from the syntax that uses them, so the
+// declaration may spell the two in either order. The two sizes travel in the
+// collision-safe symbols NestedSymbols assigns to the pair, so a parameter named n or
+// m never borrows the other size's letter, and every scope states a size with the
+// letter the pair assigned it. The scanned length is stable across iterations, since
+// each call copies one slice descriptor and nothing in the body rewrites either
+// parameter.
 func (a *analyzer) composeScanLoop(declaration *ast.FuncDecl) (classification, bool) {
 	body := declaration.Body
 	if body == nil || declaration.Recv != nil || len(body.List) != 3 {
@@ -295,16 +297,19 @@ func (a *analyzer) composeScanLoop(declaration *ast.FuncDecl) (classification, b
 	if a.declarationHasProblems(declaration) || !a.resultIsPlainInt(declaration) {
 		return classification{}, false
 	}
-	rounds, values, ok := a.scanLoopParameters(declaration)
-	if !ok || rounds == values {
+	loop, ok := body.List[1].(*ast.RangeStmt)
+	if !ok {
+		return classification{}, false
+	}
+	// The bare range fixes the outer size, and its operand decides which of the two
+	// parameters plays that role, so the declaration may spell the pair in either
+	// order. lifetimeHeader keeps that range bare and on the parameter it names.
+	rounds, values, ok := a.scanLoopParameters(declaration, a.objectOf(loop.X))
+	if !ok || rounds == values || !a.lifetimeHeader(loop, rounds) {
 		return classification{}, false
 	}
 	accumulator, ok := a.zeroedPrelude(body.List[0], declaration, body.List[1])
 	if !ok || !a.returnsAccumulator(body.List[2], accumulator) {
-		return classification{}, false
-	}
-	loop, ok := body.List[1].(*ast.RangeStmt)
-	if !ok || !a.lifetimeHeader(loop, rounds) {
 		return classification{}, false
 	}
 	assign, ok := a.addendInto(loop.Body, accumulator)
@@ -315,6 +320,7 @@ func (a *analyzer) composeScanLoop(declaration *ast.FuncDecl) (classification, b
 	if !ok {
 		return classification{}, false
 	}
+	// The one argument and its object are the helper's own arity and identity checks.
 	callee, passes, ok := a.scanHelperCall(declaration, call, values)
 	if !ok {
 		return classification{}, false
@@ -347,32 +353,62 @@ func (a *analyzer) composeScanLoop(declaration *ast.FuncDecl) (classification, b
 	return declarationClass, true
 }
 
-// scanLoopParameters returns the two parameters a scan loop admits, in the order the
-// loop needs them. One field listing both names spells one type for both, so only the
-// plain pair decides it; two fields may widen the ranged one, since a bare range reads
-// no element and so fixes nothing but the slice's length. Either form takes the names
-// in source order and admits nothing past the second field.
-func (a *analyzer) scanLoopParameters(declaration *ast.FuncDecl) (*types.Var, *types.Var, bool) {
+// scanLoopParameters returns the two parameters a scan loop admits, ordered as the loop
+// needs them: the first is the one the range operand denotes and the second the one the
+// body scans.
+//
+// One field listing both names spells one type for both, so only the plain pair may use
+// that form; two fields may widen either one, since a bare range reads no element and so
+// fixes nothing but the slice's length. The outer may be a slice of numeric or boolean
+// elements, written plainly, by a named type or through an alias, while the scanned one
+// has to be written and resolved as the plain []int the helper's signature names. A
+// variadic parameter plays neither role: it is spelled `...T` and not as a slice type,
+// even though the checker resolves it to one.
+func (a *analyzer) scanLoopParameters(declaration *ast.FuncDecl, operand *types.Var) (*types.Var, *types.Var, bool) {
 	params := declaration.Type.Params
 	if params == nil {
 		return nil, nil, false
 	}
 	if len(params.List) == 1 {
-		return a.indexedSlices(declaration)
+		// Both names take the one plain type the grouped field spells, so only the
+		// operand decides which one the range counts.
+		rounds, values, ok := a.indexedSlices(declaration)
+		if !ok {
+			return nil, nil, false
+		}
+		if values == operand {
+			rounds, values = values, rounds
+		}
+		if rounds != operand {
+			return nil, nil, false
+		}
+		return rounds, values, true
 	}
 	if len(params.List) != 2 {
 		return nil, nil, false
 	}
-	rounds, ok := a.searchParameter(params.List[0])
+	roundsField, valuesField := params.List[0], params.List[1]
+	rounds, ok := a.searchParameter(roundsField)
 	if !ok {
 		return nil, nil, false
 	}
-	values, ok := a.searchParameter(params.List[1])
+	values, ok := a.searchParameter(valuesField)
 	if !ok {
+		return nil, nil, false
+	}
+	// The declaration may spell the scanned pair first, so the operand decides which
+	// field carries each role's type.
+	if values == operand {
+		rounds, values = values, rounds
+		roundsField, valuesField = valuesField, roundsField
+	} else if rounds != operand {
+		return nil, nil, false
+	}
+	if _, variadic := roundsField.Type.(*ast.Ellipsis); variadic {
 		return nil, nil, false
 	}
 	slice, ok := underlyingOf(rounds.Type()).(*types.Slice)
-	if !ok || !isFixedWidthScalar(slice.Elem()) || !a.plainIntSlice(params.List[1].Type) {
+	if !ok || !isFixedWidthScalar(slice.Elem()) || !a.plainIntSlice(valuesField.Type) {
 		return nil, nil, false
 	}
 	return rounds, values, true
