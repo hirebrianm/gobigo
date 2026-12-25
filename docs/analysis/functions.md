@@ -194,52 +194,43 @@ func EightPasses(values []int) int {
 }
 ```
 
-For `n = len(values)`, each call traverses `n` elements. The loop performs eight such
-traversals, so both the loop and the declaration take Θ(1 + n). The constant-time
-budget reports a violation. The addition includes the cost of one call. The guard
-admits exactly the strict comparison's two spellings, `i < 8` and `8 > i`.
+Eight calls to `sum` each traverse `n = len(values)` elements. The loop and the function take
+Θ(1 + n), including setup for empty input. Each `+=` costs Θ(1 + n) because it includes one call.
+`gobigo check --max-time=constant total.go` reports this declaration over the O(1) budget
+and exits 2.
 
-This proof requires a fresh counter starting at zero, a positive integer literal
-or named constant as the exclusive limit, a unit increment and a single addition
-to the accumulator. The helper must be a proven scan of the same slice. An unknown
-callback still has unknown cost, even when the loop count is fixed.
+The proof requires a fresh counter that starts at zero, advances by one and is compared
+strictly against the count, as in the two spellings `i < 8` and `8 > i`. The count itself
+follows the limit rules of [fixed-count loops](loops.md#fixed-count-loops), with one
+stricter demand, because a zero count skips every scan and supports no conclusion. A
+variable hiding a constant therefore states no count here, and another supported proof may
+still cover the declaration.
 
-The same eight passes may be spelled as a bare integer range, which declares no
-counter at all. Add this function beside the two above.
+The same eight passes may be spelled as a bare integer range, which declares no counter at
+all, and the count may be a named constant. Add this function beside the two above.
 
 ```go
+const passes = 2 * 4
+
 func EightRanges(values []int) int {
     var total int
-    for range 8 {
+    for range passes {
         total += sum(values)
     }
     return total
 }
 ```
 
-The bare header fixes the pass count without an index, so the loop reports that
-count and the declaration reports the eight scans, while the call and the addition
-still report a single scan each. Only that one clause differs between the headers.
-Both hand the caller's slice to the helper, which fixes the slice's length and
-nothing about its elements: an eligible helper may still store into the elements it
-visits, so neither header's evidence claims the contents are left as they were. The
-accumulator may be written `var total int` or `total := 0` under either header.
-
-Under both headers the count is a positive integer literal or a named integer
-constant, and nothing else. A named constant fixes the count at its declaration, so
-its own value may be any expression the checker evaluates, such as `2 * 4`, while
-the report states the resulting decimal count; arithmetic spelled inline at the
-bound admits nothing. The identifier must denote a real constant declared as untyped
-`int` or `int` — identical aliases share those, while a rune, a float, a named or a
-wider integer type states a different one — and its value must be a known positive
-integer the checker can represent as `int` here. A zero count, a negative or a
-dynamic bound, a variable or a shadowed name, an unresolved constant and a count too
-large for `int` each admit no proof, and the declaration stays unknown.
+The bare header states the count and declares no index. The call and the addition inside it
+still report one scan each. The accumulator may be written `total := 0` or `var total int`
+under either header. Both hand the caller's slice to the helper unchanged, which fixes the
+slice's length and nothing about its elements, so an eligible helper may still store into the
+elements it visits. The helper has to be a proven scan of that same slice, and an unknown
+callback keeps its cost unknown even when the loop count is fixed.
 
 #### Scans accumulated over a slice
 
-The pass count may come from a slice rather than a literal. Add this function beside
-`sum` above.
+The pass count may come from a slice. Add this function beside `sum` above.
 
 ```go
 func Work(rounds, values []int) int {
@@ -251,31 +242,27 @@ func Work(rounds, values []int) int {
 }
 ```
 
-For `n = len(rounds)` and `m = len(values)`, each of the `n` iterations makes one
-call that traverses `m` elements once or twice, so the loop and the declaration both
-take **Θ(1 + n·(m + 1))**, while the call and the addition alone take **Θ(1 + m)**
-per execution. A zero `rounds` pays only the constant setup, and an empty `values`
-still pays one call per iteration — the `+ 1` beside `m` is exactly that. Every
-record keeps the one call an iteration makes apart from the traversals that call
-completes.
+For `n = len(rounds)` and `m = len(values)`, each of the `n` iterations makes one call that
+traverses `m` elements once or twice, so the loop and the declaration both take
+**Θ(1 + n·(m + 1))**, while the call and the addition alone take **Θ(1 + m)** over one
+execution. If `rounds` is empty, the function pays only setup. Even if `values` is empty,
+each iteration still calls the helper and adds its result. The `+ 1` beside `m` covers that
+fixed work.
 
-The loop also states its body count, separately from that cost: its body is entered
-exactly `n` times per entry into the loop, and zero times over a nil or empty
-`rounds`. The count is a fact about the traversal alone. It does not depend on `m`,
-nor on whether the helper completes one pass or two, because the range counts its own
-operand and nothing in the body rewrites either length. No time follows from it.
+The loop also states its body count apart from that cost. Its body is entered exactly `n`
+times per entry, and zero times over a nil or empty `rounds`, whether the helper completes
+one pass or two. The range counts its own operand and nothing in the body rewrites either
+length, so the count depends on neither `m` nor the helper's pass count.
 
-The declaration must be a non-generic free function with two distinct named
-parameters and one unnamed `int` result. The header must be a bare range over one
-parameter, and the body must be exactly one `+=` of one direct call to a proved scan
-helper — one pass or two — over the other. The accumulator may be written
-`total := 0` or `var total int` ahead of the loop, and the declaration returns it
-unchanged.
+The declaration must be a non-generic free function with two distinct named parameters and
+one unnamed `int` result. The header must be a bare range over one parameter, and the body
+must be exactly one `+=` of one direct call to a proved scan helper, one pass or two, over
+the other. The accumulator may be written `total := 0` or `var total int` ahead of the
+loop, and the declaration returns it unchanged.
 
-The roles follow that use and never the declaration order: the range operand is the
-outer size and the helper argument is the inner one. This spelling reports the same
-**Θ(1 + n·(m + 1))** with `n = len(rounds)` and `m = len(values)`, and every record
-names each size under the role it plays.
+The roles follow that use, and the declaration order decides nothing. The range operand is
+the outer size and the helper argument is the inner one, so this spelling reports the same
+**Θ(1 + n·(m + 1))** with `n = len(rounds)` and `m = len(values)`.
 
 ```go
 func Reversed(values []int, rounds []bool) int {
@@ -287,77 +274,82 @@ func Reversed(values []int, rounds []bool) int {
 }
 ```
 
-The outer parameter, whichever of the two the range counts, may be a slice of numeric
-or boolean elements, including a named slice or an alias. For example, `rounds []byte`
-and `type Rounds []bool` with `rounds Rounds` both qualify. A bare range fixes the
-iteration count at entry without reading elements. GoBigO limits this rule to those
-scalar types, so `[]string` and `[]*int` remain outside it.
+Whichever parameter the range counts may hold numeric or boolean elements, written plainly, by
+a named type or through an alias, since a bare range fixes the iteration count at entry without
+reading elements. `rounds []byte` and `type Rounds []bool` both qualify, while `[]string` and
+`[]*int` stay outside it. Whichever parameter the call is handed must be written and resolved as
+`[]int`, so `values IDs` over `type IDs []int` stays outside the rule in either position even
+though Go permits the call. Neither parameter may be variadic. The checker resolves
+`rounds ...bool` to `[]bool`, but the signature spells an ellipsis, which this rule does not
+read as a slice type.
 
-The scanned parameter, whichever of the two the call is handed, must be written and
-resolved as `[]int`. For example, Go permits passing a value of `type IDs []int` to the
-helper, but this rule does not accept `values IDs`, in either position.
+Each iteration hands `values` to the helper as a copy of one slice descriptor, so the length
+it traverses holds across iterations even where the two parameters share backing storage or
+the helper stores into its elements. Nothing in the record claims the elements are left as
+they were.
 
-Neither parameter may be variadic. The checker resolves `rounds ...bool` to `[]bool`,
-but the signature spells it as an ellipsis and not as a slice type, so a variadic
-parameter stays outside the rule in either position.
-
-Each iteration hands `values` to the helper as a copy of one slice descriptor, which
-fixes the length it traverses, so that length holds across iterations even where the
-two parameters share backing storage or the helper stores into its elements. Nothing
-in the record claims the elements are left as they were.
-
-Scanning the range's own slice, keeping a range key, an addend beyond the bare call,
-another statement in the body, rewriting either descriptor before the loop, a
-conditional or forwarding helper, a call through a package variable that holds the
-helper, a method and a named result each leave the declaration unknown. When the
-parameters are themselves named `n` or `m`, the pair takes the first two symbols in
-`n, m, p, q` that differ from both parameter names, and every record states a size
-with the symbol the pair assigned it. The helper may sit in a sibling file of the
-same package, as in the forwarding rules above.
+Scanning the range's own slice, keeping a range key, an addend beyond the bare call, another
+statement in the body, rewriting either descriptor before the loop, a conditional or
+forwarding helper, a call through a package variable that holds the helper, a method and a
+named result each leave the declaration unknown. The helper may sit in a sibling file of the
+same package. When the parameters are themselves named `n` or `m`, the pair takes the first
+two symbols in `n, m, p, q` that differ from both parameter names, and every record states a
+size with the symbol the pair assigned it.
 
 #### Two calls added in one return
 
-The two calls may be added directly instead of accumulated over a loop. Add this
-function beside `sum` and `pair` above.
+The two calls may be added directly, with no loop at all. Add this function beside `sum` and
+`pair` above.
 
 ```go
 func Combined(a, b []int) int { return sum(b) + pair(a) }
 ```
 
-For `n = len(b)` and `m = len(a)`, the two operands are two complete calls, `sum` making
-one traversal of `b` and `pair` making two of `a`, so `Combined` makes three traversals
-in all and takes **Θ(1 + n + m)**, with the two sizes named in the order the return
-spells them. The return and the addition report that same bound, while each call keeps
-its own **Θ(1 + n)** or **Θ(1 + m)** over the parameter it forwards. Each argument
-copies one slice descriptor and fixes the length that call traverses, so both lengths
-hold even where the two parameters share backing storage. Both calls are complete before
-the one fixed-width addition, and each still pays its own setup over a nil or empty
-slice, so the bound holds at zero.
+For `n = len(b)` and `m = len(a)`, the two operands are two complete calls, `sum` making one
+traversal of `b` and `pair` making two of `a`, so `Combined` makes three traversals in all
+and takes **Θ(1 + n + m)**, with the two sizes named in the order the return spells them. The
+return and the addition report that same bound over the invocation, while each call keeps its
+own **Θ(1 + n)** or **Θ(1 + m)** over the parameter it forwards. Each argument copies one
+slice descriptor and fixes the length that call traverses, so both lengths hold even where
+the two parameters share backing storage. Both calls finish before the one fixed-width
+addition, and each pays its own setup over a nil or empty slice, so the bound holds at zero.
 
 Both operands over one parameter state that one size instead:
 `func One(xs []int) int { return sum(xs) + pair(xs) }` takes **Θ(1 + n)** with
 `n = len(xs)`, because three complete traversals of one length still add up to a linear
 total.
 
-The declaration must be a non-generic free function with one or two distinct named
-`[]int` parameters and one unnamed `int` result, and its whole body must be one return
-of one addition whose two operands are direct calls, each handing one of those
-parameters over unchanged to a proved scan helper. Either helper may hold either pass
-count in either operand, and the same helper may hold both. Nothing else may join the
-two calls, and two parameters state two independent lengths, so both have to be
-scanned: `sum(a) + pair(a)` over `func Combined(a, b []int)` stays unknown, since it
-says nothing about `b`.
+The declaration must be a non-generic free function with one or two distinct named `[]int`
+parameters and one unnamed `int` result, and its whole body must be one return of one
+addition whose two operands are direct calls, each handing one of those parameters over
+unchanged to a proved scan helper. Each operand picks its own helper, so `sum` and `pair`
+may fill either slot and either helper may fill both. Nothing else may join the two calls.
+Two parameters state two independent lengths, so both have to be scanned, and
+`sum(a) + pair(a)` over `func Combined(a, b []int)` stays unknown because it says nothing
+about `b`.
 
 Each helper is matched by the checker's own object and never by name, and each of its
-traversals has to be established. A conditional pass, a helper that only forwards, a
-call through a package variable that holds the helper, a derived argument, a
-subtraction, a third operand, a method, a named result and a third parameter each leave
-the declaration unknown. Nothing in the record claims the elements are left as they
-were, since a proved helper may store into them, and nothing claims the numeric value
-of the result. The helpers may sit in sibling files of the same package, and a
-selection that holds only one of the two leaves the declaration unknown. When the
-parameters are themselves named `n` or `m`, the pair takes the first two symbols in
-`n, m, p, q` that differ from both parameter names, in the order the return spells them.
+traversals has to be established. A conditional pass, a helper that only forwards, a call
+through a package variable that holds the helper, a derived argument, a subtraction, a third
+operand, a method, a named result and a third parameter each leave the declaration unknown.
+Nothing in the record claims the elements are left as they were, since a proved helper may
+store into them, and nothing claims the numeric value of the result. The helpers may sit in
+sibling files of the same package, and a selection that holds only one of the two leaves the
+declaration unknown. When the parameters are themselves named `n` or `m`, the same symbol
+pair applies in the order the return spells them.
+
+Each of the three shapes above states one bound over the whole invocation and keeps the cost of
+one call apart from it.
+
+| Shape | Sizes | Whole invocation | Per call |
+| --- | --- | --- | --- |
+| [Fixed positive count](#a-fixed-number-of-scans) | `n = len(values)` | Θ(1 + n) | Θ(1 + n) |
+| [Count from a slice](#scans-accumulated-over-a-slice) | `n = len(rounds)` and `m = len(values)` | Θ(1 + n·(m + 1)) | Θ(1 + m) |
+| [Two calls added](#two-calls-added-in-one-return) | `n = len(b)` and `m = len(a)` | Θ(1 + n + m) | Θ(1 + n) and Θ(1 + m) |
+
+In each row `n` is the length of the first slice the declaration reads and `m` the length of
+the second. One call to a two-pass helper performs two traversals, and no record multiplies the
+calls by the passes.
 
 ### Two modeled standard operations
 

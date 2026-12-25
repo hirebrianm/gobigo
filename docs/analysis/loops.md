@@ -180,12 +180,16 @@ The shorter `for i := range 12 { total += i }` gives the same result. A loop tha
 such as `for range 5 { x += 2 }`, also qualifies. Both forms require a nonnegative integer limit and
 the same restrictions on the body.
 
-The limit `K` is an integer literal or a named constant the checker resolves to untyped `int` or
-`int`, which identical aliases share, as in `const Passes = 2 * 4`. The bound must be a direct name:
-inline arithmetic at the guard, a dynamic variable, a name a local or parameter shadows, and a rune,
-a float or a wider integer constant each admit nothing. Zero is a limit a fixed loop states: the body
-never runs and the loop still pays its setup, so an empty fixed loop keeps its Θ(1). The
-[fixed number of scans](functions.md#a-fixed-number-of-scans) rule needs a strictly positive count,
+Use a nonnegative integer literal or the name of an `int` or untyped integer constant that fits in
+an `int`. An alias of `int` works too. For example, `const Passes = 2 * 4` lets you use `Passes`
+directly. The rule excludes inline arithmetic, rune and floating-point constants, and other integer
+types. If a variable hides `Passes`, the checker resolves the name to that variable and the
+fixed-count proof no longer applies.
+Both [fixed work per slice element](#fixed-work-per-slice-element) and
+[the fixed number of scans](functions.md#a-fixed-number-of-scans) read the limit the same way.
+
+A fixed loop also states a zero limit. When `K` is zero, the loop pays only setup and any initial
+guard check, so an empty fixed loop keeps its Θ(1). The scan rule needs a strictly positive count,
 so a zero count admits nothing there.
 
 ### Fixed work per slice element

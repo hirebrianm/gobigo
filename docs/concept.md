@@ -289,7 +289,7 @@ rule. A test expectation for a proposed rule does not imply that the analyzer pr
 | Short-circuit boolean predicate | Θ(1) when both operands have constant cost, retaining any assumptions from either side. |
 | [Integer switch](analysis/branches.md#one-flat-integer-switch) | Θ(1) per invocation when a single switch selects a literal label from fixed integer cases. |
 | [Scalar guards](analysis/branches.md#one-scalar-guard-return) and [early returns](analysis/branches.md#several-early-returns) | Θ(1) when the source fixes the number of guards and every condition and return takes constant time. |
-| [Fixed-count loop](analysis/loops.md#fixed-count-loops) | Θ(1) per entry with a literal limit and a protected counter. [One fixed loop per slice element](analysis/loops.md#fixed-work-per-slice-element) takes Θ(1 + n) overall. |
+| [Fixed-count loop](analysis/loops.md#fixed-count-loops) | Θ(1) per entry when a literal or named constant fixes the count and the body leaves the index alone. [One fixed loop per slice element](analysis/loops.md#fixed-work-per-slice-element) takes Θ(1 + n) overall. |
 | Slice length and [indexing](analysis/values.md#indexing-slices-and-arrays) | Constant local cost for ordinary supported operations. |
 | Linear traversal | `Θ(1 + n)` including setup for a constant-cost body. |
 | Independent nested traversals | `Θ(1 + n·(m + 1))` with setup and a constant-cost inner body. |

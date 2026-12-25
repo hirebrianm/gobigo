@@ -266,20 +266,19 @@ Let `n = len(rounds)` and `m = len(values)`. Each iteration copies `m` elements 
 Only the integer returned by `copy` reaches the accumulator. No reference to the buffer survives
 the iteration, so the peak includes at most one buffer.
 
-Which parameter plays which role comes from the syntax that uses them, not from the order they are
-written in. The bare range fixes the number of iterations, so its operand is the size that decides
-whether any buffer exists at all, and the slice the body copies is the size of each buffer. A
-declaration may therefore spell the pair in either order, and the ranged parameter may be a slice of
-numeric or boolean elements written plainly, by a named type or through an alias. The copied one has
-to be written as the plain `[]int` the built-ins are called with.
+The parameters can appear in either order. The length of the slice after `range` determines how many
+buffers the loop creates. The length of the slice passed as the source to `copy` determines how many
+elements each buffer holds. The ranged parameter may hold numeric or boolean elements written
+plainly, by a named type or through an alias. The copied parameter has to be the plain `[]int` the
+built-ins are called with.
 
-A string or composite element, a variadic parameter, a range over the slice the body copies, a copy
-that reads or writes the wrong slice and a buffer the iteration keeps a reference to each keep the
-record unknown.
+A string or composite element leaves the record unknown. So do a variadic parameter, a range over
+the slice the body copies, a copy that reads or writes the wrong slice, and a buffer the iteration
+keeps a reference to.
 
 Working space is `Θ(1 + min(1, n)·m)`. The frame contributes constant space even when `rounds` is
-empty. Cumulative allocation counts all `n` buffers over the invocation, or `Θ(n·m)` elements.
-The returned counter takes `Θ(1)` space.
+empty. Cumulative allocation counts every one of the `n` buffers over the invocation, `Θ(n·m)`
+elements in all. The returned counter takes `Θ(1)` space.
 
 A sibling file could shadow any of the three built-ins, so the estimates assume they are available and that
 the allocation succeeds. Time and total space remain unknown. The following excerpt comes from

@@ -35,8 +35,8 @@ See [evidence and uncertainty](concept.md#34-evidence-and-uncertainty) or
 | --- | --- |
 | [Values and containers](analysis/values.md) | Conversions, indexing, fields, maps and strings |
 | [Conditions and early returns](analysis/branches.md) | Switches, guards, methods and nil checks |
-| [Calls and returns](analysis/functions.md) | Helpers, library operations, conversions and addresses |
-| [Loops and traversals](analysis/loops.md) | Counts, cumulative work, nested loops, [bubble sort](analysis/loops.md#adjacent-swaps) and [selection sort](analysis/loops.md#selection-sort) |
+| [Calls and returns](analysis/functions.md) | Helpers, [repeated slice scans](analysis/functions.md#a-fixed-number-of-scans), library operations, conversions and addresses |
+| [Loops and traversals](analysis/loops.md) | [Fixed-count loops](analysis/loops.md#fixed-count-loops), cumulative work, nested loops, [bubble sort](analysis/loops.md#adjacent-swaps) and [selection sort](analysis/loops.md#selection-sort) |
 | [Searching slices and strings](analysis/search.md) | First matches, membership, palindromes, binary search, [first occurrence](analysis/search.md#first-occurrence) and [last occurrence](analysis/search.md#last-occurrence) |
 | [Shrinking inputs and amortized work](analysis/recursion.md) | Halving, [safe doubling](analysis/recursion.md#safe-doubling-loops), powers, recursion and binary carries |
 | [Logical storage](analysis/storage.md) | Working space, output space, [recursive calls](analysis/recursion.md#recursive-calls) and allocation lifetimes |
