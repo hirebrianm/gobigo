@@ -71,6 +71,14 @@ the input is empty. Look for these equations in the outer loop's explanation.
 Θ(1 + n + n·(n - 1)/2) = Θ(1 + n²)
 ```
 
+The counter may be written `count := 0` or `var count int`, and its one step may
+be spelled `count++`, `count += 1`, `count = count + 1` or `count = 1 + count`.
+The checks are on the objects, so what matters is that the same local counter is
+both read and written; every combination states the same figures. An explicitly
+initialized `var count int = 0`, any step other than one, and a step that reads
+or writes another object fall outside this proof. The figures above count how
+often the update executes, which holds even where the `int` arithmetic overflows.
+
 The proof assumes the built-in `len`. An unchecked file could shadow it,
 so a constant-time budget stays inconclusive. See [loop annotations](annotations/examples.md#75-nested-loops-over-independent-input-collections)
 for the counts and derivation at each detail level.

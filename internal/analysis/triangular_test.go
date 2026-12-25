@@ -358,6 +358,91 @@ func TestTriangularRenames(t *testing.T) {
 	}
 }
 
+// TestTriangularAcceptsEquivalentCounterForms covers the counter forms the proof recognizes
+// beyond the single spelling the guide writes: the two zeroed accumulators and the four
+// spellings of one step.
+//
+// Reasoning: an increment is one step whatever its spelling, and a counter starts at zero
+// whether the source writes the zero or lets the language supply it, so all eight
+// combinations state the same counts and the same cost. Each is matched by object identity
+// and not by syntax, so every case owes the record the reference declaration's own counts,
+// the same conditional bound over the same size, and advice that still belongs to the
+// declaration alone.
+func TestTriangularAcceptsEquivalentCounterForms(t *testing.T) {
+	// The accumulator's two spellings and the increment's four, each replacing the
+	// reference fixture's own text.
+	initializers := []string{"count := 0", "var count int"}
+	increments := []string{"count++", "count += 1", "count = count + 1", "count = 1 + count"}
+	for _, initializer := range initializers {
+		for _, increment := range increments {
+			t.Run(initializer+" with "+increment, func(t *testing.T) {
+				src := triangularFixture(replace("count := 0", initializer), replace("count++", increment))
+				report, _ := analyzeSource(t, src)
+				if report.IllTyped {
+					t.Fatalf("the fixture does not type-check: %v", report.TypeErrors)
+				}
+
+				outer := resultAt(t, report, src, triangularOuter)
+				pair := outer.Triangular
+				if pair == nil {
+					t.Fatalf("the outer loop carries no triangular record:\n%s", dumpResults(report))
+				}
+				checkTriangularPair(t, pair, triangularNames{"values", "n", "i", "j"}, triangularInner, src)
+
+				if got := describeBound(resultAt(t, report, src, increment)); got != "Θ(1)/established" {
+					t.Errorf("the guarded increment states %s, want Θ(1)/established", got)
+				}
+
+				// The declaration and its outer loop state one bound each, over the same
+				// size and on the same one precondition.
+				for _, anchor := range []string{"func CountEqualPairs(", triangularOuter} {
+					bound := resultAt(t, report, src, anchor).Time
+					if !bound.Supported() || bound.Kind != analysis.Theta ||
+						bound.Growth != analysis.GrowthTriangular {
+						t.Fatalf("%s states %s", anchor, describeBound(resultAt(t, report, src, anchor)))
+					}
+					if want := "1 + n²"; bound.Expression != want {
+						t.Errorf("%s states %q, want %q", anchor, bound.Expression, want)
+					}
+					if want := (analysis.Dimension{
+						Name: "values", Symbol: "n", Definition: "n = len(values)",
+					}); bound.Dimension != want {
+						t.Errorf("%s states size %+v, want %+v", anchor, bound.Dimension, want)
+					}
+					if bound.Certainty != analysis.CertaintyConditional {
+						t.Errorf("%s states certainty %v, want conditional", anchor, bound.Certainty)
+					}
+					if len(bound.Assumptions) != 1 || !strings.Contains(bound.Assumptions[0], "len") {
+						t.Errorf("%s lists assumptions %v, want the one len precondition",
+							anchor, bound.Assumptions)
+					}
+				}
+
+				// The advice rides on the proved declaration and on nothing else, however
+				// the counter is spelled.
+				declared := resultAt(t, report, src, "func CountEqualPairs(")
+				if declared.OptimizationAdvice() == nil {
+					t.Errorf("the declaration carries no optimization advice:\n%s", dumpResults(report))
+				}
+				stated := 0
+				for _, result := range report.Results {
+					if result.OptimizationAdvice() == nil {
+						continue
+					}
+					stated++
+					if result.Target != declared.Target {
+						t.Errorf("a second result carries advice at line %d",
+							result.Target.Range.Start.Line)
+					}
+				}
+				if stated != 1 {
+					t.Errorf("%d results carry advice, want exactly the declaration", stated)
+				}
+			})
+		}
+	}
+}
+
 // TestTriangularReferenceCounts ties the record's formulas to the figures a counted run of
 // the reference loops gives, at the four sizes this package documents and over inputs whose
 // values are distinct, mixed and equal.
@@ -591,6 +676,13 @@ func TestTriangularRefusals(t *testing.T) {
 		{name: "the outer body holds a second statement", src: triangularFixture(
 			replace("\t\t}\n\t}\n\treturn count", "\t\t}\n\t\t_ = count\n\t}\n\treturn count"),
 		)},
+		// The equivalent forms are accepted by identity and not by spelling, so each of
+		// these differs from one accepted form in exactly the figure the counts rest on.
+		{name: "the increment steps by two", src: triangularFixture(replace("count++", "count += 2"))},
+		{name: "the written increment steps by two", src: triangularFixture(replace("count++", "count = count + 2"))},
+		{name: "the written increment reads another object", src: triangularFixture(replace("count++", "count = n + 1"))},
+		{name: "the written increment writes another object", src: triangularFixture(replace("count++", "j = j + 1"))},
+		{name: "the accumulator carries an explicit zero", src: triangularFixture(replace("count := 0", "var count int = 0"))},
 		{name: "the accumulator does not start at zero", src: triangularFixture(replace("count := 0", "count := 1"))},
 		{name: "the accumulator is not returned", src: triangularFixture(replace("return count", "return n"))},
 		{name: "a statement precedes the size", src: triangularFixture(

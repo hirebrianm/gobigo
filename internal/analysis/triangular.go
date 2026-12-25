@@ -57,7 +57,7 @@ func (a *analyzer) triangularFacts(loop *ast.ForStmt) (triangularShape, bool) {
 	if !ok {
 		return triangularShape{}, false
 	}
-	accumulator, ok := a.zeroedAccumulator(body[1], declaration, loop)
+	accumulator, ok := a.zeroedPrelude(body[1], declaration, loop)
 	if !ok || !a.returnsAccumulator(body[3], accumulator) {
 		return triangularShape{}, false
 	}
@@ -374,8 +374,9 @@ func triangularParts(loop *ast.ForStmt) (*ast.AssignStmt, *ast.BinaryExpr, *ast.
 }
 
 // triangularGuard checks the inner loop's one body statement, which has to be a single
-// comparison of the two elements at the two indices of that very slice guarding a single
-// increment of the declaration's own accumulator.
+// comparison of the two elements at the two indices of that very slice guarding a one-step
+// increment of the declaration's own accumulator, spelled count++, count += 1,
+// count = count + 1 or count = 1 + count.
 //
 // The if has no initialiser and no else, and the comparison reads the outer index on
 // the left and the inner index on the right. A second statement, a branch, an element of
@@ -388,12 +389,10 @@ func (a *analyzer) triangularGuard(body *ast.BlockStmt, parameter *types.Var, ou
 		return false
 	}
 	statement, ok := body.List[0].(*ast.IfStmt)
-	if !ok || statement.Init != nil || statement.Else != nil ||
-		statement.Body == nil || len(statement.Body.List) != 1 {
+	if !ok || statement.Init != nil || statement.Else != nil {
 		return false
 	}
-	increment, ok := statement.Body.List[0].(*ast.IncDecStmt)
-	if !ok || increment.Tok != token.INC || a.objectOf(increment.X) != accumulator {
+	if !a.counterStepBody(statement.Body, accumulator) {
 		return false
 	}
 	condition, ok := statement.Cond.(*ast.BinaryExpr)
