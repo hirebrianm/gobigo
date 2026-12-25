@@ -60,7 +60,7 @@ func TestAnalyzeAndExplainReportTheCapRead(t *testing.T) {
 		lineOf(t, capacityFixture, "cap(xs)"), offset-lineStart+1)
 	for _, want := range []string{
 		expression,
-		"cap of a slice, conditional on the predeclared built-in not being shadowed elsewhere in the package",
+		"cap of a slice, which reads its capacity from the slice descriptor",
 		"cap resolved to the predeclared built-in by the checker",
 		"the capacity is one fixed-width field of the slice descriptor, read in place",
 		"conditional on: the predeclared cap is not shadowed by a declaration in another file of the " +

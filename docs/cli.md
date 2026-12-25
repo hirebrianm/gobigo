@@ -96,6 +96,16 @@ The budget command can exit 2 or 3 even when the analysis ran successfully.
   the name `nil` refuses settlement, and when `nil` is actually shadowed the nil proof
   may be absent rather than conditional. See
   [comparisons with nil](analysis/branches.md#comparisons-with-nil).
+- **Len and cap proofs.** The same settlement covers the constant-time `len` and `cap`
+  descriptor reads: a slice length, a string length or a capacity read over an existing
+  variable or field keeps the evidence that every active non-test file was checked
+  together in place of the shadow assumption, and becomes an established `Θ(1)` when
+  that was its last assumption. A map length read keeps its entry-count assumption and
+  stays conditional. A declaration or an explicit import alias binding `len` or `cap`
+  refuses the settlement of that name alone, and never the nil one; the refusals that
+  cloud the whole checked set listed above still refuse all of them. See
+  [slice capacity](analysis/values.md#slice-capacity) and
+  [reading a string length](analysis/values.md#reading-a-string-length).
 
 Use `--package` once before `--`, without a value. It is available only on
 `analyze`, `explain` and `check`.

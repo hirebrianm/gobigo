@@ -10,21 +10,26 @@ import (
 )
 
 // AnalyzeDirectory checks the active non-test source set one directory loader
-// selected and settles what that completeness establishes for nil checks.
+// selected and settles what that completeness establishes for predeclared
+// built-in shadowing.
 //
 // Settlement requires that the caller still holds exactly the set Load
 // returned: [packageinput.Package.Intact] confirms the selection against the
 // loader's own record, so a fabricated, truncated or substituted set keeps the
 // unchecked-sibling wording, as [AnalyzePackage] does for arbitrary subsets.
 // Within an intact set, a supported conditional constant bound whose only
-// remaining assumption is the nil shadow becomes established with the
+// remaining assumption is a settled shadow becomes established with the
 // active-set evidence in place of it; a bound keeping other assumptions stays
-// conditional, and the len, cap, min and max wording is untouched.
+// conditional, and the min and max wording is untouched.
 //
 // Any type gap in the checked set, an active import of "C", a dot import, an
 // import aliased nil, or a declaration binding the name nil refuses the
-// settlement for the whole directory. The per-reference test remains the
-// checker's own object identity: a reference resolved to the predeclared nil.
+// settlement for the whole directory. The len and cap keys settle only when
+// the checked set keeps those names free of an explicit import alias and of
+// any declaration binding them; such a binding refuses its own key's
+// settlement alone and never the nil one. The per-reference test remains the
+// checker's own object identity: a reference resolved to the predeclared
+// identifier.
 func AnalyzeDirectory(loaded packageinput.Package) ([]Report, error) {
 	complete := loaded.Intact(loaded.Files)
 	reports, selected, shared, err := checkPackage(loaded.Files, loaded.FileSet)
@@ -32,16 +37,17 @@ func AnalyzeDirectory(loaded packageinput.Package) ([]Report, error) {
 		return nil, err
 	}
 	if complete && directorySettled(selected, shared) {
-		settleNilShadowAssumptions(reports)
+		settleActiveSetAssumptions(reports, selected, shared)
 	}
 	scopeBuiltInAssumptions(reports)
 	return reports, nil
 }
 
 // directorySettled reports whether the checker's view of the checked set is
-// complete and unclouded enough to settle the nil-shadow assumption: no type
-// gap anywhere in the selection, no cgo, dot or nil-aliased import, and no
-// declaration in the selection that binds the name nil.
+// complete and unclouded enough to settle any shadow assumption: no type gap
+// anywhere in the selection, no cgo, dot or nil-aliased import, and no
+// declaration in the selection that binds the name nil. The len and cap keys
+// carry their own name-specific gate on top of this one.
 func directorySettled(selected []packageFile, shared evidence) bool {
 	for index := range selected {
 		// A type gap anywhere in the package clouds every resolution the
@@ -62,22 +68,23 @@ func directorySettled(selected []packageFile, shared evidence) bool {
 			}
 		}
 	}
-	return !bindsNilName(shared.defs)
+	return !bindsBuiltinName(shared.defs, "nil")
 }
 
-// bindsNilName reports whether any declaration in the checked set binds the
-// name nil to an object other than the predeclared identifier, which keeps the
-// package's nil view conditional. The test reads the checker's own objects
-// rather than spellings: a struct field and a method keep their name in a
-// type, never in a scope, so they do not bind it for references, and a
-// function binds the name only when its signature carries no receiver.
-func bindsNilName(defs map[*ast.Ident]types.Object) bool {
+// bindsBuiltinName reports whether any declaration in the checked set binds
+// the name of one predeclared identifier to an object other than that
+// identifier, which keeps the package's view of the name conditional. The
+// test reads the checker's own objects rather than spellings: a struct field
+// and a method keep their name in a type, never in a scope, so they do not
+// bind it for references, and a function binds the name only when its
+// signature carries no receiver.
+func bindsBuiltinName(defs map[*ast.Ident]types.Object, name string) bool {
 	for ident, object := range defs {
-		if ident == nil || ident.Name != "nil" || object == nil {
+		if ident == nil || ident.Name != name || object == nil {
 			continue
 		}
 		switch declared := object.(type) {
-		case *types.Nil:
+		case *types.Nil, *types.Builtin:
 			// The predeclared identifier itself; not a binding of the name.
 		case *types.Label:
 			// A label never shadows a value reference.
@@ -98,41 +105,85 @@ func bindsNilName(defs map[*ast.Ident]types.Object) bool {
 	return false
 }
 
-// nilShadowSettledEvidence states the completeness fact that replaces the
-// nil-shadow assumption once the loader has supplied the whole active set.
-const nilShadowSettledEvidence = "every active non-test Go file of the directory was checked together, " +
-	"so no unchecked file can shadow the predeclared nil in this build context"
+// builtInSettled reports whether the checked set keeps the name of one
+// predeclared built-in free of an explicit import alias and of any declaration
+// binding the name, which is what lets that built-in's shadow assumption
+// settle. The declaration test reads the checker's own objects rather than
+// spellings, so a struct field and a method do not bind the name. The cgo,
+// dot and nil-aliased imports that cloud the whole view are already refused by
+// the directory gate.
+func builtInSettled(selected []packageFile, shared evidence, name string) bool {
+	for index := range selected {
+		for _, spec := range selected[index].parsed.Imports {
+			if spec.Name != nil && spec.Name.Name == name {
+				return false
+			}
+		}
+	}
+	return !bindsBuiltinName(shared.defs, name)
+}
 
-// settleNilShadowAssumptions replaces the nil-shadow assumption with the
+// The settled evidence states the completeness fact that replaces a built-in
+// shadow assumption once the loader has supplied the whole active set: every
+// active non-test Go file was checked together, so no unchecked file can
+// shadow the predeclared identifier named here.
+const (
+	nilShadowSettledEvidence = "every active non-test Go file of the directory was checked together, " +
+		"so no unchecked file can shadow the predeclared nil in this build context"
+	lenShadowSettledEvidence = "every active non-test Go file of the directory was checked together, " +
+		"so no unchecked file can shadow the predeclared len in this build context"
+	capShadowSettledEvidence = "every active non-test Go file of the directory was checked together, " +
+		"so no unchecked file can shadow the predeclared cap in this build context"
+)
+
+// settleActiveSetAssumptions replaces the settled shadow assumptions with the
 // active-set evidence for every supported conditional constant bound that
-// states it. A bound that keeps other assumptions stays conditional; a bound
-// whose only remaining assumption was the nil shadow becomes established.
-func settleNilShadowAssumptions(reports []Report) {
+// states one. The nil key settles under the directory gate alone; the len and
+// cap keys settle only when the checked set keeps those names free of an
+// explicit import alias and of any declaration binding them, so a binding of
+// one of those names refuses its own key's settlement alone and never the nil
+// one. A bound that keeps other assumptions stays conditional; a bound whose
+// settled keys were its only assumptions becomes established.
+func settleActiveSetAssumptions(reports []Report, selected []packageFile, shared evidence) {
+	settled := map[string]string{nilShadowAssumption: nilShadowSettledEvidence}
+	if builtInSettled(selected, shared, "len") {
+		settled[lenShadowAssumption] = lenShadowSettledEvidence
+		settled[lenNamedShadowAssumption] = lenShadowSettledEvidence
+	}
+	if builtInSettled(selected, shared, "cap") {
+		settled[capShadowAssumption] = capShadowSettledEvidence
+	}
 	for index := range reports {
 		for position := range reports[index].Results {
-			settleNilShadowAssumption(&reports[index].Results[position].Time)
+			settleActiveSetAssumption(&reports[index].Results[position].Time, settled)
 		}
 	}
 }
 
-// settleNilShadowAssumption settles one bound: a supported conditional Θ(1)
-// with real evidence whose stated assumptions include the nil-shadow key.
-// The typed kind, growth class and assumption key select the bound; no reason
-// text is read.
-func settleNilShadowAssumption(bound *Bound) {
+// settleActiveSetAssumption settles one bound: a supported conditional Θ(1)
+// with real evidence whose stated assumptions include a settled shadow key.
+// The typed kind, growth class and assumption keys select the bound; no reason
+// text is read. Each settled key is replaced by the evidence naming its
+// built-in; every other assumption, such as the map entry count, is kept.
+func settleActiveSetAssumption(bound *Bound, settled map[string]string) {
 	if bound.Kind != Theta || !hasEvidence(bound.Evidence) ||
 		bound.Certainty != CertaintyConditional ||
-		bound.Growth != GrowthConstant || bound.Expression != "1" ||
-		!slices.Contains(bound.Assumptions, nilShadowAssumption) {
+		bound.Growth != GrowthConstant || bound.Expression != "1" {
 		return
 	}
-	rest := make([]string, 0, len(bound.Assumptions)-1)
+	rest := make([]string, 0, len(bound.Assumptions))
+	var evidence []string
 	for _, assumption := range bound.Assumptions {
-		if assumption != nilShadowAssumption {
-			rest = append(rest, assumption)
+		if replacement, ok := settled[assumption]; ok {
+			evidence = append(evidence, replacement)
+			continue
 		}
+		rest = append(rest, assumption)
 	}
-	bound.Evidence = append(slices.Clone(bound.Evidence), nilShadowSettledEvidence)
+	if len(evidence) == 0 {
+		return
+	}
+	bound.Evidence = append(slices.Clone(bound.Evidence), evidence...)
 	if len(rest) == 0 {
 		bound.Certainty = CertaintyEstablished
 		bound.Assumptions = nil

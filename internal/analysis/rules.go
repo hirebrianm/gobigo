@@ -1081,7 +1081,10 @@ func (a *analyzer) classifyDescriptorRead(name string, call *ast.CallExpr) class
 	return conditionalConstant(
 		evidence,
 		appendAssumptions(operand.assumptions, assumption),
-		name+" of a slice, conditional on the predeclared built-in not being shadowed elsewhere in the package",
+		// The reason states the read, not the condition: settlement replaces
+		// the shadow assumption without reading reason text, so an established
+		// bound keeps this neutral wording.
+		name+" of a slice, which reads its "+field+" from the slice descriptor",
 	)
 }
 

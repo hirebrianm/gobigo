@@ -139,12 +139,16 @@ The loader's output is also the trust input.
 verifies through [`Intact`](../internal/packageinput/load.go) that the caller still
 holds exactly the ordered set the loader returned, so a fabricated, truncated or
 substituted selection settles nothing. Within an intact set, a supported conditional
-`Θ(1)` whose only remaining assumption is the nil shadow becomes established with the
+`Θ(1)` whose only remaining assumption is a settled shadow becomes established with the
 active-set evidence in place of it. A type gap, an active `import "C"`, a dot import,
 an import aliased `nil` or a declaration binding the name `nil` refuses the settlement.
-A bound that keeps other assumptions stays conditional, and a shadowed `nil` may leave
-the proof absent rather than conditional. The claim covers the active non-test files
-the loader selected, not compiler-generated files. `AnalyzePackage` keeps the
+The `len` and `cap` shadow assumptions settle only when the checked set keeps those
+names free of an explicit import alias and of any declaration binding them; such a
+binding refuses its own name's settlement alone and never the nil one, and a struct
+field or a method never binds a name for value references. A bound that keeps other
+assumptions, such as the map entry count, stays conditional, and a shadowed name may
+leave the proof absent rather than conditional. The claim covers the active non-test
+files the loader selected, not compiler-generated files. `AnalyzePackage` keeps the
 unchecked-sibling wording, because its caller may supply an arbitrary subset.
 
 ## How analysis builds a report

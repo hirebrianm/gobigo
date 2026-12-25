@@ -20,11 +20,20 @@ const (
 	directorySettledClause = "every active non-test Go file of the directory was checked together"
 	directoryRestatedNil   = "no file outside the checked set shadows the predeclared nil"
 	directoryRestatedLen   = "no file outside the checked set shadows the predeclared len"
+	directoryRestatedCap   = "no file outside the checked set shadows the predeclared cap"
+	directoryRestatedSlice = "no unchecked source shadows the built-in slice length operation"
 	directoryStorage       = "obtaining storage for this one fixed-size value succeeds and takes constant time, which this analysis cannot observe"
+	// The settled evidence names the built-in whose shadow assumption it
+	// replaces, and the map bound states what a map read keeps.
+	directorySettledLen = "so no unchecked file can shadow the predeclared len in this build context"
+	directorySettledCap = "so no unchecked file can shadow the predeclared cap in this build context"
+	directoryMapCount   = "the map implementation maintains an entry count readable in constant time"
 )
 
 const directoryTypes = "type Recorder struct{ enabled bool; id string; name string }\n" +
-	"type Link struct{ next *Link }\n"
+	"type Link struct{ next *Link }\n" +
+	"type Heap struct{ items []int }\n" +
+	"type Page struct{ done bool; left []int; right []int; name string; counts map[string]int }\n"
 
 const directoryUse = `func (r *Recorder) Enabled() bool { return r != nil && r.enabled }
 func (r *Recorder) ID() string { if r == nil { return "" }; return r.id }
@@ -32,6 +41,11 @@ func (r *Recorder) Clone() *Recorder { return nil }
 func (l *Link) SetNext(next *Link) { if next == nil { return }; l.next = next }
 func NewRecorder(seed *Recorder) *Recorder { if seed == nil { return nil }; return &Recorder{enabled: true} }
 func Mixed(r *Recorder, xs []int) int { if r == nil && len(xs) == 0 { return 0 }; return 1 }
+func (h *Heap) Len() int { return len(h.items) }
+func (h *Heap) Size() int { return cap(h.items) }
+func (r *Page) IsPartial() bool { return !r.done && (len(r.left) > 0 || len(r.right) > 0) }
+func (r *Page) Label() int { return len(r.name) }
+func (r *Page) Count() int { return len(r.counts) }
 `
 
 // directoryLoad writes the fixtures into one canonical temporary directory and
@@ -154,8 +168,9 @@ func TestAnalyzeDirectorySettlesNilChecks(t *testing.T) {
 
 // TestAnalyzeDirectoryKeepsIndependentAssumptions covers the proofs that
 // settle the nil shadow but keep their other preconditions: a guarded
-// constructor stays conditional on its storage assumption, and a nil test
-// combined with len keeps the len wording.
+// constructor stays conditional on its storage assumption. A nil test
+// combined with len settles both names and becomes established, so the
+// combined proof records both settled facts and keeps no assumption.
 func TestAnalyzeDirectoryKeepsIndependentAssumptions(t *testing.T) {
 	loaded := directoryLoad(t, packageInput("types.go", directoryTypes), packageInput("use.go", directoryUse))
 	report := directoryReport(t, loaded, "use.go")
@@ -166,10 +181,163 @@ func TestAnalyzeDirectoryKeepsIndependentAssumptions(t *testing.T) {
 		t.Errorf("NewRecorder: %s, assumptions %q", describeBound(constructor), constructor.Time.Assumptions)
 	}
 	mixed := declarationOf(t, report, "Mixed")
-	if describeBound(mixed) != conditionalBound ||
-		!slices.Equal(mixed.Time.Assumptions, []string{directoryRestatedLen}) ||
-		!strings.Contains(strings.Join(mixed.Time.Evidence, " "), directorySettledClause) {
-		t.Errorf("Mixed: %s, assumptions %q", describeBound(mixed), mixed.Time.Assumptions)
+	text := strings.Join(mixed.Time.Evidence, " ")
+	if describeBound(mixed) != establishedBound || len(mixed.Time.Assumptions) != 0 ||
+		!strings.Contains(text, directorySettledClause) || !strings.Contains(text, directorySettledLen) {
+		t.Errorf("Mixed: %s, assumptions %q, evidence %q", describeBound(mixed),
+			mixed.Time.Assumptions, text)
+	}
+}
+
+// TestAnalyzeDirectorySettlesDescriptorReads covers the descriptor reads the
+// complete active set settles: a slice length and capacity read over a field,
+// the conditional length reads inside a boolean guard and a string length read
+// each become an established Θ(1) whose evidence records the active set, and a
+// map length read keeps its entry-count assumption beside the settled
+// evidence. The same fixtures through AnalyzePackage keep the
+// unchecked-sibling wording, because that caller does not establish the
+// completeness of the checked set.
+func TestAnalyzeDirectorySettlesDescriptorReads(t *testing.T) {
+	loaded := directoryLoad(t, packageInput("types.go", directoryTypes), packageInput("use.go", directoryUse))
+	report := directoryReport(t, loaded, "use.go")
+	for _, tc := range []struct {
+		name     string
+		evidence string
+	}{
+		{"Len", directorySettledLen},
+		{"Size", directorySettledCap},
+		{"IsPartial", directorySettledLen},
+		{"Label", directorySettledLen},
+	} {
+		result := declarationOf(t, report, tc.name)
+		text := strings.Join(result.Time.Evidence, " ")
+		if describeBound(result) != establishedBound || len(result.Time.Assumptions) != 0 ||
+			!strings.Contains(text, directorySettledClause) || !strings.Contains(text, tc.evidence) {
+			t.Errorf("%s: %s, assumptions %q, evidence %q", tc.name, describeBound(result),
+				result.Time.Assumptions, text)
+		}
+	}
+	mapped := declarationOf(t, report, "Count")
+	text := strings.Join(mapped.Time.Evidence, " ")
+	if describeBound(mapped) != conditionalBound ||
+		!slices.Equal(mapped.Time.Assumptions, []string{directoryMapCount}) ||
+		!strings.Contains(text, directorySettledClause) || !strings.Contains(text, directorySettledLen) {
+		t.Errorf("Count: %s, assumptions %q, evidence %q", describeBound(mapped),
+			mapped.Time.Assumptions, text)
+	}
+
+	partial, err := analysis.AnalyzePackage(loaded.Files, loaded.FileSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	partialUse := analysis.Report{}
+	for _, report := range partial {
+		if filepath.Base(report.Path) == "use.go" {
+			partialUse = report
+		}
+	}
+	for _, tc := range []struct {
+		name       string
+		assumption string
+	}{
+		{"Len", directoryRestatedSlice},
+		{"Size", directoryRestatedCap},
+		{"IsPartial", directoryRestatedSlice},
+		{"Label", directoryRestatedLen},
+		{"Count", directoryRestatedLen},
+	} {
+		result := declarationOf(t, partialUse, tc.name)
+		if describeBound(result) != conditionalBound || !slices.Contains(result.Time.Assumptions, tc.assumption) {
+			t.Errorf("AnalyzePackage %s: %s, assumptions %q", tc.name, describeBound(result),
+				result.Time.Assumptions)
+		}
+	}
+}
+
+// TestAnalyzeDirectoryRefusesDescriptorSettlement covers the refusals for the
+// len and cap keys: a package-level binding of len, a generated local binding
+// of cap and an import aliased len. Each refuses its own name's settlement and
+// never the nil one: the nil proofs keep settling, and the other built-in
+// keeps whatever its own name allows.
+func TestAnalyzeDirectoryRefusesDescriptorSettlement(t *testing.T) {
+	canary := packageInput("use.go", directoryUse)
+	for _, tc := range []struct {
+		name        string
+		other       source.Snapshot
+		established []string
+		conditional []string
+		lost        []string
+	}{
+		{
+			// The parameter is any so every len call in the fixtures still
+			// type-checks against the user function; its bodyless form leaves
+			// its own work unproved.
+			name:        "a package-level binding of len",
+			other:       packageInput("shadows.go", "func len(xs any) int\n"),
+			established: []string{"Size"},
+			lost:        []string{"Len", "IsPartial", "Label", "Count"},
+		},
+		{
+			name: "a generated local binding of cap",
+			other: packageInput("gen.go", "// Code generated by tool. DO NOT EDIT.\n\n"+
+				"func Uses(xs []int) int { cap := 1; _ = cap; return 0 }\n"),
+			established: []string{"Len", "IsPartial", "Label", "Mixed"},
+			conditional: []string{"Size", "Count"},
+		},
+		{
+			// The nil half of Mixed settles here, and the len half keeps the
+			// unchecked-sibling wording, so the declaration stays conditional.
+			name:        "an import aliased len",
+			other:       packageInput("alias.go", "import len \"strings\"\n\nfunc Alias() int { return 1 }\n"),
+			established: []string{"Size"},
+			conditional: []string{"Len", "IsPartial", "Label", "Count", "Mixed"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			loaded := directoryLoad(t, packageInput("types.go", directoryTypes), tc.other, canary)
+			report := directoryReport(t, loaded, "use.go")
+			for _, name := range tc.established {
+				if got := describeBound(declarationOf(t, report, name)); got != establishedBound {
+					t.Errorf("%s: %s, want established", name, got)
+				}
+			}
+			for _, name := range tc.conditional {
+				if got := describeBound(declarationOf(t, report, name)); got != conditionalBound {
+					t.Errorf("%s: %s, want conditional", name, got)
+				}
+			}
+			for _, name := range tc.lost {
+				if result := declarationOf(t, report, name); result.Time.Supported() {
+					t.Errorf("%s: %s kept a bound beside the binding", name, describeBound(result))
+				}
+			}
+			// A binding of one name never refuses the settlement of another:
+			// the pure nil proofs keep settling.
+			for _, name := range []string{"Enabled", "ID"} {
+				if got := describeBound(declarationOf(t, report, name)); got != establishedBound {
+					t.Errorf("%s: %s, want the nil settlement to hold", name, got)
+				}
+			}
+		})
+	}
+}
+
+// TestAnalyzeDirectoryKeepsSettlementForTypeScopedNames covers the names a
+// type scopes: a generated sibling's struct fields and methods keep their
+// names without binding them for value references, so the descriptor reads
+// and the nil checks still settle.
+func TestAnalyzeDirectoryKeepsSettlementForTypeScopedNames(t *testing.T) {
+	loaded := directoryLoad(t, packageInput("types.go", directoryTypes),
+		packageInput("gen.go", "// Code generated by tool. DO NOT EDIT.\n\n"+
+			"type Generated struct{ len int }\n\n"+
+			"func (g *Generated) Len() int { return g.len }\n\n"+
+			"func (g *Generated) cap() int { return g.len }\n"),
+		packageInput("use.go", directoryUse))
+	report := directoryReport(t, loaded, "use.go")
+	for _, name := range []string{"Enabled", "ID", "Mixed", "Len", "Size", "IsPartial", "Label"} {
+		if got := describeBound(declarationOf(t, report, name)); got != establishedBound {
+			t.Errorf("%s: %s, want established", name, got)
+		}
 	}
 }
 

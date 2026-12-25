@@ -55,8 +55,7 @@ account for both possible paths without knowing which one will run.
       conditional on: the predeclared name is not shadowed by a declaration in another
                       file of the same package, which this analysis cannot read
     expression, line 6:7: Θ(1) (conditional)
-      len of a slice, conditional on the predeclared built-in not being shadowed
-      elsewhere in the package
+      len of a slice, which reads its length from the slice descriptor
       because: len resolved to the predeclared built-in by the checker
       conditional on: the predeclared name is not shadowed by a declaration in another
                       file of the same package, which this analysis cannot read

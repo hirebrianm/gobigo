@@ -111,6 +111,12 @@ capacity.go
                     of the same package, which this analysis cannot read
 ```
 
+Under [`--package`](../cli.md#package-analysis) the loader checks the whole active
+directory, so a slice length or capacity read over an existing variable or field
+becomes an established `Θ(1)` when the checked set keeps `len` and `cap` free of a
+declaration or an explicit import alias. A binding of one of those names refuses its
+own settlement alone.
+
 ### Indexing slices and arrays
 
 Reading or writing one fixed-width scalar takes `Θ(1)` time when the container
@@ -600,6 +606,10 @@ Save this as `entries.go` and run `gobigo explain entries.go`. The **Θ(1)** bou
 assumes the built-in `len` and a map implementation that keeps an entry count
 readable in constant time. A constant budget stays inconclusive.
 
+Under [`--package`](../cli.md#package-analysis) the `len` assumption settles, but the
+entry-count assumption remains, so the map length read stays conditional and the
+constant budget stays inconclusive.
+
 Reading a stored count requires no hashing. The rule covers a map variable
 or field and leaves lookups, calls such as `len(load())` and map construction
 to separate analysis.
@@ -625,6 +635,10 @@ variable or a string field, including named string types and aliases. The bound
 assumes that no unchecked file shadows the built-in `len`, so a constant-time
 [budget](../check.md) stays inconclusive. A call such as `len(a + b)` also has to
 evaluate its argument. The rule leaves that cost open.
+
+Under [`--package`](../cli.md#package-analysis) the string length read becomes an
+established `Θ(1)` when the checked set keeps `len` free of a declaration or an
+explicit import alias, and a constant-time budget passes on it.
 
 ### Reading one byte
 
