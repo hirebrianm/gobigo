@@ -397,7 +397,7 @@ func readReport(t *testing.T, root, name string) string {
 	return string(data)
 }
 
-// packageRevision rewrites the two package demo files with the given Total
+// packageRevision rewrites the two package demo files with the given total.go
 // source, runs a constant-budget package check over both, and saves the JSON
 // report under name in the workspace root. It returns the check's own exit
 // status, which is 0, 2 or 3 for every report a comparison accepts.
@@ -1200,6 +1200,126 @@ func TestCompareProtectProvenMarksLostProofs(t *testing.T) {
 	}
 	if !strings.Contains(flatten(stdout), "demo.go: func Sum,") {
 		t.Errorf("the plain comparison dropped a change:\n%s", stdout)
+	}
+	// compare reads the saved reports and nothing else.
+	requireTreeUnchanged(t, root, before)
+}
+
+// TestCompareProtectProvenTransitiveLoss covers the proof a proved method also
+// costs its unchanged direct caller: one body edit in Ready, and the protected
+// comparison states Serve lost too although no revision ever touched it.
+func TestCompareProtectProvenTransitiveLoss(t *testing.T) {
+	// The single baseline revision, and the callback it does not call yet.
+	baseline := `package demo
+
+// Phase is a phase.
+type Phase uint8
+
+// hook is callback work no rule can bound.
+var hook func()
+
+// Ready reports a ready phase.
+func (p Phase) Ready() bool {
+	return p == 1 || p == 2
+}
+
+// Serve reports readiness through Ready.
+func (p Phase) Serve() bool {
+	return p.Ready()
+}
+`
+	// The newer revision is the same file with one body edit: Ready calls the
+	// hook. Serve, the comments and every other byte stay as they were.
+	hooked := strings.Replace(baseline,
+		"func (p Phase) Ready() bool {\n\treturn",
+		"func (p Phase) Ready() bool {\n\tif hook != nil {\n\t\thook()\n\t}\n\treturn",
+		1)
+	if hooked == baseline {
+		t.Fatal("the replacement did not edit the baseline")
+	}
+
+	root := workspace(t, map[string]string{"total.go": baseline})
+	if code := packageRevision(t, root, "before.json", baseline); code != checkInconclusive {
+		t.Fatalf("baseline check: code=%d, want %d", code, checkInconclusive)
+	}
+	if code := packageRevision(t, root, "after.json", hooked); code != checkInconclusive {
+		t.Fatalf("hooked check: code=%d, want %d", code, checkInconclusive)
+	}
+	before := snapshotTree(t, root)
+
+	cases := []struct {
+		name   string
+		after  string
+		want   int
+		wants  []string
+		marked []string
+	}{
+		{
+			// The baseline against itself keeps both proofs and changes
+			// nothing, the one unbounded declaration staying undecided.
+			name:  "the baseline against itself",
+			after: "before.json",
+			want:  exitSuccess,
+			wants: []string{
+				"Changes: none",
+				"3 matched, 3 of them unchanged",
+				"2 of 2 baseline proofs retained, 0 lost",
+				"1 incomplete",
+				"0 new over budget",
+				"outcome: no new violations",
+			},
+		},
+		{
+			// The one edit costs Ready its proof and Serve its caller's, so
+			// both receiver-qualified methods ride a marked change line and
+			// no new violation or type gap appears.
+			name:  "the baseline against the hooked revision",
+			after: "after.json",
+			want:  checkInconclusive,
+			wants: []string{
+				"0 of 2 baseline proofs retained, 2 lost",
+				"2 lost baseline proofs.",
+				"3 matched, 1 of them unchanged",
+				"3 incomplete",
+				"0 added", "0 removed", "0 ambiguous",
+				"0 new over budget",
+				"0 type gaps before, 0 after",
+				"outcome: inconclusive",
+			},
+			marked: []string{"total.go: func (Phase) Ready,", "total.go: func (Phase) Serve,"},
+		},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			stdout, stderr, code := execute(t, "compare", "--protect-proven", "before.json", testCase.after)
+			if code != testCase.want {
+				t.Fatalf("code=%d, want %d (stderr %q)", code, testCase.want, stderr)
+			}
+			flat := flatten(stdout)
+			for _, want := range testCase.wants {
+				if !strings.Contains(flat, want) {
+					t.Errorf("the report does not state %q:\n%s", want, stdout)
+				}
+			}
+			if strings.Contains(flat, "Files with a type gap") {
+				t.Errorf("a gapless pair lists a gap file:\n%s", stdout)
+			}
+			// The marker rides the loss it belongs to and nothing else.
+			var marked []string
+			for _, line := range strings.Split(stdout, "\n") {
+				if strings.HasSuffix(line, lostProofMarker) {
+					marked = append(marked, strings.TrimSpace(line))
+				}
+			}
+			if len(marked) != len(testCase.marked) {
+				t.Fatalf("the report marks %d changes, want %d:\n%s", len(marked), len(testCase.marked), stdout)
+			}
+			for index, want := range testCase.marked {
+				if !strings.HasPrefix(marked[index], want) {
+					t.Errorf("marked change %d = %q, want it to state %q", index, marked[index], want)
+				}
+			}
+		})
 	}
 	// compare reads the saved reports and nothing else.
 	requireTreeUnchanged(t, root, before)
