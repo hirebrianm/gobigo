@@ -596,7 +596,9 @@ const (
 // sizes, the call and the addition are linear in the scanned size alone, all four
 // records keep the one call an iteration makes apart from the traversals that call
 // completes, and the record states the descriptor fact and the length stability even
-// where the two parameters share backing storage.
+// where the two parameters share backing storage. The loop also carries its exact body
+// count: the outer size the pair assigned it, established, however the scanned length
+// and the helper's pass count may vary.
 //
 // The widened cases take the outer parameter as a slice of numeric or boolean
 // elements, named or aliased, while the scanned one stays a plain []int.
@@ -682,10 +684,37 @@ func TestScanLoop(t *testing.T) {
 			if !containsEvidence(declared.Time.Evidence, "runs no iterations") {
 				t.Errorf("the declaration lacks the empty-ranged fact: %v", declared.Time.Evidence)
 			}
-			if carriesAForeignFact(declared) || carriesAForeignFact(loop) {
-				t.Error("the declaration or the loop carries a count, a storage measure or an advice record")
+			if loop.Trips == nil {
+				t.Fatal("the loop states no body count")
 			}
-			for _, clause := range append([]string{declared.Reason, loop.Reason}, loop.Time.Evidence...) {
+			if loop.Trips.Scope != "per entry into this loop" || loop.Trips.Dimension != wantOuter ||
+				loop.Trips.Certainty != analysis.CertaintyEstablished {
+				t.Errorf("the loop's count = %+v, want %+v per entry into this loop", *loop.Trips, wantOuter)
+			}
+			if len(loop.Trips.Evidence) == 0 {
+				t.Error("the loop's count carries no evidence")
+			}
+			for _, clause := range loop.Trips.Evidence {
+				if strings.TrimSpace(clause) == "" {
+					t.Errorf("an evidence clause of the count is blank: %q", clause)
+				}
+			}
+			if !containsEvidence(loop.Trips.Evidence, "nil or empty slice gives zero") {
+				t.Errorf("the count lacks the empty-ranged fact: %v", loop.Trips.Evidence)
+			}
+			if !containsEvidence(loop.Trips.Evidence, "proved complete") {
+				t.Errorf("the count lacks the completion fact: %v", loop.Trips.Evidence)
+			}
+			// The count is the one fact the loop may carry beside its bound, so it is
+			// set aside before the rest of the record is asked about.
+			counted := loop
+			counted.Trips = nil
+			if carriesAForeignFact(declared) || carriesAForeignFact(counted) {
+				t.Error("the declaration or the loop carries a storage measure, a cumulative or an advice record")
+			}
+			spelled := append([]string{declared.Reason, loop.Reason}, loop.Time.Evidence...)
+			spelled = append(spelled, loop.Trips.Evidence...)
+			for _, clause := range spelled {
 				if strings.Contains(clause, "items") {
 					t.Errorf("the helper's own spelling appears in the caller's record: %q", clause)
 				}
@@ -768,6 +797,10 @@ func TestScanLoopReversed(t *testing.T) {
 			if loop.Time.Dimension != tc.outer {
 				t.Errorf("the loop is stated in %+v, want the ranged size %+v", loop.Time.Dimension, tc.outer)
 			}
+			// The count is the ranged size the syntax assigned it, in either spelling.
+			if loop.Trips == nil || loop.Trips.Dimension != tc.outer {
+				t.Errorf("the loop's count %+v is not the ranged size %+v", loop.Trips, tc.outer)
+			}
 			call := onlyResultAt(t, report, src, tc.callee+"("+tc.scanned+")", analysis.TargetExpression, "")
 			if call.Time.Dimension != tc.inner {
 				t.Errorf("the call is stated in %+v, want the scanned size %+v", call.Time.Dimension, tc.inner)
@@ -825,6 +858,12 @@ func TestScanLoopSymbolCollisions(t *testing.T) {
 			if called.Time.Dimension != tc.inner {
 				t.Errorf("the call is stated in %+v, want the pair's inner size %+v",
 					called.Time.Dimension, tc.inner)
+			}
+			// The count states the ranged size under the symbol the pair assigned it,
+			// never the letter a parameter of the source may already own.
+			loop := onlyResultAt(t, report, src, "for range "+tc.rounds, analysis.TargetStatement, "")
+			if loop.Trips == nil || loop.Trips.Dimension != tc.outer {
+				t.Errorf("the loop's count %+v is not the pair's outer size %+v", loop.Trips, tc.outer)
 			}
 		})
 	}
@@ -1081,6 +1120,14 @@ func TestScanLoopRefusals(t *testing.T) {
 			declared := declarationOf(t, report, "Work")
 			if got := describeBound(declared); got != boundUnknown {
 				t.Errorf("Work is %s, want unknown\n  reason: %s", got, declared.Reason)
+			}
+			// A refused shape leaks no count either: the range states nothing about how
+			// often it is entered. Only Work's own range is checked, because the helper
+			// holds a traversal of its own that the ordinary range rule does prove. The
+			// anchor starts at the loop's keyword, however its header is spelled.
+			header := tc.caller[strings.Index(tc.caller, "for "):]
+			if loop := onlyResultAt(t, report, src, header, analysis.TargetStatement, ""); loop.Trips != nil {
+				t.Errorf("the refused shape leaks a body count: %+v", *loop.Trips)
 			}
 		})
 	}

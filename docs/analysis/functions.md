@@ -252,6 +252,12 @@ still pays one call per iteration — the `+ 1` beside `m` is exactly that. Ever
 record keeps the one call an iteration makes apart from the traversals that call
 completes.
 
+The loop also states its body count, separately from that cost: its body is entered
+exactly `n` times per entry into the loop, and zero times over a nil or empty
+`rounds`. The count is a fact about the traversal alone. It does not depend on `m`,
+nor on whether the helper completes one pass or two, because the range counts its own
+operand and nothing in the body rewrites either length. No time follows from it.
+
 The declaration must be a non-generic free function with two distinct named
 parameters and one unnamed `int` result. The header must be a bare range over one
 parameter, and the body must be exactly one `+=` of one direct call to a proved scan

@@ -288,7 +288,9 @@ func (a *analyzer) composeRepeatedScan(declaration *ast.FuncDecl) (classificatio
 // m never borrows the other size's letter, and every scope states a size with the
 // letter the pair assigned it. The scanned length is stable across iterations, since
 // each call copies one slice descriptor and nothing in the body rewrites either
-// parameter.
+// parameter. The loop carries the exact count of its own body entries too: the outer
+// size it entered with, which the scanned length and the helper's pass count never
+// change, and which is zero over a nil or empty ranged slice.
 func (a *analyzer) composeScanLoop(declaration *ast.FuncDecl) (classification, bool) {
 	body := declaration.Body
 	if body == nil || declaration.Recv != nil || len(body.List) != 3 {
@@ -340,6 +342,14 @@ func (a *analyzer) composeScanLoop(declaration *ast.FuncDecl) (classification, b
 	}, inner, "one execution includes "+iteration)
 	loopClass := nestedRanges(scanLoopEvidence(values.Name(), outer, inner, iteration),
 		outer, inner, scanLoopReason(outer, inner, iteration))
+	// The traversal's own count is a fact about the range alone, stated in the outer
+	// size the pair assigned it and carried separately from the loop's bound.
+	loopClass.trips = &Trips{
+		Scope:     "per entry into this loop",
+		Dimension: outer,
+		Certainty: CertaintyEstablished,
+		Evidence:  traversalEvidence(outer.Symbol, scanLoopCompletion),
+	}
 	declarationClass := nestedRanges(scanLoopDeclarationEvidence(outer, inner, iteration),
 		outer, inner, scanLoopDeclarationReason(outer, inner, iteration))
 	// The walk reaches the loop and its body after this rule has run, and the range
@@ -418,6 +428,15 @@ func (a *analyzer) loopRoleParameters(declaration *ast.FuncDecl, loop *ast.Range
 	}
 	return rounds, values, true
 }
+
+// scanLoopCompletion states why the traversal reaches every entry. The body is the one
+// addition addendInto requires, so nothing in it can transfer control out of the range,
+// the call it makes is one the rules proved complete over its own argument, and neither
+// the call nor the addition rewrites either parameter's length however the elements
+// change.
+const scanLoopCompletion = "the body's only statement is one fixed-width addition of the result of a call to " +
+	"a helper that the rules proved complete over its own argument, so no path leaves the traversal early and " +
+	"neither the call nor the addition rewrites the length the range counts"
 
 // scanLoopIteration states what one iteration of the range performs: one call to the
 // helper, whose traversals the shared clause names, and one fixed-width addition.
