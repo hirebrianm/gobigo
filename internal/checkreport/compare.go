@@ -68,15 +68,16 @@ func compareReports(before, after Report, protect bool) (Comparison, error) {
 		if !carried {
 			afterState = State{Status: "absent"}
 		}
-		if protect && proved(beforeState) {
+		if protect {
 			// A baseline proof is retained only while the newer report still
-			// carries a conclusive verdict for the key, ambiguous or absent
-			// included. Retention is about the verdict, not the budget: an
-			// over that stayed over or became within is still proved.
-			if proved(afterState) {
-				comparison.ProtectedProofs++
-			} else {
+			// carries a conclusive verdict for the key; an ambiguous or absent
+			// newer side loses it. Retention is about the verdict, not the
+			// budget: an over that stayed over or became within is still proved.
+			switch {
+			case lostProof(beforeState, afterState):
 				comparison.LostProofs++
+			case proved(beforeState):
+				comparison.ProtectedProofs++
 			}
 		}
 		compareKey(key, beforeState, afterState, &comparison)
@@ -250,6 +251,23 @@ func incompleteState(state State) bool {
 // no other status certifies the declaration as a whole.
 func proved(state State) bool {
 	return state.Status == "within" || state.Status == "over"
+}
+
+// lostProof is the one rule the protected count and the rendered change line
+// share: the baseline proved the key and the newer report no longer carries a
+// conclusive verdict for it, ambiguity or absence included.
+func lostProof(before, after State) bool {
+	return proved(before) && !proved(after)
+}
+
+// LostBaselineProof reports whether this change costs a baseline proof: the
+// older report proved the declaration and the newer one does not, whether the
+// key became ambiguous, inconclusive, excluded, partially checked or left the
+// report. It states the same rule Comparison.LostProofs counts, so a marked
+// line and the lost count can never disagree. A retained proof, including an
+// over that stayed over or became within, is not lost.
+func (c Change) LostBaselineProof() bool {
+	return lostProof(c.Before, c.After)
 }
 
 // protectedOutcome states the opt-in decision. A proved violation outranks

@@ -1081,6 +1081,156 @@ func TestCompareProtectProven(t *testing.T) {
 	requireTreeUnchanged(t, root, before)
 }
 
+// TestCompareProtectProvenMarksLostProofs checks the marker a protected report
+// appends to a change line, over real reports: the line of every declaration
+// that cost a baseline proof carries it and the changes beside it do not, the
+// marker stands even when a new violation decides the run, and the plain
+// comparison of the same pair states nothing of the kind.
+func TestCompareProtectProvenMarksLostProofs(t *testing.T) {
+	root := workspace(t, map[string]string{"demo.go": compareMixed})
+	revision(t, root, "before.json", "demo.go", compareMixed)
+	revision(t, root, "opaque.json", "demo.go", pkgOpaque)
+	revision(t, root, "replaced.json", "demo.go", compareMixedReplaced)
+	before := snapshotTree(t, root)
+
+	cases := []struct {
+		name     string
+		after    string
+		want     int
+		marked   []string
+		unmarked []string
+		counts   string
+	}{
+		{
+			// Both baseline proofs are gone while four declarations nobody
+			// proved are added or removed around them.
+			name:   "two lost proofs among unrelated changes",
+			after:  "opaque.json",
+			want:   checkInconclusive,
+			marked: []string{"demo.go: func Answer,", "demo.go: func Sum,"},
+			unmarked: []string{
+				"demo.go: func Opaque,", "demo.go: func Twice,", "demo.go: func Wrap,",
+			},
+			counts: "0 of 2 baseline proofs retained, 2 lost",
+		},
+		{
+			// A proved new violation decides the run and the lost proof is
+			// still marked beside it.
+			name:     "a lost proof stays marked beside a new violation",
+			after:    "replaced.json",
+			want:     checkNeedsImprovement,
+			marked:   []string{"demo.go: func Sum,"},
+			unmarked: []string{"demo.go: func Extra,"},
+			counts:   "1 of 2 baseline proofs retained, 1 lost",
+		},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			stdout, stderr, code := execute(t, "compare", "--protect-proven", "before.json", testCase.after)
+			if code != testCase.want {
+				t.Fatalf("code=%d, want %d (stderr %q)", code, testCase.want, stderr)
+			}
+			flat := flatten(stdout)
+			if !strings.Contains(flat, testCase.counts) {
+				t.Errorf("the report does not state %q:\n%s", testCase.counts, stdout)
+			}
+			// The marker rides the one physical line the change already
+			// occupies, in the order the changes are already stated in, and
+			// no other line carries it.
+			var marked []string
+			for _, line := range strings.Split(stdout, "\n") {
+				if strings.HasSuffix(line, lostProofMarker) {
+					marked = append(marked, strings.TrimSpace(line))
+				}
+			}
+			if len(marked) != len(testCase.marked) {
+				t.Fatalf("the report marks %d changes, want %d:\n%s", len(marked), len(testCase.marked), stdout)
+			}
+			for index, want := range testCase.marked {
+				if !strings.HasPrefix(marked[index], want) {
+					t.Errorf("marked change %d = %q, want it to state %q", index, marked[index], want)
+				}
+			}
+			// The changes beside them are still stated, unmarked.
+			for _, want := range testCase.unmarked {
+				if !strings.Contains(flat, want) {
+					t.Errorf("the report does not state %q:\n%s", want, stdout)
+				}
+			}
+		})
+	}
+
+	// The plain comparison of the same pair states every change it already
+	// states and no marker, so the opt-in scope alone carries the suffix.
+	stdout, stderr, code := execute(t, "compare", "before.json", "opaque.json")
+	if code != checkInconclusive {
+		t.Fatalf("plain compare: code=%d, want %d (stderr %q)", code, checkInconclusive, stderr)
+	}
+	if strings.Contains(stdout, lostProofMarker) || strings.Contains(stdout, "[lost baseline proof]") {
+		t.Errorf("the plain comparison marked a change:\n%s", stdout)
+	}
+	if !strings.Contains(flatten(stdout), "demo.go: func Sum,") {
+		t.Errorf("the plain comparison dropped a change:\n%s", stdout)
+	}
+	// compare reads the saved reports and nothing else.
+	requireTreeUnchanged(t, root, before)
+}
+
+// TestCompareProtectProvenMarkedLineShape checks the marker over standings an
+// end-to-end run cannot reach: a proof made ambiguous, a retained over that
+// became within, and a file name the report has to escape. The marker is the
+// last thing on the line, the escaped identity is untouched, and the order of
+// the lines is the order the changes are stated in.
+func TestCompareProtectProvenMarkedLineShape(t *testing.T) {
+	comparison := checkreport.Comparison{
+		Changes: []checkreport.Change{
+			{
+				File: "a.go", Name: "func Alpha", Kind: "removed",
+				Before: checkreport.State{Status: "within", Line: 4, Growth: "constant"},
+				After:  checkreport.State{Status: "absent"},
+			},
+			{
+				File: "a.go", Name: "func Beta", Kind: "changed",
+				Before: checkreport.State{Status: "inconclusive", Line: 8},
+				After:  checkreport.State{Status: "within", Line: 8, Growth: "constant"},
+			},
+			{
+				File: "b\n.go", Name: "func Dup", Kind: "ambiguous",
+				Before: checkreport.State{Status: "within", Line: 5, Growth: "constant"},
+				After:  checkreport.State{Status: "ambiguous"},
+			},
+			{
+				File: "c.go", Name: "func Gamma", Kind: "resolved",
+				Before: checkreport.State{Status: "over", Line: 6, Growth: "linear"},
+				After:  checkreport.State{Status: "within", Line: 6, Growth: "constant"},
+			},
+		},
+		ProtectedProofs: 1,
+		LostProofs:      2,
+	}
+	reports := [2]checkreport.Report{
+		{Schema: checkreport.Schema, Mode: "file", Budget: "constant"},
+		{Schema: checkreport.Schema, Mode: "file", Budget: "constant"},
+	}
+	const want = "Changes:\n" +
+		"  a.go: func Alpha, line 4 → line -: removed, within/constant → absent" + lostProofMarker + "\n" +
+		"  a.go: func Beta, line 8 → line 8: changed, inconclusive → within/constant\n" +
+		"  b\\x0a.go: func Dup, line 5 → line -: ambiguous, within/constant → ambiguous" + lostProofMarker + "\n" +
+		"  c.go: func Gamma, line 6 → line 6: resolved, over/linear → within/constant\n"
+	protected := compareReport(reports, "before.json", "after.json", comparison, true)
+	if !strings.Contains(protected, want) {
+		t.Errorf("the protected report does not mark the lines exactly as\n%q:\n%s", want, protected)
+	}
+	// The plain comparison states the same four lines and no marker.
+	plain := compareReport(reports, "before.json", "after.json", comparison, false)
+	if strings.Contains(plain, lostProofMarker) {
+		t.Errorf("the plain comparison marked a change:\n%s", plain)
+	}
+	if !strings.Contains(plain, strings.ReplaceAll(want, lostProofMarker, "")) {
+		t.Errorf("the plain comparison does not state the same changes:\n%s", plain)
+	}
+}
+
 // TestCompareValidationScanCrossesBudget checks the string validation scan rule
 // end to end: the constant-budget report states the scan over and linear, and the
 // protected comparison states the new violation the constant switch became. The

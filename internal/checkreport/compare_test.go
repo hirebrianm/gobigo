@@ -182,6 +182,69 @@ func TestCompareProtectedProofs(t *testing.T) {
 	}
 }
 
+// TestCompareProtectedLostProofMarks checks the rule the lost count and the
+// rendered change line share: a key costs a baseline proof when the baseline
+// proved it and the newer report no longer does, whatever it became. Two losses
+// sit among changes that cost nothing here, an ambiguous newer side and an
+// absent one included, a resolved over is retained, and the added violation
+// costs no proof.
+func TestCompareProtectedLostProofMarks(t *testing.T) {
+	before := usableReport()
+	before.Findings = []checkreport.Finding{
+		withinFinding("Answer", 5),
+		withinFinding("Dup", 9),
+		{File: testFile, Name: "Opaque", Line: 13, Verdict: "inconclusive"},
+		withinFinding("Scan", 17),
+		{File: testFile, Name: "Sum", Line: 21, Verdict: "over", Time: checkreport.Time{Growth: "linear"}},
+	}
+	after := usableReport()
+	after.Findings = []checkreport.Finding{
+		{File: testFile, Name: "Add", Line: 7, Verdict: "over", Time: checkreport.Time{Growth: "linear"}},
+		withinFinding("Answer", 5),
+		// Dup is repeated, so the newer report states no unique verdict.
+		withinFinding("Dup", 9),
+		withinFinding("Dup", 11),
+		withinFinding("Opaque", 13),
+		{File: testFile, Name: "Sum", Line: 21, Verdict: "within", Time: checkreport.Time{Growth: "constant"}},
+	}
+	comparison, err := checkreport.CompareProtected(before, after)
+	if err != nil {
+		t.Fatalf("CompareProtected: %v", err)
+	}
+	// Scan left the report and Dup became ambiguous, so both cost a proof.
+	// Answer stayed proved and states no change, Sum's over became a retained
+	// within, and Opaque was never a proof to lose.
+	type standing struct {
+		kind   string
+		marked bool
+	}
+	want := map[string]standing{
+		"Add":    {"new_over", false},
+		"Dup":    {"ambiguous", true},
+		"Opaque": {"changed", false},
+		"Scan":   {"removed", true},
+		"Sum":    {"resolved", false},
+	}
+	got := make(map[string]standing, len(comparison.Changes))
+	for _, change := range comparison.Changes {
+		if _, again := got[change.Name]; again {
+			t.Errorf("change %q was stated twice", change.Name)
+		}
+		got[change.Name] = standing{change.Kind, change.LostBaselineProof()}
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("changes = %+v, want %+v", got, want)
+	}
+	// The marked changes are exactly the lost proofs, so a marked line and the
+	// count can never disagree.
+	if comparison.LostProofs != 2 || comparison.ProtectedProofs != 2 {
+		t.Errorf("proofs = %d lost, %d retained, want 2 and 2", comparison.LostProofs, comparison.ProtectedProofs)
+	}
+	if comparison.NewOver != 1 || comparison.Outcome != "new_violations" {
+		t.Errorf("comparison = %+v, want the proved new violation to decide", comparison)
+	}
+}
+
 // TestCompareProtectedKeepsPlainCounts shows the flag changes the decision and
 // nothing else: every plain count and change survives, and declarations nobody
 // proved stay incomplete instead of turning into a pass.

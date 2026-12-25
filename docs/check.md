@@ -203,6 +203,9 @@ The counts state retention of a conclusive verdict, not unchanged cost or contin
 stays `over` is retained, and its violation remains. A proof is lost when its key is removed, renamed, made
 ambiguous, excluded whole, reduced to partial coverage or left inconclusive. A conditional bound is inconclusive, so
 it is never a proof to protect, and a duplicated name is never one on either side.
+The change line of every declaration that costs a proof ends with the stable marker `[lost baseline proof]`, so a
+long protected log can be searched for the losses without a second list. The marker marks the line alone: the counts
+and the caution still state the losses, a new violation does not hide them, and the plain comparison prints none.
 
 Other incomplete declarations stay visible as `incomplete`. They may stay, appear or disappear, and they are never
 reported as within budget. An incomplete declaration that is not a baseline proof cannot block a retained-proof pass

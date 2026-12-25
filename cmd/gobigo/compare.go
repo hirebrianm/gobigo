@@ -169,7 +169,13 @@ func compareReport(reports [2]checkreport.Report, before, after string, comparis
 		// One change is exactly one physical line, however long the names it
 		// carries: wrapping would split a file name or a receiver across lines.
 		for _, change := range comparison.Changes {
-			out.WriteString("  " + changeLine(change) + "\n")
+			line := changeLine(change)
+			if protect && change.LostBaselineProof() {
+				// The marker rides the change it belongs to, so a long log can
+				// be searched for the losses without a second listing.
+				line += lostProofMarker
+			}
+			out.WriteString("  " + line + "\n")
 		}
 	}
 
@@ -282,6 +288,12 @@ func protectionCautions(comparison checkreport.Comparison) []string {
 	}
 	return nil
 }
+
+// lostProofMarker is the fixed suffix a protected report appends to the one
+// change line of every declaration that costs a baseline proof. It is stable
+// text on the line the change already occupies, so a large log can be searched
+// for the losses; the counts and the caution still state them in full.
+const lostProofMarker = " [lost baseline proof]"
 
 // changeLine keeps each escaped filename and declaration together on one line.
 func changeLine(change checkreport.Change) string {
