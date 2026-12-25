@@ -28,48 +28,60 @@ func Sum(xs []int) int {
 	}
 }
 
-// TestIndexedSumCountdownRequiresEveryCost varies the evidence for the descending sum's
-// length, guard, update and addition one at a time. No known shape justifies a bound
-// when any one of those costs is unknown.
-func TestIndexedSumCountdownRequiresEveryCost(t *testing.T) {
-	const src = `package p
+// TestIndexedSumCountdownsRequireEveryCost varies the evidence for each descending sum's
+// start, guard, update and addition one at a time. No known shape justifies a bound when
+// any one of those costs is unknown, and neither start stands in for the other's.
+func TestIndexedSumCountdownsRequireEveryCost(t *testing.T) {
+	for _, descending := range []struct {
+		name string
+		src  string
+	}{
+		{"length start", `package p
 func Sum(xs []int) int {
  total := 0
  for i := len(xs); i > 0; i-- { total += xs[i-1] }
  return total
-}`
-	a, fn := costFixture(t, src)
-	loop := fn.Body.List[1].(*ast.ForStmt)
-	if _, _, ok := a.indexedSumFacts(fn); !ok {
-		t.Fatal("valid descending sum rejected")
-	}
-	length := loop.Init.(*ast.AssignStmt).Rhs[0]
-	savedLength, savedGuard := a.expressions[length], a.expressions[loop.Cond]
-	savedUpdate, savedAddition := a.statements[loop.Post], a.statements[loop.Body.List[0]]
+}`},
+		{"inclusive start", `package p
+func Sum(xs []int) int {
+ total := 0
+ for k := len(xs) - 1; k >= 0; k-- { total += xs[k] }
+ return total
+}`},
+	} {
+		a, fn := costFixture(t, descending.src)
+		loop := fn.Body.List[1].(*ast.ForStmt)
+		if _, _, ok := a.indexedSumFacts(fn); !ok {
+			t.Fatalf("valid %s sum rejected", descending.name)
+		}
+		start := loop.Init.(*ast.AssignStmt).Rhs[0]
+		savedStart, savedGuard := a.expressions[start], a.expressions[loop.Cond]
+		savedUpdate, savedAddition := a.statements[loop.Post], a.statements[loop.Body.List[0]]
 
-	a.expressions[length] = unknown("missing length cost")
-	if _, _, ok := a.indexedSumFacts(fn); ok {
-		t.Error("accepted descending sum without a length cost")
-	}
-	a.expressions[length] = savedLength
+		a.expressions[start] = unknown("missing start cost")
+		if _, _, ok := a.indexedSumFacts(fn); ok {
+			t.Errorf("accepted %s sum without a start cost", descending.name)
+		}
+		a.expressions[start] = savedStart
 
-	a.expressions[loop.Cond] = unknown("missing guard cost")
-	if _, _, ok := a.indexedSumFacts(fn); ok {
-		t.Error("accepted descending sum without a guard cost")
-	}
-	a.expressions[loop.Cond] = savedGuard
+		a.expressions[loop.Cond] = unknown("missing guard cost")
+		if _, _, ok := a.indexedSumFacts(fn); ok {
+			t.Errorf("accepted %s sum without a guard cost", descending.name)
+		}
+		a.expressions[loop.Cond] = savedGuard
 
-	a.statements[loop.Post] = unknown("missing update cost")
-	if _, _, ok := a.indexedSumFacts(fn); ok {
-		t.Error("accepted descending sum without an update cost")
-	}
-	a.statements[loop.Post] = savedUpdate
+		a.statements[loop.Post] = unknown("missing update cost")
+		if _, _, ok := a.indexedSumFacts(fn); ok {
+			t.Errorf("accepted %s sum without an update cost", descending.name)
+		}
+		a.statements[loop.Post] = savedUpdate
 
-	a.statements[loop.Body.List[0]] = unknown("missing addition cost")
-	if _, _, ok := a.indexedSumFacts(fn); ok {
-		t.Error("accepted descending sum without an addition cost")
+		a.statements[loop.Body.List[0]] = unknown("missing addition cost")
+		if _, _, ok := a.indexedSumFacts(fn); ok {
+			t.Errorf("accepted %s sum without an addition cost", descending.name)
+		}
+		a.statements[loop.Body.List[0]] = savedAddition
 	}
-	a.statements[loop.Body.List[0]] = savedAddition
 }
 
 func TestIntegerTraversalRequiresEveryCost(t *testing.T) {

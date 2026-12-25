@@ -128,15 +128,18 @@ func (a *analyzer) indexedHeader(loop *ast.ForStmt, parameter *types.Var) (*type
 	return index, true
 }
 
-// indexedSumHeader accepts either direction the sum rule proves and reports which one,
-// using the same direction enum the integer traversal uses. The countdown header is
-// the only other shape this rule admits.
+// indexedSumHeader accepts each direction the sum rule proves and reports which one,
+// using the same direction enum the integer traversal uses. The two countdown headers are
+// the only other shapes this rule admits, and each one pairs with its own access.
 func (a *analyzer) indexedSumHeader(loop *ast.ForStmt, parameter *types.Var) (*types.Var, integerDirection, bool) {
 	if index, ok := a.indexedHeader(loop, parameter); ok {
 		return index, integerCountUp, true
 	}
 	if index, ok := a.indexedCountdownHeader(loop, parameter); ok {
 		return index, integerCountDown, true
+	}
+	if index, ok := a.indexedInclusiveHeader(loop, parameter); ok {
+		return index, integerCountDownInclusive, true
 	}
 	return nil, integerCountUp, false
 }
@@ -151,12 +154,46 @@ func (a *analyzer) indexedSumHeader(loop *ast.ForStmt, parameter *types.Var) (*t
 func (a *analyzer) indexedCountdownHeader(loop *ast.ForStmt, parameter *types.Var) (*types.Var, bool) {
 	index, ok := a.guardedCountdownHeader(loop, func(start ast.Expr) bool {
 		return a.indexedLengthGuard(start, parameter) && constantGuardCost(a.classifyExpr(start))
-	})
+	}, a.positiveGuard)
 	if !ok || !constantGuardCost(a.classifyExpr(loop.Cond)) ||
 		!constantPerExecution(a.classifyStatement(loop.Post)) {
 		return nil, false
 	}
 	return index, true
+}
+
+// indexedInclusiveHeader checks the reverse indexed sum's own header, which is the one
+// that reads the element at the index itself. The fresh index has to start at exactly the
+// built-in len over the same parameter minus the literal one — the last valid position, as
+// the searches' upper endpoint requires it — so a literal, another object, another offset
+// or the bare length never stands in for it. Each of the length call, the guard and the
+// decrement has to carry its own constant cost, the way the other two indexed headers do.
+// The guard has to admit exactly the nonnegative integers and the post has to be that
+// index's own i--.
+func (a *analyzer) indexedInclusiveHeader(loop *ast.ForStmt, parameter *types.Var) (*types.Var, bool) {
+	index, ok := a.guardedCountdownHeader(loop, func(start ast.Expr) bool {
+		return a.lengthMinusOne(start, parameter) && constantGuardCost(a.classifyExpr(start))
+	}, a.nonNegativeGuard)
+	if !ok || !constantGuardCost(a.classifyExpr(loop.Cond)) ||
+		!constantPerExecution(a.classifyStatement(loop.Post)) {
+		return nil, false
+	}
+	return index, true
+}
+
+// nonNegativeGuard reports whether condition is one of the two spellings admitting exactly
+// the nonnegative integers: i >= 0 and 0 <= i. The threshold has to be the bare literal 0
+// and the other operand the exact index object, so an equivalent spelling such as i > -1,
+// a named constant, another object and any other operator are all refused.
+func (a *analyzer) nonNegativeGuard(condition *ast.BinaryExpr, variable *types.Var) bool {
+	switch condition.Op {
+	case token.GEQ:
+		return a.objectOf(condition.X) == variable && isIntegerLiteral(condition.Y, "0")
+	case token.LEQ:
+		return isIntegerLiteral(condition.X, "0") && a.objectOf(condition.Y) == variable
+	default:
+		return false
+	}
 }
 
 // strictLoopHeader matches for i := 0; i < limit; i++ or the equivalent
@@ -533,6 +570,10 @@ func indexedDeclarationEvidence() []string {
 // indexedSumFacts checks the entire function for both scopes. Object
 // identity ties the bound and access to the same slice and index.
 // The addition also needs its own established constant cost.
+//
+// The header decides which access pairs with it: the offset read belongs to the positive
+// countdown alone, and the ascending header and the inclusive countdown each read the
+// element at the index itself.
 func (a *analyzer) indexedSumFacts(declaration *ast.FuncDecl) (Dimension, integerDirection, bool) {
 	if declaration.Body == nil || !a.sumSignature(declaration) || a.declarationHasProblems(declaration) {
 		return Dimension{}, integerCountUp, false
@@ -563,6 +604,8 @@ func (a *analyzer) indexedSumFacts(declaration *ast.FuncDecl) (Dimension, intege
 	if !ok {
 		return Dimension{}, direction, false
 	}
+	// The exact access is what the ascending header and the inclusive countdown both
+	// pair with, so only the positive countdown asks for its offset read instead.
 	inBounds := a.indexedTerm(assign.Rhs[0], parameter, index)
 	if direction == integerCountDown {
 		inBounds = a.indexedPredecessor(assign.Rhs[0], parameter, index)
@@ -608,8 +651,11 @@ func indexedSumDeclarationReason(dimension Dimension) string {
 // describing how the index travels and where it stops are directional, and the forward
 // wording stays exactly as it was for the ascending sum.
 func indexedSumLoopEvidence(dimension Dimension, direction integerDirection) []string {
-	if direction == integerCountDown {
+	switch direction {
+	case integerCountDown:
 		return indexedSumCountdownLoopEvidence(dimension)
+	case integerCountDownInclusive:
+		return indexedSumInclusiveLoopEvidence(dimension)
 	}
 	return []string{
 		"the index advances from zero by one while below len(" + dimension.Name + "), " +
@@ -632,6 +678,23 @@ func indexedSumCountdownLoopEvidence(dimension Dimension) []string {
 			"cannot wrap even when the length is the integer type's maximum",
 		"a nil or empty slice starts the index at zero, the guard fails immediately and the " +
 			"loop performs no reads",
+		"each of the " + dimension.Symbol + " additions takes constant time",
+	}
+}
+
+// The reverse evidence starts where the last valid position is rather than at the length,
+// and says so in the parameter's own name and never in the index's.
+func indexedSumInclusiveLoopEvidence(dimension Dimension) []string {
+	return []string{
+		"the index starts at len(" + dimension.Name + ") - 1, the last valid position for a nonempty " +
+			"slice, and each pass subtracts exactly one while the guard keeps it nonnegative, so each " +
+			"pass reaches the next lower index safely",
+		"a nonnegative index selects a position from zero through len(" + dimension.Name +
+			") - 1, so every read is in bounds",
+		"the guard stops the index at -1 before it can be decremented again, so the update cannot " +
+			"wrap even when the length is the integer type's maximum and the start is one below it",
+		"a nil or empty slice starts the index at -1, the guard fails immediately and the loop " +
+			"performs no reads",
 		"each of the " + dimension.Symbol + " additions takes constant time",
 	}
 }

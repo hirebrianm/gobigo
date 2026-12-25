@@ -520,6 +520,18 @@ and the single `+=` must read `xs[i-1]` from the same slice. While positive the 
 index at zero, so the decrement cannot wrap, and a nil or empty slice performs no reads. An `i >= 0`
 guard, another offset, another object or a partial update leaves the sum unproved.
 
+The loop that starts at the last element proves the same bound:
+`for k := len(xs) - 1; k >= 0; k-- { total += xs[k] }`, with the mirrored guard `0 <= k`, gives the loop
+and function the same conditional **Θ(1 + n)**. The initializer must be exactly the built-in
+`len(xs) - 1`, the guard must admit exactly the nonnegative integers, the post must be that index's own
+`k--`, and the single `+=` must read `xs[k]` from the same slice. A nonnegative index is at most
+`len(xs) - 1`, so every read is in bounds; the guard stops the index at `-1`, so the decrement cannot
+wrap even where the length is the integer type's maximum; a nil or empty slice starts the index at `-1`,
+fails its first guard and performs no reads. `k > -1`, `k <= 0`, another start or offset, another object,
+a post over another index and a partial update each leave the sum unproved. The two descending headers
+keep their own access, so `xs[k-1]` under this one and a bare `xs[k]` under the other are each refused.
+A sum can still overflow, which changes the value the total holds and not this bound.
+
 The indexed product applies the same forward strict header — guard and post forms alike — to each of
 its two loops, so `len(a) > i` and `len(b) > j` qualify like the canonical `i < len(a)` and
 `j < len(b)`. A post of another stride, or over another object, leaves the product unproved. See section

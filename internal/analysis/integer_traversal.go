@@ -20,6 +20,10 @@ const (
 	integerCountUp integerDirection = iota
 	// integerCountDown counts a fresh index from the limit down to zero.
 	integerCountDown
+	// integerCountDownInclusive counts a fresh index from the last valid index down
+	// to and through zero. Only the reverse indexed sum's header produces it, so no
+	// integer traversal rule can ever report it.
+	integerCountDownInclusive
 )
 
 type integerProof struct {
@@ -282,16 +286,19 @@ func (a *analyzer) integerLoop(loop ast.Stmt, parameter, accumulator *types.Var)
 	return direction, constantPerExecution(a.classifyStatement(body.List[0]))
 }
 
-// guardedCountdownHeader checks the shape both countdown loops share: a fresh integer
-// index short-declared in the init, a guard admitting exactly the positive integers for
-// that index, and the index's own i-- as the post. Each caller supplies the one part
-// that differs — the initializer's own requirement — because the two rules read the
-// starting value from different sources: the integer traversal starts at the parameter
-// itself, while the indexed sum starts at the built-in len of the same parameter.
+// guardedCountdownHeader checks the shape all three countdown loops share: a fresh integer
+// index short-declared in the init, a guard that admits exactly the indices the caller's
+// predicate accepts, and the index's own i-- as the post. Each caller supplies the two
+// parts that differ, because the rules read the starting value and the admitted range
+// from different sources: the integer traversal starts at the parameter itself and stops
+// before zero, the descending indexed sum starts at the built-in len of the same
+// parameter and also stops before zero, and the reverse indexed sum starts one below that
+// length and counts down to and through zero.
 //
-// Each pass subtracts one and the guard stops a positive start at zero, so the index
-// never wraps and a nonpositive start fails the initial check and makes no passes.
-func (a *analyzer) guardedCountdownHeader(loop *ast.ForStmt, start func(ast.Expr) bool) (*types.Var, bool) {
+// Each pass subtracts one, so the guard decides both where a start inside the admitted
+// range ends up and whether a start outside it makes any passes at all.
+func (a *analyzer) guardedCountdownHeader(loop *ast.ForStmt, start func(ast.Expr) bool,
+	admitted func(*ast.BinaryExpr, *types.Var) bool) (*types.Var, bool) {
 	if loop.Init == nil || loop.Cond == nil || loop.Post == nil {
 		return nil, false
 	}
@@ -304,7 +311,7 @@ func (a *analyzer) guardedCountdownHeader(loop *ast.ForStmt, start func(ast.Expr
 		return nil, false
 	}
 	condition, ok := loop.Cond.(*ast.BinaryExpr)
-	if !ok || !a.positiveGuard(condition, index) {
+	if !ok || !admitted(condition, index) {
 		return nil, false
 	}
 	decrement, ok := loop.Post.(*ast.IncDecStmt)
@@ -316,11 +323,12 @@ func (a *analyzer) guardedCountdownHeader(loop *ast.ForStmt, start func(ast.Expr
 
 // integerCountdownHeader checks a descending loop's own header. The initializer has to
 // read the parameter itself by object identity, so a literal, another object or an
-// expression never stands in for the value the size measures.
+// expression never stands in for the value the size measures, and the guard has to admit
+// exactly the positive integers.
 func (a *analyzer) integerCountdownHeader(loop *ast.ForStmt, parameter *types.Var) (*types.Var, bool) {
 	return a.guardedCountdownHeader(loop, func(start ast.Expr) bool {
 		return a.objectOf(start) == parameter
-	})
+	}, a.positiveGuard)
 }
 
 // counterStep reports whether one statement is the counter's increment spelled

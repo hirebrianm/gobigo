@@ -22,6 +22,10 @@ func Count(n []int) int { total := 0; for i := 0; i < len(n); i++ { total += n[i
 // Reverse sum: the fresh index starts at len(xs) and counts down, reading xs[i-1].
 func Reverse(xs []int) int { total := 0; for i := len(xs); i > 0; i-- { total += xs[i-1] }; return total }
 
+// Reverse sum, inclusive: the fresh index starts at the last valid position and counts
+// down through zero, reading xs[k] itself.
+func Backward(xs []int) int { total := 0; for k := len(xs) - 1; k >= 0; k-- { total += xs[k] }; return total }
+
 // Refused signatures: a receiver, a type parameter, a named slice type, a second name
 // in the one field, and a result that is not plain int.
 func (g Grid) Own() int { total := 0; for i := 0; i < len(g); i++ { total += g[i] }; return total }
@@ -62,6 +66,7 @@ func len(values []int) int { return 0 }
 
 func Sum(xs []int) int { total := 0; for i := 0; i < len(xs); i++ { total += xs[i] }; return total }
 func Reverse(xs []int) int { total := 0; for i := len(xs); i > 0; i-- { total += xs[i-1] }; return total }
+func Backward(xs []int) int { total := 0; for k := len(xs) - 1; k >= 0; k-- { total += xs[k] }; return total }
 `
 
 func TestIndexedSumStatesBothScopes(t *testing.T) {
@@ -75,6 +80,7 @@ func TestIndexedSumStatesBothScopes(t *testing.T) {
 		{"func Add(", "values", "n"},
 		{"func Count(", "n", "m"},
 		{"func Reverse(", "xs", "n"},
+		{"func Backward(", "xs", "n"},
 	} {
 		definition := analysis.Dimension{
 			Name:       expectation.name,
@@ -132,7 +138,7 @@ func TestIndexedSumRefusalsStayUnknown(t *testing.T) {
 	}
 
 	shadowed, _ := analyzeSource(t, indexedSumShadowFile)
-	for _, anchor := range []string{"func Sum(", "func Reverse("} {
+	for _, anchor := range []string{"func Sum(", "func Reverse(", "func Backward("} {
 		for _, scope := range []struct {
 			scope  string
 			result analysis.Result
@@ -237,22 +243,97 @@ func TestIndexedSumCountdownHeader(t *testing.T) {
 	}
 }
 
-// TestIndexedSumCountdownEvidenceDescribesTheDescent verifies that the descending sum's
-// loop evidence states the in-bounds access, the safe descent, the no-wrap guard and the
-// no-reads empty case, and that the forward sum beside it keeps the ascending wording.
-func TestIndexedSumCountdownEvidenceDescribesTheDescent(t *testing.T) {
-	report, _ := analyzeSource(t, indexedSumFile)
-	reverse := loopResultAt(t, report, indexedSumFile, "func Reverse(")
-	forward := loopResultAt(t, report, indexedSumFile, "func Sum(")
-	evidence := strings.Join(reverse.Time.Evidence, " ")
-	for _, want := range []string{"selects a position from zero through len(xs) - 1",
-		"reaches the next lower index", "cannot wrap", "performs no reads"} {
-		if !strings.Contains(evidence, want) {
-			t.Errorf("the descending evidence does not say %q:\n%s", want, evidence)
+// TestIndexedSumInclusiveHeader covers the reverse indexed sum's header: the two
+// nonnegative-guard spellings against the near misses beside them.
+//
+// Reasoning: for 0 <= i <= len(xs) - 1 the read xs[i] is in bounds, and the guard stops
+// the index at -1, so the decrement never wraps even where len(xs) is the integer type's
+// maximum and the start is one below it. A start that is not len(xs) - 1, another
+// operator, an offset read, another object or a post over another index each breaks that
+// argument, so each stays unknown.
+func TestIndexedSumInclusiveHeader(t *testing.T) {
+	for _, testCase := range []struct {
+		loop string
+		want string
+	}{
+		{"for k := len(xs) - 1; k >= 0; k-- { total += xs[k] }", "Θ(1 + n)/conditional"},
+		{"for k := len(xs) - 1; 0 <= k; k-- { total += xs[k] }", "Θ(1 + n)/conditional"},
+		{"for k := len(xs); k >= 0; k-- { total += xs[k] }", boundUnknown},
+		{"for k := len(xs) - 2; k >= 0; k-- { total += xs[k] }", boundUnknown},
+		{"for k := len(other) - 1; k >= 0; k-- { total += xs[k] }", boundUnknown},
+		{"for k := len(xs) - 1; k > 0; k-- { total += xs[k] }", boundUnknown},
+		{"for k := len(xs) - 1; k > -1; k-- { total += xs[k] }", boundUnknown},
+		{"for k := len(xs) - 1; k <= 0; k-- { total += xs[k] }", boundUnknown},
+		{"for k := len(xs) - 1; k >= 1; k-- { total += xs[k] }", boundUnknown},
+		{"for k := len(xs) - 1; k >= 0; k++ { total += xs[k] }", boundUnknown},
+		{"for k := len(xs) - 1; k >= 0; k -= 1 { total += xs[k] }", boundUnknown},
+		{"for k := len(xs) - 1; k >= 0; k = k - 1 { total += xs[k] }", boundUnknown},
+		{"for k := len(xs) - 1; k >= 0; otherIndex-- { total += xs[k] }", boundUnknown},
+		{"for k := len(xs) - 1; k >= 0; k-- { total += xs[k-1] }", boundUnknown},
+		{"for k := len(xs) - 1; k >= 0; k-- { total += other[k] }", boundUnknown},
+		{"for k := len(xs) - 1; k >= 0; k-- { total = xs[k] }", boundUnknown},
+	} {
+		src := decl("var other []int", "var otherIndex int",
+			"func Sum(xs []int) int { total := 0; "+testCase.loop+"; return total }")
+		report, _ := analyzeSource(t, src)
+		// Every row has to type check, so a refused row is a refusal of the proof and
+		// a proved row rests on well-typed source rather than on a broken fixture.
+		if report.IllTyped {
+			t.Errorf("%s: the fixture was expected to type check:\n%v", testCase.loop, report.TypeErrors)
+		}
+		for _, scope := range []struct {
+			name   string
+			result analysis.Result
+		}{
+			{"declaration", wantResult(t, report, src, analysis.TargetFunction, "func Sum(")},
+			{"loop", loopResultAt(t, report, src, "func Sum(")},
+		} {
+			if got := describeBound(scope.result); got != testCase.want {
+				t.Errorf("%s %s: bound = %s, want %s\n  reason: %s",
+					testCase.loop, scope.name, got, testCase.want, scope.result.Reason)
+			}
+			if testCase.want != boundUnknown && len(scope.result.Time.Assumptions) != 1 {
+				t.Errorf("%s %s: assumptions = %v, want exactly one built-in precondition",
+					testCase.loop, scope.name, scope.result.Time.Assumptions)
+			}
 		}
 	}
-	if strings.Contains(evidence, "advances from zero by one") {
-		t.Errorf("the descending evidence claims an ascent:\n%s", evidence)
+}
+
+// TestIndexedSumCountdownEvidenceDescribesTheDescent verifies that each descending sum's
+// loop evidence states the in-bounds access, the safe descent, the no-wrap guard and the
+// no-reads empty case, and that the forward sum beside them keeps the ascending wording.
+func TestIndexedSumCountdownEvidenceDescribesTheDescent(t *testing.T) {
+	report, _ := analyzeSource(t, indexedSumFile)
+	forward := loopResultAt(t, report, indexedSumFile, "func Sum(")
+	for _, anchor := range []string{"func Reverse(", "func Backward("} {
+		evidence := strings.Join(loopResultAt(t, report, indexedSumFile, anchor).Time.Evidence, " ")
+		for _, want := range []string{"selects a position from zero through len(xs) - 1",
+			"reaches the next lower index", "cannot wrap", "performs no reads"} {
+			if !strings.Contains(evidence, want) {
+				t.Errorf("the descending evidence of %s does not say %q:\n%s", anchor, want, evidence)
+			}
+		}
+		if strings.Contains(evidence, "advances from zero by one") {
+			t.Errorf("the descending evidence of %s claims an ascent:\n%s", anchor, evidence)
+		}
+	}
+	// The clauses above hold for both descending headers, so each header also has to say
+	// where its own index starts and stops: neither one may pass for the other's wording.
+	for _, pinned := range []struct {
+		anchor string
+		phrase string
+	}{
+		{"func Reverse(", "starts at len(xs) and"},
+		{"func Reverse(", "stops the index at zero"},
+		{"func Backward(", "starts at len(xs) - 1"},
+		{"func Backward(", "stops the index at -1"},
+	} {
+		evidence := strings.Join(loopResultAt(t, report, indexedSumFile, pinned.anchor).Time.Evidence, " ")
+		if !strings.Contains(evidence, pinned.phrase) {
+			t.Errorf("the descending evidence of %s does not say %q:\n%s",
+				pinned.anchor, pinned.phrase, evidence)
+		}
 	}
 	ascending := strings.Join(forward.Time.Evidence, " ")
 	if !strings.Contains(ascending, "advances from zero by one") {
@@ -260,24 +341,30 @@ func TestIndexedSumCountdownEvidenceDescribesTheDescent(t *testing.T) {
 	}
 }
 
-// TestIndexedSumCountdownEvidenceNamesNoIndex checks that the descending evidence never
-// hard-codes the index or the access: a slice parameter named i with an index named k
-// must not be described as reading i[i-1].
+// TestIndexedSumCountdownEvidenceNamesNoIndex checks that neither descending header's
+// evidence hard-codes the index or the access: a slice parameter named i with an index
+// named k must not be described as reading i[i-1], i[k-1], i[i] or i[k].
 func TestIndexedSumCountdownEvidenceNamesNoIndex(t *testing.T) {
 	const src = `package demo
 func Sum(i []int) int { total := 0; for k := len(i); k > 0; k-- { total += i[k-1] }; return total }
+func Backward(i []int) int { total := 0; for k := len(i) - 1; k >= 0; k-- { total += i[k] }; return total }
 `
 	report, _ := analyzeSource(t, src)
-	loop := loopResultAt(t, report, src, "func Sum(")
-	if got := describeBound(loop); got != "Θ(1 + n)/conditional" {
-		t.Fatalf("the descending sum with names i and k: bound = %s, want a conditional linear bound", got)
-	}
-	evidence := strings.Join(loop.Time.Evidence, " ")
-	if !strings.Contains(evidence, "len(i)") {
-		t.Errorf("the descending evidence does not name the slice:\n%s", evidence)
-	}
-	if strings.Contains(evidence, "i[i-1]") || strings.Contains(evidence, "index i ") {
-		t.Errorf("the descending evidence claims a hard-coded index:\n%s", evidence)
+	for _, anchor := range []string{"func Sum(", "func Backward("} {
+		loop := loopResultAt(t, report, src, anchor)
+		if got := describeBound(loop); got != "Θ(1 + n)/conditional" {
+			t.Fatalf("the descending %s with names i and k: bound = %s, want a conditional linear bound",
+				anchor, got)
+		}
+		evidence := strings.Join(loop.Time.Evidence, " ")
+		if !strings.Contains(evidence, "len(i)") {
+			t.Errorf("the %s evidence does not name the slice:\n%s", anchor, evidence)
+		}
+		if strings.Contains(evidence, "i[i-1]") || strings.Contains(evidence, "i[k-1]") ||
+			strings.Contains(evidence, "i[i]") || strings.Contains(evidence, "i[k]") ||
+			strings.Contains(evidence, "index i ") || strings.Contains(evidence, "index k ") {
+			t.Errorf("the %s evidence claims a hard-coded index:\n%s", anchor, evidence)
+		}
 	}
 }
 
