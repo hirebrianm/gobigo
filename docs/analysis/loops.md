@@ -482,6 +482,13 @@ declared ahead of the loop, and the fixed inner loop's own body stays on the
 straight-line allowlist. What a guard decides remains `0 to n` on its own record, so
 only the visits enter the bound.
 
+One plain `var total int` ahead of the two traversals is admitted, the same declaration
+the rules already admit ahead of a single proved range loop: fixed-width storage the
+language starts at zero, bounded `Θ(1)` whether the passes add into it or not. That one
+declaration in the leading segment is the whole exception — a group, an explicit
+initializer, another spelling of the type and a second statement are not, and a
+declaration between or after the traversals stays an ordinary statement.
+
 ### Two passes over one slice
 
 Save this example as `twice.go` and run `gobigo explain twice.go`.
@@ -517,7 +524,8 @@ loop](#fixed-work-per-slice-element) composes the same way, since each still vis
 every element of the slice.
 
 A third loop, that same input nested inside itself, a reslice between the two passes,
-an early exit or an unknown call leaves the declaration unproved.
+an early exit or an unknown call leaves the declaration unproved. One plain
+`var total int` ahead of the two passes is admitted the same way.
 
 ### Indexed slice sums
 
@@ -611,7 +619,9 @@ range over a different slice parameter. Both slices must have fixed-width scalar
 must be fresh or omitted. The inner body must complete without changing either slice or writing to iteration
 variables. Calls, indexing, division, early exits and branches fall outside this rule. The function
 inherits the bound only if surrounding statements are straight-line, constant-time scalar operations
-that touch neither slice. Reassigning either slice before the loop prevents a function-wide proof.
+that touch neither slice, plus the one plain `var total int` prelude described in
+[Two sequential traversals](#two-sequential-traversals). Reassigning either slice before the loop
+prevents a function-wide proof.
 The loop still has a local bound based on the lengths at outer entry.
 See [the annotation specification](../annotations.md) for details.
 

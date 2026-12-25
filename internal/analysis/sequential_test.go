@@ -345,6 +345,119 @@ func TestSequentialComposedPassRefusals(t *testing.T) {
 	}
 }
 
+// TestComposedVarPrelude covers the one plain `var total int` ahead of composed
+// traversals, in each of the three dimensions this composition publishes.
+//
+// Reasoning: fixed-width storage the language starts at zero is bounded Θ(1) with real
+// evidence by the ordinary declaration rules, whether or not the passes add into it, so
+// the leading segment adds the constant `total := 0` already adds and no bound changes.
+// The declaration keeps the growth class, both symbols and the definition its traversals
+// proved, and carries no new record of its own.
+func TestComposedVarPrelude(t *testing.T) {
+	for _, tc := range []struct {
+		label            string
+		source           string
+		growth           analysis.Growth
+		expression       string
+		dimension, inner analysis.Dimension
+		nested           bool
+	}{
+		{
+			label: "one slice twice", growth: analysis.GrowthLinear, expression: "1 + n",
+			source: `func F(values []int) int {
+  var total int
+  for _, v := range values { total += v }
+  for _, w := range values { total += w }
+  return total
+ }`,
+			dimension: analysis.Dimension{Name: "values", Symbol: "n", Definition: "n = len(values)"},
+		},
+		{
+			label: "two sizes added", growth: analysis.GrowthSequentialRanges, expression: "1 + n + m",
+			source: `func F(left, right []int) int {
+  var total int
+  for _, x := range left { total += x }
+  for _, y := range right { total += y }
+  return total
+ }`,
+			dimension: analysis.Dimension{Name: "left", Symbol: "n", Definition: "n = len(left)"},
+			inner:     analysis.Dimension{Name: "right", Symbol: "m", Definition: "m = len(right)"},
+		},
+		{
+			label: "product", growth: analysis.GrowthNestedRanges, expression: "1 + n·(m + 1)", nested: true,
+			source: `func F(xs, ys []int) int {
+  var total int
+  for range xs { for range ys { total++ } }
+  return total
+ }`,
+			dimension: analysis.Dimension{Name: "xs", Symbol: "n", Definition: "n = len(xs)"},
+			inner:     analysis.Dimension{Name: "ys", Symbol: "m", Definition: "m = len(ys)"},
+		},
+	} {
+		report, _ := analyzeSource(t, decl(tc.source))
+		if report.IllTyped {
+			t.Fatalf("%s: the fixture does not type-check: %v", tc.label, report.TypeErrors)
+		}
+		f := declarationOf(t, report, "F")
+		if f.Time.Growth != tc.growth || f.Time.Kind != analysis.Theta ||
+			f.Time.Expression != tc.expression || f.Time.Certainty != analysis.CertaintyEstablished ||
+			len(f.Time.Assumptions) > 0 || len(f.Time.Evidence) == 0 ||
+			f.Time.Dimension != tc.dimension || f.Time.InnerDimension != tc.inner {
+			t.Errorf("%s: %s %+v", tc.label, f.Reason, f.Time)
+		}
+		if !tc.nested && carriesAForeignFact(f) {
+			t.Errorf("%s: the bound carries a record of its own: %+v", tc.label, f)
+		}
+	}
+}
+
+// TestComposedVarPreludeRefusals keeps the near misses beside the admitted prelude.
+//
+// Reasoning: the exception is one bare plain-int declaration in the leading segment and
+// nothing wider. A group, an explicit initializer, a second statement, a declaration
+// between the passes and a change to a slice length each break one fact the composition
+// rests on, so the declaration stays unproved. Every fixture type-checks, and each loop
+// keeps the independent bound it proved for itself: the refusal is of the composition,
+// not of the traversals.
+func TestComposedVarPreludeRefusals(t *testing.T) {
+	const first = "for _,v:=range xs{total+=v};"
+	const second = "for _,w:=range xs{total+=w};"
+	for _, tc := range []struct{ label, source string }{
+		{"an explicit initializer", "func F(xs []int) int { var total int = 0; " + first + second + "return total }"},
+		{"a group", "func F(xs []int) int { var (total int); " + first + second + "return total }"},
+		{"a second statement", "func F(xs []int) int { var total int; total++; " + first + second + "return total }"},
+		{"a var between the passes",
+			"func F(xs []int) int { var total int; " + first + "var spare int; " +
+				"for _,w:=range xs{spare+=w}; return total }"},
+		{"a reslice between the passes", "func F(xs []int) int { var total int; " + first + "xs=xs[:0];" + second + "return total }"},
+		// The package rebinds the predeclared int, so the bare prelude names int32
+		// storage the plain-int check refuses on the resolved type.
+		{"an aliased int", "type int = int32\n\nfunc F(xs []int) int { var total int; " + first + second + "return total }"},
+		// A distinct alias spells the type differently; the plain-int check refuses
+		// the spelling even though the resolved type is the plain int.
+		{"a distinct int alias", "type Number = int\n\nfunc F(xs []int) int { var total Number; " + first + second + "return total }"},
+	} {
+		src := decl(tc.source)
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped {
+			t.Fatalf("%s: the fixture does not type-check: %v", tc.label, report.TypeErrors)
+		}
+		if f := declarationOf(t, report, "F"); f.Supported() {
+			t.Errorf("%s: %s", tc.label, f.Reason)
+		}
+		// Each traversal still states its own Θ(1 + n), matched to its own parameter.
+		for _, anchor := range []string{"for _,v", "for _,w"} {
+			loop := resultAt(t, report, src, anchor)
+			if got := describeBound(loop); got != "Θ(1 + n)/established" {
+				t.Errorf("%s: %s is %s, want its own Θ(1 + n)", tc.label, anchor, got)
+			}
+			if loop.Time.Dimension != (analysis.Dimension{Name: "xs", Symbol: "n", Definition: "n = len(xs)"}) {
+				t.Errorf("%s: %s states %+v, want xs's own length", tc.label, anchor, loop.Time.Dimension)
+			}
+		}
+	}
+}
+
 func TestSequentialRequiresTwoProvedLoops(t *testing.T) {
 	for _, sig := range []string{"(xs []any,ys []int)", "[T any](xs,ys []T)", "(xs,ys []string)"} {
 		src := decl("func F" + sig + "int{c:=0;for range xs{c++};for range ys{c++};return c}")

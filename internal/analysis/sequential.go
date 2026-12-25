@@ -47,9 +47,11 @@ func (a *analyzer) composeSequentialRanges(declaration *ast.FuncDecl) (classific
 	sameSlice := states[0].parameter == states[1].parameter
 	// Ordinary constant straight-line work is admitted before, between, and after
 	// the two traversals, checked against both parameter objects, and the body may
-	// end in a single ordinary return.
+	// end in a single ordinary return. The one plain `var total int` ahead of the
+	// first traversal is the prelude exception the single-loop lift shares; between
+	// and after the traversals it stays an ordinary statement.
 	segments := [3][]ast.Stmt{
-		declaration.Body.List[:positions[0]],
+		a.remainingRangePrelude(declaration.Body.List[:positions[0]], declaration, loops[0]),
 		declaration.Body.List[positions[0]+1 : positions[1]],
 		declaration.Body.List[positions[1]+1:],
 	}

@@ -15,10 +15,9 @@ import (
 // rules proved, and every other direct statement must be a straight-line fixed-width
 // scalar operation the rules also bound — with at most one ordinary return, and only
 // as the body's last statement, handing back only the operands the same allowlist
-// admits. One plain `var total int` declaration ahead of a proved linear range is the
-// one exception: fixed-width storage the rules bound unconditionally constant,
-// summed or not. A pair of nested ranges is lifted by the same route, over both of
-// its sizes.
+// admits. One plain `var total int` declaration ahead of the traversals is the one
+// exception: fixed-width storage the rules bound unconditionally constant, summed or
+// not. A pair of nested ranges is lifted by the same route, over both of its sizes.
 //
 // Everything else refuses the lift and the declaration keeps whatever its ordinary
 // composition reports, even where the loop itself has a per-entry result: a second
@@ -46,18 +45,7 @@ func (a *analyzer) composeLoop(declaration *ast.FuncDecl) (classification, bool)
 		return classification{}, false
 	}
 	state := traversal{declaration: declaration, loop: loop, parameter: parameter}
-	// One plain `var total int` ahead of a proved linear range is fixed-width
-	// storage classified unconditionally constant with real evidence, whether or not
-	// the loop adds into it. The exception is that prelude alone; a group, an
-	// explicit initializer, another type, a second statement or a nested lift keeps
-	// the plain allowlist.
-	prelude := declaration.Body.List[:index]
-	if len(prelude) == 1 && a.classifyStatement(loop).bound.Growth == GrowthLinear {
-		if _, ok := a.varZeroedLocal(prelude[0], declaration, loop); ok &&
-			constantPerExecution(a.classifyStatement(prelude[0])) {
-			prelude = nil
-		}
-	}
+	prelude := a.remainingRangePrelude(declaration.Body.List[:index], declaration, loop)
 	rest := declaration.Body.List[index+1:]
 	// A body may end in a single ordinary return, and only there: a return anywhere
 	// else is a path out of the invocation that the loop's bound does not cover, and
@@ -173,6 +161,22 @@ func (a *analyzer) straightLine(statements []ast.Stmt, state *traversal) bool {
 		}
 	}
 	return true
+}
+
+// remainingRangePrelude returns the leading segment with at most one plain `var total
+// int` taken off it for the ordinary straight-line check; a group, an initializer,
+// another spelling of the type or a second statement keeps the plain allowlist.
+func (a *analyzer) remainingRangePrelude(statements []ast.Stmt, declaration *ast.FuncDecl, loop *ast.RangeStmt) []ast.Stmt {
+	if len(statements) != 1 {
+		return statements
+	}
+	if _, ok := a.varZeroedLocal(statements[0], declaration, loop); !ok {
+		return statements
+	}
+	if !constantPerExecution(a.classifyStatement(statements[0])) {
+		return statements
+	}
+	return nil
 }
 
 // declarationLinearReason states why one declaration's inclusive time is linear in
