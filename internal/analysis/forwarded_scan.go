@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"go/ast"
+	gobconstant "go/constant"
 	"go/token"
 	"go/types"
 	"strconv"
@@ -505,35 +506,29 @@ type repeatedScanHeader struct {
 
 // repeatedScanHeader reads the pass count of one repeated scan from either accepted
 // spelling of the header. The counted form has to declare a fresh index that starts at
-// zero, advances by one and is compared strictly against its limit, and the limit has
-// to convert to that index's type. The bare form ranges over a literal spelled as an
-// integer, with no key and no value, and the checker resolves such a literal to plain
-// int only when it fits, so an overflowing constant stays untyped and is refused here.
-// A named constant, a negative, a dynamic bound, a rune or float spelling and zero
-// admit nothing.
+// zero, advances by one and is compared strictly against its limit; that index is a
+// plain int, declared from the literal zero. The bare form ranges over an integer
+// bound, with no key and no value. repeatedScanCount reads the count of either bound,
+// and the checker resolves a bound to plain int only when the count fits, so an
+// overflowing bound stays untyped and is refused there. A negative, a dynamic bound, a
+// rune or float spelling, a variable, an unresolved name and zero admit nothing.
 func (a *analyzer) repeatedScanHeader(statement ast.Stmt) (repeatedScanHeader, bool) {
 	switch loop := statement.(type) {
 	case *ast.ForStmt:
 		index, bound, ok := a.strictLoopHeader(loop)
-		if !ok || !a.fixedCountBound(bound, index) {
-			return repeatedScanHeader{}, false
-		}
-		literal, ok := bound.(*ast.BasicLit)
 		if !ok {
 			return repeatedScanHeader{}, false
 		}
-		count, ok := repeatedScanCount(literal)
+		count, ok := a.repeatedScanCount(bound)
 		if !ok {
 			return repeatedScanHeader{}, false
 		}
 		return repeatedScanHeader{node: loop, body: loop.Body, count: count, index: index}, true
 	case *ast.RangeStmt:
-		literal, ok := loop.X.(*ast.BasicLit)
-		if !ok || literal.Kind != token.INT || loop.Key != nil || loop.Value != nil ||
-			!isInt(a.evidence.typeOf(literal)) {
+		if loop.Key != nil || loop.Value != nil {
 			return repeatedScanHeader{}, false
 		}
-		count, ok := repeatedScanCount(literal)
+		count, ok := a.repeatedScanCount(loop.X)
 		if !ok {
 			return repeatedScanHeader{}, false
 		}
@@ -551,15 +546,55 @@ func scanCallCount(count uint64) string {
 	return strconv.FormatUint(count, 10) + " calls"
 }
 
-// repeatedScanCount reads one positive count out of an integer literal in any of Go's
-// integer spellings, bases and separators included. A literal that does not parse names
-// no count at all, and a zero count would skip the scans, so neither admits anything.
-func repeatedScanCount(literal *ast.BasicLit) (uint64, bool) {
-	count, err := strconv.ParseUint(literal.Value, 0, 64)
-	if err != nil || count == 0 {
+// repeatedScanCount reads the fixed, positive pass count of one repeated scan's header
+// bound, the single reader both accepted header kinds share. The counted index is a
+// plain int, declared from the literal zero, so one contextual check serves both forms:
+// the checker must have resolved the bound to plain int, which happens only when the
+// count fits.
+//
+// The bound is either a positive integer literal in any of Go's integer spellings,
+// bases and separators included, or a direct identifier the checker resolved to a named
+// constant declared as untyped int or int, which identical aliases share. A named
+// constant fixes the count at its declaration, so the constant's own value may be any
+// expression the checker can evaluate, such as 2 * 4, while the header stays one name.
+// A rune, a float, a named or a wider integer type states a different one, and in a
+// guard such a constant still converts to int, so the declared type is checked too. The
+// count is then read once, as the checker's own exact value, and must be a known
+// positive integer: a zero, a negative, an overflow past MaxInt, a value that depends on
+// an unloaded import, a literal that does not parse and inline arithmetic at the bound
+// each name no count and admit nothing.
+func (a *analyzer) repeatedScanCount(bound ast.Expr) (uint64, bool) {
+	var value gobconstant.Value
+	switch expr := bound.(type) {
+	case *ast.BasicLit:
+		if expr.Kind != token.INT {
+			return 0, false
+		}
+		value = a.evidence.types[expr].Value
+	case *ast.Ident:
+		konst, ok := a.evidence.object(expr).(*types.Const)
+		if !ok {
+			return 0, false
+		}
+		if basic, ok := types.Unalias(konst.Type()).(*types.Basic); !ok ||
+			(basic.Kind() != types.Int && basic.Kind() != types.UntypedInt) {
+			return 0, false
+		}
+		value = a.evidence.types[expr].Value
+	default:
 		return 0, false
 	}
-	return count, true
+	if !isInt(a.evidence.typeOf(bound)) {
+		return 0, false
+	}
+	if value == nil || value.Kind() != gobconstant.Int {
+		return 0, false
+	}
+	count, ok := gobconstant.Int64Val(value)
+	if !ok || count <= 0 {
+		return 0, false
+	}
+	return uint64(count), true
 }
 
 // evidence states the header's own fact, the only part of the proof that differs

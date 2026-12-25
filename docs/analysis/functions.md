@@ -200,9 +200,9 @@ budget reports a violation. The addition includes the cost of one call. The guar
 admits exactly the strict comparison's two spellings, `i < 8` and `8 > i`.
 
 This proof requires a fresh counter starting at zero, a positive integer literal
-as the exclusive limit, a unit increment and a single addition to the accumulator.
-The helper must be a proven scan of the same slice. An unknown callback still has
-unknown cost, even when the loop count is fixed.
+or named constant as the exclusive limit, a unit increment and a single addition
+to the accumulator. The helper must be a proven scan of the same slice. An unknown
+callback still has unknown cost, even when the loop count is fixed.
 
 The same eight passes may be spelled as a bare integer range, which declares no
 counter at all. Add this function beside the two above.
@@ -225,9 +225,16 @@ nothing about its elements: an eligible helper may still store into the elements
 visits, so neither header's evidence claims the contents are left as they were. The
 accumulator may be written `var total int` or `total := 0` under either header.
 
-Under both headers the count is a positive integer literal and nothing else. A zero
-count, a named constant, a negative or a dynamic bound, and a count too large for
-`int` each admit no proof, and the declaration stays unknown.
+Under both headers the count is a positive integer literal or a named integer
+constant, and nothing else. A named constant fixes the count at its declaration, so
+its own value may be any expression the checker evaluates, such as `2 * 4`, while
+the report states the resulting decimal count; arithmetic spelled inline at the
+bound admits nothing. The identifier must denote a real constant declared as untyped
+`int` or `int` — identical aliases share those, while a rune, a float, a named or a
+wider integer type states a different one — and its value must be a known positive
+integer the checker can represent as `int` here. A zero count, a negative or a
+dynamic bound, a variable or a shadowed name, an unresolved constant and a count too
+large for `int` each admit no proof, and the declaration stays unknown.
 
 #### Scans accumulated over a slice
 

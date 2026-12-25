@@ -82,10 +82,11 @@ func TestRepeatedScanCosts(t *testing.T) {
 }
 
 // TestRepeatedScanBareLimits covers the bare header's count. A positive integer literal
-// in any of Go's spellings fixes the same pass count, while a zero or negative bound, a
-// rune spelling, a named constant and a count too large for int admit nothing.
+// in any of Go's spellings, and a positive named integer constant, fix the same pass
+// count, while a zero or negative bound, a rune spelling and a count too large for int
+// admit nothing.
 func TestRepeatedScanBareLimits(t *testing.T) {
-	for _, limit := range []string{"1", "8", "0x10", "2_5", "0o10", "0", "0x0", "00", "0_0", "K", "len(ys)",
+	for _, limit := range []string{"1", "8", "0x10", "2_5", "0o10", "K", "0", "0x0", "00", "0_0", "len(ys)",
 		"-1", "'a'"} {
 		src := "package demo\nconst K = 8\nvar ys []int\n" + repeatedScanSum + "\n" + bareCaller(limit)
 		report, _ := analyzeSource(t, src)
@@ -94,7 +95,7 @@ func TestRepeatedScanBareLimits(t *testing.T) {
 		}
 		want := boundUnknown
 		switch limit {
-		case "1", "8", "0x10", "2_5", "0o10":
+		case "1", "8", "0x10", "2_5", "0o10", "K":
 			want = linearBound
 		}
 		if got := describeBound(declarationOf(t, report, "SumMany")); got != want {
@@ -178,7 +179,7 @@ func TestRepeatedScanMutatingHelper(t *testing.T) {
 }
 
 func TestRepeatedScanLimits(t *testing.T) {
-	for _, limit := range []string{"1", "0x10", "2_5", "0o10", "0", "0x0", "00", "0_0", "K", "len(xs)", "-1"} {
+	for _, limit := range []string{"1", "0x10", "2_5", "0o10", "K", "0", "0x0", "00", "0_0", "len(xs)", "-1"} {
 		src := "package demo\nconst K = 8\n" + repeatedScanSum + "\n" + repeatedCaller(limit)
 		report, _ := analyzeSource(t, src)
 		if report.IllTyped {
@@ -186,12 +187,140 @@ func TestRepeatedScanLimits(t *testing.T) {
 		}
 		want := boundUnknown
 		switch limit {
-		case "1", "0x10", "2_5", "0o10":
+		case "1", "0x10", "2_5", "0o10", "K":
 			want = linearBound
 		}
 		if got := describeBound(declarationOf(t, report, "SumMany")); got != want {
 			t.Errorf("limit %s: got %s, want %s", limit, got, want)
 		}
+	}
+}
+
+// TestRepeatedScanNamedCounts covers the named constant bound under both headers. A
+// positive named integer constant fixes the same pass count as the literal it spells,
+// and the record states that count in decimal: the constant's own expression, such as
+// 2 * 4, never reaches the report, and a count other than eight, such as a computed
+// 3 * 5, is stated as its decimal result so the record cannot hardcode one count. The
+// constant may be computed, declared as int or as an alias of it, and the count is the
+// declaration's value, fixed without regard to the input's length, while the call and
+// the addition keep the one scan each.
+func TestRepeatedScanNamedCounts(t *testing.T) {
+	for _, testCase := range []struct{ decl, header, loop, want string }{
+		{"const Passes = 2 * 4", repeatedCaller("Passes"), "for i := 0", "8"},
+		{"const Passes = 3 * 5", repeatedCaller("Passes"), "for i := 0", "15"},
+		{"const Passes int = 8", repeatedCaller("Passes"), "for i := 0", "8"},
+		{"const Passes = 2 * 4", strings.Replace(repeatedCaller("Passes"), "i < Passes", "Passes > i", 1),
+			"for i := 0", "8"},
+		{"const Passes = 2 * 4", bareCaller("Passes"), "for range Passes", "8"},
+		{"const Passes int = 8", bareCaller("Passes"), "for range Passes", "8"},
+		{"type count = int\nconst Passes count = 8", bareCaller("Passes"), "for range Passes", "8"},
+		{"const Passes = 9223372036854775807", bareCaller("Passes"), "for range Passes", "9223372036854775807"},
+	} {
+		src := "package demo\n" + testCase.decl + "\n" + repeatedScanSum + "\n" + testCase.header
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped {
+			t.Fatalf("%s: %v", testCase.decl, report.TypeErrors)
+		}
+		for label, result := range map[string]analysis.Result{
+			"declaration": declarationOf(t, report, "SumMany"),
+			"loop":        onlyResultAt(t, report, src, testCase.loop, analysis.TargetStatement, ""),
+			"addition":    onlyResultAt(t, report, src, "total += sum(xs)", analysis.TargetStatement, ""),
+			"call":        onlyResultAt(t, report, src, "sum(xs)", analysis.TargetExpression, ""),
+		} {
+			if describeBound(result) != linearBound {
+				t.Errorf("%s: %s: unexpected cost: %+v", testCase.decl, label, result)
+			}
+			counted := strings.Contains(result.Reason, testCase.want) ||
+				containsEvidence(result.Time.Evidence, testCase.want)
+			if counted != (label == "loop" || label == "declaration") {
+				t.Errorf("%s: %s: wrong pass count %q: %s %v", testCase.decl, label, testCase.want,
+					result.Reason, result.Time.Evidence)
+			}
+		}
+	}
+}
+
+// TestRepeatedScanNamedCountRefusals covers the named constant bound's near misses. A
+// bound that is not a positive untyped int or int constant leaves the declaration
+// unknown: a zero count, a count past MaxInt, a wider or named integer type, a rune,
+// an untyped float, a negative, a variable, inline arithmetic at the bound and a
+// counter that shadows the constant each admit nothing. Every case states its own
+// typing, so the well typed refusals are checked as such and the one count too large
+// for int stays apart as ill typed.
+func TestRepeatedScanNamedCountRefusals(t *testing.T) {
+	for _, testCase := range []struct {
+		decl, caller string
+		illTyped     bool
+	}{
+		{"const Passes = 0", repeatedCaller("Passes"), false},
+		{"const Passes = -8", repeatedCaller("Passes"), false},
+		{"const Passes = 'a'", repeatedCaller("Passes"), false},
+		{"const Passes = 8.0", repeatedCaller("Passes"), false},
+		{"", repeatedCaller("2 * 4"), false},
+		{"var Passes = 8", repeatedCaller("Passes"), false},
+		{"const Passes = 0", bareCaller("Passes"), false},
+		{"const Passes int64 = 8", bareCaller("Passes"), false},
+		{"const Passes rune = 'a'", bareCaller("Passes"), false},
+		{"var Passes = 8", bareCaller("Passes"), false},
+		{"const Passes = 9223372036854775808", bareCaller("Passes"), true},
+	} {
+		src := "package demo\n" + testCase.decl + "\n" + repeatedScanSum + "\n" + testCase.caller
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped != testCase.illTyped {
+			t.Errorf("%s %s: ill typed = %t, want %t: %v", testCase.decl, testCase.caller,
+				report.IllTyped, testCase.illTyped, report.TypeErrors)
+		}
+		if got := describeBound(declarationOf(t, report, "SumMany")); got != boundUnknown {
+			t.Errorf("%s: got %s, want %s", testCase.decl, got, boundUnknown)
+		}
+	}
+	// A name that shadows the constant at the bound resolves to the shadowing variable,
+	// not the constant, so neither header names a count: the counted loop's own index
+	// shadows the package constant i, and the bare header's bound is shadowed by the
+	// accumulator the body declares. Both bodies keep the three-statement shape, so the
+	// refusal comes from the bound's object, not the header's shape.
+	for _, source := range []string{
+		"package demo\nconst i = 8\n" + repeatedScanSum + repeatedCaller("i"),
+		"package demo\nconst total = 8\n" + repeatedScanSum + bareCaller("total"),
+	} {
+		report, _ := analyzeSource(t, source)
+		if report.IllTyped {
+			t.Fatal(report.TypeErrors)
+		}
+		if got := describeBound(declarationOf(t, report, "SumMany")); got != boundUnknown {
+			t.Errorf("shadowed constant: got %s, want %s", got, boundUnknown)
+		}
+	}
+}
+
+// TestRepeatedScanNamedCountAcrossFiles resolves a named constant declared in a sibling
+// file of the same selection, for both headers, and states the bound in each caller's
+// own size. The same bare caller analyzed in isolation has no declaration for the
+// constant in its own file, so it stays unknown there.
+func TestRepeatedScanNamedCountAcrossFiles(t *testing.T) {
+	files, set := syntax.DiscoverTogether([]source.Snapshot{
+		packageInput("a.go", repeatedScanSum+"const Passes = 2 * 4"),
+		packageInput("b.go", strings.ReplaceAll(repeatedCaller("Passes"), "xs", "n")),
+		packageInput("c.go", strings.ReplaceAll(strings.ReplaceAll(bareCaller("Passes"), "SumMany", "PassRange"),
+			"xs", "n")),
+	})
+	reports := packageReports(t, files, set)
+	for _, want := range []struct {
+		index int
+		name  string
+	}{{1, "SumMany"}, {2, "PassRange"}} {
+		if got := describeBound(declarationOf(t, reports[want.index], want.name)); got != "Θ(1 + m)/established" {
+			t.Errorf("%s: %s, want the caller's size m", want.name, got)
+		}
+	}
+	// Isolated, the constant has no declaration in the caller's own file, the file is
+	// ill typed and the proof does not reach.
+	singleReport, _ := analyzeSource(t, "package demo\n"+repeatedScanSum+"\n"+bareCaller("Passes"))
+	if !singleReport.IllTyped {
+		t.Error("isolated caller: want the undeclared constant to be ill typed")
+	}
+	if got := describeBound(declarationOf(t, singleReport, "SumMany")); got != boundUnknown {
+		t.Errorf("isolated caller: got %s, want %s", got, boundUnknown)
 	}
 }
 
