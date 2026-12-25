@@ -70,6 +70,22 @@ is unknown when `fetch` is unknown. A local declaration named `min` or `max`
 shadows the built-in, so that name keeps the ordinary conversion and function
 rules instead.
 
+Under [`--package`](../cli.md#package-analysis) the loader checks the active non-test
+files of the directory together, and a realistic capacity clamp settles:
+
+```go
+// Limit clamps a bound into the slice.
+func Limit(xs []int, bound int) int { return max(0, min(len(xs), bound)) }
+```
+
+`Limit` becomes an established `Θ(1)` whose evidence records the active set in place of
+the `len`, `min` and `max` assumptions, so a constant-time budget passes on it. A
+declaration or an explicit import alias binding one of those names refuses that name's
+settlement alone, exactly as it does for `len` and `cap`. A selection over a map length
+read keeps its entry-count assumption and stays conditional. A type error anywhere in
+the checked set refuses the settlement, and isolated analysis, arbitrary subsets and
+selections the loader did not return keep the assumptions.
+
 ### Local variables
 
 A local `var` declaration can group several scalar variables. GoBigO checks

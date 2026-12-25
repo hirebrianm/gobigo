@@ -31,9 +31,12 @@ func minMaxShadow(name string) string {
 // The source fixes the operand count, every operand is evaluated once at
 // constant cost, and the comparisons that order the operands compare
 // fixed-width values, so the selection is Θ(1) under the preconditions its
-// operands carry plus the one precondition of the built-in itself. Every
-// operand is checked with the ordinary expression rule, so a nested min or max
-// carries its assumptions up through appendAssumptions and duplicates collapse.
+// operands carry plus the one precondition of the built-in itself. The rule
+// therefore classifies the call conditionally on that built-in precondition;
+// only the whole-directory settlement can rule it out and establish the bound.
+// Every operand is checked with the ordinary expression rule, so a nested min
+// or max carries its assumptions up through appendAssumptions and duplicates
+// collapse.
 func (a *analyzer) classifyMinMax(name string, call *ast.CallExpr) classification {
 	if call.Ellipsis.IsValid() {
 		return unknown(fmt.Sprintf("%s is called with an ellipsis, so the invocation is not the supported form",
@@ -60,8 +63,10 @@ func (a *analyzer) classifyMinMax(name string, call *ast.CallExpr) classificatio
 	}
 	return conditionalConstant(minMaxEvidence(name, len(call.Args)),
 		appendAssumptions(assumptions, minMaxShadow(name)),
-		fmt.Sprintf("%s of fixed-width numeric operands, conditional on the predeclared built-in not being "+
-			"shadowed elsewhere in the package", name))
+		// The reason states the selection, not the condition: settlement replaces the
+		// shadow assumption without reading reason text, so an established bound keeps
+		// this neutral wording.
+		name+" of fixed-width numeric operands")
 }
 
 // numericOperand reports whether the checker resolved the expression to an
@@ -102,8 +107,7 @@ func minMaxOperandCause(child classification) string {
 func minMaxEvidence(name string, count int) []string {
 	return []string{
 		name + " resolved to the predeclared built-in by the checker",
-		fmt.Sprintf("the source fixes the operand count at %d, and every operand is evaluated with fixed cost "+
-			"under the stated assumptions", count),
+		fmt.Sprintf("the source fixes the operand count at %d, and every operand is evaluated with fixed cost", count),
 		"the comparisons that select among the operands are ordered comparisons of fixed-width numeric values",
 	}
 }

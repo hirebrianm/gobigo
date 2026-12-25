@@ -22,11 +22,15 @@ const (
 	directoryRestatedLen   = "no file outside the checked set shadows the predeclared len"
 	directoryRestatedCap   = "no file outside the checked set shadows the predeclared cap"
 	directoryRestatedSlice = "no unchecked source shadows the built-in slice length operation"
+	directoryRestatedMin   = "no file outside the checked set shadows the predeclared min"
+	directoryRestatedMax   = "no file outside the checked set shadows the predeclared max"
 	directoryStorage       = "obtaining storage for this one fixed-size value succeeds and takes constant time, which this analysis cannot observe"
 	// The settled evidence names the built-in whose shadow assumption it
 	// replaces, and the map bound states what a map read keeps.
 	directorySettledLen = "so no unchecked file can shadow the predeclared len in this build context"
 	directorySettledCap = "so no unchecked file can shadow the predeclared cap in this build context"
+	directorySettledMin = "so no unchecked file can shadow the predeclared min in this build context"
+	directorySettledMax = "so no unchecked file can shadow the predeclared max in this build context"
 	directoryMapCount   = "the map implementation maintains an entry count readable in constant time"
 )
 
@@ -674,5 +678,160 @@ func TestAnalyzeDirectoryRefusesNilFirstNode(t *testing.T) {
 	}
 	if reports != nil {
 		t.Errorf("AnalyzeDirectory returned %d reports with the error", len(reports))
+	}
+}
+
+// The selection fixtures: the capacity clamp of both built-ins, one selection
+// each on its own, and a selection over a map length read.
+const minMaxUse = `func Limit(xs []int, bound int) int { return max(0, min(len(xs), bound)) }
+func Smallest(a, b int) int { return min(a, b) }
+func Largest(a, b int) int { return max(a, b) }
+func SmallestCount(counts map[string]int, floor int) int { return min(len(counts), floor) }
+`
+
+// minMaxPairUse holds one selection of each built-in, so a refusal fixture can
+// take one of the two keys without touching the other.
+const minMaxPairUse = `func Smallest(a, b int) int { return min(a, b) }
+func Largest(a, b int) int { return max(a, b) }
+`
+
+// TestAnalyzeDirectorySettlesSelections covers the min and max keys of the
+// intact settlement: the capacity clamp and each built-in alone become an
+// established Θ(1) whose evidence records the active set, and a selection over a
+// map length read keeps its entry-count assumption beside the settled evidence.
+// AnalyzePackage and isolated analysis both keep the unchecked-sibling wording,
+// because neither caller establishes the completeness of the checked set.
+func TestAnalyzeDirectorySettlesSelections(t *testing.T) {
+	loaded := directoryLoad(t, packageInput("use.go", minMaxUse))
+	report := directoryReport(t, loaded, "use.go")
+	for _, tc := range []struct {
+		name     string
+		evidence []string
+		rest     []string
+	}{
+		{"Limit", []string{directorySettledMin, directorySettledMax, directorySettledLen}, nil},
+		{"Smallest", []string{directorySettledMin}, nil},
+		{"Largest", []string{directorySettledMax}, nil},
+		{"SmallestCount", []string{directorySettledMin, directorySettledLen}, []string{directoryMapCount}},
+	} {
+		result := declarationOf(t, report, tc.name)
+		expected := establishedBound
+		if tc.rest != nil {
+			expected = conditionalBound
+		}
+		if describeBound(result) != expected || !slices.Equal(result.Time.Assumptions, tc.rest) {
+			t.Errorf("%s: %s, assumptions %q, want %s", tc.name, describeBound(result),
+				result.Time.Assumptions, expected)
+			continue
+		}
+		text := strings.Join(result.Time.Evidence, " ")
+		if !strings.Contains(text, directorySettledClause) {
+			t.Errorf("%s: evidence %q lacks the active set", tc.name, text)
+		}
+		for _, clause := range tc.evidence {
+			if !strings.Contains(text, clause) {
+				t.Errorf("%s: evidence %q lacks %q", tc.name, text, clause)
+			}
+		}
+	}
+
+	partial, err := analysis.AnalyzePackage(loaded.Files, loaded.FileSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	partialUse := analysis.Report{}
+	for _, candidate := range partial {
+		if filepath.Base(candidate.Path) == "use.go" {
+			partialUse = candidate
+		}
+	}
+	for _, tc := range []struct{ name, assumption string }{
+		{"Limit", directoryRestatedMin},
+		{"Limit", directoryRestatedMax},
+		{"Smallest", directoryRestatedMin},
+		{"Largest", directoryRestatedMax},
+		{"SmallestCount", directoryRestatedMin},
+	} {
+		result := declarationOf(t, partialUse, tc.name)
+		if describeBound(result) != conditionalBound ||
+			!slices.Contains(result.Time.Assumptions, tc.assumption) {
+			t.Errorf("AnalyzePackage %s: %s, assumptions %q", tc.name, describeBound(result),
+				result.Time.Assumptions)
+		}
+	}
+
+	combined := syntax.Discover([]source.Snapshot{packageInput("all.go", minMaxUse)})[0]
+	isolated, err := analysis.Analyze(combined)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"Limit", "Smallest", "Largest"} {
+		result := declarationOf(t, isolated, name)
+		kept := slices.ContainsFunc(result.Time.Assumptions, func(assumption string) bool {
+			return strings.Contains(assumption, "another file of the same package")
+		})
+		if describeBound(result) != conditionalBound || !kept {
+			t.Errorf("isolated %s: %s, assumptions %q", name, describeBound(result), result.Time.Assumptions)
+		}
+	}
+}
+
+// TestAnalyzeDirectoryRefusesSelectionSettlement covers the refusals for the
+// selection keys. A type gap anywhere in the checked set clouds the whole view,
+// so both selections keep their own key. A name bound inside the checked set —
+// an explicit import alias in a sibling — refuses its own key alone, and a
+// package-level function named max resolves its calls away from the built-in, so
+// that declaration takes no bound at all while min keeps settling.
+func TestAnalyzeDirectoryRefusesSelectionSettlement(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		other       source.Snapshot
+		established []string
+		conditional map[string]string
+		unknown     []string
+	}{
+		{
+			name:        "a type gap in a context file",
+			other:       packageInput("gap.go", "var Bad = missing\n"),
+			conditional: map[string]string{"Smallest": directoryRestatedMin, "Largest": directoryRestatedMax},
+		},
+		{
+			// The aliasing file never spells min as a value, so it reports no gap
+			// of its own: the refusal is the name gate alone.
+			name:        "an import aliased min in a sibling",
+			other:       packageInput("alias.go", "import min \"strings\"\n\nfunc Alias() int { return 1 }\n"),
+			established: []string{"Largest"},
+			conditional: map[string]string{"Smallest": directoryRestatedMin},
+		},
+		{
+			name: "a package-level max function with unproved work",
+			other: packageInput("shadow.go", "func max(a, b int) int { return Total([]int{a, b}) }\n"+
+				"func Total(xs []int) int {\ntotal := 0\nfor _, x := range xs {\ntotal += x\n}\nreturn total\n}\n"),
+			established: []string{"Smallest"},
+			unknown:     []string{"Largest"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report := directoryReport(t,
+				directoryLoad(t, packageInput("use.go", minMaxPairUse), tc.other), "use.go")
+			for _, name := range tc.established {
+				if got := describeBound(declarationOf(t, report, name)); got != establishedBound {
+					t.Errorf("%s: %s, want established", name, got)
+				}
+			}
+			for name, assumption := range tc.conditional {
+				result := declarationOf(t, report, name)
+				if describeBound(result) != conditionalBound ||
+					!slices.Contains(result.Time.Assumptions, assumption) {
+					t.Errorf("%s: %s, assumptions %q, want the kept %q", name, describeBound(result),
+						result.Time.Assumptions, assumption)
+				}
+			}
+			for _, name := range tc.unknown {
+				if got := describeBound(declarationOf(t, report, name)); got != "unknown" {
+					t.Errorf("%s: %s, want unknown beside the shadowing function", name, got)
+				}
+			}
+		})
 	}
 }

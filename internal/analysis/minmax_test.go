@@ -24,7 +24,7 @@ const (
 // minEvidence is what a two-operand min claim states it rests on.
 var minEvidence = []string{
 	"min resolved to the predeclared built-in by the checker",
-	"the source fixes the operand count at 2, and every operand is evaluated with fixed cost under the stated assumptions",
+	"the source fixes the operand count at 2, and every operand is evaluated with fixed cost",
 	"the comparisons that select among the operands are ordered comparisons of fixed-width numeric values",
 }
 

@@ -19,17 +19,17 @@ import (
 // Within an intact set, a supported conditional constant bound whose only
 // remaining assumption is a settled shadow becomes established with the
 // active-set evidence in place of it; a bound keeping other assumptions stays
-// conditional, and the min and max wording is untouched.
+// conditional.
 //
 // Any type gap in the checked set, an active import of "C", a dot import, an
 // import aliased nil, or a declaration binding the name nil refuses the
 // settlement for the whole directory. The predeclared fixed-width scalar
-// conversion keys, and the len and cap keys, settle only when the checked set
-// keeps their own name free of an explicit import alias and of any declaration
-// binding it; such a binding refuses its own key's settlement alone and never
-// another's. The per-reference test remains the checker's own object identity: a
-// reference resolved to the predeclared identifier, and never to a binding
-// inside the checked set.
+// conversion keys, the len and cap keys, and the min and max keys settle only
+// when the checked set keeps their own name free of an explicit import alias and
+// of any declaration binding it; such a binding refuses its own key's settlement
+// alone and never another's. The per-reference test remains the checker's own
+// object identity: a reference resolved to the predeclared identifier, and never
+// to a binding inside the checked set.
 func AnalyzeDirectory(loaded packageinput.Package) ([]Report, error) {
 	complete := loaded.Intact(loaded.Files)
 	reports, selected, shared, err := checkPackage(loaded.Files, loaded.FileSet)
@@ -117,24 +117,14 @@ func boundNames(selected []packageFile, shared evidence) map[string]bool {
 	return bound
 }
 
-// The settled evidence states the completeness fact that replaces a built-in
-// shadow assumption once the loader has supplied the whole active set: every
-// active non-test Go file was checked together, so no unchecked file can
-// shadow the predeclared identifier named here.
-const (
-	nilShadowSettledEvidence = "every active non-test Go file of the directory was checked together, " +
-		"so no unchecked file can shadow the predeclared nil in this build context"
-	lenShadowSettledEvidence = "every active non-test Go file of the directory was checked together, " +
-		"so no unchecked file can shadow the predeclared len in this build context"
-	capShadowSettledEvidence = "every active non-test Go file of the directory was checked together, " +
-		"so no unchecked file can shadow the predeclared cap in this build context"
-)
-
-// conversionShadowSettledEvidence states the same completeness fact for the
-// predeclared type name one supported conversion carries.
-func conversionShadowSettledEvidence(name string) string {
+// shadowSettledEvidence states the completeness fact that replaces the shadow
+// assumption of one predeclared name once the loader has supplied the whole
+// active set: every active non-test Go file was checked together, so no
+// unchecked file can shadow the name. The argument spells the name the
+// assumption was about, a predeclared type name included.
+func shadowSettledEvidence(name string) string {
 	return "every active non-test Go file of the directory was checked together, " +
-		"so no unchecked file can shadow the predeclared type " + name + " in this build context"
+		"so no unchecked file can shadow the predeclared " + name + " in this build context"
 }
 
 // settleActiveSetAssumptions replaces the settled shadow assumptions with the
@@ -142,27 +132,33 @@ func conversionShadowSettledEvidence(name string) string {
 // states one. The nil key settles under the directory gate alone, because the
 // per-reference test behind it is the checker's own object identity: a binding
 // inside the checked set resolves its reference away from the predeclared nil,
-// so it never states the assumption to settle. Every other key, one per
-// predeclared fixed-width scalar type name and one pair each for len and cap,
-// settles only while its own name stays free of an explicit import alias and of
-// any declaration binding it, so a binding of one name refuses its own key's
-// settlement alone and never another's. A bound that keeps other assumptions,
-// including a conversion to a non-scalar such as string, stays conditional; a
-// bound whose settled keys were its only assumptions becomes established.
+// so it never states the assumption to settle. Every other key — one per
+// predeclared fixed-width scalar type name, a pair for len, and one each for
+// cap, min and max — settles only while its own name stays free of an explicit
+// import alias and of any declaration binding it, so a binding of one name
+// refuses its own key's settlement alone and never another's. A bound
+// that keeps other assumptions, including a conversion to a non-scalar such as
+// string, stays conditional; a bound whose settled keys were its only assumptions
+// becomes established.
 func settleActiveSetAssumptions(reports []Report, bound map[string]bool) {
-	settled := map[string]string{nilShadowAssumption: nilShadowSettledEvidence}
+	settled := map[string]string{nilShadowAssumption: shadowSettledEvidence("nil")}
 	for _, name := range predeclaredScalarTypeNames() {
 		if bound[name] {
 			continue
 		}
-		settled[conversionTypeShadowAssumption(name)] = conversionShadowSettledEvidence(name)
+		settled[conversionTypeShadowAssumption(name)] = shadowSettledEvidence("type " + name)
 	}
 	if !bound["len"] {
-		settled[lenShadowAssumption] = lenShadowSettledEvidence
-		settled[lenNamedShadowAssumption] = lenShadowSettledEvidence
+		settled[lenShadowAssumption] = shadowSettledEvidence("len")
+		settled[lenNamedShadowAssumption] = shadowSettledEvidence("len")
 	}
 	if !bound["cap"] {
-		settled[capShadowAssumption] = capShadowSettledEvidence
+		settled[capShadowAssumption] = shadowSettledEvidence("cap")
+	}
+	for _, name := range [2]string{"min", "max"} {
+		if !bound[name] {
+			settled[minMaxShadow(name)] = shadowSettledEvidence(name)
+		}
 	}
 	for index := range reports {
 		for position := range reports[index].Results {

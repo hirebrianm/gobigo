@@ -115,6 +115,13 @@ The budget command can exit 2 or 3 even when the analysis ran successfully.
   the refusals that cloud the whole checked set listed above still refuse all of them. A
   conversion to a non-scalar such as `string` keeps its own assumption. See
   [fixed-width scalar conversions](analysis/values.md#fixed-width-scalar-conversions).
+- **Selection proofs.** The same settlement covers the predeclared `min` and `max`
+  built-ins: their shadow assumptions are replaced by the evidence that every active
+  non-test file was checked together, and the bound becomes an established `Θ(1)` when
+  that was its last assumption. A declaration or an explicit import alias binding `min`
+  or `max` refuses that name's settlement alone, and never the other's; the refusals
+  that cloud the whole checked set listed above still refuse all of them. See
+  [numeric min and max](analysis/values.md#numeric-min-and-max).
 
 Use `--package` once before `--`, without a value. It is available only on
 `analyze`, `explain` and `check`.

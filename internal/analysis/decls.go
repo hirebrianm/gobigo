@@ -221,17 +221,14 @@ func (a *analyzer) composeBody(statements []ast.Stmt) classification {
 	if skippedDecl {
 		evidence = "local types and constants add no runtime work. Every executable statement takes constant time"
 	}
+	// The reason states the proof, not the condition: assumptions are listed
+	// separately, and settlement never reads reason text, so an established
+	// bound keeps this same neutral wording.
+	const reason = "the body performs only supported constant-time operations"
 	if len(assumptions) > 0 {
-		return conditionalConstant(
-			[]string{evidence},
-			assumptions,
-			"the body performs only supported constant-time operations, conditional on its assumptions",
-		)
+		return conditionalConstant([]string{evidence}, assumptions, reason)
 	}
-	return constant(
-		[]string{evidence},
-		"the body performs only supported constant-time operations",
-	)
+	return constant([]string{evidence}, reason)
 }
 
 // compileTimeDecl reports whether stmt is a local type or constant

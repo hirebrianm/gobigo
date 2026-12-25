@@ -81,7 +81,7 @@ func First(xs []int) int {
 	checkResults(t, report, src, []want{
 		{kind: analysis.TargetFunction, name: "First", anchor: "func First",
 			bound: conditionalBound, certainty: analysis.CertaintyConditional, assumptions: 1,
-			reason: "conditional"},
+			reason: "supported constant-time operations"},
 		{kind: analysis.TargetStatement, anchor: "n := len(xs)",
 			bound: conditionalBound, certainty: analysis.CertaintyConditional, assumptions: 1,
 			reason: "short declaration"},
