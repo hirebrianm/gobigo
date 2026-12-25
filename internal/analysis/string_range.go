@@ -214,10 +214,11 @@ func stringStepEvidence(dimension Dimension) string {
 		"/4) and " + dimension.Symbol
 }
 
-// composeStringValidation proves a complete validation scan: a fresh bool local
+// composeStringValidation proves the complete validation scan: a fresh bool local
 // set to the predeclared true, one unbound range over the original parameter
 // whose whole body is a single store of the predeclared false to that local
-// behind one source-fixed condition on the fresh rune, and a return of the local.
+// behind one source-fixed condition on the fresh rune. At three statements the
+// body closes with a return of the local:
 //
 //	func Valid(s string) bool {
 //	    ok := true
@@ -229,6 +230,11 @@ func stringStepEvidence(dimension Dimension) string {
 //	    return ok
 //	}
 //
+// At four statements the scan is a parser's prefix: a negative guard over the
+// same flag and a bounded switch over the same parameter follow, each constant
+// on every path, so the declaration stays Θ(1 + n) as well. The guard and the
+// switch keep their own unknown bounds.
+//
 // The scan checks every rune of the original string, so its cost is the same
 // Θ(1 + n) in the parameter's byte length as a rune count: every step consumes
 // one to four bytes and an invalid UTF-8 encoding advances by one byte. Nothing
@@ -236,16 +242,20 @@ func stringStepEvidence(dimension Dimension) string {
 // steps do not cover. The proof states no exact step count, no storage and no
 // count of the stores, which depend on the input's runes.
 func (a *analyzer) composeStringValidation(declaration *ast.FuncDecl) (classification, bool) {
-	if declaration.Body == nil || declaration.Recv != nil || !a.stringValidationSignature(declaration) ||
-		a.declarationHasProblems(declaration) {
+	if declaration.Body == nil || declaration.Recv != nil {
+		return classification{}, false
+	}
+	// The scan proof is the whole body at three statements, or a parser's
+	// prefix at four: the guard and the switch follow the scan.
+	body := declaration.Body.List
+	if len(body) != 3 && len(body) != 4 {
+		return classification{}, false
+	}
+	if !a.stringScanSignature(declaration) || a.declarationHasProblems(declaration) {
 		return classification{}, false
 	}
 	parameter, ok := a.searchParameter(declaration.Type.Params.List[0])
 	if !ok {
-		return classification{}, false
-	}
-	body := declaration.Body.List
-	if len(body) != 3 {
 		return classification{}, false
 	}
 	flag, ok := a.validationFlag(body[0], declaration, body[1])
@@ -256,21 +266,22 @@ func (a *analyzer) composeStringValidation(declaration *ast.FuncDecl) (classific
 	if !ok || !a.validationScanned(loop, parameter, flag) {
 		return classification{}, false
 	}
-	if !a.returnsAccumulator(body[2], flag) {
+	dimension := stringCountDimension(parameter, flag)
+	classified, ok := a.stringScanTail(declaration, body, parameter, flag, dimension)
+	if !ok {
 		return classification{}, false
 	}
-	dimension := stringCountDimension(parameter, flag)
 	// The loop's own per-entry cost is this very proof, so it is recorded for the
 	// statement the traversal reaches afterwards instead of being left unknown.
 	a.statements[loop] = linear(stringValidationLoopEvidence(dimension), dimension,
 		stringValidationLoopReason(dimension))
-	return linear(stringValidationDeclarationEvidence(dimension), dimension,
-		stringValidationDeclarationReason(dimension)), true
+	return classified, true
 }
 
-// Require the predeclared string and the unnamed predeclared bool by object
-// identity, as the count rule requires its string and int.
-func (a *analyzer) stringValidationSignature(declaration *ast.FuncDecl) bool {
+// stringScanSignature requires the predeclared string by object identity, as the
+// count rule requires its string, and one unnamed result. Each tail checks the
+// result type its own returns hand back through.
+func (a *analyzer) stringScanSignature(declaration *ast.FuncDecl) bool {
 	typ := declaration.Type
 	if typ.TypeParams != nil {
 		return false
@@ -281,8 +292,7 @@ func (a *analyzer) stringValidationSignature(declaration *ast.FuncDecl) bool {
 		return false
 	}
 	results := typ.Results
-	return results != nil && len(results.List) == 1 && len(results.List[0].Names) == 0 &&
-		a.isPredeclared(results.List[0].Type, types.Typ[types.Bool])
+	return results != nil && len(results.List) == 1 && len(results.List[0].Names) == 0
 }
 
 // validationFlag returns the object of the fresh bool local the scan flips: a
@@ -419,58 +429,22 @@ func stringValidationDeclarationEvidence(dimension Dimension) []string {
 	}
 }
 
-// composeValidatedSwitch proves the string-to-enum parser: the complete validation
-// scan, then a negative guard over the scan's flag, then a bounded switch over the
-// same parameter.
-//
-//	func Parse(s string) Kind {
-//	    ok := true
-//	    for _, r := range s {
-//	        if r < ' ' || r == 127 {
-//	            ok = false
-//	        }
-//	    }
-//	    if !ok {
-//	        return Invalid
-//	    }
-//	    switch s {
-//	    case "ping":
-//	        return Ping
-//	    default:
-//	        return Invalid
-//	    }
-//	}
-//
-// The scan is the growing part and carries the validation proof itself: Θ(1 + n)
-// over the original bytes, one step per one to four bytes, including empty and
-// invalid UTF-8 input. The guard and the switch run after it: the guard negates
-// that very flag and returns one constant, and the switch selects one constant
-// from source-fixed labels, its default included. Both take constant time on
-// every path, so the declaration stays Θ(1 + n). It states no storage, no exact
-// step count and no search cases, and the guard and the switch keep their own
-// unknown bounds.
-func (a *analyzer) composeValidatedSwitch(declaration *ast.FuncDecl) (classification, bool) {
-	if declaration.Body == nil || declaration.Recv != nil || !a.validatedSwitchSignature(declaration) ||
-		a.declarationHasProblems(declaration) {
-		return classification{}, false
+// stringScanTail proves the body the scan closes. Three statements return the
+// flag through the predeclared bool result; four make it a parser, whose
+// negative guard over the same flag and bounded switch over the same parameter
+// each hand one constant back through the unnamed integer result, including a
+// named enum.
+func (a *analyzer) stringScanTail(declaration *ast.FuncDecl, body []ast.Stmt,
+	parameter, flag *types.Var, dimension Dimension) (classification, bool) {
+	result := declaration.Type.Results.List[0].Type
+	if len(body) == 3 {
+		if !a.returnsAccumulator(body[2], flag) || !a.isPredeclared(result, types.Typ[types.Bool]) {
+			return classification{}, false
+		}
+		return linear(stringValidationDeclarationEvidence(dimension), dimension,
+			stringValidationDeclarationReason(dimension)), true
 	}
-	parameter, ok := a.searchParameter(declaration.Type.Params.List[0])
-	if !ok {
-		return classification{}, false
-	}
-	body := declaration.Body.List
-	if len(body) != 4 {
-		return classification{}, false
-	}
-	flag, ok := a.validationFlag(body[0], declaration, body[1])
-	if !ok {
-		return classification{}, false
-	}
-	loop, ok := body[1].(*ast.RangeStmt)
-	if !ok || !a.validationScanned(loop, parameter, flag) {
-		return classification{}, false
-	}
-	if !a.validatedSwitchGuard(body[2], flag) {
+	if !isInteger(a.evidence.typeOf(result)) || !a.validatedSwitchGuard(body[2], flag) {
 		return classification{}, false
 	}
 	switchStmt, ok := body[3].(*ast.SwitchStmt)
@@ -485,31 +459,8 @@ func (a *analyzer) composeValidatedSwitch(declaration *ast.FuncDecl) (classifica
 	if !ok || !a.switchReturn(fallback, gobconstant.Int) {
 		return classification{}, false
 	}
-	dimension := stringCountDimension(parameter, flag)
-	// The loop's own per-entry cost is this very proof, so it is recorded for the
-	// statement the traversal reaches afterwards instead of being left unknown.
-	a.statements[loop] = linear(stringValidationLoopEvidence(dimension), dimension,
-		stringValidationLoopReason(dimension))
 	return linear(validatedSwitchDeclarationEvidence(dimension), dimension,
 		validatedSwitchDeclarationReason(dimension)), true
-}
-
-// validatedSwitchSignature requires the predeclared string by object identity and
-// one unnamed result whose type is an integer, including a named enum, which is
-// what the guard's and the switch's constant returns hand back.
-func (a *analyzer) validatedSwitchSignature(declaration *ast.FuncDecl) bool {
-	typ := declaration.Type
-	if typ.TypeParams != nil {
-		return false
-	}
-	params := typ.Params.List
-	if len(params) != 1 || len(params[0].Names) != 1 || params[0].Names[0].Name == "_" ||
-		!a.isPredeclared(params[0].Type, types.Typ[types.String]) {
-		return false
-	}
-	results := typ.Results
-	return results != nil && len(results.List) == 1 && len(results.List[0].Names) == 0 &&
-		isInteger(a.evidence.typeOf(results.List[0].Type))
 }
 
 // validatedSwitchGuard reports whether the statement after the scan is the

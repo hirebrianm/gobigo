@@ -49,6 +49,8 @@ func TestValidatedSwitchParsers(t *testing.T) {
 		{"label is not fixed", "var label = \"ping\"", "func Parse(s string) Kind", validatedScan + "; " + guard + "; switch s { case label: return Ping; default: return Invalid }", boundUnknown},
 		{"case returns a call", "func fallback() Kind { return Ping }", "func Parse(s string) Kind", validatedScan + "; " + guard + "; switch s { case \"ping\": return fallback(); default: return Invalid }", boundUnknown},
 		{"scan breaks early", "", "func Parse(s string) Kind", "ok := true; for _, r := range s { if r < ' ' { ok = false; break } }; " + guard + "; " + tail, boundUnknown},
+		{"shadowed true initializer", "const true = false", "func Parse(s string) Kind", validatedScan + "; " + guard + "; " + tail, boundUnknown},
+		{"shadowed false store", "var false bool", "func Parse(s string) Kind", validatedScan + "; " + guard + "; " + tail, boundUnknown},
 		{"statement between scan and guard", "var total int", "func Parse(s string) Kind", validatedScan + "; total++; " + guard + "; " + tail, boundUnknown},
 		{"named result", "", "func Parse(s string) (kind Kind)", validatedScan + "; " + guard + "; " + tail, boundUnknown},
 		{"bool result", "", "func Parse(s string) bool", validatedScan + "; if !ok { return false }; switch s { case \"ping\": return true; default: return false }", boundUnknown},
