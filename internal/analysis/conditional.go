@@ -14,7 +14,7 @@ type conditionalShape struct {
 }
 
 // conditionalFacts checks the body shape before resolving the header.
-// The comparison must use the range value itself against literal zero,
+// The comparison must use the loop's own signed storage against literal zero,
 // with the zero on either side. The destination must resolve to integer
 // storage declared locally before this loop.
 func (a *analyzer) conditionalFacts(loop *ast.RangeStmt) (conditionalShape, bool) {
@@ -26,16 +26,13 @@ func (a *analyzer) conditionalFacts(loop *ast.RangeStmt) (conditionalShape, bool
 	if !ok || a.declarationHasProblems(state.declaration) {
 		return conditionalShape{}, false
 	}
-	value := a.objectOf(loop.Value)
-	if value == nil || !isSignedInteger(value.Type()) {
-		return conditionalShape{}, false
-	}
 	if !isComparison(condition.Op) {
 		return conditionalShape{}, false
 	}
 	// The literal zero may sit on either side of the comparison, and the
-	// operand across from it is the one that must be the range value. The
-	// condition itself is classified as written; no operator is swapped.
+	// operand across from it is the one that must be the loop's own signed
+	// storage. The condition itself is classified as written; no operator is
+	// swapped.
 	var operand ast.Expr
 	switch {
 	case zeroLiteral(condition.Y):
@@ -45,10 +42,7 @@ func (a *analyzer) conditionalFacts(loop *ast.RangeStmt) (conditionalShape, bool
 	default:
 		return conditionalShape{}, false
 	}
-	if !a.resolvedScalar(operand) {
-		return conditionalShape{}, false
-	}
-	if a.objectOf(operand) != value {
+	if !a.guardedOperand(operand, &state) {
 		return conditionalShape{}, false
 	}
 	if !constantPerExecution(a.classifyExpr(condition)) {
@@ -67,7 +61,44 @@ func (a *analyzer) conditionalFacts(loop *ast.RangeStmt) (conditionalShape, bool
 	if !constantPerExecution(a.classifyStatement(increment)) {
 		return conditionalShape{}, false
 	}
-	return conditionalShape{state: state, statement: statement, increment: increment}, true
+	return conditionalShape{
+		state:     state,
+		statement: statement,
+		increment: increment,
+	}, true
+}
+
+// guardedOperand reports whether the operand across from the literal zero is the loop's
+// own signed storage, read once per iteration at constant cost.
+//
+// A header that binds a value guards that value itself. A header with no value guards
+// one element of the ranged parameter, and only at the header's own fresh key: the
+// parameter and the key are matched by the checker's own objects, so an offset index, a
+// second slice and a key the body reassigns are each refused rather than reasoned
+// about. The body holds nothing but this condition and the guarded increment, whose
+// destination is a local of its own, so neither the key nor the slice is ever written.
+func (a *analyzer) guardedOperand(operand ast.Expr, state *traversal) bool {
+	if state.loop.Value != nil {
+		value := a.objectOf(state.loop.Value)
+		if value == nil || !isSignedInteger(value.Type()) {
+			return false
+		}
+		return a.resolvedScalar(operand) && a.objectOf(operand) == value
+	}
+	if !sumKeyHeader(state.loop) {
+		return false
+	}
+	key := a.freshRangeKey(state.loop)
+	slice, ok := underlyingOf(state.parameter.Type()).(*types.Slice)
+	if key == nil || !ok || !isSignedInteger(slice.Elem()) {
+		return false
+	}
+	if !a.indexedTerm(operand, state.parameter, key) {
+		return false
+	}
+	// The access is asked the same question as the condition: an element read the
+	// rules cannot cost at a constant number of steps states nothing here.
+	return constantPerExecution(a.classifyExpr(operand))
 }
 
 // conditionalRange proves the inclusive time of one range whose body is a single
@@ -81,9 +112,12 @@ func (a *analyzer) conditionalFacts(loop *ast.RangeStmt) (conditionalShape, bool
 func (a *analyzer) conditionalRange(shape conditionalShape) classification {
 	dimension := shape.state.dimension()
 	symbol := dimension.Symbol
+	// Derive once whether the guard reads an element at the key (no value header) or a
+	// bound value (value header present).
+	guardReadsElement := shape.state.loop.Value == nil
 	// The block is reached by the walk after the loop, so its result is held in the
 	// memo here and the walk reuses it rather than classifying an if a second way.
-	a.statements[shape.statement] = constant(conditionalStatementEvidence(),
+	a.statements[shape.statement] = constant(conditionalStatementEvidence(guardReadsElement),
 		conditionalStatementReason())
 	a.cumulative[shape.statement] = &Cumulative{
 		Loop:       a.nodes[shape.state.loop].Range.Start.Line,
@@ -109,7 +143,7 @@ func (a *analyzer) conditionalRange(shape conditionalShape) classification {
 	}
 	class := linear(conditionalTimeEvidence(symbol), dimension, conditionalTimeReason(symbol))
 	class.cause = linearLoopCause
-	class.trips = conditionalTrips(dimension)
+	class.trips = conditionalTrips(dimension, guardReadsElement)
 	return class
 }
 
@@ -118,25 +152,30 @@ func (a *analyzer) conditionalRange(shape conditionalShape) classification {
 // The count is the same one an ordinary proved range states, and it rests on the same
 // facts. The evidence names this body rather than the straight-line allowlist, because
 // the allowlist is what a conditional body statement is not on and what the rule
-// accounts for instead.
-func conditionalTrips(dimension Dimension) *Trips {
+// accounts for instead. A shape that guards one element at its own fresh key states that
+// access too, and why it is in bounds.
+func conditionalTrips(dimension Dimension, guardReadsElement bool) *Trips {
 	symbol := dimension.Symbol
+	evidence := []string{
+		"the loop is a direct statement of a non-generic function declaration's own body, so every " +
+			"statement of that body belongs to one invocation and none of them is shared",
+		"the ranged expression is that declaration's own slice parameter of fixed-width scalar elements, " +
+			"matched by the checker's own object identity and never by name",
+		"Go evaluates the range expression once, so " + symbol + " is the length the slice held at range " +
+			"entry, and a nil or empty slice gives zero",
+		"the body holds exactly one conditional statement, which runs to completion whatever its " +
+			"condition decides, so no path leaves the traversal early",
+		"the checker reported no problem anywhere in the enclosing declaration, so its evidence is " +
+			"complete rather than partly missing",
+	}
+	if guardReadsElement {
+		evidence = append(evidence, rangeKeyEvidence)
+	}
 	return &Trips{
 		Scope:     "per entry into this loop",
 		Dimension: dimension,
 		Certainty: CertaintyEstablished,
-		Evidence: []string{
-			"the loop is a direct statement of a non-generic function declaration's own body, so every " +
-				"statement of that body belongs to one invocation and none of them is shared",
-			"the ranged expression is that declaration's own slice parameter of fixed-width scalar elements, " +
-				"matched by the checker's own object identity and never by name",
-			"Go evaluates the range expression once, so " + symbol + " is the length the slice held at range " +
-				"entry, and a nil or empty slice gives zero",
-			"the body holds exactly one conditional statement, which runs to completion whatever its " +
-				"condition decides, so no path leaves the traversal early",
-			"the checker reported no problem anywhere in the enclosing declaration, so its evidence is " +
-				"complete rather than partly missing",
-		},
+		Evidence:  evidence,
 	}
 }
 
@@ -248,11 +287,13 @@ func conditionalStatementReason() string {
 	return "one comparison and at most one increment, each costing Θ(1)"
 }
 
-func conditionalStatementEvidence() []string {
-	return []string{
-		"the condition compares the signed integer range value with zero",
-		"the only guarded operation increments a local fixed-width integer",
+func conditionalStatementEvidence(guardReadsElement bool) []string {
+	condition := "the condition compares the signed integer range value with zero"
+	if guardReadsElement {
+		condition = "the condition compares one element of the ranged slice, read at the loop's own " +
+			"fresh key, with the literal zero"
 	}
+	return []string{condition, "the only guarded operation increments a local fixed-width integer"}
 }
 
 func conditionalEvaluationEvidence(symbol string) []string {

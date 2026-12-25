@@ -22,8 +22,12 @@ compare this total against a per-invocation budget.
 
 For a guarded increment, the `if` records `n` evaluations and `Θ(n)` cumulative work. The increment
 records a count of `0 to n` and an upper bound of `O(n)`. The range body must be a single `if` without
-an initializer or `else`. One side of the comparison must be the fresh signed integer range value and
-the other side literal `0`, with the zero on either side, using `==`, `!=`, `<`, `<=`, `>` or `>=`.
+an initializer or `else`. One side of the comparison must be the loop's own signed storage and the
+other side literal `0`, with the zero on either side, using `==`, `!=`, `<`, `<=`, `>` or `>=`. That
+storage is either the fresh signed integer value a value header binds, or one element of the parameter
+read at the header's own fresh nonblank key when the header binds no value, in which case the range's
+own count states why that read stays in bounds. An offset index, a second slice and a key the body
+reassigns are refused.
 The only guarded statement must advance a local integer counter declared before the loop by exactly
 one, written `count++`, `count += 1`, `count = count + 1` or `count = 1 + count`.
 

@@ -288,8 +288,11 @@ Consequences the analyzer must respect:
   The records name the loop by physical line and use its size at entry. They exclude setup and add
   nothing to the inclusive time or budget. A local proof can survive an unknown declaration bound.
 - **Conditional increment.** The range body can consist of a single `if v > 0 { count++ }` with no initializer
-  or `else`. One operand must resolve to the fresh signed integer range value, the other must be
-  the literal `0` on either side of it, and the operator must be `==`, `!=`, `<`, `<=`, `>` or `>=`. The counter
+  or `else`. One operand must resolve to the loop's own signed storage, the other must be
+  the literal `0` on either side of it, and the operator must be `==`, `!=`, `<`, `<=`, `>` or `>=`. That storage
+  is either the fresh signed integer range value the header binds, or one element of the parameter read at the
+  header's own fresh nonblank key in a header that binds no value, as in `if xs[i] > 0`. An offset index, a
+  second slice and a key the body reassigns are refused. The counter
   must be a local integer declared before the loop, advanced by exactly one in one of the four one-step
   forms `count++`, `count += 1`, `count = count + 1` or `count = 1 + count`. The usual range header and
   declaration checks still apply.

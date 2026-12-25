@@ -261,6 +261,11 @@ func TestSpaceProvesSliceSum(t *testing.T) {
 			decl:      "func CountPositive(n []int) int { count := 0; for _, v := range n { if v > 0 { count = 1 + count } }; return count }",
 			dimension: analysis.Dimension{Name: "n", Symbol: "m", Definition: "m = len(n)"},
 		},
+		{
+			name: "guarded count, range key", declName: "CountPositive",
+			decl:      "func CountPositive(xs []int) int { c := 0; for i := range xs { if xs[i] > 0 { c += 1 } }; return c }",
+			dimension: analysis.Dimension{Name: "xs", Symbol: "n", Definition: "n = len(xs)"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -442,6 +447,10 @@ func TestSpaceGuardedCountRefusals(t *testing.T) {
 		{"an else clause", "func CountPositive(values []int) int { count := 0; for _, v := range values { if v > 0 { count++ } else { count-- } }; return count }"},
 		{"shadowed value", "func CountPositive(values []int) int { count := 0; for _, v := range values { v := v; if v > 0 { count++ } }; return count }"},
 		{"extra statement", "func CountPositive(values []int) int { count := 0; for _, v := range values { if v > 0 { count++ } }; count = 0; return count }"},
+		{"keyed guard, another local advanced", "func CountPositive(xs []int) int { c := 0; other := 0; for i := range xs { if xs[i] > 0 { other += 1 } }; return c }"},
+		{"keyed guard, another local returned", "func CountPositive(xs []int) int { c := 0; other := 0; for i := range xs { if xs[i] > 0 { c += 1 } }; return other }"},
+		{"keyed guard, offset index", "func CountPositive(xs []int) int { c := 0; for i := range xs { if xs[i+1] > 0 { c += 1 } }; return c }"},
+		{"keyed guard, key compared", "func CountPositive(xs []int) int { c := 0; for i := range xs { if i > 0 { c += 1 } }; return c }"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

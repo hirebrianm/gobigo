@@ -365,13 +365,15 @@ func (a *analyzer) guardedCountSpace(declaration *ast.FuncDecl) (*Space, bool) {
 		return nil, false
 	}
 	loop, ok := body.List[1].(*ast.RangeStmt)
-	if !ok || !sumHeader(loop) {
+	if !ok || (!sumHeader(loop) && !sumKeyHeader(loop)) {
 		return nil, false
 	}
 	accumulator, ok := a.zeroedPrelude(body.List[0], declaration, loop)
 	if !ok || !a.returnsAccumulator(body.List[2], accumulator) {
 		return nil, false
 	}
+	// The conditional rule settles which of the two headers the loop states, so the
+	// header check above only refuses the shapes neither header admits.
 	shape, ok := a.conditionalFacts(loop)
 	if !ok || a.objectOf(incrementTarget(shape.increment)) != accumulator {
 		return nil, false

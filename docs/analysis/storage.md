@@ -124,8 +124,9 @@ capacity and makes no claim about runtime allocations.
 
 The [counting example](../analysis-report.md#counting-positive-values) has the slice
 sum's signature: one plain `[]int` and one unnamed `int` result. The counter is zeroed
-with `count := 0` or a bare `var count int` ahead of the loop, the range header leaves
-its key blank and binds one fresh value, the whole body is the single `if` the
+with `count := 0` or a bare `var count int` ahead of the loop, the range header either leaves
+its key blank and binds one fresh value or declares one fresh nonblank key and binds no value,
+the whole body is the single `if` the
 [guarded increment](loops.md#cumulative-work-per-body-statement) rule proves, and the
 closing return hands back that same local.
 
@@ -142,7 +143,7 @@ cumulative allocation or per-loop storage, and no statement inside the declarati
 carries a storage measure.
 
 A second parameter, a method, a named or absent result, a named or aliased slice type,
-an unsigned element, a header that names its key, a threshold other than zero, a
+an unsigned element, a header that names its key without reading the parameter at it, a threshold other than zero, a
 step other than one, an `else` clause, a guard that advances another local, a return of
 another local, and every other near miss of the conditional shape state no storage
 figure. Another rule may still prove a bound for the same declaration.

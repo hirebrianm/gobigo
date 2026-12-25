@@ -114,6 +114,135 @@ func TestConditionalIncrementIsProved(t *testing.T) {
 	}
 }
 
+// countKeyed is the reference shape with a key-only header, so the guard reads one
+// element of the parameter at the loop's own fresh key instead of a value the header
+// binds.
+const countKeyed = `package demo
+
+func CountPositive(xs []int) int {
+	c := 0
+	for i := range xs {
+		if xs[i] > 0 {
+			c += 1
+		}
+	}
+	return c
+}
+`
+
+// TestConditionalKeyedCountIsProved covers the key-only header end to end.
+//
+// The guard reads one element of the parameter at the header's own fresh key, and the
+// proof is the same one the value form earns: the range and the declaration keep the
+// proved Θ(1 + n), the block states its exact Θ(n) evaluations, and the update keeps the
+// 0 to n span under O(n). The loop's own count additionally states why that read is in
+// bounds, because a key the body could move would put the access out of reach.
+//
+// Both the ordinary and mirrored guards state the same figures, so they are checked
+// together in one table to avoid duplicating the assertions.
+func TestConditionalKeyedCountIsProved(t *testing.T) {
+	for _, guard := range []string{"if xs[i] > 0 {", "if 0 < xs[i] {"} {
+		src := strings.Replace(countKeyed, "if xs[i] > 0 {", guard, 1)
+		report, _ := analyzeSource(t, src)
+		loop := resultAt(t, report, src, "for i := range xs {")
+		if !loop.Supported() || loop.Time.Expression != "1 + n" {
+			t.Fatalf("the range states %s, want the proved linear bound", describeBound(loop))
+		}
+		if loop.Time.Growth != analysis.GrowthLinear || loop.Time.Certainty != analysis.CertaintyEstablished {
+			t.Errorf("the range states %s with %d assumptions, want an established linear bound",
+				describeBound(loop), len(loop.Time.Assumptions))
+		}
+		if got := loop.Time.Dimension.Definition; got != "n = len(xs)" {
+			t.Errorf("the range's size is %q, want %q", got, "n = len(xs)")
+		}
+		if loop.Trips == nil {
+			t.Fatal("the range states no count of its own")
+		}
+		var namesKey bool
+		for _, clause := range loop.Trips.Evidence {
+			if strings.Contains(clause, "range key") {
+				namesKey = true
+			}
+		}
+		if !namesKey {
+			t.Errorf("the range's count never names the keyed read: %v", loop.Trips.Evidence)
+		}
+		if declaration := resultAt(t, report, src, "func CountPositive"); !declaration.Supported() ||
+			declaration.Time.Expression != "1 + n" || declaration.Time.Certainty != analysis.CertaintyEstablished {
+			t.Errorf("the declaration states %s, want the lifted established bound", describeBound(declaration))
+		}
+		block := resultAt(t, report, src, guard)
+		if !block.Supported() || block.Time.Expression != "1" {
+			t.Errorf("the block states %s, want its own Θ(1)", describeBound(block))
+		}
+		if block.Cumulative == nil {
+			t.Fatal("the block carries no cumulative record")
+		}
+		checkConditionalRecord(t, block.Cumulative, analysis.CumulativeConditional, analysis.Theta, "n", "n", loop)
+		update := resultAt(t, report, src, "c += 1")
+		if update.Cumulative == nil {
+			t.Fatal("the update carries no cumulative record")
+		}
+		checkConditionalRecord(t, update.Cumulative, analysis.CumulativeRange, analysis.BigO, "n", "0 to n", loop)
+		// The condition is one expression and not a second target: the block above
+		// already reports how often it was evaluated.
+		condition := strings.TrimSuffix(strings.TrimPrefix(guard, "if "), " {")
+		if found := resultAt(t, report, src, condition); found.Cumulative != nil {
+			t.Errorf("the condition carries a cumulative record: %+v", *found.Cumulative)
+		}
+	}
+}
+
+// TestConditionalKeyedFiguresMatchRealExecutions ties both proved figures to a real run
+// of the same body over nil, empty, all-positive and mixed input.
+//
+// The reads are the guard's element accesses, and every input reads exactly one per
+// element, so nil and empty read not at all and the proved Θ(n) evaluations are zero
+// there as well. The increments land inside the proved 0 to n span for every input.
+func TestConditionalKeyedFiguresMatchRealExecutions(t *testing.T) {
+	cases := []struct {
+		name       string
+		xs         []int
+		reads      int
+		increments int
+	}{
+		{"nil", nil, 0, 0},
+		{"empty", []int{}, 0, 0},
+		{"all positive", []int{2, 4, 6}, 3, 3},
+		{"mixed", []int{-2, 0, 5, 1, -7}, 5, 2},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			reads, increments, counter := countKeyedFigures(testCase.xs)
+			if reads != testCase.reads || reads != len(testCase.xs) {
+				t.Errorf("%d reads, want the %d the fixture states and the length it holds",
+					reads, testCase.reads)
+			}
+			if increments != testCase.increments || counter != increments {
+				t.Errorf("%d increments and a counter of %d, want the %d the fixture states",
+					increments, counter, testCase.increments)
+			}
+			if increments < 0 || increments > len(testCase.xs) {
+				t.Errorf("%d increments fall outside the span 0 to %d", increments, len(testCase.xs))
+			}
+		})
+	}
+}
+
+// countKeyedFigures runs the keyed body for real with its two counts made visible, so a
+// proved figure can be checked against an execution and not only against the analysis
+// that produced it.
+func countKeyedFigures(xs []int) (reads, increments, counter int) {
+	for i := range xs {
+		reads++
+		if xs[i] > 0 {
+			counter++
+			increments++
+		}
+	}
+	return reads, increments, counter
+}
+
 // TestConditionalAcceptsEveryComparison covers the six operators the rule admits, each
 // stated with the same figures the reference shape states, with the literal zero on
 // either side of the comparison, and the refusals that keep the either-side zero honest.
@@ -672,6 +801,75 @@ func CountPositive(values []int) int {
 		}
 	}
 	return count
+}
+`,
+		// The keyed header earns its proof only for the parameter read at its own key,
+		// so each of these moves that one read away from it.
+		"an offset index in a keyed guard": strings.Replace(countKeyed, "xs[i]", "xs[i+1]", 1),
+		"a key the body modifies before the guard": `package demo
+
+func CountPositive(xs []int) int {
+	c := 0
+	for i := range xs {
+		i += 1
+		if xs[i] > 0 {
+			c += 1
+		}
+	}
+	return c
+}
+`,
+		"a key the body reassigns after the guard": `package demo
+
+func CountPositive(xs []int) int {
+	c := 0
+	for i := range xs {
+		if xs[i] > 0 {
+			c += 1
+		}
+		i += 1
+	}
+	return c
+}
+`,
+		"an unsigned element in a keyed guard": strings.Replace(countKeyed, "[]int", "[]uint", 1),
+		"another slice at the keyed index": `package demo
+
+func CountPositive(xs []int, ys []int) int {
+	c := 0
+	for i := range xs {
+		if ys[i] > 0 {
+			c += 1
+		}
+	}
+	return c
+}
+`,
+		"the keyed index itself as the destination": `package demo
+
+func CountPositive(xs []int) int {
+	c := 0
+	for i := range xs {
+		if xs[i] > 0 {
+			i++
+		}
+	}
+	return c
+}
+`,
+		// The header must declare its own key, so a key the header assigns to storage
+		// the declaration already holds is not fresh and guards nothing here.
+		"a key the header assigns instead of declaring": `package demo
+
+func CountPositive(xs []int) int {
+	c := 0
+	var i int
+	for i = range xs {
+		if xs[i] > 0 {
+			c += 1
+		}
+	}
+	return c
 }
 `,
 	}
