@@ -506,11 +506,13 @@ The default analysis checks one file at a time. Another file could redefine `len
 are conditional. `gobigo check --max-time=constant sum.go` reports an inconclusive result and exits 3.
 
 This rule requires a non-generic function with one `[]int` parameter and one unnamed `int` result.
-The zeroed accumulator, loop and return must match the example apart from names. The loop guard admits
-exactly the strict comparison's two spellings, `i < len(xs)` and `len(xs) > i`, and its post statement may
-add one in any of the one-step forms [Fixed-count loops](#fixed-count-loops) admits. Changing the index,
-writing to the slice or adding work to the body leaves the sum unproved. The rule supplies no separate
-count or space estimate.
+The zeroed accumulator may be written `total := 0` or as a bare `var total int`, whose fixed-width
+storage the language itself starts at zero. An initializer, a grouped declaration and a return that is
+not the accumulator leave the sum unproved. The loop and return must match the example apart from names.
+The loop guard admits exactly the strict comparison's two spellings, `i < len(xs)` and `len(xs) > i`, and
+its post statement may add one in any of the one-step forms [Fixed-count loops](#fixed-count-loops) admits.
+Changing the index, writing to the slice or adding work to the body leaves the sum unproved. The rule
+supplies no separate count or space estimate.
 
 The reverse direction proves the same bound: `for i := len(xs); i > 0; i-- { total += xs[i-1] }` gives
 the loop and function the same conditional **Θ(1 + n)**. The initializer must be exactly the built-in
@@ -536,7 +538,8 @@ A sum can still overflow, which changes the value the total holds and not this b
 
 The indexed product applies the same forward strict header — guard and post forms alike — to each of
 its two loops, so `len(a) > i` and `len(b) > j` qualify like the canonical `i < len(a)` and
-`j < len(b)`. A post of another stride, or over another object, leaves the product unproved. See section
+`j < len(b)`. A post of another stride, or over another object, leaves the product unproved. Its
+accumulator takes the same two spellings. See
 [7.5](../annotations/examples.md#75-nested-loops-over-independent-input-collections) for the full declaration.
 
 ### Nested slice ranges

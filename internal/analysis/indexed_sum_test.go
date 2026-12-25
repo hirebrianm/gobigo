@@ -26,6 +26,12 @@ func Reverse(xs []int) int { total := 0; for i := len(xs); i > 0; i-- { total +=
 // down through zero, reading xs[k] itself.
 func Backward(xs []int) int { total := 0; for k := len(xs) - 1; k >= 0; k-- { total += xs[k] }; return total }
 
+// The same three headers with the accumulator declared bare, which the language starts
+// at zero. Renamed names keep each declaration's text unique in this file.
+func VarSum(xs []int) int { var total int; for i := 0; i < len(xs); i++ { total += xs[i] }; return total }
+func VarReverse(xs []int) int { var total int; for i := len(xs); i > 0; i-- { total += xs[i-1] }; return total }
+func VarBackward(xs []int) int { var total int; for k := len(xs) - 1; k >= 0; k-- { total += xs[k] }; return total }
+
 // Refused signatures: a receiver, a type parameter, a named slice type, a second name
 // in the one field, and a result that is not plain int.
 func (g Grid) Own() int { total := 0; for i := 0; i < len(g); i++ { total += g[i] }; return total }
@@ -49,6 +55,13 @@ func Ceiled(xs []int) int { total := 0; for i := 0; i <= len(xs); i++ { total +=
 func Strided(xs []int) int { total := 0; for i := 0; i < len(xs); i += 2 { total += xs[i] }; return total }
 func Broken(xs []int) int { total := 0; for i := 0; i < len(xs); i++ { total += xs[i] }; return total + missing }
 
+// Refused preludes: the bare var declaration is the one spelling the rule adds beside the
+// short form, so an initializer of any value, a grouped declaration and a return that is
+// not the accumulator each leave every header unproved.
+func VarInitialized(xs []int) int { var total int = 5; for i := 0; i < len(xs); i++ { total += xs[i] }; return total }
+func VarGrouped(xs []int) int { var (total int); for i := 0; i < len(xs); i++ { total += xs[i] }; return total }
+func VarUnrelated(xs []int) int { var total int; for i := 0; i < len(xs); i++ { total += xs[i] }; return len(xs) }
+
 func Assigned(xs []int) int { total := 0; for i := 0; i < len(xs); i++ { total = xs[i] }; return total }
 func OtherTotal(xs []int) int { total := 0; for i := 0; i < len(xs); i++ { i += xs[i] }; return total }
 func IllTyped(xs []int) int { total := 0; for i := 0; i < len(xs); i++ { total += xs[i] + "s" }; return total }
@@ -67,6 +80,18 @@ func len(values []int) int { return 0 }
 func Sum(xs []int) int { total := 0; for i := 0; i < len(xs); i++ { total += xs[i] }; return total }
 func Reverse(xs []int) int { total := 0; for i := len(xs); i > 0; i-- { total += xs[i-1] }; return total }
 func Backward(xs []int) int { total := 0; for k := len(xs) - 1; k >= 0; k-- { total += xs[k] }; return total }
+func VarSum(xs []int) int { var total int; for i := 0; i < len(xs); i++ { total += xs[i] }; return total }
+`
+
+// indexedSumAliasFile is the fixture whose own package rebinds the predeclared int, so the
+// bare `var total int` names fixed-width int32 storage and the declaration holds no plain
+// int accumulator. Every declaration in it still type checks, so the refusal is of the
+// proof and not of the fixture.
+const indexedSumAliasFile = `package demo
+
+type int = int32
+
+func Sum(xs []int) int { var total int; for i := 0; i < len(xs); i++ { total += xs[i] }; return total }
 `
 
 func TestIndexedSumStatesBothScopes(t *testing.T) {
@@ -81,6 +106,10 @@ func TestIndexedSumStatesBothScopes(t *testing.T) {
 		{"func Count(", "n", "m"},
 		{"func Reverse(", "xs", "n"},
 		{"func Backward(", "xs", "n"},
+		// The same three headers over the bare `var total int` prelude.
+		{"func VarSum(", "xs", "n"},
+		{"func VarReverse(", "xs", "n"},
+		{"func VarBackward(", "xs", "n"},
 	} {
 		definition := analysis.Dimension{
 			Name:       expectation.name,
@@ -109,6 +138,12 @@ func TestIndexedSumStatesBothScopes(t *testing.T) {
 			if len(scope.result.Time.Evidence) == 0 {
 				t.Errorf("%s: a supported bound carries no evidence", label)
 			}
+			// Every header states what an empty input costs, whichever spelling the
+			// accumulator takes.
+			if scope.scope == "loop" &&
+				!strings.Contains(strings.Join(scope.result.Time.Evidence, " "), "nil or empty slice") {
+				t.Errorf("%s: the loop evidence does not state the empty input case", label)
+			}
 			if carriesAForeignFact(scope.result) {
 				t.Errorf("%s: carries a fact this proof does not establish", label)
 			}
@@ -123,6 +158,7 @@ func TestIndexedSumRefusalsStayUnknown(t *testing.T) {
 		"func Worked(", "func ResetTotal(", "func ResetIndex(", "func Written(", "func Reassigned(",
 		"func Unrelated(", "func Shifted(", "func Ceiled(", "func Strided(", "func Broken(",
 		"func Assigned(", "func OtherTotal(", "func IllTyped(",
+		"func VarInitialized(", "func VarGrouped(", "func VarUnrelated(",
 	} {
 		for _, scope := range []struct {
 			scope  string
@@ -138,7 +174,7 @@ func TestIndexedSumRefusalsStayUnknown(t *testing.T) {
 	}
 
 	shadowed, _ := analyzeSource(t, indexedSumShadowFile)
-	for _, anchor := range []string{"func Sum(", "func Reverse(", "func Backward("} {
+	for _, anchor := range []string{"func Sum(", "func Reverse(", "func Backward(", "func VarSum("} {
 		for _, scope := range []struct {
 			scope  string
 			result analysis.Result
@@ -149,6 +185,24 @@ func TestIndexedSumRefusalsStayUnknown(t *testing.T) {
 			if got := describeBound(scope.result); got != boundUnknown {
 				t.Errorf("the shadowed %s %s: bound = %s, want it to stay unknown", anchor, scope.scope, got)
 			}
+		}
+	}
+
+	// A package-level alias of the predeclared int makes the bare prelude name storage
+	// that is not int, which the accumulator check refuses on the resolved type.
+	aliased, _ := analyzeSource(t, indexedSumAliasFile)
+	if aliased.IllTyped {
+		t.Fatalf("the aliased fixture was expected to type check:\n%v", aliased.TypeErrors)
+	}
+	for _, scope := range []struct {
+		scope  string
+		result analysis.Result
+	}{
+		{"declaration", resultAt(t, aliased, indexedSumAliasFile, "func Sum(")},
+		{"loop", loopResultAt(t, aliased, indexedSumAliasFile, "func Sum(")},
+	} {
+		if got := describeBound(scope.result); got != boundUnknown {
+			t.Errorf("the aliased %s: bound = %s, want it to stay unknown", scope.scope, got)
 		}
 	}
 }

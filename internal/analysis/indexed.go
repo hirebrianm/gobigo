@@ -30,7 +30,7 @@ func (a *analyzer) indexedFacts(loop *ast.ForStmt) (indexedShape, bool) {
 	if len(body) != 3 || body[1] != ast.Stmt(loop) {
 		return indexedShape{}, false
 	}
-	accumulator, ok := a.zeroedAccumulator(body[0], declaration, loop)
+	accumulator, ok := a.zeroedPrelude(body[0], declaration, loop)
 	if !ok || !a.resultIsPlainInt(declaration) || !a.returnsAccumulator(body[2], accumulator) {
 		return indexedShape{}, false
 	}
@@ -590,7 +590,7 @@ func (a *analyzer) indexedSumFacts(declaration *ast.FuncDecl) (Dimension, intege
 	if !ok {
 		return Dimension{}, integerCountUp, false
 	}
-	accumulator, ok := a.zeroedAccumulator(body[0], declaration, loop)
+	accumulator, ok := a.zeroedPrelude(body[0], declaration, loop)
 	if !ok || !a.returnsAccumulator(body[2], accumulator) {
 		return Dimension{}, integerCountUp, false
 	}

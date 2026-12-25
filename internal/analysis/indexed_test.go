@@ -47,10 +47,11 @@ func Products(a, b []int) int {
 // and no record of its own.
 func TestIndexedPairStatesItsBoundAndCounts(t *testing.T) {
 	cases := map[string]struct {
-		options    []nestedFixtureOption
-		outer      string
-		inner      string
-		dimensions dimensions
+		options     []nestedFixtureOption
+		outer       string
+		inner       string
+		dimensions  dimensions
+		accumulator string
 	}{
 		"the reference pair": {
 			outer: indexedOuter, inner: indexedInner,
@@ -81,6 +82,15 @@ func TestIndexedPairStatesItsBoundAndCounts(t *testing.T) {
 			outer:      "for i := 0; len(a) > i; i++ {",
 			inner:      "for j := 0; len(b) > j; j++ {",
 			dimensions: dimensions{"a", "b", "n", "m"},
+		},
+		// The accumulator's own prelude is the one spelling this rule adds: a bare
+		// `var total int`, whose fixed-width storage the language starts at zero.
+		"the accumulator declared as a bare var": {
+			options:     []nestedFixtureOption{replace("total := 0", "var total int")},
+			outer:       indexedOuter,
+			inner:       indexedInner,
+			dimensions:  dimensions{"a", "b", "n", "m"},
+			accumulator: "var total int",
 		},
 	}
 
@@ -130,7 +140,11 @@ func TestIndexedPairStatesItsBoundAndCounts(t *testing.T) {
 
 			// The accumulator keeps its own local bound and no record, so nothing about
 			// the pair leaks onto a statement the proof does not describe.
-			for _, anchor := range []string{"total := 0", "return total"} {
+			accumulator := testCase.accumulator
+			if accumulator == "" {
+				accumulator = "total := 0"
+			}
+			for _, anchor := range []string{accumulator, "return total"} {
 				if result := resultAt(t, report, src, anchor); result.Indexed != nil {
 					t.Errorf("%s carries the pair's record", anchor)
 				}
@@ -387,6 +401,16 @@ func TestIndexedPairRefusesOtherShapes(t *testing.T) {
 			replace("a[i] * b[j]", "a[i] + b[j]")),
 		"the accumulator does not start at zero": indexedFixture(
 			replace("total := 0", "total := 1")),
+		// The bare `var total int` prelude is admitted and nothing wider beside it: an
+		// initializer, a grouped declaration and a package that rebinds the predeclared
+		// int each leave the pair unproved.
+		"the accumulator is an initialized var": indexedFixture(
+			replace("total := 0", "var total int = 1")),
+		"the accumulator is a grouped var": indexedFixture(
+			replace("total := 0", "var (total int)")),
+		"the package rebinds the predeclared int": indexedFixture(
+			replace("total := 0", "var total int"),
+			replace("package demo", "package demo\n\ntype int = int32")),
 		"the return hands back something else": indexedFixture(
 			replace("return total", "return len(a)")),
 		"a parameter is a named slice type": indexedFixture(
