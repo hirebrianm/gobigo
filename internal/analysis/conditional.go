@@ -6,7 +6,7 @@ import (
 	"go/types"
 )
 
-// conditionalShape identifies a single guarded increment in a slice range.
+// conditionalShape identifies a single guarded update in a slice range.
 type conditionalShape struct {
 	state     traversal
 	statement *ast.IfStmt
@@ -15,6 +15,10 @@ type conditionalShape struct {
 	// a signed integer parameter rather than the literal zero, so the evidence can
 	// name what the guard actually compares against.
 	thresholdIsParameter bool
+	// addsElement records that the guarded statement adds the guarded element itself
+	// into the local in place of the unit step, so the evidence can name that
+	// addition rather than an increment.
+	addsElement bool
 }
 
 // conditionalFacts checks the body shape before resolving the header.
@@ -58,9 +62,13 @@ func (a *analyzer) conditionalFacts(loop *ast.RangeStmt) (conditionalShape, bool
 	if counter == nil || !isInteger(counter.Type()) || !a.declaredBeforeLoop(counter, &state) {
 		return conditionalShape{}, false
 	}
-	// The step is settled before the update is classified, so a statement the rule
-	// refuses leaves no classification of its own behind.
-	if a.isRangedVariable(incrementExpr, &state) || !a.counterStep(increment, counter) {
+	if a.isRangedVariable(incrementExpr, &state) {
+		return conditionalShape{}, false
+	}
+	adds := a.guardedAddend(statement.Body, counter, &state)
+	// The step is settled before the statement itself is classified, so a shape the
+	// rule refuses leaves no classification of that statement behind.
+	if !adds && !a.counterStep(increment, counter) {
 		return conditionalShape{}, false
 	}
 	if !constantPerExecution(a.classifyStatement(increment)) {
@@ -71,7 +79,23 @@ func (a *analyzer) conditionalFacts(loop *ast.RangeStmt) (conditionalShape, bool
 		statement:            statement,
 		increment:            increment,
 		thresholdIsParameter: parameter,
+		addsElement:          adds,
 	}, true
+}
+
+// guardedAddend reports whether the guarded statement adds the guarded element itself
+// into the local, in place of the unit step.
+//
+// The addend is asked the same question the condition is, and answered by the same
+// match: it has to be the loop's own signed storage at constant cost. That tie is what
+// makes it the very element the guard read — a value header admits that value alone, a
+// keyed header that parameter at that header's own fresh key — so a second slice, an
+// offset index, another local, a negation and any other arithmetic expression are each
+// refused rather than reasoned about. The guard reads once per pass; a keyed addend is
+// a second read of that element and happens only where the guard matched.
+func (a *analyzer) guardedAddend(body *ast.BlockStmt, counter *types.Var, state *traversal) bool {
+	assign, ok := a.addendInto(body, counter)
+	return ok && a.guardedOperand(assign.Rhs[0], state)
 }
 
 // thresholdOperand reports whether one operand of the comparison may take the part the
@@ -96,13 +120,13 @@ func (a *analyzer) thresholdOperand(operand ast.Expr, state *traversal) bool {
 }
 
 // guardedOperand reports whether the operand across from the threshold is the loop's
-// own signed storage, read once per iteration at constant cost.
+// own signed storage, read once per pass at constant cost.
 //
 // A header that binds a value guards that value itself. A header with no value guards
 // one element of the ranged parameter, and only at the header's own fresh key: the
 // parameter and the key are matched by the checker's own objects, so an offset index, a
 // second slice and a key the body reassigns are each refused rather than reasoned
-// about. The body holds nothing but this condition and the guarded increment, whose
+// about. The body holds nothing but this condition and the guarded update, whose
 // destination is a local of its own, so neither the key nor the slice is ever written.
 func (a *analyzer) guardedOperand(operand ast.Expr, state *traversal) bool {
 	if state.loop.Value != nil {
@@ -129,8 +153,7 @@ func (a *analyzer) guardedOperand(operand ast.Expr, state *traversal) bool {
 }
 
 // conditionalRange proves the inclusive time of one range whose body is a single
-// conditional increment, and records the work of the block and of the increment it
-// holds.
+// conditional update, and records the work of the block and of the update it holds.
 //
 // The loop keeps the ordinary shape of a proved range result: the same dimension, the
 // same body count, and a linear inclusive time of the same cause. What the body decides
@@ -145,8 +168,8 @@ func (a *analyzer) conditionalRange(shape conditionalShape) classification {
 	// The block is reached by the walk after the loop, so its result is held in the
 	// memo here and the walk reuses it rather than classifying an if a second way.
 	a.statements[shape.statement] = constant(
-		conditionalStatementEvidence(guardReadsElement, shape.thresholdIsParameter),
-		conditionalStatementReason())
+		conditionalStatementEvidence(guardReadsElement, shape.thresholdIsParameter, shape.addsElement),
+		conditionalStatementReason(shape.addsElement))
 	a.cumulative[shape.statement] = &Cumulative{
 		Loop:       a.nodes[shape.state.loop].Range.Start.Line,
 		Over:       CumulativeConditional,
@@ -167,9 +190,9 @@ func (a *analyzer) conditionalRange(shape conditionalShape) classification {
 		Expression: symbol,
 		Count:      "0 to " + symbol,
 		Certainty:  CertaintyEstablished,
-		Evidence:   conditionalIncrementEvidence(symbol),
+		Evidence:   conditionalUpdateEvidence(symbol, shape.addsElement),
 	}
-	class := linear(conditionalTimeEvidence(symbol), dimension, conditionalTimeReason(symbol))
+	class := linear(conditionalTimeEvidence(symbol), dimension, conditionalTimeReason(symbol, shape.addsElement))
 	class.cause = linearLoopCause
 	class.trips = conditionalTrips(dimension, guardReadsElement)
 	return class
@@ -300,8 +323,18 @@ func integerInfo(typ types.Type) (types.BasicInfo, bool) {
 }
 
 // conditionalTimeReason accounts for a fixed setup and constant work per element.
-func conditionalTimeReason(symbol string) string {
-	return "one setup and " + symbol + " iterations, each with one comparison and at most one increment"
+func conditionalTimeReason(symbol string, addsElement bool) string {
+	return "one setup and " + symbol + " iterations, each with one comparison and at most one " +
+		conditionalUpdateNoun(addsElement)
+}
+
+// conditionalUpdateNoun names the one operation the guard admits, so an addition is
+// never reported as an increment.
+func conditionalUpdateNoun(addsElement bool) string {
+	if addsElement {
+		return "addition"
+	}
+	return "increment"
 }
 
 func conditionalTimeEvidence(symbol string) []string {
@@ -311,14 +344,16 @@ func conditionalTimeEvidence(symbol string) []string {
 	}
 }
 
-func conditionalStatementReason() string {
-	return "one comparison and at most one increment, each costing Θ(1)"
+func conditionalStatementReason(addsElement bool) string {
+	return "one comparison and at most one " + conditionalUpdateNoun(addsElement) + ", each costing Θ(1)"
 }
 
 // conditionalStatementEvidence names the two halves of the guard: what is compared, and
 // the one operation the comparison guards. The threshold is named as written, so a
-// parameter is never reported as the literal zero it is not.
-func conditionalStatementEvidence(guardReadsElement, thresholdIsParameter bool) []string {
+// parameter is never reported as the literal zero it is not, and the guarded operation
+// is named as written, so an addition of the guarded element is never reported as an
+// increment of one.
+func conditionalStatementEvidence(guardReadsElement, thresholdIsParameter, addsElement bool) []string {
 	operand, threshold := "the signed integer range value", "zero"
 	if guardReadsElement {
 		operand = "one element of the ranged slice, read at the loop's own fresh key"
@@ -327,9 +362,13 @@ func conditionalStatementEvidence(guardReadsElement, thresholdIsParameter bool) 
 	if thresholdIsParameter {
 		threshold = "a signed integer parameter of the enclosing declaration"
 	}
+	update := "increments a local fixed-width integer"
+	if addsElement {
+		update = "adds that element into a local fixed-width integer"
+	}
 	return []string{
 		"the condition compares " + operand + " with " + threshold,
-		"the only guarded operation increments a local fixed-width integer",
+		"the only guarded operation " + update,
 	}
 }
 
@@ -337,9 +376,21 @@ func conditionalEvaluationEvidence(symbol string) []string {
 	return []string{"each of the " + symbol + " iterations evaluates the condition once at constant cost"}
 }
 
-func conditionalIncrementEvidence(symbol string) []string {
-	return []string{
-		"only matching elements trigger the constant-time increment",
+// conditionalUpdateEvidence states the span the guarded update runs over. The span is
+// the whole of the data dependence either way, and for an addition it says nothing
+// about the value the local takes: an overflowing sum changes that value and not how
+// often the addition ran.
+func conditionalUpdateEvidence(symbol string, addsElement bool) []string {
+	update := "increment"
+	if addsElement {
+		update = "addition of that element"
+	}
+	evidence := []string{
+		"only matching elements trigger the constant-time " + update,
 		"between zero and " + symbol + " elements can match",
 	}
+	if addsElement {
+		evidence = append(evidence, "the sum may overflow, which changes the local's value and not this count")
+	}
+	return evidence
 }

@@ -298,7 +298,9 @@ Consequences the analyzer must respect:
   never by name, so a local, a package variable, a range variable of the same name, an expression and a call
   are refused, and no figure claims anything about the value that parameter holds. The counter
   must be a local integer declared before the loop, advanced by exactly one in one of the four one-step
-  forms `count++`, `count += 1`, `count = count + 1` or `count = 1 + count`. The usual range header and
+  forms `count++`, `count += 1`, `count = count + 1` or `count = 1 + count`, or taking one addition of the
+  guarded element itself into that same local, as in `total += v` or `total += xs[i]`. The addition states
+  the same records; the local may overflow, which changes its value and not any count. The usual range header and
   declaration checks still apply.
   The range costs `Θ(1 + n)`. The `if` costs `Θ(1)` each time and reports `Evaluations: n (per execution)`
   and `Cumulative time: Θ(n)`. The increment costs `Θ(1)` when reached. It reports

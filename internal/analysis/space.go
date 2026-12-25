@@ -272,7 +272,7 @@ func (a *analyzer) spaceFacts(declaration *ast.FuncDecl) *Space {
 	if space, ok := a.sumFacts(declaration); ok {
 		return space
 	}
-	if space, ok := a.guardedCountSpace(declaration); ok {
+	if space, ok := a.guardedAccumulatorSpace(declaration); ok {
 		return space
 	}
 	if space, ok := a.mapSpace(declaration); ok {
@@ -351,15 +351,17 @@ func (a *analyzer) sumFacts(declaration *ast.FuncDecl) (*Space, bool) {
 	return rangedInputSpace(state.dimension()), true
 }
 
-// guardedCountSpace checks the declaration that counts: a zeroed local, one range whose
-// whole body is a single guarded advance of that local, and a final return of it.
+// guardedAccumulatorSpace checks the declaration that accumulates under a guard: a
+// zeroed local, one range whose whole body is a single guarded update of that local,
+// and a final return of it.
 //
 // The body proof is the conditional time rule's own, so every comparison and every
-// one-step spelling it admits states this record, and no data-dependent figure enters
-// any measure: the guard decides which elements the counter takes, not how much storage
-// the invocation sets aside. The guarded statement still has to advance the very object
-// the prelude zeroed and the return has to hand back that same object.
-func (a *analyzer) guardedCountSpace(declaration *ast.FuncDecl) (*Space, bool) {
+// update it admits — the unit step or one addition of the guarded element — states this
+// record, and no data-dependent figure enters any measure: the guard decides which
+// elements the local takes, not how much storage the invocation sets aside. The guarded
+// statement still has to update the very object the prelude zeroed and the return has
+// to hand back that same object.
+func (a *analyzer) guardedAccumulatorSpace(declaration *ast.FuncDecl) (*Space, bool) {
 	body := declaration.Body
 	if body == nil || len(body.List) != 3 || !a.sumSignature(declaration) {
 		return nil, false

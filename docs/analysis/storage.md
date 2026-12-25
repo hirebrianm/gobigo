@@ -130,6 +130,11 @@ the whole body is the single `if` the
 [guarded increment](loops.md#cumulative-work-per-body-statement) rule proves, and the
 closing return hands back that same local.
 
+That one local is the accumulator either way: it holds a count under the unit step, or a sum under one
+addition of the guarded element, as in `total += v` or `total += xs[i]`, and either form states the
+record below. A sum may wrap, which changes the value it holds and not the one integer of working
+storage it takes.
+
 The guard decides which elements the counter takes and nothing about how much storage
 the invocation sets aside, so one counter and one element at a time suffice. Additional
 and output space stay `Θ(1)`, and counting the existing `n` input elements once gives
@@ -144,9 +149,9 @@ carries a storage measure.
 
 A second parameter, a method, a named or absent result, a named or aliased slice type,
 an unsigned element, a header that names its key without reading the parameter at it, a threshold other than zero, a
-step other than one, an `else` clause, a guard that advances another local, a return of
-another local, and every other near miss of the conditional shape state no storage
-figure. Another rule may still prove a bound for the same declaration.
+step that is neither one nor an addition of the guarded element, an `else` clause, a guard that advances
+another local, a return of another local, and every other near miss of the conditional shape state no
+storage figure. Another rule may still prove a bound for the same declaration.
 
 ## Cumulative allocation for a slice clone
 

@@ -1,6 +1,7 @@
 package analysis_test
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -1145,6 +1146,208 @@ func CountPositive(n []int) int {
 	}
 	if declaration := resultAt(t, report, src, "func CountPositive"); declaration.Time.Dimension.Symbol != "m" {
 		t.Errorf("the declaration states its size as %+v", declaration.Time.Dimension)
+	}
+}
+
+// sumValue and sumKeyed are the guarded sum: the body is the counting shape's own single
+// if, except that the guarded statement adds the guarded element itself into the local
+// instead of advancing it by one.
+const (
+	sumValue = `package demo
+
+func SumPositive(xs []int) int {
+	total := 0
+	for _, v := range xs {
+		if v > 0 {
+			total += v
+		}
+	}
+	return total
+}
+`
+	sumKeyed = `package demo
+
+func SumPositive(xs []int) int {
+	total := 0
+	for i := range xs {
+		if xs[i] > 0 {
+			total += xs[i]
+		}
+	}
+	return total
+}
+`
+)
+
+// aboveThreshold guards either shape against a signed parameter and gives the
+// declaration the parameter that guard needs, so the space shape's one-parameter
+// signature no longer holds either.
+func aboveThreshold(src string) string {
+	src = strings.Replace(src, "> 0 {", "> limit {", 1)
+	return strings.Replace(src, "xs []int) int", "xs []int, limit int) int", 1)
+}
+
+// TestConditionalGuardedAdditionIsProved covers the guarded sum in both headers and
+// against both thresholds.
+//
+// The addition changes what the update does and nothing about what the rule proves: the
+// range keeps Θ(1 + n) and its exact count, the block keeps its exact Θ(n) evaluations,
+// and the update keeps the 0 to n span under O(n), because at most one addition can run
+// per element whatever element it adds. Each row also asks the evidence to name the
+// operation the body holds, so an addition is never reported as an increment.
+func TestConditionalGuardedAdditionIsProved(t *testing.T) {
+	cases := []struct {
+		name          string
+		src           string
+		header, guard string
+		update        string
+		stateStorage  bool
+	}{
+		{"value header", sumValue, "for _, v := range xs {", "if v > 0 {", "total += v", true},
+		{"keyed header", sumKeyed, "for i := range xs {", "if xs[i] > 0 {", "total += xs[i]", true},
+		{"value header, parameter threshold", aboveThreshold(sumValue),
+			"for _, v := range xs {", "if v > limit {", "total += v", false},
+		{"keyed header, parameter threshold", aboveThreshold(sumKeyed),
+			"for i := range xs {", "if xs[i] > limit {", "total += xs[i]", false},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, testCase.src)
+			if report.IllTyped {
+				t.Fatalf("fixture is not well typed: %v", report.TypeErrors)
+			}
+			loop := resultAt(t, report, testCase.src, testCase.header)
+			if !loop.Supported() || loop.Time.Expression != "1 + n" ||
+				loop.Time.Certainty != analysis.CertaintyEstablished {
+				t.Fatalf("the range states %s, want the proved linear bound", describeBound(loop))
+			}
+			if !strings.Contains(loop.Reason, "at most one addition") {
+				t.Errorf("the range's reason %q never names the addition", loop.Reason)
+			}
+			block := resultAt(t, report, testCase.src, testCase.guard)
+			if !block.Supported() || block.Time.Expression != "1" {
+				t.Errorf("the block states %s, want its own Θ(1)", describeBound(block))
+			}
+			if block.Cumulative == nil {
+				t.Fatal("the block carries no cumulative record")
+			}
+			checkConditionalRecord(t, block.Cumulative, analysis.CumulativeConditional, analysis.Theta, "n", "n", loop)
+			if !strings.Contains(strings.Join(block.Time.Evidence, " "),
+				"the only guarded operation adds that element into a local fixed-width integer") {
+				t.Errorf("the block's evidence never names the addition: %v", block.Time.Evidence)
+			}
+			update := resultAt(t, report, testCase.src, testCase.update)
+			if !update.Supported() || update.Time.Expression != "1" {
+				t.Errorf("the update states %s, want its own Θ(1)", describeBound(update))
+			}
+			if update.Cumulative == nil {
+				t.Fatal("the update carries no cumulative record")
+			}
+			checkConditionalRecord(t, update.Cumulative, analysis.CumulativeRange, analysis.BigO, "n", "0 to n", loop)
+			if strings.Contains(strings.Join(update.Cumulative.Evidence, " "), "increment") {
+				t.Errorf("the update's evidence reports an increment: %v", update.Cumulative.Evidence)
+			}
+			declaration := declarationOf(t, report, "SumPositive")
+			if !declaration.Supported() || declaration.Time.Expression != "1 + n" {
+				t.Errorf("the declaration states %s, want the lifted bound", describeBound(declaration))
+			}
+			if !testCase.stateStorage {
+				if declaration.Space != nil {
+					t.Errorf("a second parameter states storage: %+v", *declaration.Space)
+				}
+				return
+			}
+			if declaration.Space == nil || declaration.Space.Total == nil {
+				t.Fatal("the declaration states no total space")
+			}
+			space := *declaration.Space
+			wantMeasure(t, "additional space", space.Additional)
+			wantMeasure(t, "output space", space.Output)
+			if total := *space.Total; total.Kind != analysis.Theta || total.Expression != "1 + n" ||
+				total.Certainty != analysis.CertaintyEstablished || len(total.Assumptions) != 0 ||
+				total.Dimension != loop.Time.Dimension {
+				t.Errorf("total space = %s(%s) at %v with %d assumptions over %+v, want an established "+
+					"Θ(1 + n) in the bound's own size %+v", total.Kind, total.Expression, total.Certainty,
+					len(total.Assumptions), total.Dimension, loop.Time.Dimension)
+			}
+		})
+	}
+}
+
+// sumGuardedPositive is the reference shape's own body written as ordinary Go and run for
+// real, with the additions it performs counted beside the sum it reaches.
+func sumGuardedPositive(xs []int) (total, additions int) {
+	for _, v := range xs {
+		if v > 0 {
+			additions++
+			total += v
+		}
+	}
+	return total, additions
+}
+
+// TestConditionalGuardedAdditionBoundsAnOverflowingSum holds the proved span to a real
+// run, including the input that makes the sum wrap.
+//
+// The span is the whole of the data dependence and the value sits outside it: the two
+// maxima row wraps the local to -2, and the additions stay at the length either way, so
+// neither figure nor the linear bound moves with the value the local takes.
+func TestConditionalGuardedAdditionBoundsAnOverflowingSum(t *testing.T) {
+	cases := []struct {
+		name      string
+		values    []int
+		additions int
+		want      int
+	}{
+		{"nil", nil, 0, 0},
+		{"empty", []int{}, 0, 0},
+		{"one element", []int{7}, 1, 7},
+		{"never positive", []int{-1, 0}, 0, 0},
+		{"two maxima wrap", []int{math.MaxInt, math.MaxInt}, 2, -2},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			total, additions := sumGuardedPositive(testCase.values)
+			if additions != testCase.additions || additions > len(testCase.values) || total != testCase.want {
+				t.Errorf("the run gives %d additions and %d, want the %d and %d the fixture states",
+					additions, total, testCase.additions, testCase.want)
+			}
+		})
+	}
+	report, _ := analyzeSource(t, sumValue)
+	update := resultAt(t, report, sumValue, "total += v")
+	if update.Cumulative == nil || update.Cumulative.Count != "0 to n" {
+		t.Fatalf("the update states %+v, want the same 0 to n span", update.Cumulative)
+	}
+	if !strings.Contains(strings.Join(update.Cumulative.Evidence, " "), "overflow") {
+		t.Errorf("the update's evidence never says the sum may overflow: %v", update.Cumulative.Evidence)
+	}
+}
+
+// TestConditionalGuardedAdditionRefusals keeps the near misses of the addition honest.
+//
+// Every fixture is well-typed Go with nothing for the checker to report, so each refusal
+// is the rule's alone, and each leaves the file with no growing bound and no cumulative
+// record.
+func TestConditionalGuardedAdditionRefusals(t *testing.T) {
+	cases := map[string]string{
+		"the key as the addend":         "package demo\n\nfunc SumPositive(xs []int) int { total := 0; for i := range xs { if xs[i] > 0 { total += i } }; return total }",
+		"an offset index in the addend": strings.Replace(sumKeyed, "total += xs[i]", "total += xs[i+1]", 1),
+		"another slice in the addend":   "package demo\n\nfunc SumPositive(xs []int, ys []int) int { total := 0; for i := range xs { if xs[i] > 0 { total += ys[i] } }; return total }",
+		"a scaled addend":               strings.Replace(sumValue, "total += v", "total += v*2", 1),
+		"a negated addend":              strings.Replace(sumValue, "total += v", "total += -v", 1),
+		"the key as the destination":    "package demo\n\nfunc SumPositive(xs []int) int { total := 0; for i := range xs { if xs[i] > 0 { i += xs[i] } }; return total }",
+		"an unsigned element":           "package demo\n\nfunc SumPositive(values []uint) uint { total := uint(0); for _, v := range values { if v > 0 { total += v } }; return total }",
+		"another local as the addend":   "package demo\n\nfunc SumPositive(xs []int) int { total := 0; other := 0; for _, v := range xs { if v > 0 { total += other } }; return total }",
+	}
+	for name, src := range cases {
+		t.Run(name, func(t *testing.T) {
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped {
+				t.Fatalf("refusal fixture is not well typed: %v", report.TypeErrors)
+			}
+			checkUnproved(t, report)
+		})
 	}
 }
 

@@ -29,8 +29,13 @@ That storage is either the fresh signed integer value a value header binds, or o
 parameter read at the header's own fresh nonblank key when the header binds no value, in which case
 the range's own count states why that read stays in bounds. An offset index, a second slice and a key
 the body reassigns are refused.
-The only guarded statement must advance a local integer counter declared before the loop by exactly
-one, written `count++`, `count += 1`, `count = count + 1` or `count = 1 + count`.
+The only guarded statement must update a local integer declared before the loop, either by advancing
+a counter by exactly one — `count++`, `count += 1`, `count = count + 1` or `count = 1 + count` — or by
+adding the guarded element itself into that same local, `total += v` under a value header and
+`total += xs[i]` under a keyed one. The addend is matched by the guard's own object checks, so
+another local, a second slice, an offset index, a negation and any other arithmetic expression are
+refused. Every pass compares once, and a keyed sum reads its element a second time only where the
+guard matched. The local can overflow, which changes its value and not any of these counts.
 
 Save this example as `count_above.go`.
 
