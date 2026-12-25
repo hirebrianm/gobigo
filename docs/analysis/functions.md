@@ -229,6 +229,50 @@ Under both headers the count is a positive integer literal and nothing else. A z
 count, a named constant, a negative or a dynamic bound, and a count too large for
 `int` each admit no proof, and the declaration stays unknown.
 
+#### Scans accumulated over a slice
+
+The pass count may come from a slice rather than a literal. Add this function beside
+`sum` above.
+
+```go
+func Work(rounds, values []int) int {
+    total := 0
+    for range rounds {
+        total += sum(values)
+    }
+    return total
+}
+```
+
+For `n = len(rounds)` and `m = len(values)`, each of the `n` iterations makes one
+call that traverses `m` elements once or twice, so the loop and the declaration both
+take **Θ(1 + n·(m + 1))**, while the call and the addition alone take **Θ(1 + m)**
+per execution. A zero `rounds` pays only the constant setup, and an empty `values`
+still pays one call per iteration — the `+ 1` beside `m` is exactly that. Every
+record keeps the one call an iteration makes apart from the traversals that call
+completes.
+
+The declaration must be a non-generic free function with two distinct named `[]int`
+parameters in this order and one unnamed `int` result. The header must be a bare
+range over the first parameter, and the body must be exactly one `+=` of one direct
+call to a proved scan helper — one pass or two — over the second parameter. The
+accumulator may be written `total := 0` or `var total int` ahead of the loop, and
+the declaration returns it unchanged.
+
+Each iteration hands `values` to the helper as a copy of one slice descriptor, which
+fixes the length it traverses, so that length holds across iterations even where the
+two parameters share backing storage or the helper stores into its elements. Nothing
+in the record claims the elements are left as they were.
+
+Scanning the range's own slice, ranging over the scanned slice, keeping a range key,
+an addend beyond the bare call, another statement in the body, rewriting either
+descriptor before the loop, a conditional or forwarding helper, a call through a
+package variable that holds the helper, a method and a named result each leave the
+declaration unknown. When the parameters are themselves named `n` or `m`, the pair
+takes the first two symbols in `n, m, p, q` that differ from both parameter names,
+and every record states a size with the symbol the pair assigned it. The helper may
+sit in a sibling file of the same package, as in the forwarding rules above.
+
 ### Two modeled standard operations
 
 **A modeled operation of an unloaded import is conditional.** Save this example as `bits.go`.

@@ -564,3 +564,316 @@ func TestForwardedScanNeedsValidCaller(t *testing.T) {
 		}
 	}
 }
+
+// The scan loop composition: a bare range over the caller's first slice parameter,
+// one proved scan of the second parameter added into a zeroed local per iteration,
+// and that local returned. The declaration and the loop carry the product of the two
+// sizes; the call and the addition alone are linear in the scanned size.
+
+// scanLoopProduct and scanLoopScanned are how describeBound renders the composition's
+// two bounds over the default parameter names rounds and values.
+const (
+	scanLoopProduct = "Θ(1 + n·(m + 1))/established"
+	scanLoopScanned = "Θ(1 + m)/established"
+)
+
+// scanLoopSource spells the composition over one pair of parameter names, one helper
+// and either accepted spelling of the zeroed local.
+func scanLoopSource(rounds, values, callee, prelude string) string {
+	return "func Work(" + rounds + ", " + values + " []int) int {\n\t" + prelude +
+		"\n\tfor range " + rounds + " {\n\t\tcount += " + callee + "(" + values + ")\n\t}\n\treturn count\n}"
+}
+
+// TestScanLoop covers the positive core over both proved helpers and both spellings
+// of the zeroed local. The declaration and the loop take the product bound in the two
+// sizes, the call and the addition are linear in the scanned size alone, all four
+// records keep the one call an iteration makes apart from the traversals that call
+// completes, and the record states the descriptor fact and the length stability even
+// where the two parameters share backing storage.
+func TestScanLoop(t *testing.T) {
+	for _, tc := range []struct{ name, helper, callee, prelude, traversal string }{
+		{"one pass", scanSum, "total", "count := 0", "one linear traversal"},
+		{"one pass, var local", scanSum, "total", "var count int", "one linear traversal"},
+		{"two passes", scanTwice, "twice", "count := 0", "two full"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := "package demo\n\n" + tc.helper + "\n\n" +
+				scanLoopSource("rounds", "values", tc.callee, tc.prelude) + "\n"
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped {
+				t.Fatalf("invalid fixture: %v", report.TypeErrors)
+			}
+			declared := declarationOf(t, report, "Work")
+			if declared.Time.Growth != analysis.GrowthNestedRanges {
+				t.Errorf("Work growth = %v, want GrowthNestedRanges", declared.Time.Growth)
+			}
+			wantOuter := analysis.Dimension{Name: "rounds", Symbol: "n", Definition: "n = len(rounds)"}
+			wantInner := analysis.Dimension{Name: "values", Symbol: "m", Definition: "m = len(values)"}
+			if declared.Time.Dimension != wantOuter || declared.Time.InnerDimension != wantInner {
+				t.Errorf("Work dimensions = %+v and %+v, want %+v and %+v",
+					declared.Time.Dimension, declared.Time.InnerDimension, wantOuter, wantInner)
+			}
+			loop := onlyResultAt(t, report, src, "for range rounds", analysis.TargetStatement, "")
+			call := onlyResultAt(t, report, src, tc.callee+"(values)", analysis.TargetExpression, "")
+			addition := onlyResultAt(t, report, src, "count += "+tc.callee+"(values)", analysis.TargetStatement, "")
+			// Every record states its bound in the size the pair assigned it, and keeps
+			// the one call an iteration makes apart from the traversals that call makes.
+			for _, scope := range []struct {
+				name      string
+				result    analysis.Result
+				bound     string
+				dimension analysis.Dimension
+			}{
+				{"the declaration", declared, scanLoopProduct, wantOuter},
+				{"the loop", loop, scanLoopProduct, wantOuter},
+				{"the call", call, scanLoopScanned, wantInner},
+				{"the addition", addition, scanLoopScanned, wantInner},
+			} {
+				if got := describeBound(scope.result); got != scope.bound {
+					t.Errorf("%s is %s, want %s\n  reason: %s", scope.name, got, scope.bound, scope.result.Reason)
+				}
+				if scope.result.Time.Dimension != scope.dimension {
+					t.Errorf("%s is stated in %+v, want %+v", scope.name, scope.result.Time.Dimension, scope.dimension)
+				}
+				if !strings.Contains(scope.result.Reason, tc.traversal) {
+					t.Errorf("%s does not state the traversals one call makes: %s", scope.name, scope.result.Reason)
+				}
+				if !containsEvidence(scope.result.Time.Evidence, tc.traversal) {
+					t.Errorf("%s lacks the traversal fact: %v", scope.name, scope.result.Time.Evidence)
+				}
+			}
+			if !containsEvidence(call.Time.Evidence, "preserves its length") {
+				t.Errorf("the call lacks the descriptor fact: %v", call.Time.Evidence)
+			}
+			if !containsEvidence(loop.Time.Evidence, "overlapping backing storage") {
+				t.Errorf("the loop lacks the length stability fact: %v", loop.Time.Evidence)
+			}
+			if !containsEvidence(loop.Time.Evidence, "still pays one call per iteration") {
+				t.Errorf("the loop lacks the empty-scanned fact: %v", loop.Time.Evidence)
+			}
+			if !containsEvidence(declared.Time.Evidence, "runs no iterations") {
+				t.Errorf("the declaration lacks the empty-ranged fact: %v", declared.Time.Evidence)
+			}
+			if carriesAForeignFact(declared) || carriesAForeignFact(loop) {
+				t.Error("the declaration or the loop carries a count, a storage measure or an advice record")
+			}
+			for _, clause := range append([]string{declared.Reason, loop.Reason}, loop.Time.Evidence...) {
+				if strings.Contains(clause, "items") {
+					t.Errorf("the helper's own spelling appears in the caller's record: %q", clause)
+				}
+			}
+		})
+	}
+}
+
+// TestScanLoopSymbolCollisions keeps the symbols consistent when the parameters
+// themselves are named n or m: the pair takes the collision-safe symbols, and the
+// per-execution records state the scanned size with the very symbol the pair
+// assigned it, never the letter the pair gave the ranged size.
+func TestScanLoopSymbolCollisions(t *testing.T) {
+	for _, tc := range []struct {
+		name, rounds, values string
+		expression           string
+		outer, inner         analysis.Dimension
+	}{
+		{
+			name: "the ranged parameter is named n", rounds: "n", values: "values",
+			expression: "1 + m·(p + 1)",
+			outer:      analysis.Dimension{Name: "n", Symbol: "m", Definition: "m = len(n)"},
+			inner:      analysis.Dimension{Name: "values", Symbol: "p", Definition: "p = len(values)"},
+		},
+		{
+			name: "the scanned parameter is named m", rounds: "rounds", values: "m",
+			expression: "1 + n·(p + 1)",
+			outer:      analysis.Dimension{Name: "rounds", Symbol: "n", Definition: "n = len(rounds)"},
+			inner:      analysis.Dimension{Name: "m", Symbol: "p", Definition: "p = len(m)"},
+		},
+		{
+			name: "both parameters are named", rounds: "n", values: "m",
+			expression: "1 + p·(q + 1)",
+			outer:      analysis.Dimension{Name: "n", Symbol: "p", Definition: "p = len(n)"},
+			inner:      analysis.Dimension{Name: "m", Symbol: "q", Definition: "q = len(m)"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := "package demo\n\n" + scanSum + "\n\n" +
+				scanLoopSource(tc.rounds, tc.values, "total", "count := 0") + "\n"
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped {
+				t.Fatalf("invalid fixture: %v", report.TypeErrors)
+			}
+			declared := declarationOf(t, report, "Work")
+			if got := describeBound(declared); got != "Θ("+tc.expression+")/established" {
+				t.Errorf("Work is %s, want Θ(%s)/established\n  reason: %s",
+					got, tc.expression, declared.Reason)
+			}
+			if declared.Time.Dimension != tc.outer || declared.Time.InnerDimension != tc.inner {
+				t.Errorf("Work dimensions = %+v and %+v, want %+v and %+v",
+					declared.Time.Dimension, declared.Time.InnerDimension, tc.outer, tc.inner)
+			}
+			called := onlyResultAt(t, report, src, "total("+tc.values+")", analysis.TargetExpression, "")
+			if called.Time.Dimension != tc.inner {
+				t.Errorf("the call is stated in %+v, want the pair's inner size %+v",
+					called.Time.Dimension, tc.inner)
+			}
+		})
+	}
+}
+
+// TestScanLoopSeparateLocals checks the accumulator is this declaration's own: two
+// declarations each zero their own local of the same name, and both take the proof
+// without sharing anything with the other.
+func TestScanLoopSeparateLocals(t *testing.T) {
+	caller := scanLoopSource("rounds", "values", "total", "count := 0")
+	src := "package demo\n\n" + scanSum + "\n\n" + caller + "\n\n" +
+		strings.Replace(caller, "Work", "Again", 1) + "\n"
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("invalid fixture: %v", report.TypeErrors)
+	}
+	for _, name := range []string{"Work", "Again"} {
+		declared := declarationOf(t, report, name)
+		if got := describeBound(declared); got != scanLoopProduct {
+			t.Errorf("%s is %s, want %s\n  reason: %s", name, got, scanLoopProduct, declared.Reason)
+		}
+	}
+}
+
+// TestScanLoopAcrossFiles resolves the helper from a sibling file of the same
+// selection, in either input order, and keeps the default single-file mode honest:
+// without the helper in the file, the composition stays unknown.
+func TestScanLoopAcrossFiles(t *testing.T) {
+	caller := scanLoopSource("rounds", "values", "total", "count := 0")
+	for _, layout := range [][]source.Snapshot{
+		{packageInput("a.go", scanSum), packageInput("b.go", caller)},
+		{packageInput("a.go", caller), packageInput("b.go", scanSum)},
+	} {
+		files, set := syntax.DiscoverTogether(layout)
+		reports := packageReports(t, files, set)
+		var found bool
+		for _, report := range reports {
+			for _, result := range report.Results {
+				if result.Kind == analysis.TargetFunction && result.Name == "Work" {
+					found = true
+					if got := describeBound(result); got != scanLoopProduct {
+						t.Errorf("Work is %s, want %s\n  reason: %s", got, scanLoopProduct, result.Reason)
+					}
+				}
+			}
+		}
+		if !found {
+			t.Error("the caller was not classified")
+		}
+	}
+	isolated, err := analysis.Analyze(syntax.Discover([]source.Snapshot{packageInput("caller.go", caller)})[0])
+	if err != nil {
+		t.Fatalf("Analyze: %v", err)
+	}
+	if got := describeBound(declarationOf(t, isolated, "Work")); got != boundUnknown {
+		t.Errorf("the isolated caller is %s, want unknown", got)
+	}
+}
+
+// TestScanLoopThroughVariable refuses a call the checker resolves to a package
+// variable rather than to a proved function. The variable holds the proved helper,
+// but the composition reads the variable's own object, so neither the declaration nor
+// the call nor the addition gains any bound from the function it holds.
+func TestScanLoopThroughVariable(t *testing.T) {
+	src := "package p\n\n" + scanSum + "\n\nvar run = total\n\n" +
+		scanLoopSource("rounds", "values", "run", "count := 0") + "\n"
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("invalid fixture: %v", report.TypeErrors)
+	}
+	declared := declarationOf(t, report, "Work")
+	if got := describeBound(declared); got != boundUnknown {
+		t.Errorf("Work is %s, want unknown\n  reason: %s", got, declared.Reason)
+	}
+	call := onlyResultAt(t, report, src, "run(values)", analysis.TargetExpression, "")
+	addition := onlyResultAt(t, report, src, "count += run(values)", analysis.TargetStatement, "")
+	if call.Time.Supported() || addition.Time.Supported() {
+		t.Errorf("the refused call is %s and its addition is %s, want both unknown",
+			describeBound(call), describeBound(addition))
+	}
+}
+
+// TestScanLoopRefusals keeps the admission narrow: only the one shape earns the
+// product bound, and every near miss leaves the declaration at the ordinary unknown.
+func TestScanLoopRefusals(t *testing.T) {
+	for _, tc := range []struct{ name, helper, caller string }{
+		{
+			name: "the scanned argument is the range's own slice",
+			caller: "func Work(rounds, values []int) int { count := 0; for range rounds { " +
+				"count += total(rounds) }; return count }",
+		},
+		{
+			name: "the range is over the scanned slice",
+			caller: "func Work(rounds, values []int) int { count := 0; for range values { " +
+				"count += total(rounds) }; return count }",
+		},
+		{
+			name: "the range keeps a key",
+			caller: "func Work(rounds, values []int) int { count := 0; for _ = range rounds { " +
+				"count += total(values) }; return count }",
+		},
+		{
+			name: "the loop body does more than the one addition",
+			caller: "func Work(rounds, values []int) int { count := 0; for range rounds { " +
+				"count += total(values); count++ }; return count }",
+		},
+		{
+			name: "the addend is more than the bare call",
+			caller: "func Work(rounds, values []int) int { count := 0; for range rounds { " +
+				"count += total(values) + 1 }; return count }",
+		},
+		{
+			name: "the descriptor is rewritten before the loop",
+			caller: "func Work(rounds, values []int) int { count := 0; values = values[1:]; " +
+				"for range rounds { count += total(values) }; return count }",
+		},
+		{
+			name: "the helper's cost is only conditional",
+			helper: "func total(items []int) int { s := 0; for i := 0; i < len(items); i++ { " +
+				"s += items[i] }; return s }",
+			caller: "func Work(rounds, values []int) int { count := 0; for range rounds { " +
+				"count += total(values) }; return count }",
+		},
+		{
+			name:   "the helper only forwards",
+			helper: scanSum + "\nfunc wrap(items []int) int { return total(items) }",
+			caller: "func Work(rounds, values []int) int { count := 0; for range rounds { " +
+				"count += wrap(values) }; return count }",
+		},
+		{
+			name: "the caller is a method",
+			caller: "type box struct{ xs []int }\nfunc (b box) Work(rounds, values []int) int { " +
+				"count := 0; for range rounds { count += total(values) }; return count }",
+		},
+		{
+			name: "the result is named",
+			caller: "func Work(rounds, values []int) (count int) { count = 0; for range rounds { " +
+				"count += total(values) }; return count }",
+		},
+		{
+			name: "one slice serves both roles",
+			caller: "func Work(xs []int) int { count := 0; for range xs { " +
+				"count += total(xs) }; return count }",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			helper := tc.helper
+			if helper == "" {
+				helper = scanSum
+			}
+			src := "package p\n" + helper + "\n" + tc.caller + "\n"
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped {
+				t.Fatalf("invalid fixture: %v", report.TypeErrors)
+			}
+			declared := declarationOf(t, report, "Work")
+			if got := describeBound(declared); got != boundUnknown {
+				t.Errorf("Work is %s, want unknown\n  reason: %s", got, declared.Reason)
+			}
+		})
+	}
+}

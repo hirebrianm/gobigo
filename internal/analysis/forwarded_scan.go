@@ -124,7 +124,7 @@ func (a *analyzer) composeForwardedScan(declaration *ast.FuncDecl) (classificati
 		if !ok {
 			return classification{}, false
 		}
-		class := a.forwardedScanClass(callee.Name(), parameter, passes)
+		class := a.forwardedScanClass(callee.Name(), scanDimension(parameter), passes)
 		// The walk visits the return and call after the declaration.
 		a.statements[closing] = class
 		a.expressions[call] = class
@@ -139,43 +139,56 @@ func (a *analyzer) composeForwardedScan(declaration *ast.FuncDecl) (classificati
 func (a *analyzer) forwardedScanCall(declaration *ast.FuncDecl,
 	call *ast.CallExpr,
 ) (*types.Func, *types.Var, int, bool) {
-	if len(call.Args) != 1 || call.Ellipsis.IsValid() {
-		return nil, nil, 0, false
-	}
-	ident, ok := call.Fun.(*ast.Ident)
-	if !ok {
-		return nil, nil, 0, false
-	}
-	callee, ok := a.evidence.object(ident).(*types.Func)
-	if !ok {
-		return nil, nil, 0, false
-	}
-	passes := a.scanHelpers[callee]
-	if passes == 0 {
-		return nil, nil, 0, false
-	}
 	caller, parameter, ok := a.scanDeclaration(declaration)
+	if !ok {
+		return nil, nil, 0, false
+	}
+	callee, passes, ok := a.scanHelperCall(declaration, call, parameter)
 	if !ok || caller == callee {
 		return nil, nil, 0, false
 	}
+	return callee, parameter, passes, true
+}
+
+// scanHelperCall checks one direct call to a proved scan helper whose one
+// argument denotes the given parameter of the caller, unchanged, and reports the
+// helper and how many complete traversals it proved. The helper was held to the
+// signature func([]int) int when it was indexed, so its one parameter is the
+// storage the argument has to match by identity and type.
+func (a *analyzer) scanHelperCall(declaration *ast.FuncDecl,
+	call *ast.CallExpr, parameter *types.Var,
+) (*types.Func, int, bool) {
+	if len(call.Args) != 1 || call.Ellipsis.IsValid() {
+		return nil, 0, false
+	}
+	ident, ok := call.Fun.(*ast.Ident)
+	if !ok {
+		return nil, 0, false
+	}
+	callee, ok := a.evidence.object(ident).(*types.Func)
+	if !ok {
+		return nil, 0, false
+	}
+	passes := a.scanHelpers[callee]
+	if passes == 0 {
+		return nil, 0, false
+	}
 	argument, ok := call.Args[0].(*ast.Ident)
 	if !ok {
-		return nil, nil, 0, false
+		return nil, 0, false
 	}
 	passed, ok := a.evidence.object(argument).(*types.Var)
 	if !ok || passed != parameter {
-		return nil, nil, 0, false
+		return nil, 0, false
 	}
-	// The helper was held to the same signature when it was indexed, so its one
-	// parameter is the storage the caller's argument has to match.
 	helper := callee.Signature().Params()
 	if helper.Len() != 1 || !types.Identical(parameter.Type(), helper.At(0).Type()) {
-		return nil, nil, 0, false
+		return nil, 0, false
 	}
 	if a.declarationHasProblems(declaration) {
-		return nil, nil, 0, false
+		return nil, 0, false
 	}
-	return callee, parameter, passes, true
+	return callee, passes, true
 }
 
 // A positive, fixed number of complete scans preserves linear growth. A zero bound
@@ -222,7 +235,7 @@ func (a *analyzer) composeRepeatedScan(declaration *ast.FuncDecl) (classificatio
 		return classification{}, false
 	}
 	name := callee.Name()
-	callClass := a.forwardedScanClass(name, parameter, passes)
+	callClass := a.forwardedScanClass(name, scanDimension(parameter), passes)
 	dimension := callClass.bound.Dimension
 	iterations := strconv.FormatUint(header.count, 10)
 	scanned := name + " scans the entire slice " + parameter.Name() + " once"
@@ -261,6 +274,126 @@ func (a *analyzer) composeRepeatedScan(declaration *ast.FuncDecl) (classificatio
 	a.statements[assign] = assignmentClass
 	a.expressions[call] = callClass
 	return declarationClass, true
+}
+
+// composeScanLoop admits a declaration that zeroes a local, ranges bare over the
+// first of its two distinct slice parameters, adds one proved scan of the second
+// parameter into that local once per iteration, and returns that local. Each
+// iteration makes one direct call, so the invocation costs the fixed setup plus one
+// call plus one addition per iteration the range counts.
+//
+// The two sizes travel in the collision-safe symbols NestedSymbols assigns to the
+// pair, so a parameter named n or m never borrows the other size's letter, and every
+// scope states a size with the letter the pair assigned it. The scanned length is
+// stable across iterations, since each call copies one slice descriptor and nothing
+// in the body rewrites either parameter.
+func (a *analyzer) composeScanLoop(declaration *ast.FuncDecl) (classification, bool) {
+	body := declaration.Body
+	if body == nil || declaration.Recv != nil || len(body.List) != 3 {
+		return classification{}, false
+	}
+	if a.declarationHasProblems(declaration) || !a.resultIsPlainInt(declaration) {
+		return classification{}, false
+	}
+	rounds, values, ok := a.indexedSlices(declaration)
+	if !ok || rounds == values {
+		return classification{}, false
+	}
+	accumulator, ok := a.zeroedPrelude(body.List[0], declaration, body.List[1])
+	if !ok || !a.returnsAccumulator(body.List[2], accumulator) {
+		return classification{}, false
+	}
+	loop, ok := body.List[1].(*ast.RangeStmt)
+	if !ok || !a.lifetimeHeader(loop, rounds) {
+		return classification{}, false
+	}
+	assign, ok := a.addendInto(loop.Body, accumulator)
+	if !ok {
+		return classification{}, false
+	}
+	call, ok := assign.Rhs[0].(*ast.CallExpr)
+	if !ok {
+		return classification{}, false
+	}
+	callee, passes, ok := a.scanHelperCall(declaration, call, values)
+	if !ok {
+		return classification{}, false
+	}
+	if !constantPerExecution(a.classifyStatement(body.List[0])) ||
+		!constantPerExecution(a.classifyStatement(body.List[2])) {
+		return classification{}, false
+	}
+	symbols := NestedSymbols(rounds.Name(), values.Name())
+	outer := nestedDimension(rounds, symbols[0])
+	inner := nestedDimension(values, symbols[1])
+	name := callee.Name()
+	callClass := a.forwardedScanClass(name, inner, passes)
+	iteration := scanLoopIteration(name, passes)
+	additionClass := linear([]string{
+		forwardedScanEvidence(name, passes),
+		"adding the result to the accumulator takes constant time",
+	}, inner, "one execution includes "+iteration)
+	loopClass := nestedRanges(scanLoopEvidence(values.Name(), outer, inner, iteration),
+		outer, inner, scanLoopReason(outer, inner, iteration))
+	declarationClass := nestedRanges(scanLoopDeclarationEvidence(outer, inner, iteration),
+		outer, inner, scanLoopDeclarationReason(outer, inner, iteration))
+	// The walk reaches the loop and its body after this rule has run, and the range
+	// rule would find a body whose scan is not constant per iteration, so it would
+	// report no bound at all. Record the loop and the addition here, before that
+	// walk; the walk keeps them, and the call keeps the forwarded scan's own class.
+	a.statements[loop] = loopClass
+	a.statements[assign] = additionClass
+	a.expressions[call] = callClass
+	return declarationClass, true
+}
+
+// scanLoopIteration states what one iteration of the range performs: one call to the
+// helper, whose traversals the shared clause names, and one fixed-width addition.
+func scanLoopIteration(name string, passes int) string {
+	return "one call to " + name + " that " + forwardedScanPasses(passes) +
+		" and one fixed-width addition"
+}
+
+// scanLoopEvidence states what the range performs per iteration and why the product
+// of the two sizes bounds the whole loop.
+func scanLoopEvidence(values string, outer, inner Dimension, iteration string) []string {
+	return []string{
+		"the header is a bare range over the caller's own slice parameter, which copies one slice " +
+			"descriptor and fixes the count " + outer.Symbol + " of iterations it runs at range entry",
+		"each iteration makes " + iteration,
+		"each iteration passes the caller's slice " + values + " on as a copy of one slice descriptor, " +
+			"which fixes the length " + inner.Symbol + " it traverses; a helper may still store into its " +
+			"elements, and overlapping backing storage and element writes leave both lengths unchanged",
+		"the loop control and the addition take constant time per iteration, and a call pays its setup " +
+			"even when " + inner.Symbol + " is zero, so an empty " + values + " still pays one call per iteration",
+	}
+}
+
+// scanLoopReason states the loop's inclusive bound in the two sizes the pair assigns.
+func scanLoopReason(outer, inner Dimension, iteration string) string {
+	return "the loop pays its setup once and, in each of the " + outer.Symbol + " iterations the range " +
+		"counts, performs " + iteration + ", so the inclusive cost is Θ(" +
+		NestedExpression(outer.Symbol, inner.Symbol) + ") where " + outer.Definition +
+		" and " + inner.Definition
+}
+
+// scanLoopDeclarationEvidence states why the loop's bound covers the whole invocation.
+func scanLoopDeclarationEvidence(outer, inner Dimension, iteration string) []string {
+	return []string{
+		"the declaration carries no reported problem, reaches the loop exactly once, and the zeroed " +
+			"accumulator and the return of it are established constant-time work",
+		"the loop's own bound accounts for the whole of the growth: " + iteration + " per iteration",
+		outer.Definition + " and " + inner.Definition + " belong to two distinct slice parameters, so the " +
+			"two lengths are independent even where the parameters share backing storage",
+		"an empty " + outer.Name + " runs no iterations and the declaration still pays its constant setup",
+	}
+}
+
+// scanLoopDeclarationReason states the invocation bound in the two sizes.
+func scanLoopDeclarationReason(outer, inner Dimension, iteration string) string {
+	return "each invocation reaches the loop once with " + outer.Definition + " and " + inner.Definition +
+		" unchanged, performs " + iteration + " per iteration the range counts, and adds only " +
+		"constant work to Θ(" + NestedExpression(outer.Symbol, inner.Symbol) + ")"
 }
 
 // repeatedScanHeader is one fixed, positive pass count read from a repeated scan's
@@ -358,25 +491,27 @@ func (header repeatedScanHeader) evidence(name, parameter, iterations string, pa
 }
 
 // forwardedScanClass states one forwarded scan's cost in the caller's own size:
-// the slice parameter as one fresh size symbol. A helper proved over two passes keeps
-// that bound and differs only in the clauses naming its traversals.
-func (a *analyzer) forwardedScanClass(name string, parameter *types.Var, passes int) classification {
-	symbol := dimensionSymbolFor(parameter.Name())
-	dimension := Dimension{
-		Name:       parameter.Name(),
-		Symbol:     symbol,
-		Definition: symbol + " = len(" + parameter.Name() + ")",
-	}
+// the dimension the scanned slice parameter's size is stated in. A helper proved
+// over two passes keeps that bound and differs only in the clauses naming its
+// traversals.
+func (a *analyzer) forwardedScanClass(name string, dimension Dimension, passes int) classification {
 	evidence := []string{
 		"the call resolves to " + name + " in " + a.calleeScope(),
-		"the argument " + parameter.Name() + " is the caller's own slice parameter, and passing it copies " +
+		"the argument " + dimension.Name + " is the caller's own slice parameter, and passing it copies " +
 			"one slice descriptor and preserves its length",
 		forwardedScanEvidence(name, passes),
 	}
-	reason := "the invocation forwards " + parameter.Name() + " to " + name + ", which " +
+	reason := "the invocation forwards " + dimension.Name + " to " + name + ", which " +
 		forwardedScanPasses(passes) + ", so the whole call costs Θ(1 + " + dimension.Symbol +
 		") where " + dimension.Definition
 	return linear(evidence, dimension, reason)
+}
+
+// scanDimension states the size one scan of a slice parameter grows in: the
+// parameter's length, in the symbol a single size is written in, which yields when
+// the source already uses that symbol for the parameter itself.
+func scanDimension(parameter *types.Var) Dimension {
+	return nestedDimension(parameter, dimensionSymbolFor(parameter.Name()))
 }
 
 // forwardedScanEvidence and forwardedScanPasses name the traversals one call to the
