@@ -973,6 +973,7 @@ func TestCompareProtectProven(t *testing.T) {
 	revision(t, root, "replaced.json", "demo.go", compareMixedReplaced)
 	revision(t, root, "opaque.json", "demo.go", pkgOpaque)
 	revision(t, root, "opaque-again.json", "demo.go", pkgOpaque)
+	revision(t, root, "constant.json", "demo.go", compareDropped)
 	before := snapshotTree(t, root)
 
 	// The three undecided declarations keep the plain comparison inconclusive,
@@ -1057,6 +1058,34 @@ func TestCompareProtectProven(t *testing.T) {
 				"0 of 0 baseline proofs retained, 0 lost",
 				"The older report proved no unique whole declaration, so there is nothing to protect.",
 				"1 incomplete",
+				"outcome: inconclusive",
+			},
+		},
+		{
+			// A proved violation outranks the absence of any proof to protect,
+			// which is the priority docs/check.md states for a baseline that
+			// proved nothing.
+			name: "a new violation outranks no baseline proof",
+			args: []string{"compare", "--protect-proven", "opaque.json", "before.json"},
+			want: checkNeedsImprovement,
+			wants: []string{
+				"demo.go: func Sum, line - → line",
+				"new violation, absent → over/linear",
+				"1 new over budget",
+				"0 of 0 baseline proofs retained, 0 lost",
+				"The older report proved no unique whole declaration, so there is nothing to protect.",
+				"outcome: new violations",
+			},
+		},
+		{
+			// A new within is no violation, so nothing outranks the missing
+			// proof and the run stays inconclusive.
+			name: "no baseline proof and a new within stay inconclusive",
+			args: []string{"compare", "--protect-proven", "opaque.json", "constant.json"},
+			want: checkInconclusive,
+			wants: []string{
+				"0 of 0 baseline proofs retained, 0 lost",
+				"0 new over budget",
 				"outcome: inconclusive",
 			},
 		},
