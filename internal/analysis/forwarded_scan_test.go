@@ -584,21 +584,46 @@ func scanLoopSource(rounds, values, callee, prelude string) string {
 		"\n\tfor range " + rounds + " {\n\t\tcount += " + callee + "(" + values + ")\n\t}\n\treturn count\n}"
 }
 
+// scanLoopRoundTypes declares the named slice and the alias a widened outer parameter
+// may be written as, and scanLoopSignature is the grouped spelling one widens.
+const (
+	scanLoopRoundTypes = "type Rounds []byte\n\ntype Bytes = []byte\n"
+	scanLoopSignature  = "func Work(rounds, values []int) int"
+)
+
 // TestScanLoop covers the positive core over both proved helpers and both spellings
 // of the zeroed local. The declaration and the loop take the product bound in the two
 // sizes, the call and the addition are linear in the scanned size alone, all four
 // records keep the one call an iteration makes apart from the traversals that call
 // completes, and the record states the descriptor fact and the length stability even
 // where the two parameters share backing storage.
+//
+// The widened cases take the outer parameter as a slice of numeric or boolean
+// elements, named or aliased, while the scanned one stays a plain []int.
 func TestScanLoop(t *testing.T) {
-	for _, tc := range []struct{ name, helper, callee, prelude, traversal string }{
-		{"one pass", scanSum, "total", "count := 0", "one linear traversal"},
-		{"one pass, var local", scanSum, "total", "var count int", "one linear traversal"},
-		{"two passes", scanTwice, "twice", "count := 0", "two full"},
+	for _, tc := range []struct{ name, rounds, helper, callee, prelude, traversal string }{
+		{"one pass", "", scanSum, "total", "count := 0", "one linear traversal"},
+		{"one pass, var local", "", scanSum, "total", "var count int", "one linear traversal"},
+		{"two passes", "", scanTwice, "twice", "count := 0", "two full"},
+		{"one pass, byte rounds", "[]byte", scanSum, "total", "count := 0", "one linear traversal"},
+		{"one pass, boolean rounds", "[]bool", scanSum, "total", "count := 0", "one linear traversal"},
+		{"one pass, named scalar slice", "Rounds", scanSum, "total", "count := 0", "one linear traversal"},
+		{"one pass, aliased scalar slice", "Bytes", scanSum, "total", "count := 0", "one linear traversal"},
+		{"two passes, byte rounds", "[]byte", scanTwice, "twice", "count := 0", "two full"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			src := "package demo\n\n" + tc.helper + "\n\n" +
-				scanLoopSource("rounds", "values", tc.callee, tc.prelude) + "\n"
+			work, roundTypes := scanLoopSource("rounds", "values", tc.callee, tc.prelude), ""
+			if tc.rounds != "" {
+				// The separate-field form is the one that spells each type. A stale
+				// target would leave the plain pair behind and widen nothing.
+				widened := strings.Replace(work, scanLoopSignature,
+					"func Work(rounds "+tc.rounds+", values []int) int", 1)
+				if widened == work {
+					t.Fatalf("scanLoopSignature does not match the fixture: %q", scanLoopSignature)
+				}
+				work, roundTypes = widened, scanLoopRoundTypes
+			}
+			src := "package demo\n\n" + tc.helper + "\n\n" + roundTypes + work + "\n"
 			report, _ := analyzeSource(t, src)
 			if report.IllTyped {
 				t.Fatalf("invalid fixture: %v", report.TypeErrors)
@@ -647,6 +672,9 @@ func TestScanLoop(t *testing.T) {
 			}
 			if !containsEvidence(loop.Time.Evidence, "overlapping backing storage") {
 				t.Errorf("the loop lacks the length stability fact: %v", loop.Time.Evidence)
+			}
+			if !containsEvidence(loop.Time.Evidence, "fixes the count") {
+				t.Errorf("the loop lacks the range-entry fact: %v", loop.Time.Evidence)
 			}
 			if !containsEvidence(loop.Time.Evidence, "still pays one call per iteration") {
 				t.Errorf("the loop lacks the empty-scanned fact: %v", loop.Time.Evidence)
@@ -858,6 +886,45 @@ func TestScanLoopRefusals(t *testing.T) {
 			name: "one slice serves both roles",
 			caller: "func Work(xs []int) int { count := 0; for range xs { " +
 				"count += total(xs) }; return count }",
+		},
+		{
+			name: "the outer slice holds strings",
+			caller: "func Work(rounds []string, values []int) int { count := 0; for range rounds { " +
+				"count += total(values) }; return count }",
+		},
+		{
+			name:   "a named outer slice holds strings",
+			helper: scanSum + "\ntype Words []string",
+			caller: "func Work(rounds Words, values []int) int { count := 0; for range rounds { " +
+				"count += total(values) }; return count }",
+		},
+		{
+			name: "the outer parameter is not a slice",
+			caller: "func Work(rounds string, values []int) int { count := 0; for range rounds { " +
+				"count += total(values) }; return count }",
+		},
+		{
+			// Well typed: IDs has underlying []int, so Go permits passing a value of
+			// it to total, but this rule requires the literal []int spelling.
+			name:   "the scanned parameter is a named slice",
+			helper: scanSum + "\ntype IDs []int",
+			caller: "func Work(rounds []byte, values IDs) int { count := 0; for range rounds { " +
+				"count += total(values) }; return count }",
+		},
+		{
+			name: "a third parameter",
+			caller: "func Work(rounds []byte, values []int, extra int) int { count := 0; " +
+				"for range rounds { count += total(values) }; return count }",
+		},
+		{
+			name: "the range names the other parameter",
+			caller: "func Work(rounds []byte, values []int) int { count := 0; for range values { " +
+				"count += total(values) }; return count }",
+		},
+		{
+			name: "the range counts a reslice",
+			caller: "func Work(rounds []byte, values []int) int { count := 0; for range rounds[1:] { " +
+				"count += total(values) }; return count }",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

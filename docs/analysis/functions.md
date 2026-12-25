@@ -252,12 +252,22 @@ still pays one call per iteration — the `+ 1` beside `m` is exactly that. Ever
 record keeps the one call an iteration makes apart from the traversals that call
 completes.
 
-The declaration must be a non-generic free function with two distinct named `[]int`
+The declaration must be a non-generic free function with two distinct named
 parameters in this order and one unnamed `int` result. The header must be a bare
 range over the first parameter, and the body must be exactly one `+=` of one direct
 call to a proved scan helper — one pass or two — over the second parameter. The
 accumulator may be written `total := 0` or `var total int` ahead of the loop, and
 the declaration returns it unchanged.
+
+The outer parameter may be a slice of numeric or boolean elements, including a
+named slice or an alias. For example, `rounds []byte` and `type Rounds []bool`
+with `rounds Rounds` both qualify. A bare range fixes the iteration count at
+entry without reading elements. GoBigO limits this rule to those scalar types,
+so `[]string` and `[]*int` remain outside it.
+
+The scanned parameter must be written and resolved as `[]int`. For example,
+Go permits passing a value of `type IDs []int` to the helper, but this rule
+does not accept `values IDs`.
 
 Each iteration hands `values` to the helper as a copy of one slice descriptor, which
 fixes the length it traverses, so that length holds across iterations even where the

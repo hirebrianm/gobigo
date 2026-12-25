@@ -295,7 +295,7 @@ func (a *analyzer) composeScanLoop(declaration *ast.FuncDecl) (classification, b
 	if a.declarationHasProblems(declaration) || !a.resultIsPlainInt(declaration) {
 		return classification{}, false
 	}
-	rounds, values, ok := a.indexedSlices(declaration)
+	rounds, values, ok := a.scanLoopParameters(declaration)
 	if !ok || rounds == values {
 		return classification{}, false
 	}
@@ -345,6 +345,37 @@ func (a *analyzer) composeScanLoop(declaration *ast.FuncDecl) (classification, b
 	a.statements[assign] = additionClass
 	a.expressions[call] = callClass
 	return declarationClass, true
+}
+
+// scanLoopParameters returns the two parameters a scan loop admits, in the order the
+// loop needs them. One field listing both names spells one type for both, so only the
+// plain pair decides it; two fields may widen the ranged one, since a bare range reads
+// no element and so fixes nothing but the slice's length. Either form takes the names
+// in source order and admits nothing past the second field.
+func (a *analyzer) scanLoopParameters(declaration *ast.FuncDecl) (*types.Var, *types.Var, bool) {
+	params := declaration.Type.Params
+	if params == nil {
+		return nil, nil, false
+	}
+	if len(params.List) == 1 {
+		return a.indexedSlices(declaration)
+	}
+	if len(params.List) != 2 {
+		return nil, nil, false
+	}
+	rounds, ok := a.searchParameter(params.List[0])
+	if !ok {
+		return nil, nil, false
+	}
+	values, ok := a.searchParameter(params.List[1])
+	if !ok {
+		return nil, nil, false
+	}
+	slice, ok := underlyingOf(rounds.Type()).(*types.Slice)
+	if !ok || !isFixedWidthScalar(slice.Elem()) || !a.plainIntSlice(params.List[1].Type) {
+		return nil, nil, false
+	}
+	return rounds, values, true
 }
 
 // scanLoopIteration states what one iteration of the range performs: one call to the
