@@ -205,12 +205,20 @@ ambiguous, excluded whole, reduced to partial coverage or left inconclusive. A c
 it is never a proof to protect, and a duplicated name is never one on either side.
 
 Other incomplete declarations stay visible as `incomplete`. They may stay, appear or disappear, and they are never
-reported as within budget. An incomplete declaration that is not a baseline proof cannot block a retained-proof pass,
-but a new whole-declaration violation proved over budget still exits `2`. Assessed statements are tallied per report
-and never matched across the two, so one is never counted new, resolved or cleared: while either report carries an
-assessed statement over budget, the protected run is inconclusive at `3` unless a new whole-declaration violation
-wins with `2`. **Exit `0` here means the baseline's proofs survived and no assessed statement is over budget. It
-is not a claim that the package is within budget**, and the report says so beside the counts.
+reported as within budget. An incomplete declaration that is not a baseline proof cannot block a retained-proof pass
+by itself; what it shares a report with can. Assessed statements are tallied per report and never matched across the
+two, so one is never counted new, resolved or cleared: while either report carries an assessed statement over budget,
+the protected run is inconclusive at `3` unless a new whole-declaration violation wins with `2`. **Exit `0` here
+means the baseline's proofs survived and no assessed statement is over budget. It is not a claim that the package is
+within budget**, and the report says so beside the counts.
+
+A protected report also names every file the two saved reports mark with a type gap, so a gap is not left as a bare
+count. Each occurrence is one line stating its side (`before` or `after`), whether the file was a target or `context`
+only, and its path; the before side comes first, each side is sorted by raw path, and a path gapped on both sides is
+stated twice. Unselected package siblings appear because their gaps hold the comparison too, and the section is
+absent when neither report carries one. It repeats the paths only: for each gap, the [stderr of the
+check](#json-reports) that produced the report states a first diagnostic only when the analysis reported one, with
+its physical position when it knows one, and the unloaded-import warning only for a file that declares imports.
 
 The baseline carries the whole weight, so keep the rules from the section above: a trusted report from the same
 installed binary, the same working directory, the same targets, package mode and flags. The comparison cannot verify

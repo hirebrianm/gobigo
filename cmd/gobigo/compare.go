@@ -1,8 +1,10 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -85,7 +87,7 @@ func runCompare(args []string, stdout, stderr io.Writer) int {
 		return exitFailure
 	}
 
-	payload := compareReport(reports[0].Mode, list[0], list[1], comparison, protect)
+	payload := compareReport(reports, list[0], list[1], comparison, protect)
 	if !r.writeReport("compare", []byte(payload)) {
 		return exitFailure
 	}
@@ -150,12 +152,13 @@ func parseCompareArgs(args []string) (list []string, help, protect bool, problem
 }
 
 // compareReport assembles the output after validating both reports. protect
-// marks the opt-in scope, which adds the proof counts and says what they cover;
-// every change and count the plain comparison states is printed either way.
-func compareReport(mode, before, after string, comparison checkreport.Comparison, protect bool) string {
+// marks the opt-in scope, which adds the proof counts, says what they cover and
+// names the files the two reports mark with a type gap; every change and count
+// the plain comparison states is printed either way.
+func compareReport(reports [2]checkreport.Report, before, after string, comparison checkreport.Comparison, protect bool) string {
 	var out strings.Builder
 	out.WriteString("Constant budget comparison\n")
-	out.WriteString("  mode: " + report.Escape(mode) + "\n")
+	out.WriteString("  mode: " + report.Escape(reports[0].Mode) + "\n")
 	out.WriteString("  before: " + report.Escape(before) + "\n")
 	out.WriteString("  after: " + report.Escape(after) + "\n")
 
@@ -183,6 +186,15 @@ func compareReport(mode, before, after string, comparison checkreport.Comparison
 	out.WriteString("\nCounts:\n" + block("  ", "", counts))
 	if protect {
 		out.WriteString("\n" + block("  ", "Protected proofs "+protectFlag, protection(comparison)))
+		// A count of gaps leaves a reviewer to find the files, so the protected run
+		// names them. It states no verdict of its own, and it stands beside every
+		// other result, a proved new violation included.
+		if gaps := typeGapFiles(reports); len(gaps) > 0 {
+			out.WriteString("\nFiles with a type gap:\n")
+			for _, gap := range gaps {
+				out.WriteString("  " + gap + "\n")
+			}
+		}
 	}
 
 	var cautions []string
@@ -216,6 +228,31 @@ func compareReport(mode, before, after string, comparison checkreport.Comparison
 	out.WriteString("\nScope: saved reports only. Existing violations can remain.\n")
 	out.WriteString("\noutcome: " + strings.ReplaceAll(comparison.Outcome, "_", " ") + "\n")
 	return out.String()
+}
+
+// typeGapFiles names every file the two reports mark with a type gap, unselected
+// context files included, one line per occurrence stating its side, its selection
+// and its escaped path. The before side comes first, each side sorted by its raw
+// path, so the listing never depends on the order the check loaded its files in.
+func typeGapFiles(reports [2]checkreport.Report) []string {
+	lines := make([]string, 0)
+	for index, side := range [2]string{"before", "after"} {
+		var gapped []checkreport.File
+		for _, file := range reports[index].Files {
+			if file.TypeGap {
+				gapped = append(gapped, file)
+			}
+		}
+		slices.SortStableFunc(gapped, func(a, b checkreport.File) int { return cmp.Compare(a.Path, b.Path) })
+		for _, file := range gapped {
+			selection := "context"
+			if file.Selected {
+				selection = "selected"
+			}
+			lines = append(lines, side+": "+report.Escape(file.Path)+" ("+selection+")")
+		}
+	}
+	return lines
 }
 
 // protection states what the opt-in policy requires and the two counts it

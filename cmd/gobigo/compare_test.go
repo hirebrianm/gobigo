@@ -780,6 +780,26 @@ func TestComparePackageUnselectedTypeGap(t *testing.T) {
 		}
 	}
 
+	// The listing is a statement about the two reports, not a verdict of its own:
+	// under --protect-proven the proved violation still wins, and the gap file is
+	// named beside it instead of replacing it.
+	stdout, stderr, code = execute(t, "compare", "--protect-proven", "clean-fixed.json", "gapped-sum.json")
+	if code != checkNeedsImprovement {
+		t.Fatalf("compare --protect-proven clean-fixed.json gapped-sum.json: code=%d, want %d (stderr %q)",
+			code, checkNeedsImprovement, stderr)
+	}
+	flat = flatten(stdout)
+	for _, want := range []string{
+		"1 of 1 baseline proofs retained, 0 lost",
+		"1 new over budget",
+		"Files with a type gap: after: context.go (context)",
+		"outcome: new violations",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("the protected report does not state %q:\n%s", want, stdout)
+		}
+	}
+
 	// compare reads the saved reports and nothing else.
 	requireTreeUnchanged(t, root, before)
 }
@@ -1067,8 +1087,9 @@ func TestCompareValidationScanCrossesBudget(t *testing.T) {
 	requireTreeUnchanged(t, root, beforeTree)
 }
 
-// TestCompareProtectProvenTypeGap keeps a type gap decisive. The one proof is
-// retained in both runs, and only the gap tells them apart.
+// TestCompareProtectProvenTypeGap keeps a type gap decisive and names the file
+// it stands in. The one proof is retained in every run below, and only the gap
+// tells the clean and gapped reports apart.
 func TestCompareProtectProvenTypeGap(t *testing.T) {
 	root := workspace(t, map[string]string{"total.go": pkgTotalFixed, "context.go": pkgContextClean})
 	// save rewrites the unselected sibling, runs one package check over the
@@ -1091,24 +1112,47 @@ func TestCompareProtectProvenTypeGap(t *testing.T) {
 	if code != exitSuccess {
 		t.Fatalf("clean vs itself: code=%d, want %d", code, exitSuccess)
 	}
-	if !strings.Contains(flatten(stdout), "1 of 1 baseline proofs retained, 0 lost") {
+	flat := flatten(stdout)
+	if !strings.Contains(flat, "1 of 1 baseline proofs retained, 0 lost") {
 		t.Errorf("the report does not state the retained proof:\n%s", stdout)
+	}
+	// A run over two reports without a single gap states no gap file at all.
+	if strings.Contains(flat, "Files with a type gap") {
+		t.Errorf("a gapless pair lists a gap file:\n%s", stdout)
 	}
 
 	stdout, _, code = execute(t, "compare", "--protect-proven", "clean.json", "gapped.json")
 	if code != checkInconclusive {
 		t.Fatalf("clean vs gapped: code=%d, want %d", code, checkInconclusive)
 	}
-	flat := flatten(stdout)
+	flat = flatten(stdout)
 	for _, want := range []string{
 		"1 of 1 baseline proofs retained, 0 lost",
 		"0 type gaps before, 1 after",
+		"Files with a type gap:",
+		// The gap stands in the unselected sibling, which no target list shows.
+		"after: context.go (context)",
 		"Type-checking gaps limit the comparison.",
 		"outcome: inconclusive",
 	} {
 		if !strings.Contains(flat, want) {
 			t.Errorf("the report does not state %q:\n%s", want, stdout)
 		}
+	}
+	// The gap is the after report's alone, so only that side is named.
+	if strings.Contains(flat, "before: context.go") {
+		t.Errorf("the gapless side is named as gapped:\n%s", stdout)
+	}
+
+	// The same file gapped on both sides is stated once per side, never once for
+	// the pair.
+	stdout, _, code = execute(t, "compare", "--protect-proven", "gapped.json", "gapped.json")
+	if code != checkInconclusive {
+		t.Fatalf("gapped vs itself: code=%d, want %d", code, checkInconclusive)
+	}
+	if flat := flatten(stdout); !strings.Contains(flat,
+		"Files with a type gap: before: context.go (context) after: context.go (context)") {
+		t.Errorf("the report does not list the gap on both sides:\n%s", stdout)
 	}
 	requireTreeUnchanged(t, root, before)
 }
@@ -1434,7 +1478,8 @@ func TestComparisonCautions(t *testing.T) {
 				BeforeTypeGaps: tc.before,
 				AfterTypeGaps:  tc.after,
 			}
-			output := flatten(compareReport("package", "before.json", "after.json", comparison, false))
+			reports := [2]checkreport.Report{{Mode: "package"}, {}}
+			output := flatten(compareReport(reports, "before.json", "after.json", comparison, false))
 			check := func(want bool, needle string) {
 				if got := strings.Contains(output, needle); got != want {
 					t.Errorf("Contains(%q) = %v, want %v; output: %s", needle, got, want, output)
@@ -1446,3 +1491,57 @@ func TestComparisonCautions(t *testing.T) {
 		})
 	}
 }
+
+// TestCompareProtectProvenGapListing covers the shape of the listing itself,
+// which the end-to-end runs cannot reach: more than one gap on one side, a
+// filename carrying a control character, and the same path on both sides. Only
+// the listing is at issue, so the two file lists are built here instead of
+// produced by a check that would have to name such files.
+func TestCompareProtectProvenGapListing(t *testing.T) {
+	gap := func(path string, selected bool) checkreport.File {
+		return checkreport.File{Path: path, Selected: selected, TypeGap: true, Imports: 1}
+	}
+	plain := checkreport.File{Path: "clean.go", Selected: true}
+	// Each side is loaded out of path order, so the listing cannot inherit that
+	// order, and the after side repeats a path the before side already carries.
+	reports := [2]checkreport.Report{
+		{Mode: "package", Files: []checkreport.File{
+			gap("zebra.go", false), plain, gap("beta\x01.go", true),
+		}},
+		{Mode: "package", Files: []checkreport.File{
+			gap("beta\x01.go", true), plain, gap("alpha.go", false),
+		}},
+	}
+	comparison := checkreport.Comparison{Matched: 1, BeforeTypeGaps: 2, AfterTypeGaps: 2}
+
+	// One line per occurrence, the before side first, each side sorted by its raw
+	// path, the control character spelled out and the file with a gap named as
+	// selected or context. The complete file is not named at all.
+	const want = "Files with a type gap:\n" +
+		"  before: beta\\x01.go (selected)\n" +
+		"  before: zebra.go (context)\n" +
+		"  after: alpha.go (context)\n" +
+		"  after: beta\\x01.go (selected)\n"
+	protected := compareReport(reports, "before.json", "after.json", comparison, true)
+	if !strings.Contains(protected, want) {
+		t.Errorf("the protected report does not list the gaps exactly as\n%q:\n%s", want, protected)
+	}
+	// A file whose type information is complete is not named at all.
+	if strings.Contains(protected, "clean.go") {
+		t.Errorf("the protected report names a complete file:\n%s", protected)
+	}
+	// The listing belongs to the opt-in scope alone: the plain comparison of the
+	// same two reports states its counts and cautions and nothing more.
+	if output := compareReport(reports, "before.json", "after.json", comparison, false); listsGaps(output) {
+		t.Errorf("the plain comparison lists gap files:\n%s", output)
+	}
+	// Two reports without a gap state no section.
+	gapless := [2]checkreport.Report{{Mode: "package", Files: []checkreport.File{plain}}, {Mode: "package"}}
+	output := compareReport(gapless, "before.json", "after.json", checkreport.Comparison{Matched: 1}, true)
+	if listsGaps(output) {
+		t.Errorf("a gapless pair lists a gap file:\n%s", output)
+	}
+}
+
+// listsGaps reports whether a report carries the gap listing at all.
+func listsGaps(output string) bool { return strings.Contains(output, "Files with a type gap") }
