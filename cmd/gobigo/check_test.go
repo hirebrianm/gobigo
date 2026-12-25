@@ -185,12 +185,13 @@ func TestCheckTypeCheckingGapNeverPasses(t *testing.T) {
 	requireTreeUnchanged(t, root, before)
 }
 
-// This file compiles. Without an importer, go/types cannot resolve
-// http.MethodGet and skips the value that uses label. Its unused-variable
-// diagnostic must still prevent a pass and leave Inc's finding intact.
+// This file compiles. Without an importer, go/types cannot resolve the call
+// key http.CanonicalHeaderKey(s) and skips the value that uses label. Its
+// unused-variable diagnostic must still prevent a pass and leave Inc's finding
+// intact.
 func TestCheckPackageTypeGapWithUnloadedImport(t *testing.T) {
 	root := workspace(t, map[string]string{
-		"header.go": "package demo\n\nimport \"net/http\"\n\nfunc Header(s string) map[string]string {\n\tlabel := s\n\treturn map[string]string{http.MethodGet: label}\n}\n\nfunc Inc(x int) int { return x + 1 }\n",
+		"header.go": "package demo\n\nimport \"net/http\"\n\nfunc Header(s string) map[string]string {\n\tlabel := s\n\treturn map[string]string{http.CanonicalHeaderKey(s): label}\n}\n\nfunc Inc(x int) int { return x + 1 }\n",
 	})
 	before := snapshotTree(t, root)
 	stdout, stderr, code := execute(t, "check", "--package", "--max-time="+budgetToken, "header.go")
@@ -229,6 +230,29 @@ func TestCheckPackageTypeGapWithUnloadedImport(t *testing.T) {
 	}
 	if strings.Contains(flat, "outcome: pass") {
 		t.Errorf("a run with a type-checking gap passed:\n%s", stdout)
+	}
+	requireTreeUnchanged(t, root, before)
+}
+
+// The same map literal keyed by an exported member, in a context file with only
+// the independent Inc selected: the rule recognizes the shape and drops the
+// checker's false report, so the file carries no gap and the run passes.
+func TestCheckPackageSuppressedImportKeyReportPasses(t *testing.T) {
+	root := workspace(t, map[string]string{
+		"header.go": "package demo\n\nimport \"net/http\"\n\nfunc Header(s string) map[string]string {\n\tlabel := s\n\treturn map[string]string{http.MethodGet: label}\n}\n",
+		"inc.go":    "package demo\n\nfunc Inc(x int) int { return x + 1 }\n",
+	})
+	before := snapshotTree(t, root)
+	stdout, stderr, code := execute(t, "check", "--package", "--max-time="+budgetToken, "inc.go")
+
+	if code != exitSuccess {
+		t.Errorf("exit code = %d, want %d (stderr %q)", code, exitSuccess, stderr)
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want empty", stderr)
+	}
+	if !strings.Contains(flatten(stdout), "1 within") {
+		t.Errorf("the independent declaration lost its finding:\n%s", stdout)
 	}
 	requireTreeUnchanged(t, root, before)
 }

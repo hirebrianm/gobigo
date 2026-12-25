@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"go/types"
 	"strconv"
+	"strings"
 
 	"github.com/hirebrianm/gobigo/internal/syntax"
 )
@@ -136,13 +137,20 @@ func newEvidence() evidence {
 }
 
 // typeCheck runs one go/types check over the given trees against the file set,
-// reporting every diagnostic through report.
+// delivering its diagnostics through report except for the false
+// unused-variable reports the map-literal rule below accounts for.
 //
 // A nil importer is deliberate: it loads nothing, so an import is always
-// unresolved and nothing is read from a build list, a cache, or a network. The
-// aggregate error Check returns is discarded because the callback already holds
-// every diagnostic, and the package result is not needed: the rules read
-// individual expression types, not the package as a whole.
+// unresolved and nothing is read from a build list, a cache, or a network. An
+// unresolved import binds the import name to a placeholder package with an empty
+// scope, so a map literal keyed by one of its exported members cannot resolve
+// its key; the checker then skips the literal's value and reports the string
+// variable held there unused even though the source uses it. Diagnostics are
+// therefore collected during the check and replayed through report afterwards,
+// dropping only those false reports. The aggregate error Check returns is
+// discarded because the collected diagnostics already hold every report, and the
+// package result is not needed: the rules read individual expression types, not
+// the package as a whole.
 func typeCheck(fset *token.FileSet, ev *evidence, pkg string, files []*ast.File, report func(error)) {
 	info := &types.Info{
 		Types:      ev.types,
@@ -151,8 +159,131 @@ func typeCheck(fset *token.FileSet, ev *evidence, pkg string, files []*ast.File,
 		Scopes:     map[ast.Node]*types.Scope{},
 		Selections: ev.selections,
 	}
-	conf := types.Config{Importer: nil, Error: report}
+	var diagnostics []error
+	conf := types.Config{Importer: nil, Error: func(err error) { diagnostics = append(diagnostics, err) }}
 	_, _ = conf.Check(pkg, fset, files, info)
+	replayDiagnostics(info, files, diagnostics, report)
+}
+
+// unusedVariableDiagnostic is the exact shape of the checker's soft
+// unused-variable report, the only kind of diagnostic this analysis may
+// suppress. The prose never leaves the matching logic; it is what identifies
+// the report.
+const unusedVariableDiagnostic = "declared and not used: "
+
+// replayDiagnostics delivers the collected checker diagnostics to report in the
+// order the checker produced them. A diagnostic may be dropped only when it is
+// the soft unused-variable report for a declaration the map-literal rule below
+// accounts for; more than one local can qualify. Every other diagnostic passes
+// through, including any other unused-variable report.
+func replayDiagnostics(info *types.Info, files []*ast.File, diagnostics []error, report func(error)) {
+	var eligible map[token.Pos]string
+	if hasUnusedCandidate(diagnostics) {
+		eligible = eligibleUnusedDeclarations(info, files)
+	}
+	for _, err := range diagnostics {
+		var checkerErr types.Error
+		if eligible != nil && errors.As(err, &checkerErr) && checkerErr.Soft {
+			if name, ok := eligible[checkerErr.Pos]; ok && checkerErr.Msg == unusedVariableDiagnostic+name {
+				continue
+			}
+		}
+		report(err)
+	}
+}
+
+// hasUnusedCandidate reports whether any collected diagnostic is a soft
+// unused-variable report the map-literal rule can account for, so the trees are
+// walked only when such a diagnostic exists.
+func hasUnusedCandidate(diagnostics []error) bool {
+	for _, err := range diagnostics {
+		var checkerErr types.Error
+		if errors.As(err, &checkerErr) && checkerErr.Soft && strings.HasPrefix(checkerErr.Msg, unusedVariableDiagnostic) {
+			return true
+		}
+	}
+	return false
+}
+
+// eligibleUnusedDeclarations maps the position of each variable declaration the
+// checker can wrongly report unused to the variable's name, for the one shape
+// this analysis recognizes.
+//
+// A declaration enters the map only when every fact holds: the literal's checked
+// type is exactly map[string]string, the key is a direct exported selector on a
+// package name the checker bound in this file, the value is a bare identifier
+// the checker recorded no use for, and the checker's scopes resolve that
+// identifier, at its own position, to a builtin string variable. A missing fact
+// keeps the diagnostic.
+func eligibleUnusedDeclarations(info *types.Info, files []*ast.File) map[token.Pos]string {
+	eligible := map[token.Pos]string{}
+	for _, file := range files {
+		ast.Inspect(file, func(node ast.Node) bool {
+			literal, ok := node.(*ast.CompositeLit)
+			if !ok {
+				return true
+			}
+			mapType, ok := info.Types[literal].Type.(*types.Map)
+			if !ok ||
+				!types.Identical(mapType.Key(), types.Typ[types.String]) ||
+				!types.Identical(mapType.Elem(), types.Typ[types.String]) {
+				return true
+			}
+			for _, elt := range literal.Elts {
+				entry, ok := elt.(*ast.KeyValueExpr)
+				if !ok {
+					continue
+				}
+				value, ok := entry.Value.(*ast.Ident)
+				if !ok || info.Uses[value] != nil || !exportedImportMember(info, entry.Key) {
+					continue
+				}
+				if variable := resolvedStringVar(info, file, value); variable != nil {
+					eligible[variable.Pos()] = variable.Name()
+				}
+			}
+			return true
+		})
+	}
+	return eligible
+}
+
+// exportedImportMember reports whether key is a direct selector whose subject
+// the checker bound in this file as a package name and whose member is
+// exported.
+func exportedImportMember(info *types.Info, key ast.Expr) bool {
+	selector, ok := key.(*ast.SelectorExpr)
+	if !ok || !selector.Sel.IsExported() {
+		return false
+	}
+	subject, ok := selector.X.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	_, ok = info.Uses[subject].(*types.PkgName)
+	return ok
+}
+
+// resolvedStringVar returns the variable the value identifier denotes when the
+// checker's own scopes resolve it, at the identifier's position, to a builtin
+// string variable, and nil when any fact is missing. The lookup is bounded by
+// the identifier's position, so a shadowed inner use resolves to the innermost
+// declaration and never marks an outer declaration eligible.
+func resolvedStringVar(info *types.Info, file *ast.File, value *ast.Ident) *types.Var {
+	fileScope := info.Scopes[file]
+	if fileScope == nil {
+		return nil
+	}
+	scope := fileScope.Innermost(value.Pos())
+	if scope == nil {
+		return nil
+	}
+	_, object := scope.LookupParent(value.Name, value.Pos())
+	variable, ok := object.(*types.Var)
+	if !ok || !types.Identical(variable.Type(), types.Typ[types.String]) {
+		return nil
+	}
+	return variable
 }
 
 // importRanges returns the byte ranges the file's import specifications occupy,

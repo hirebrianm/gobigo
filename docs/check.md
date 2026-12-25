@@ -415,10 +415,19 @@ A separate stderr diagnostic explains the effect of the gap.
 gobigo: check: illtyped.go: GoBigO's limited check reported 1 type error, so the run cannot pass
 ```
 
-A type-checking gap can occur even when the package builds. For example,
-if a map literal uses an imported constant as a key, the checker may miss
-a variable use in the corresponding value. Neither mode loads imports.
-Independent findings still count, but the gap prevents a pass.
+One gap the checker can produce is corrected rather than reported. Neither mode
+loads imports, so an import name binds to a placeholder whose scope is empty. A
+`map[string]string` literal keyed by one of its exported members, such as
+`time.RFC3339`, cannot resolve the key, so the checker skips the corresponding
+value and reports the string variable held there unused even though the source
+uses it. This analysis recognizes that one shape — a checked
+`map[string]string` literal, a direct exported selector on a package name bound
+in the file, and a bare identifier value that resolves to a `string` variable —
+and drops only the checker's soft `declared and not used` report for that
+declaration. A key the rule does not recognize, such as a call like
+`http.CanonicalHeaderKey(s)`, keeps its diagnostic. The import remains an
+unloaded limitation and the function remains unknown; every other diagnostic,
+including a second genuinely unused variable, is kept.
 
 One import fact is reported without loading anything. A file that declares the same
 local import name twice redeclares that identifier, so every repetition after the

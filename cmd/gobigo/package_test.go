@@ -122,12 +122,13 @@ func TestExplainPackageDiagnostics(t *testing.T) {
 	}
 }
 
-// Header compiles. Without an importer, the checker skips the value at
-// http.MethodGet and reports label as unused. Inc has no imports or gaps.
+// Header compiles. Without an importer, the checker skips the value at the
+// call key http.CanonicalHeaderKey(s) and reports label as unused. Inc has no
+// imports or gaps.
 func importCaveatWorkspace(t *testing.T) {
 	t.Helper()
 	workspace(t, map[string]string{
-		"header.go": "package demo\n\nimport \"net/http\"\n\nfunc Header(s string) map[string]string {\n\tlabel := s\n\treturn map[string]string{http.MethodGet: label}\n}\n",
+		"header.go": "package demo\n\nimport \"net/http\"\n\nfunc Header(s string) map[string]string {\n\tlabel := s\n\treturn map[string]string{http.CanonicalHeaderKey(s): label}\n}\n",
 		"inc.go":    "package demo\n\nfunc Inc(x int) int { return x + 1 }\n",
 	})
 }
