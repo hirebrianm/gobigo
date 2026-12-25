@@ -43,7 +43,9 @@ func twice(value int) int { return value }
 		{"ReorderedTargets", "n", "u, v := 2, 3; for i := 0; i < n; i++ { v, u = v, u+v }; return u", boundUnknown},
 		{"StartedIndex", "n", "u, v := 2, 3; for i := 1; i < n; i++ { u, v = v, u+v }; return v", boundUnknown},
 		{"InclusiveLimit", "n", "u, v := 2, 3; for i := 0; i <= n; i++ { u, v = v, u+v }; return v", boundUnknown},
-		{"FixedLimit", "n", "u, v := 2, 3; for i := 0; i < Max; i++ { u, v = v, u+v }; return v", boundUnknown},
+		// A fixed named limit states dimensionless constant time, not a traversal
+		// bound: the count does not depend on the parameter.
+		{"FixedLimit", "n", "u, v := 2, 3; for i := 0; i < Max; i++ { u, v = v, u+v }; return v", establishedBound},
 		{"OtherLimit", "n", "u, v := 2, 3; for i := 0; i < pair; i++ { u, v = v, u+v }; return v", boundUnknown},
 		{"ResultSum", "n", "u, v := 2, 3; for i := 0; i < n; i++ { u, v = v, u+v }; return u + v", boundUnknown},
 		{"ResultParameter", "n", "u, v := 2, 3; for i := 0; i < n; i++ { u, v = v, u+v }; return n", boundUnknown},
@@ -67,6 +69,32 @@ func twice(value int) int { return value }
 			loop := findResult(t, report, src, analysis.TargetStatement, "for ")
 			if fn == nil || loop == nil {
 				t.Fatal("missing function or loop")
+			}
+			if tt.name == "FixedLimit" {
+				// A fixed named limit is distinct from the integer-parameter rule:
+				// the fixture is valid Go, and the declaration and the loop state an
+				// established dimensionless constant time with evidence and no
+				// assumptions, and no storage, iteration or other fact.
+				if report.IllTyped {
+					t.Fatalf("the fixed-limit fixture does not type-check: %v", report.TypeErrors)
+				}
+				for _, result := range []*analysis.Result{fn, loop} {
+					if got := describeBound(*result); got != tt.want {
+						t.Errorf("%v: got %s, want %s (%s)", result.Kind, got, tt.want, result.Reason)
+					}
+					if bound := result.Time; bound.Expression != "1" ||
+						bound.Certainty != analysis.CertaintyEstablished ||
+						bound.Dimension != (analysis.Dimension{}) ||
+						len(bound.Assumptions) > 0 || len(bound.Evidence) == 0 ||
+						carriesAForeignFact(*result) {
+						t.Errorf("%v: expected only unconditional dimensionless time, got %+v",
+							result.Kind, result)
+					}
+				}
+				if !strings.Contains(loop.Reason, "fixed limit") {
+					t.Errorf("unexpected reason %q", loop.Reason)
+				}
+				return
 			}
 			for _, result := range []*analysis.Result{fn, loop} {
 				if got := describeBound(*result); got != tt.want {
@@ -110,7 +138,7 @@ func twice(value int) int { return value }
 				}
 			}
 			switch tt.name {
-			case "StartedIndex", "FixedLimit", "ReadsGlobal", "ShortDeclares":
+			case "StartedIndex", "ReadsGlobal", "ShortDeclares":
 				if !strings.Contains(loop.Reason, "could not prove this loop's total cost") {
 					t.Errorf("unexpected reason %q", loop.Reason)
 				}

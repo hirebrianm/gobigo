@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"go/ast"
+	gobconstant "go/constant"
 	"go/token"
 	"go/types"
 )
@@ -64,8 +65,8 @@ func innerStatementOf(body *ast.BlockStmt) (ast.Stmt, bool) {
 }
 
 // fixedBodyInner proves the only statement of a counted range body: a counted for loop,
-// or a range over an integer literal checked with the traversal's own facts. Every other
-// statement is refused here, so this is the only place the body's shape is decided.
+// or a range over a fixed integer bound checked with the traversal's own facts. Every
+// other statement is refused here, so this is the only place the body's shape is decided.
 func (a *analyzer) fixedBodyInner(inner ast.Stmt, state traversal) (classification, bool) {
 	switch loop := inner.(type) {
 	case *ast.ForStmt:
@@ -84,7 +85,7 @@ func fixedBodyTrips(state traversal) *Trips {
 		Dimension: state.dimension(),
 		Certainty: CertaintyEstablished,
 		Evidence: traversalEvidence(symbol,
-			"the body's only statement is a fixed-count loop over a literal limit, so every entry "+
+			"the body's only statement is a fixed-count loop over a fixed limit, so every entry "+
 				"performs one fixed block of work and no path leaves the traversal early"),
 	}
 }
@@ -101,7 +102,7 @@ func fixedBodyTimeEvidence(symbol string) []string {
 			symbol+" body entries costs")
 }
 
-// classifyIntRange checks the body of a range over an integer literal.
+// classifyIntRange checks the body of a range over a fixed integer bound.
 // A fresh index can be read but is protected from writes.
 func (a *analyzer) classifyIntRange(loop *ast.RangeStmt) (classification, bool) {
 	declaration, ok := a.directDeclaration(loop, loop.Body)
@@ -111,19 +112,19 @@ func (a *analyzer) classifyIntRange(loop *ast.RangeStmt) (classification, bool) 
 	return a.intRangeBody(loop, traversal{declaration: declaration})
 }
 
-// intRangeBody proves the Θ(1) per entry of a range over an integer literal, given the
-// facts its enclosing rule already established.
+// intRangeBody proves the Θ(1) per entry of a range over a fixed integer bound, given
+// the facts its enclosing rule already established.
 //
-// The literal alone fixes the number of passes, so the only remaining question is what
-// the body does. The limit must be written as a plain integer literal: a rune, a float,
-// a named constant and a dynamic limit are refused here, and one too large for an int
-// never type-checks, so the enclosing declaration's health check refuses it. The loop's
-// own variables are added to the ones the state already protects rather than replacing
-// them, so the straight-line check covers every loop variable in scope, and the state
-// carries no key, so no indexed read of the ranged parameter is admitted.
+// The bound alone fixes the number of passes, so the only remaining question is what
+// the body does. nonnegativeCount reads the bound: an integer literal or a named
+// nonnegative int constant, and a rune, a float, a wider or named integer type and a
+// dynamic limit are refused by that shared reader. A literal too large for an int
+// never type-checks, so the enclosing declaration's health check refuses it. The
+// loop's own variables are added to the ones the state already protects rather than
+// replacing them, so the straight-line check covers every loop variable in scope, and
+// the state carries no key, so no indexed read of the ranged parameter is admitted.
 func (a *analyzer) intRangeBody(loop *ast.RangeStmt, state traversal) (classification, bool) {
-	literal, ok := loop.X.(*ast.BasicLit)
-	if !ok || literal.Kind != token.INT {
+	if _, ok := a.nonnegativeCount(loop.X); !ok {
 		return classification{}, false
 	}
 	if !declaresFreshVariables(loop) {
@@ -143,18 +144,66 @@ func (a *analyzer) intRangeBody(loop *ast.RangeStmt, state traversal) (classific
 	return constant(intRangeEvidence(), intRangeReason()), true
 }
 
-// fixedCountBound requires an integer literal converted to the index type
-// by the checker. A leading minus would make the operand a unary expression.
+// nonnegativeCount reads the fixed, nonnegative iteration count of one loop header
+// bound, the single reader both header forms share: a counted loop's guard limit and
+// a bare integer range's expression. The bound is an integer literal, or a direct
+// identifier the checker resolved to a named untyped int or int constant — which
+// identical aliases share — whose own value may be any expression the checker can
+// evaluate, such as 2 * 4.
+//
+// The count is read once, as the checker's own exact value, and the bound must
+// resolve to plain int, which happens only when the count fits: a negative, an
+// overflow past MaxInt, an unloaded import, an unparsable literal and inline
+// arithmetic at the bound each name no count and admit nothing. A rune, a float or a
+// typed constant of another integer type states a different count, and only an
+// untyped rune or float constant would silently convert at a guard, so the declared
+// type is checked too. Zero is a count a fixed loop header itself states — the body
+// never runs and the setup still runs — so this reader admits it, and a rule that
+// needs a strictly positive count refuses zero itself.
+func (a *analyzer) nonnegativeCount(bound ast.Expr) (uint64, bool) {
+	switch expr := bound.(type) {
+	case *ast.BasicLit:
+		if expr.Kind != token.INT {
+			return 0, false
+		}
+	case *ast.Ident:
+		konst, ok := a.evidence.object(expr).(*types.Const)
+		if !ok {
+			return 0, false
+		}
+		if basic, ok := types.Unalias(konst.Type()).(*types.Basic); !ok ||
+			(basic.Kind() != types.Int && basic.Kind() != types.UntypedInt) {
+			return 0, false
+		}
+	default:
+		return 0, false
+	}
+	if !isInt(a.evidence.typeOf(bound)) {
+		return 0, false
+	}
+	value := a.evidence.types[bound].Value
+	if value == nil || value.Kind() != gobconstant.Int {
+		return 0, false
+	}
+	count, ok := gobconstant.Int64Val(value)
+	if !ok || count < 0 {
+		return 0, false
+	}
+	return uint64(count), true
+}
+
+// fixedCountBound requires an integer bound the shared reader reads as a nonnegative
+// count and the checker resolved to the index type. A leading minus would make the
+// operand a unary expression.
 func (a *analyzer) fixedCountBound(operand ast.Expr, index *types.Var) bool {
-	literal, ok := operand.(*ast.BasicLit)
-	if !ok || literal.Kind != token.INT {
+	if _, ok := a.nonnegativeCount(operand); !ok {
 		return false
 	}
 	return types.Identical(underlyingOf(a.evidence.typeOf(operand)), underlyingOf(index.Type()))
 }
 
 func fixedCountReason() string {
-	return "the loop takes Θ(1) per entry. For a fixed literal limit K it performs one setup, " +
+	return "the loop takes Θ(1) per entry. For a fixed limit K it performs one setup, " +
 		"K + 1 comparisons, K increments and K constant-time passes through the body"
 }
 
@@ -167,12 +216,12 @@ func fixedCountEvidence() []string {
 }
 
 func intRangeReason() string {
-	return "the literal fixes the number of passes, each with constant work, so the loop takes Θ(1) per entry"
+	return "the limit fixes the number of passes, each with constant work, so the loop takes Θ(1) per entry"
 }
 
 func intRangeEvidence() []string {
 	return []string{
-		"the loop performs setup even when the literal is zero and the body never runs",
+		"the loop performs setup even when the limit is zero and the body never runs",
 		"each statement completes in constant time without changing the iteration variable, if present",
 	}
 }

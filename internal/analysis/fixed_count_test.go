@@ -37,13 +37,16 @@ func Padded(xs []int) int { total := len(xs); for i := 0; i < 4; i++ { total += 
 func PlusOne() int { total := 0; for i := 0; i < 12; i += 1 { total += i }; return total }
 func ReverseSum() int { total := 0; for i := 0; i < 12; i = 1 + i { total += i }; return total }
 
-// Refused headers: a bound that is not the header's own literal, an index the header
-// does not declare fresh, a post statement over another counter, a bound written as a
-// float literal, and a guard of another shape.
+// Supported with a named limit: the checker resolves Max to an untyped int constant,
+// so the loop counts its four passes exactly as the literal would.
+func Elsewhere() int { total := 0; for i := 0; i < Max; i++ { total += i }; return total }
+
+// Refused headers: a dynamic or computed bound, an index the header does not declare
+// fresh, a post statement over another counter, a bound written as a float literal,
+// and a guard of another shape.
 func Named(limit int) int { total := 0; for i := 0; i < limit+1; i++ { total += i }; return total }
 func AlienPost(step int) int { total := 0; for i := 0; i < 5; step++ { total += i }; return total }
 func Fraction() int { total := 0; for i := 0; i < 4.0; i++ { total += i }; return total }
-func Elsewhere() int { total := 0; for i := 0; i < Max; i++ { total += i }; return total }
 func StartFromInput(n int) int { total := 0; for i := -n; i < 8; i++ { total += i }; return total }
 func Started() int { total := 0; for i := 1; i < 12; i++ { total += i }; return total }
 func Assigned() int { total := 0; var i int; for i = 0; i < 12; i++ { total += i }; return total }
@@ -94,10 +97,10 @@ func TestFixedCountLoopConstantTime(t *testing.T) {
 		{"func Padded", conditionalBound, 1},
 		{"func PlusOne", establishedBound, 0},
 		{"func ReverseSum", establishedBound, 0},
+		{"func Elsewhere", establishedBound, 0},
 		{"func Named", boundUnknown, 0},
 		{"func AlienPost", boundUnknown, 0},
 		{"func Fraction", boundUnknown, 0},
-		{"func Elsewhere", boundUnknown, 0},
 		{"func Scanned", boundUnknown, 0},
 		{"func StartFromInput", boundUnknown, 0},
 		{"func Started", boundUnknown, 0},
@@ -174,7 +177,6 @@ func TestFixedCountLoopRefusalsKeepTheOrdinaryReason(t *testing.T) {
 		"for i := 0; i < limit+1; i++ {",
 		"for i := 0; i < 5; step++ {",
 		"for i := 0; i < 4.0; i++ {",
-		"for i := 0; i < Max; i++ {",
 		"for i := 0; i < len(xs); i++ {",
 		"for i := 1; i < 12; i++ {",
 		"for i = 0; i < 12; i++ {",
@@ -212,7 +214,8 @@ func TestFixedCountLoopRefusalsKeepTheOrdinaryReason(t *testing.T) {
 // near misses beside them.
 //
 // Reasoning: `i < 12` and `12 > i` test the same strict upper bound, so both spellings
-// prove the same constant number of passes.
+// prove the same constant number of passes, whether the limit is a literal or a named
+// constant.
 func TestFixedCountGuardSpelling(t *testing.T) {
 	for _, testCase := range []struct {
 		loop string
@@ -222,8 +225,8 @@ func TestFixedCountGuardSpelling(t *testing.T) {
 		{"for i := 0; 12 > i; i++ { total += i }", establishedBound},
 		{"for i := 0; 0 > i; i++ { total += i }", establishedBound},
 		{"for i := 0; 1 > i; i++ { total += i }", establishedBound},
+		{"for i := 0; Max > i; i++ { total += i }", establishedBound},
 		{"for i := 0; 12 >= i; i++ { total += i }", boundUnknown},
-		{"for i := 0; Max > i; i++ { total += i }", boundUnknown},
 	} {
 		src := decl("const Max = 4", "func Fixed() int { total := 0; "+testCase.loop+"; return total }")
 		report, _ := analyzeSource(t, src)
@@ -266,7 +269,7 @@ func Probe(n int) int {
 		{"for range -5 { total++ }", boundUnknown},
 		{"for range 'x' { total++ }", boundUnknown},
 		{"for range int64(5) { total++ }", boundUnknown},
-		{"for range Max { total++ }", boundUnknown},
+		{"for range Max { total++ }", establishedBound},
 		{"for n = range 5 { total += n }", boundUnknown},
 		{"for i := range 5 { i++; total += i }", boundUnknown},
 		{"for i := range 5 { total += twice(i) }", boundUnknown},
@@ -311,9 +314,16 @@ func TestFixedBodyRangeScopes(t *testing.T) {
 		{"for _,v:=range xs {for j:=range 0x4 {total+=j*v}}", "for j:=range 0x4"},
 		{"for range xs {for j:=range 0 {total+=j}}", "for j:=range 0"},
 		{"for k,v:=range xs {for j:=range 2 {total+=k+v+j}}", "for j:=range 2"},
+		// The same two inner forms under a named limit: the constant fixes the
+		// inner block, and the outer scan keeps its own count and cumulative work.
+		{"for _,v:=range xs {for i:=0;i<Passes;i++ {total+=i*v}}", "for i:=0"},
+		{"for range xs {for j:=range Passes {total+=j}}", "for j:=range Passes"},
+		// Zero is a fixed inner limit too: the block never runs and the entry still
+		// pays its setup, so the outer scan keeps its own count and cumulative work.
+		{"for _,v:=range xs {for i:=0;i<Zero;i++ {total+=i*v}}", "for i:=0"},
 	} {
 		body := testCase.body
-		src := decl("func F(xs []int)int{total:=0;" + body + ";return total}")
+		src := decl("const Passes = 2", "const Zero = 0", "func F(xs []int)int{total:=0;"+body+";return total}")
 		report, _ := analyzeSource(t, src)
 		f := declarationOf(t, report, "F")
 		outer := resultAt(t, report, src, "for ")
@@ -372,8 +382,9 @@ func TestFixedBodyRangeRefusals(t *testing.T) {
 		{"var i int;for i=range xs {for j:=0;j<4;j++ {total+=i+j}}", false},
 		{"local:=xs;for range local {for i:=0;i<4;i++ {total+=i}}", false},
 		// The same refusals for the shorter range form of the inner loop: a limit that
-		// is not an integer literal, an index the header does not declare fresh, a write
-		// to any loop variable of either loop, and an indexed read no key licenses.
+		// is not a fixed integer bound, an index the header does not declare fresh, a
+		// write to any loop variable of either loop, and an indexed read no key
+		// licenses.
 		{"for range xs {for range limit {total++}}", false},
 		{"for _,v:=range xs {for range 'x' {total+=v}}", false},
 		{"var j int;for range xs {for j=range 4 {total+=j}}", false},
@@ -383,9 +394,15 @@ func TestFixedBodyRangeRefusals(t *testing.T) {
 		{"for _,v:=range xs {for j:=range 4 {j=0;total+=j+v}}", false},
 		{"for range xs {for j:=range 4 {total+=xs[j]}}", false},
 		{"for k:=range xs {for range 3 {total+=xs[k]}}", false},
+		// The named inner limits join the same refusals: a write to the counted index,
+		// an indexed read no key licenses, and a local that shadows the constant at the
+		// bound each leave the whole proof out.
+		{"for range xs {for i:=0;i<Passes;i++ {i=0;total+=i}}", false},
+		{"for range xs {for j:=range Passes {total+=xs[j]}}", false},
+		{"Passes:=2;for range xs {for i:=0;i<Passes;i++ {total+=i}}", false},
 	} {
 		body := testCase.body
-		src := decl("func twice(n int)int{return n+n}", prefix+body+";return total}")
+		src := decl("const Passes = 2", "func twice(n int)int{return n+n}", prefix+body+";return total}")
 		report, _ := analyzeSource(t, src)
 		if report.IllTyped != testCase.illTyped {
 			t.Errorf("%s: type diagnostics = %v, want ill-typed %v", body, report.TypeErrors, testCase.illTyped)
@@ -401,5 +418,108 @@ func TestFixedBodyRangeRefusals(t *testing.T) {
 	report, _ := analyzeSource(t, src)
 	if r := resultAt(t, report, src, "for range"); r.Supported() || r.Trips != nil {
 		t.Errorf("generic receiver: %+v", r)
+	}
+}
+
+// TestFixedCountNamedLimits covers a named nonnegative int constant as the fixed limit
+// of both header forms. A named constant fixes the count at its declaration, so its
+// own value may be any expression the checker can evaluate, such as 2 * 4, while the
+// header stays one name. The constant may be declared as untyped int, as int or
+// through an alias of either, and the counted guard admits its two strict spellings
+// alike. Zero is a count a fixed loop header itself states: the body never runs and
+// the setup still runs, so an empty fixed loop keeps its Θ(1).
+func TestFixedCountNamedLimits(t *testing.T) {
+	const counted = "func Fixed() int { total := 0; for i := 0; i < Passes; i++ { total += i }; return total }"
+	const swapped = "func Fixed() int { total := 0; for i := 0; Passes > i; i++ { total += i }; return total }"
+	const indexed = "func Fixed() int { total := 0; for i := range Passes { total += i }; return total }"
+	const bare = "func Fixed() int { total := 0; for range Passes { total++ }; return total }"
+	for _, testCase := range []struct{ decl, fn string }{
+		{"const Passes = 2 * 4", counted},
+		{"const Passes = 2 * 4", swapped},
+		{"const Passes int = 8", counted},
+		{"type count = int\nconst Passes count = 8", counted},
+		{"const Passes = 2 * 4", indexed},
+		{"const Passes int = 8", indexed},
+		{"const Passes = 0", counted},
+		{"const Passes = 0", bare},
+		{"const Passes = 9223372036854775807", bare},
+	} {
+		src := decl(testCase.decl, testCase.fn)
+		checkFixtureClean(t, src)
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped {
+			t.Fatalf("%s: %v", testCase.decl, report.TypeErrors)
+		}
+		for label, result := range map[string]analysis.Result{
+			"declaration": declarationOf(t, report, "Fixed"),
+			"loop":        resultAt(t, report, src, "for "),
+		} {
+			if got := describeBound(result); got != establishedBound {
+				t.Errorf("%s %s: bound = %s, want %s\n  reason: %s",
+					testCase.decl, label, got, establishedBound, result.Reason)
+			}
+			if len(result.Time.Evidence) == 0 {
+				t.Errorf("%s %s: a supported bound carries no evidence", testCase.decl, label)
+			}
+			if len(result.Time.Assumptions) != 0 || carriesAForeignFact(result) {
+				t.Errorf("%s %s: unexpected assumptions or additional facts: %+v",
+					testCase.decl, label, result)
+			}
+		}
+	}
+}
+
+// TestFixedCountNamedLimitRefusals covers the named limit's near misses. A bound that
+// is not a nonnegative untyped int or int constant leaves both the loop and the
+// declaration unknown: a negative, a rune, a float, a wider integer type, a name a
+// local or parameter shadows, a dynamic variable, inline arithmetic at the bound and a
+// write to the index. Every case states its own typing, so the well typed refusals are
+// checked as such and the two spellings the checker refuses on its own — a typed wider
+// constant at a guard and a count too large for int — stay apart as ill typed.
+func TestFixedCountNamedLimitRefusals(t *testing.T) {
+	const counted = "func Fixed() int { total := 0; for i := 0; i < Passes; i++ { total += i }; return total }"
+	const indexed = "func Fixed() int { total := 0; for i := range Passes { total += i }; return total }"
+	const bare = "func Fixed() int { total := 0; for range Passes { total++ }; return total }"
+	for _, testCase := range []struct {
+		decl, fn string
+		illTyped bool
+	}{
+		{"const Passes = -8", counted, false},
+		{"const Passes = -8", indexed, false},
+		{"const Passes = -8", bare, false},
+		{"const Passes = 'a'", counted, false},
+		{"const Passes = 'a'", bare, false},
+		{"const Passes = 8.0", counted, false},
+		{"const Passes = 8.0", bare, true},
+		{"const Passes int64 = 8", counted, true},
+		{"const Passes int64 = 8", bare, false},
+		{"const Passes = 9223372036854775808", counted, true},
+		{"const Passes = 9223372036854775808", bare, true},
+		// A parameter and a local each shadow the package constant at the bound, so
+		// neither header names a count. The two-parameter declarations state no other
+		// proof, and the shadowing local keeps the bare form well typed.
+		{"const Passes = 8", "func Fixed(Passes, spare int) int { total := 0; for i := 0; i < Passes; i++ { total += i }; return total }", false},
+		{"const Passes = 8", "func Fixed() int { Passes := 3; total := 0; for range Passes { total++ }; return total }", false},
+		{"", "func Fixed(limit, spare int) int { total := 0; for i := 0; i < limit; i++ { total += i }; return total }", false},
+		{"", "func Fixed() int { total := 0; for i := 0; i < 2 * 4; i++ { total += i }; return total }", false},
+		{"", "func Fixed() int { total := 0; for range 2 * 4 { total++ }; return total }", false},
+		{"const Passes = 8", "func Fixed() int { total := 0; for i := 0; i < Passes; i++ { i = 0; total += i }; return total }", false},
+		{"const Passes = 8", "func Fixed() int { total := 0; for i := range Passes { i = 0; total += i }; return total }", false},
+	} {
+		src := decl(testCase.decl, testCase.fn)
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped != testCase.illTyped {
+			t.Errorf("%s %s: ill typed = %t, want %t: %v", testCase.decl, testCase.fn,
+				report.IllTyped, testCase.illTyped, report.TypeErrors)
+		}
+		for label, result := range map[string]analysis.Result{
+			"declaration": declarationOf(t, report, "Fixed"),
+			"loop":        resultAt(t, report, src, "for "),
+		} {
+			if got := describeBound(result); got != boundUnknown {
+				t.Errorf("%s %s: bound = %s, want %s\n  reason: %s",
+					testCase.decl, label, got, boundUnknown, result.Reason)
+			}
+		}
 	}
 }

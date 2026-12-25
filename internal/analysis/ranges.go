@@ -42,6 +42,20 @@ func (a *analyzer) classifyRange(loop *ast.RangeStmt) classification {
 		}
 		return classification{reason: rangeLoopReason, cause: rangeLoopCause}
 	}
+	// A named nonnegative integer constant fixes the count the same way a literal
+	// does. Only names the checker resolved to a constant are tried, so a slice or
+	// parameter bound never pays the enclosing declaration's health check for a
+	// count it cannot name. This attempt is no interception: a bound the shared
+	// count reader refuses names no count here, and the rules below still see the
+	// loop, so an integer parameter is proved as the whole of its declaration and a
+	// slice parameter by the general traversal rules.
+	if ident, ok := loop.X.(*ast.Ident); ok {
+		if _, ok := a.evidence.object(ident).(*types.Const); ok {
+			if class, ok := a.classifyIntRange(loop); ok {
+				return class
+			}
+		}
+	}
 	// A range over an integer parameter is proved as the whole of its declaration, so
 	// the loop's own per-entry bound comes from that same proof.
 	if class, ok := a.integerLoopBound(loop); ok {

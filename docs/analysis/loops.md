@@ -168,7 +168,7 @@ Run `gobigo analyze fixed.go`. GoBigO reports `Θ(1)` for `Sum`. Run `gobigo exp
 loop's cost. Each of the 12 additions takes constant time, and the loop tests its condition 13 times.
 
 This rule covers a loop directly inside a non-generic function or method. A fresh index starts at zero,
-stays below a nonnegative integer literal that fits in an `int`, and advances by exactly one in one of
+stays below a nonnegative integer limit that fits in an `int`, and advances by exactly one in one of
 four one-step forms: `i++`, `i += 1`, `i = i + 1` or `i = 1 + i`. The other counted-loop rules reuse
 those forms. The guard admits exactly the strict comparison's two spellings, `i < K` and `K > i`, and
 nothing else. The body may be empty or perform supported local scalar operations. It cannot write to
@@ -177,8 +177,16 @@ even though the bound is still 12.
 The rule supplies no separate iteration count or space estimate.
 
 The shorter `for i := range 12 { total += i }` gives the same result. A loop that needs no index,
-such as `for range 5 { x += 2 }`, also qualifies. Both forms require an integer literal and the
-same restrictions on the body.
+such as `for range 5 { x += 2 }`, also qualifies. Both forms require a nonnegative integer limit and
+the same restrictions on the body.
+
+The limit `K` is an integer literal or a named constant the checker resolves to untyped `int` or
+`int`, which identical aliases share, as in `const Passes = 2 * 4`. The bound must be a direct name:
+inline arithmetic at the guard, a dynamic variable, a name a local or parameter shadows, and a rune,
+a float or a wider integer constant each admit nothing. Zero is a limit a fixed loop states: the body
+never runs and the loop still pays its setup, so an empty fixed loop keeps its Θ(1). The
+[fixed number of scans](functions.md#a-fixed-number-of-scans) rule needs a strictly positive count,
+so a zero count admits nothing there.
 
 ### Fixed work per slice element
 
@@ -204,13 +212,14 @@ additions each time. Its cost is Θ(1) per entry and Θ(n) across the scan.
 The function takes **Θ(1 + n)** including setup for an empty slice.
 
 This proof requires the counted loop to be the only statement in the range
-body. Its limit must be a literal. The body may read the iteration variables
+body. Its limit must be a nonnegative integer literal or named constant, the same limit
+[Fixed-count loops](#fixed-count-loops) admits. The body may read the iteration variables
 but cannot assign to them. An input-dependent limit needs a separate proof.
 
-The inner loop may also be the shorter range form over an integer literal, as in
+The inner loop may also be the shorter range form over an integer limit, as in
 `for _, x := range xs { for j := range 4 { total += j * x } }`, or with no index at all,
-`for range 4 { total += x }`. It carries the same restrictions: an integer literal that fits
-an `int`, a fresh index or no index, and a body that cannot assign to any loop variable of
+`for range 4 { total += x }`. It carries the same restrictions: a nonnegative integer limit that
+fits an `int`, a fresh index or no index, and a body that cannot assign to any loop variable of
 either loop. Zero is allowed, so `for range 0` still costs one fixed block per entry. The Θ(n)
 above is the cumulative work of the inner loop over `n` entries; the whole scan, setup included,
 stays Θ(1 + n).

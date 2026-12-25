@@ -2,7 +2,6 @@ package analysis
 
 import (
 	"go/ast"
-	gobconstant "go/constant"
 	"go/token"
 	"go/types"
 	"strconv"
@@ -547,54 +546,16 @@ func scanCallCount(count uint64) string {
 }
 
 // repeatedScanCount reads the fixed, positive pass count of one repeated scan's header
-// bound, the single reader both accepted header kinds share. The counted index is a
-// plain int, declared from the literal zero, so one contextual check serves both forms:
-// the checker must have resolved the bound to plain int, which happens only when the
-// count fits.
-//
-// The bound is either a positive integer literal in any of Go's integer spellings,
-// bases and separators included, or a direct identifier the checker resolved to a named
-// constant declared as untyped int or int, which identical aliases share. A named
-// constant fixes the count at its declaration, so the constant's own value may be any
-// expression the checker can evaluate, such as 2 * 4, while the header stays one name.
-// A rune, a float, a named or a wider integer type states a different one, and in a
-// guard such a constant still converts to int, so the declared type is checked too. The
-// count is then read once, as the checker's own exact value, and must be a known
-// positive integer: a zero, a negative, an overflow past MaxInt, a value that depends on
-// an unloaded import, a literal that does not parse and inline arithmetic at the bound
-// each name no count and admit nothing.
+// bound through the shared nonnegative count reader. That reader also reads zero, but
+// a zero count would skip the scans and cannot support the same conclusion, so zero
+// is refused here and nowhere else: the fixed-count loops admit it, because their empty
+// loop still pays its setup.
 func (a *analyzer) repeatedScanCount(bound ast.Expr) (uint64, bool) {
-	var value gobconstant.Value
-	switch expr := bound.(type) {
-	case *ast.BasicLit:
-		if expr.Kind != token.INT {
-			return 0, false
-		}
-		value = a.evidence.types[expr].Value
-	case *ast.Ident:
-		konst, ok := a.evidence.object(expr).(*types.Const)
-		if !ok {
-			return 0, false
-		}
-		if basic, ok := types.Unalias(konst.Type()).(*types.Basic); !ok ||
-			(basic.Kind() != types.Int && basic.Kind() != types.UntypedInt) {
-			return 0, false
-		}
-		value = a.evidence.types[expr].Value
-	default:
+	count, ok := a.nonnegativeCount(bound)
+	if !ok || count == 0 {
 		return 0, false
 	}
-	if !isInt(a.evidence.typeOf(bound)) {
-		return 0, false
-	}
-	if value == nil || value.Kind() != gobconstant.Int {
-		return 0, false
-	}
-	count, ok := gobconstant.Int64Val(value)
-	if !ok || count <= 0 {
-		return 0, false
-	}
-	return uint64(count), true
+	return count, true
 }
 
 // evidence states the header's own fact, the only part of the proof that differs
