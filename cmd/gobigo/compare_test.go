@@ -208,6 +208,47 @@ func Extra(values []int) int {
 }
 ` + compareOpacity + compareWrap + compareTwice
 
+// scanSwitch is the older revision of one declaration: Valid selects a bool from
+// a fixed list of string cases, which the rules prove constant, beside one
+// declaration nothing bounds.
+const scanSwitch = `package demo
+
+// Valid accepts a fixed list of names.
+func Valid(s string) bool {
+	switch s {
+	case "ascii", "plain":
+		return true
+	}
+	return false
+}
+
+// Opaque runs a callback the rules cannot bound.
+func Opaque(f func()) {
+	f()
+}
+`
+
+// scanValidation is the newer revision: the same name, file and signature, now a
+// complete validation scan the rules prove linear in the input's byte length.
+const scanValidation = `package demo
+
+// Valid rejects control runes and the delete rune.
+func Valid(s string) bool {
+	ok := true
+	for _, r := range s {
+		if r < ' ' || r == 127 {
+			ok = false
+		}
+	}
+	return ok
+}
+
+// Opaque runs a callback the rules cannot bound.
+func Opaque(f func()) {
+	f()
+}
+`
+
 // pkgContextClean supplies a well-typed declaration in an unselected sibling.
 const pkgContextClean = `package demo
 
@@ -910,6 +951,65 @@ func TestCompareProtectProven(t *testing.T) {
 		})
 	}
 	requireTreeUnchanged(t, root, before)
+}
+
+// TestCompareValidationScanCrossesBudget checks the string validation scan rule
+// end to end: the constant-budget report states the scan over and linear, and the
+// protected comparison states the new violation the constant switch became. The
+// one unbounded declaration beside it stays visible and does not decide the run.
+func TestCompareValidationScanCrossesBudget(t *testing.T) {
+	root := workspace(t, map[string]string{"demo.go": scanSwitch})
+	if code := revision(t, root, "before.json", "demo.go", scanSwitch); code != checkInconclusive {
+		t.Fatalf("baseline check: code=%d, want %d", code, checkInconclusive)
+	}
+	if code := revision(t, root, "after.json", "demo.go", scanValidation); code != checkNeedsImprovement {
+		t.Fatalf("scan check: code=%d, want %d", code, checkNeedsImprovement)
+	}
+	before := decodeCheckJSON(t, readReport(t, root, "before.json"))
+	after := decodeCheckJSON(t, readReport(t, root, "after.json"))
+	finding := func(doc checkreport.Report, name string) checkreport.Finding {
+		t.Helper()
+		for _, found := range doc.Findings {
+			if found.Name == name {
+				return found
+			}
+		}
+		t.Fatalf("the report holds no finding for %q", name)
+		return checkreport.Finding{}
+	}
+	if f := finding(before, "func Valid"); f.Verdict != "within" || f.Time.Growth != "constant" {
+		t.Errorf("baseline Valid = %q/%q, want within/constant", f.Verdict, f.Time.Growth)
+	}
+	if f := finding(after, "func Valid"); f.Verdict != "over" || f.Time.Growth != "linear" {
+		t.Errorf("scan Valid = %q/%q, want over/linear", f.Verdict, f.Time.Growth)
+	}
+	if f := finding(after, "func Opaque"); f.Verdict != "inconclusive" {
+		t.Errorf("Opaque = %q, want inconclusive", f.Verdict)
+	}
+	beforeTree := snapshotTree(t, root)
+
+	stdout, stderr, code := execute(t, "compare", "--protect-proven", "before.json", "after.json")
+	if code != checkNeedsImprovement {
+		t.Fatalf("compare --protect-proven: code=%d, want %d (stderr %q)", code, checkNeedsImprovement, stderr)
+	}
+	flat := flatten(stdout)
+	for _, want := range []string{
+		"Protected proofs --protect-proven:",
+		"demo.go: func Valid,",
+		"new violation, within/constant → over/linear",
+		"1 of 1 baseline proofs retained, 0 lost",
+		"2 matched, 1 of them unchanged",
+		"1 new over budget",
+		"1 incomplete",
+		"Some declarations lack a conclusive verdict in one or both reports.",
+		"outcome: new violations",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("the report does not state %q:\n%s", want, stdout)
+		}
+	}
+	// compare reads the saved reports and nothing else.
+	requireTreeUnchanged(t, root, beforeTree)
 }
 
 // TestCompareProtectProvenTypeGap keeps a type gap decisive. The one proof is

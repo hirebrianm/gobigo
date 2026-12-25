@@ -801,6 +801,43 @@ exceeds `len(s)`, which stays within `MaxInt` even for invalid UTF-8, and no pas
 adds logical output. A [constant-time budget](../check.md) flags this declaration
 and exits 2.
 
+### Checking every rune of a string
+
+The same range also proves a complete validation scan linear. Its loop body is
+one `if` that stores a flag behind a condition the source fixes:
+
+```go
+package demo
+
+func Valid(s string) bool {
+    ok := true
+    for _, r := range s {
+        if r < ' ' || r == 127 {
+            ok = false
+        }
+    }
+    return ok
+}
+```
+
+Save this as `valid.go` and run `gobigo explain valid.go`. The loop and the
+function take Θ(1 + n) for `n = len(s)` in bytes: each step consumes one to four
+bytes, an invalid UTF-8 encoding advances by one byte, and the setup still runs
+for an empty string. The report leaves the exact step count, the number of
+stores and any storage open. A [constant-time budget](../check.md) flags this
+declaration and exits 2.
+
+The rule covers a non-generic free function with one named `string` parameter
+and one unnamed plain `bool` result. The body must be exactly the fresh local
+initialized with the predeclared `true`, the range and the return of that local.
+The range must use the original `string` parameter directly, with a blank key
+and a fresh rune value. Its whole body must be one `if` with no init statement
+and no else, whose condition combines parenthesized `&&` and `||` of comparisons
+between that rune and rune or integer literals, in either order, and whose sole
+statement stores the predeclared `false` to that same local. Calls, other
+operands, shadowed values, an early exit, an extra statement and a declaration
+the checker reported a problem in all stay unknown.
+
 ### Joining strings with fixed parts
 
 Save this example as `quote.go` and run `gobigo explain quote.go`.

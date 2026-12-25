@@ -212,3 +212,208 @@ func stringStepEvidence(dimension Dimension) string {
 		"For " + dimension.Symbol + " bytes the number of steps lies between ceil(" + dimension.Symbol +
 		"/4) and " + dimension.Symbol
 }
+
+// composeStringValidation proves a complete validation scan: a fresh bool local
+// set to the predeclared true, one unbound range over the original parameter
+// whose whole body is a single store of the predeclared false to that local
+// behind one source-fixed condition on the fresh rune, and a return of the local.
+//
+//	func Valid(s string) bool {
+//	    ok := true
+//	    for _, r := range s {
+//	        if r < ' ' || r == 127 {
+//	            ok = false
+//	        }
+//	    }
+//	    return ok
+//	}
+//
+// The scan checks every rune of the original string, so its cost is the same
+// Θ(1 + n) in the parameter's byte length as a rune count: every step consumes
+// one to four bytes and an invalid UTF-8 encoding advances by one byte. Nothing
+// in the body can leave the range early, change the parameter or add work the
+// steps do not cover. The proof states no exact step count, no storage and no
+// count of the stores, which depend on the input's runes.
+func (a *analyzer) composeStringValidation(declaration *ast.FuncDecl) (classification, bool) {
+	if declaration.Body == nil || declaration.Recv != nil || !a.stringValidationSignature(declaration) ||
+		a.declarationHasProblems(declaration) {
+		return classification{}, false
+	}
+	parameter, ok := a.searchParameter(declaration.Type.Params.List[0])
+	if !ok {
+		return classification{}, false
+	}
+	body := declaration.Body.List
+	if len(body) != 3 {
+		return classification{}, false
+	}
+	flag, ok := a.validationFlag(body[0], declaration, body[1])
+	if !ok {
+		return classification{}, false
+	}
+	loop, ok := body[1].(*ast.RangeStmt)
+	if !ok || !a.validationScanned(loop, parameter, flag) {
+		return classification{}, false
+	}
+	if !a.returnsAccumulator(body[2], flag) {
+		return classification{}, false
+	}
+	dimension := stringCountDimension(parameter, flag)
+	// The loop's own per-entry cost is this very proof, so it is recorded for the
+	// statement the traversal reaches afterwards instead of being left unknown.
+	a.statements[loop] = linear(stringValidationLoopEvidence(dimension), dimension,
+		stringValidationLoopReason(dimension))
+	return linear(stringValidationDeclarationEvidence(dimension), dimension,
+		stringValidationDeclarationReason(dimension)), true
+}
+
+// Require the predeclared string and the unnamed predeclared bool by object
+// identity, as the count rule requires its string and int.
+func (a *analyzer) stringValidationSignature(declaration *ast.FuncDecl) bool {
+	typ := declaration.Type
+	if typ.TypeParams != nil {
+		return false
+	}
+	params := typ.Params.List
+	if len(params) != 1 || len(params[0].Names) != 1 || params[0].Names[0].Name == "_" ||
+		!a.isPredeclared(params[0].Type, types.Typ[types.String]) {
+		return false
+	}
+	results := typ.Results
+	return results != nil && len(results.List) == 1 && len(results.List[0].Names) == 0 &&
+		a.isPredeclared(results.List[0].Type, types.Typ[types.Bool])
+}
+
+// validationFlag returns the object of the fresh bool local the scan flips: a
+// short declaration ahead of the loop whose one initializer is the predeclared
+// true. A shadowed spelling of true is not the universe constant and is refused.
+func (a *analyzer) validationFlag(statement ast.Stmt, declaration *ast.FuncDecl,
+	loop ast.Node) (*types.Var, bool) {
+	declare, ok := statement.(*ast.AssignStmt)
+	if !ok || declare.Tok != token.DEFINE || len(declare.Lhs) != 1 || len(declare.Rhs) != 1 {
+		return nil, false
+	}
+	name, ok := declare.Lhs[0].(*ast.Ident)
+	if !ok {
+		return nil, false
+	}
+	variable, ok := a.evidence.defs[name].(*types.Var)
+	if !ok || variable == nil || !variable.Pos().IsValid() ||
+		variable.Pos() <= declaration.Body.Lbrace || variable.Pos() >= loop.Pos() {
+		return nil, false
+	}
+	if !a.predeclaredBoolean(declare.Rhs[0], "true") {
+		return nil, false
+	}
+	return variable, true
+}
+
+// predeclaredBoolean reports whether one expression is the predeclared true or
+// false constant by the checker's own object, so a declaration that shadows the
+// name is refused rather than taken for the universe constant.
+func (a *analyzer) predeclaredBoolean(expr ast.Expr, name string) bool {
+	ident, ok := expr.(*ast.Ident)
+	if !ok || ident.Name != name {
+		return false
+	}
+	predeclared := types.Universe.Lookup(name)
+	return predeclared != nil && a.evidence.object(ident) == predeclared
+}
+
+// validationScanned reports whether the loop is the scan the proof describes: an
+// unbound range over that very parameter with a blank key and a fresh rune
+// value, whose whole body is one if — no init and no else — whose condition
+// checks that rune against source-fixed literals and whose single statement
+// stores the predeclared false to that very flag.
+func (a *analyzer) validationScanned(loop *ast.RangeStmt, parameter, flag *types.Var) bool {
+	if loop.Key == nil || loop.Value == nil || a.objectOf(loop.X) != parameter {
+		return false
+	}
+	if blank, ok := loop.Key.(*ast.Ident); !ok || blank.Name != "_" {
+		return false
+	}
+	ident, ok := loop.Value.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	value, ok := a.evidence.defs[ident].(*types.Var)
+	if !ok || value == nil || !types.Identical(value.Type(), types.Typ[types.Int32]) {
+		return false
+	}
+	if loop.Body == nil || len(loop.Body.List) != 1 {
+		return false
+	}
+	condition, ok := loop.Body.List[0].(*ast.IfStmt)
+	if !ok || condition.Init != nil || condition.Else != nil || condition.Body == nil ||
+		len(condition.Body.List) != 1 {
+		return false
+	}
+	if !a.validationCondition(condition.Cond, value) {
+		return false
+	}
+	store, ok := condition.Body.List[0].(*ast.AssignStmt)
+	if !ok || store.Tok != token.ASSIGN || len(store.Lhs) != 1 || len(store.Rhs) != 1 ||
+		a.objectOf(store.Lhs[0]) != flag {
+		return false
+	}
+	return a.predeclaredBoolean(store.Rhs[0], "false")
+}
+
+// validationCondition accepts the scan's condition: comparisons between the
+// fresh rune value and source-fixed rune or integer literals, in either order,
+// combined only by && and ||, with parentheses grouping either. Every other
+// expression — a call, another variable, an arithmetic operand — is refused.
+func (a *analyzer) validationCondition(condition ast.Expr, value *types.Var) bool {
+	switch node := ast.Unparen(condition).(type) {
+	case *ast.BinaryExpr:
+		switch node.Op {
+		case token.LAND, token.LOR:
+			return a.validationCondition(node.X, value) && a.validationCondition(node.Y, value)
+		case token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ:
+			return a.validationComparison(node, value)
+		default:
+			return false
+		}
+	default:
+		return false
+	}
+}
+
+// validationComparison reports whether one comparison checks the rune value
+// against a source-fixed literal, on either side.
+func (a *analyzer) validationComparison(node *ast.BinaryExpr, value *types.Var) bool {
+	left, right := ast.Unparen(node.X), ast.Unparen(node.Y)
+	return (a.objectOf(left) == value && checkedLiteral(right)) ||
+		(a.objectOf(right) == value && checkedLiteral(left))
+}
+
+// checkedLiteral reports whether an expression is a rune or integer literal, the
+// only operands the scan's comparisons check the rune against.
+func checkedLiteral(expr ast.Expr) bool {
+	literal, ok := expr.(*ast.BasicLit)
+	return ok && (literal.Kind == token.CHAR || literal.Kind == token.INT)
+}
+
+func stringValidationLoopReason(dimension Dimension) string {
+	return "the range checks every rune of " + dimension.Name + " with fixed setup and bounded work per step"
+}
+
+func stringValidationLoopEvidence(dimension Dimension) []string {
+	return []string{
+		"the loop checks every rune of the original string parameter against source-fixed literals",
+		stringStepEvidence(dimension),
+		"the range has a fixed setup cost even for an empty string",
+	}
+}
+
+func stringValidationDeclarationReason(dimension Dimension) string {
+	return "one complete pass over " + dimension.Name + " plus constant work to initialize and return the flag"
+}
+
+func stringValidationDeclarationEvidence(dimension Dimension) []string {
+	return []string{
+		"every invocation checks every rune of the original string parameter with one source-fixed condition per step",
+		stringStepEvidence(dimension),
+		"initializing and returning the flag take constant time, including for empty input",
+	}
+}
