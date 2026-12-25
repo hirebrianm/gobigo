@@ -71,8 +71,9 @@ beside the time bound.
 
 This rule proves `Θ(1 + n)` per traversal when every direct statement in the
 body has an unconditional, evidenced `Θ(1)` bound. The enclosing function
-needs its own proof. Other rules cover [nested ranges](#nested-slice-ranges)
-and [two sequential traversals](#two-sequential-traversals).
+needs its own proof. Other rules cover [nested ranges](#nested-slice-ranges),
+[two sequential traversals](#two-sequential-traversals) and
+[two passes over one slice](#two-passes-over-one-slice).
 
 - **Location.** The loop must appear directly in a non-generic function or
   method. A plain pointer receiver is allowed. A generic receiver such as
@@ -469,7 +470,41 @@ Each loop needs its own proof of a complete traversal with constant work per ele
 The statement results keep their own size definitions, so read the symbol in the
 scope where it appears. Sharing a backing array does not change how many elements
 each loop visits. An early exit, a change to either slice length or an unknown call
-prevents this proof. The rule covers two distinct parameters.
+prevents this proof. The additive bound above covers two distinct parameters.
+
+### Two passes over one slice
+
+Save this example as `twice.go` and run `gobigo explain twice.go`.
+
+```go
+package demo
+
+func Two(values []int) int {
+    first := 0
+    second := 0
+    for _, v := range values {
+        first += v
+    }
+    for _, v := range values {
+        second += v
+    }
+    return first + second
+}
+```
+
+With `n = len(values)`, the time per call is **Θ(1 + n)**. Both loops visit every
+element, `2n` visits between them, but only one length grows, so the declaration
+states the linear bound and one size rather than a sum of two. If the parameter is
+already named `n`, GoBigO uses `m` for its length.
+
+The two loops are matched to the same parameter by the checker's own object identity
+and never by name. The evidence states that both traversals run in sequence over that
+one slice and that the work around them leaves its length unchanged. It claims nothing
+about the elements, so a body that stores through the loop's own key keeps this bound.
+Each loop still keeps its own proof, its own size and its own count.
+
+A third loop, that same input nested inside itself, a reslice between the two passes,
+an early exit or an unknown call leaves the declaration unproved.
 
 ### Indexed slice sums
 

@@ -118,3 +118,40 @@ func TestCheckProvesTheSequentialSumOverTheConstantBudget(t *testing.T) {
 		t.Errorf("the unselected run does not state both sizes:\n%s", plain)
 	}
 }
+
+// TestCheckProvesTwoPassesOverOneSliceOverTheConstantBudget covers the same rule at
+// the command line for one slice traversed twice.
+//
+// Reasoning: the fixture counts each pass rather than summing values, and the two
+// passes visit the same slice in sequence, so the bound stays a single linear size
+// rather than a sum of two. It is still an established bound that grows, so the
+// constant budget is exceeded by a proven declaration and the run exits with the
+// needs-improvement status while stating that one size.
+func TestCheckProvesTwoPassesOverOneSliceOverTheConstantBudget(t *testing.T) {
+	const fixture = `package demo
+
+// Two counts the same slice twice.
+func Two(values []int) int {
+	total := 0
+	for range values {
+		total++
+	}
+	for range values {
+		total++
+	}
+	return total
+}
+`
+	workspace(t, map[string]string{"demo.go": fixture})
+	stdout, stderr, code := execute(t, "check", "--max-time=constant", "demo.go")
+	if code != checkNeedsImprovement {
+		t.Fatalf("exit code = %d, want %d (stderr %q):\n%s", code, checkNeedsImprovement, stderr, stdout)
+	}
+	for _, want := range []string{"1 over", "outcome: needs improvement", "Θ(1 + n)",
+		"n = len(values), measured over one invocation of the declaration",
+		"exceeds the O(1) per invocation budget selected with --max-time=constant"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("the run does not state %q:\n%s", want, stdout)
+		}
+	}
+}

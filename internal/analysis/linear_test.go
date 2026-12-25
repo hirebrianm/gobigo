@@ -11,7 +11,7 @@ import (
 // narrow shapes a declaration body may have for its one proved loop to lift the
 // declaration's own bound.
 //
-// Reasoning: each fixture holds exactly one range loop the rules proved linear, and
+// Reasoning: each fixture holds one or two range loops the rules proved linear, and
 // every other direct statement is a straight-line fixed-width scalar operation the
 // rules also bound. The lift is per invocation, so the declaration states the same
 // bound and the same size the loop does, and the loop's own count is untouched. The
@@ -19,7 +19,9 @@ import (
 // others vary one thing at a time — no return at all, a second straight-line
 // statement before the loop, an increment after it, a body with a nested declaration
 // — and each still lifts, because none of them can skip the loop, end the invocation
-// early, or change the length it counted.
+// early, or change the length it counted. The last fixture ranges one parameter twice
+// in sequence: the two proved loops then lift the same single size, which is what the
+// sequential composition states for that shape.
 func TestLinearDeclarationIsLifted(t *testing.T) {
 	cases := map[string]string{
 		"the canonical sum": `package demo
@@ -112,6 +114,20 @@ func Touch(values []int) {
 	}
 }
 `,
+		"two traversals of one slice": `package demo
+
+func Two(values []int) int {
+	first := 0
+	second := 0
+	for _, v := range values {
+		first += v
+	}
+	for _, v := range values {
+		second += v
+	}
+	return first + second
+}
+`,
 	}
 	for name, src := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -141,23 +157,10 @@ func Touch(values []int) {
 
 // A proved loop alone cannot establish the declaration's cost. Refuse
 // incomplete traversals, potentially panicking work and unsupported
-// combinations. The separate sequential rule covers two distinct inputs.
+// combinations. The separate sequential rule covers two traversals, over
+// two distinct inputs or over one input twice.
 func TestLinearDeclarationRefusals(t *testing.T) {
 	cases := map[string]string{
-		"two sibling loops": `package demo
-
-func Two(values []int) int {
-	first := 0
-	second := 0
-	for _, v := range values {
-		first += v
-	}
-	for _, v := range values {
-		second += v
-	}
-	return first + second
-}
-`,
 		"a conditional before the loop": `package demo
 
 func Guarded(values []int) int {
@@ -433,14 +436,13 @@ func Halved(values []int) int {
 // supported child that grows being summed into a constant.
 //
 // Reasoning: a body's bound is the sum of its statements' per-execution bounds, and a
-// bound that grows with an input size is not one of them. Two of the fixtures below
-// hold a proved loop beside something the composition refuses, so the ordinary
-// composition sees a supported, growing statement next to an unsupported one — and
-// would otherwise be tempted to report the whole body as constant. Neither may: each
-// stays unknown, carries no growth class at all, and names the growing part or the
-// loop behind it.
+// bound that grows with an input size is not one of them. One fixture below holds a
+// proved loop beside something the composition refuses, so the ordinary composition
+// sees a supported, growing statement next to an unsupported one — and would otherwise
+// be tempted to report the whole body as constant. It may not: it stays unknown,
+// carries no growth class at all, and names the growing part behind it.
 //
-// The third fixture is the closure form of the same shape. Its loop sits inside a
+// The second fixture is the closure form of the same shape. Its loop sits inside a
 // function literal, so the composition never sees a growing statement — it refuses the
 // call outright — and the reason therefore names the call rather than a growth. It is
 // here because a closure is the other context composeBody serves, and a growing bound
@@ -492,24 +494,6 @@ func helper(x int) int { return x }
 			name:           "Mixed",
 			anchor:         "func Mixed",
 			namesTheGrowth: true,
-		},
-		"two proved loops": {
-			src: `package demo
-
-func Two(values []int) int {
-	first := 0
-	second := 0
-	for _, v := range values {
-		first += v
-	}
-	for _, v := range values {
-		second += v
-	}
-	return first + second
-}
-`,
-			name:   "Two",
-			anchor: "func Two",
 		},
 	}
 	for name, testCase := range cases {

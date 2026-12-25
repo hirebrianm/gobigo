@@ -4,10 +4,11 @@ import (
 	"go/ast"
 )
 
-// A sum requires two complete, direct traversals over distinct parameters.
-// Each pass reads its own length even if the backing arrays overlap. The
-// ordinary traversal proof permits only local scalar stores in the body.
-// Validate the surrounding work against both original slice parameters.
+// A sum requires two complete, direct traversals, over distinct parameters or over
+// one parameter proved twice. Each pass reads its own length even if the backing
+// arrays overlap. The ordinary traversal proof admits straight-line fixed-width work
+// in the body, including stores through the loop's own key. Validate the surrounding
+// work against both original slice parameters.
 func (a *analyzer) composeSequentialRanges(declaration *ast.FuncDecl) (classification, bool) {
 	if declaration.Body == nil || a.declarationHasProblems(declaration) {
 		return classification{}, false
@@ -49,9 +50,7 @@ func (a *analyzer) composeSequentialRanges(declaration *ast.FuncDecl) (classific
 		}
 		states[i] = state
 	}
-	if states[0].parameter == states[1].parameter {
-		return classification{}, false
-	}
+	sameSlice := states[0].parameter == states[1].parameter
 	// Ordinary constant straight-line work is admitted before, between, and after
 	// the two traversals, checked against both parameter objects, and the body may
 	// end in a single ordinary return.
@@ -84,6 +83,10 @@ func (a *analyzer) composeSequentialRanges(declaration *ast.FuncDecl) (classific
 			return classification{}, false
 		}
 	}
+	if sameSlice {
+		// One parameter proved twice: both visits count, so the bound carries one size.
+		return sameSliceRanges(states[0]), true
+	}
 	symbols := NestedSymbols(states[0].parameter.Name(), states[1].parameter.Name())
 	first := nestedDimension(states[0].parameter, symbols[0])
 	second := nestedDimension(states[1].parameter, symbols[1])
@@ -93,6 +96,34 @@ func (a *analyzer) composeSequentialRanges(declaration *ast.FuncDecl) (classific
 
 func sequentialDeclarationReason(first, second Dimension) string {
 	return "the two full traversals run in sequence, giving Θ(" + SequentialExpression(first.Symbol, second.Symbol) + ") per invocation"
+}
+
+// sameSliceRanges proves the Θ(1 + n) of one slice parameter traversed twice in
+// sequence. Both loops visit every element in turn, so the visits add to 2n while
+// the bound stays stated in the single size the parameter defines. The traversal
+// state supplies that size, so the symbol cannot drift from the loops' own.
+func sameSliceRanges(state traversal) classification {
+	dimension := state.dimension()
+	return linear(sameSliceEvidence(dimension.Symbol), dimension, sameSliceReason(dimension.Symbol))
+}
+
+func sameSliceReason(symbol string) string {
+	return "the two full traversals run in sequence over the same slice, giving Θ(1 + " + symbol +
+		") per invocation"
+}
+
+// sameSliceEvidence claims only what the two proofs and the validated surroundings
+// establish: the order of the visits and the stability of the length. It says nothing
+// about the elements, which the bodies may read or store.
+func sameSliceEvidence(symbol string) []string {
+	return []string{
+		"both loops range over one slice parameter, matched by the checker's own object identity and never by name",
+		"the two loops are statements in sequence, so their visits add to 2" + symbol +
+			" over one invocation and neither loop's count depends on the other",
+		"the work before, between and after the loops has constant cost and leaves the slice length unchanged, " +
+			"so both loops traverse the same length",
+		"each traversal has a fixed setup cost even when the slice is nil or empty",
+	}
 }
 
 func sequentialDeclarationEvidence(firstSymbol, secondSymbol string) []string {
