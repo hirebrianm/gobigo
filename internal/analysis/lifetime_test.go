@@ -13,8 +13,11 @@ import (
 var sizeLetters = []string{"n", "m", "p", "q"}
 
 // TestLifetimeProvesCopied covers the declaration-level allocation lifetime
-// proof for the Copied reference pattern. Each case is a valid shape, and
-// every one reports three conditional measures with both dimensions stated.
+// proof for the Copied reference pattern. Each case is a valid shape: the pair
+// may be spelled in either order, the ranged parameter may be widened to a
+// named slice type or an alias, and the size letters may yield to names the
+// parameters already own. Every one reports three conditional measures with
+// both dimensions stated.
 func TestLifetimeProvesCopied(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -44,10 +47,48 @@ func TestLifetimeProvesCopied(t *testing.T) {
 			outerDim: analysis.Dimension{Name: "rounds", Symbol: "n", Definition: "n = len(rounds)"},
 			innerDim: analysis.Dimension{Name: "values", Symbol: "m", Definition: "m = len(values)"},
 		},
+		{
+			name:     "grouped pair takes the roles in the other order",
+			declName: "Copied",
+			decl:     "func Copied(rounds, values []int) int { total := 0; for range values { tmp := make([]int, len(rounds)); total += copy(tmp, rounds) }; return total }",
+			outerDim: analysis.Dimension{Name: "values", Symbol: "n", Definition: "n = len(values)"},
+			innerDim: analysis.Dimension{Name: "rounds", Symbol: "m", Definition: "m = len(rounds)"},
+		},
+		{
+			name:     "copied parameter first and ranged one boolean",
+			declName: "Copied",
+			decl:     "func Copied(values []int, rounds []bool) int { total := 0; for range rounds { tmp := make([]int, len(values)); total += copy(tmp, values) }; return total }",
+			outerDim: analysis.Dimension{Name: "rounds", Symbol: "n", Definition: "n = len(rounds)"},
+			innerDim: analysis.Dimension{Name: "values", Symbol: "m", Definition: "m = len(values)"},
+		},
+		{
+			name:     "ranged parameter is a named slice type",
+			declName: "Copied",
+			decl:     "type Rounds []byte\nfunc Copied(values []int, rounds Rounds) int { total := 0; for range rounds { tmp := make([]int, len(values)); total += copy(tmp, values) }; return total }",
+			outerDim: analysis.Dimension{Name: "rounds", Symbol: "n", Definition: "n = len(rounds)"},
+			innerDim: analysis.Dimension{Name: "values", Symbol: "m", Definition: "m = len(values)"},
+		},
+		{
+			name:     "ranged parameter is an alias of a boolean slice",
+			declName: "Copied",
+			decl:     "type Bytes = []bool\nfunc Copied(values []int, rounds Bytes) int { total := 0; for range rounds { tmp := make([]int, len(values)); total += copy(tmp, values) }; return total }",
+			outerDim: analysis.Dimension{Name: "rounds", Symbol: "n", Definition: "n = len(rounds)"},
+			innerDim: analysis.Dimension{Name: "values", Symbol: "m", Definition: "m = len(values)"},
+		},
+		{
+			name:     "parameters own n and m in the other order",
+			declName: "Copied",
+			decl:     "func Copied(n []int, m []bool) int { total := 0; for range m { tmp := make([]int, len(n)); total += copy(tmp, n) }; return total }",
+			outerDim: analysis.Dimension{Name: "m", Symbol: "p", Definition: "p = len(m)"},
+			innerDim: analysis.Dimension{Name: "n", Symbol: "q", Definition: "q = len(n)"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			report, _ := analyzeSource(t, "package demo\n\n"+tt.decl)
+			if report.IllTyped {
+				t.Fatalf("invalid fixture: %v", report.TypeErrors)
+			}
 			result := declarationOf(t, report, tt.declName)
 			space := result.Space
 			if space == nil {
@@ -219,6 +260,14 @@ func TestLifetimeRefusals(t *testing.T) {
 		{"named result", "func Copied(rounds, values []int) (total int) { total = 0; for range rounds { tmp := make([]int, len(values)); total += copy(tmp, values) }; return }"},
 		{"no len in make", "func Copied(rounds, values []int) int { total := 0; for range rounds { tmp := make([]int, 10); total += copy(tmp, values) }; return total }"},
 		{"no copy", "func Copied(rounds, values []int) int { total := 0; for range rounds { tmp := make([]int, len(values)); total += len(tmp) }; return total }"},
+		{"string outer", "func Copied(values []int, rounds []string) int { total := 0; for range rounds { tmp := make([]int, len(values)); total += copy(tmp, values) }; return total }"},
+		{"named string outer", "type Words []string\nfunc Copied(values []int, rounds Words) int { total := 0; for range rounds { tmp := make([]int, len(values)); total += copy(tmp, values) }; return total }"},
+		{"sliced outer", "type Rows [][]int\nfunc Copied(values []int, rounds Rows) int { total := 0; for range rounds { tmp := make([]int, len(values)); total += copy(tmp, values) }; return total }"},
+		{"variadic outer", "func Copied(values []int, rounds ...int) int { total := 0; for range rounds { tmp := make([]int, len(values)); total += copy(tmp, values) }; return total }"},
+		{"variadic copy", "func Copied(rounds []bool, values ...int) int { total := 0; for range rounds { tmp := make([]int, len(values)); total += copy(tmp, values) }; return total }"},
+		{"copy from itself", "func Copied(rounds, values []int) int { total := 0; for range rounds { tmp := make([]int, len(values)); total += copy(tmp, tmp) }; return total }"},
+		{"copy into the parameter", "func Copied(rounds, values []int) int { total := 0; for range rounds { tmp := make([]int, len(values)); total += copy(values, tmp) }; return total }"},
+		{"buffer hoisted", "func Copied(rounds, values []int) int { var tmp []int; total := 0; for range rounds { tmp = make([]int, len(values)); total += copy(tmp, values) }; return total }"},
 		{"ill-typed", "func Copied(rounds, values []int) int { total := 0; for range rounds { tmp := make([]int, len(values)); total += copy(tmp, values) }; return total + \"x\" }"},
 		{"receiver", "type T int\nfunc (t T) Copied(rounds, values []int) int { total := 0; for range rounds { tmp := make([]int, len(values)); total += copy(tmp, values) }; return total }"},
 		{"generic", "func Copied[T any](rounds, values []int) int { total := 0; for range rounds { tmp := make([]int, len(values)); total += copy(tmp, values) }; return total }"},
@@ -311,8 +360,9 @@ func Copied(rounds, values []int) int {
 // pushes both sizes onto the next free letters.
 //
 // Reasoning: the proof assigns the first two of n, m, p and q that name neither
-// slice, in parameter order. A declaration over rounds and values therefore takes
-// n and m, while one over n and m has both letters occupied and takes p and q.
+// slice, the ranged parameter taking the earlier letter. A declaration over rounds
+// and values therefore takes n and m, while one over n and m has both letters
+// occupied and takes p and q.
 // The declaration that owns n and m is the one that would otherwise define n as
 // the length of n while the formula reads n as the slice.
 func TestLifetimeSymbolsYieldToOccupiedNames(t *testing.T) {

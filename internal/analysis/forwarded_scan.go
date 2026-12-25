@@ -301,11 +301,10 @@ func (a *analyzer) composeScanLoop(declaration *ast.FuncDecl) (classification, b
 	if !ok {
 		return classification{}, false
 	}
-	// The bare range fixes the outer size, and its operand decides which of the two
-	// parameters plays that role, so the declaration may spell the pair in either
-	// order. lifetimeHeader keeps that range bare and on the parameter it names.
-	rounds, values, ok := a.scanLoopParameters(declaration, a.objectOf(loop.X))
-	if !ok || rounds == values || !a.lifetimeHeader(loop, rounds) {
+	// The shared role check keeps the range bare and reads the two roles off its
+	// operand, so the declaration may spell the pair in either order.
+	rounds, values, ok := a.loopRoleParameters(declaration, loop)
+	if !ok {
 		return classification{}, false
 	}
 	accumulator, ok := a.zeroedPrelude(body.List[0], declaration, body.List[1])
@@ -353,55 +352,61 @@ func (a *analyzer) composeScanLoop(declaration *ast.FuncDecl) (classification, b
 	return declarationClass, true
 }
 
-// scanLoopParameters returns the two parameters a scan loop admits, ordered as the loop
-// needs them: the first is the one the range operand denotes and the second the one the
-// body scans.
-//
-// One field listing both names spells one type for both, so only the plain pair may use
-// that form; two fields may widen either one, since a bare range reads no element and so
-// fixes nothing but the slice's length. The outer may be a slice of numeric or boolean
-// elements, written plainly, by a named type or through an alias, while the scanned one
-// has to be written and resolved as the plain []int the helper's signature names. A
-// variadic parameter plays neither role: it is spelled `...T` and not as a slice type,
-// even though the checker resolves it to one.
-func (a *analyzer) scanLoopParameters(declaration *ast.FuncDecl, operand *types.Var) (*types.Var, *types.Var, bool) {
+// loopRoleParameters returns the two parameters one bare range loop admits, ordered
+// as the roles the syntax assigns them: the first is the parameter the range operand
+// counts and the second the one the body works on, so the declaration may spell the
+// pair in either order. The scan loop and the allocation lifetime rule share this one
+// header. The ranged parameter may be a slice of numeric or boolean elements, written
+// plainly, by a named type or through an alias; the worked-on one must be written and
+// resolved as the plain []int both rules work with. A variadic parameter plays
+// neither role, and one field listing both names spells one type for both.
+func (a *analyzer) loopRoleParameters(declaration *ast.FuncDecl, loop *ast.RangeStmt) (*types.Var, *types.Var, bool) {
 	params := declaration.Type.Params
 	if params == nil {
 		return nil, nil, false
 	}
-	if len(params.List) == 1 {
-		// Both names take the one plain type the grouped field spells, so only the
-		// operand decides which one the range counts.
-		rounds, values, ok := a.indexedSlices(declaration)
+	// for range rounds has Tok = ILLEGAL (0) because there is no assignment, and any
+	// key or value, including an explicit blank, states more than the count.
+	if loop.Key != nil || loop.Value != nil {
+		return nil, nil, false
+	}
+	operand := a.objectOf(loop.X)
+	var rounds, values *types.Var
+	var roundsField, valuesField *ast.Field
+	switch len(params.List) {
+	case 1:
+		// One grouped field spells one plain type for both names, so both roles
+		// carry the same field.
+		var ok bool
+		rounds, values, ok = a.indexedSlices(declaration)
 		if !ok {
 			return nil, nil, false
 		}
-		if values == operand {
-			rounds, values = values, rounds
-		}
-		if rounds != operand {
+		roundsField, valuesField = params.List[0], params.List[0]
+	case 2:
+		roundsField, valuesField = params.List[0], params.List[1]
+		var ok bool
+		rounds, ok = a.searchParameter(roundsField)
+		if !ok {
 			return nil, nil, false
 		}
-		return rounds, values, true
-	}
-	if len(params.List) != 2 {
+		values, ok = a.searchParameter(valuesField)
+		if !ok {
+			return nil, nil, false
+		}
+	default:
 		return nil, nil, false
 	}
-	roundsField, valuesField := params.List[0], params.List[1]
-	rounds, ok := a.searchParameter(roundsField)
-	if !ok {
-		return nil, nil, false
-	}
-	values, ok := a.searchParameter(valuesField)
-	if !ok {
-		return nil, nil, false
-	}
-	// The declaration may spell the scanned pair first, so the operand decides which
-	// field carries each role's type.
-	if values == operand {
+	// The declaration may spell the worked-on pair first, so the operand decides
+	// which variable and which field carry each role.
+	if operand == values {
 		rounds, values = values, rounds
 		roundsField, valuesField = valuesField, roundsField
-	} else if rounds != operand {
+	}
+	// The operand must denote one of the two parameters exactly, and the two roles
+	// must be distinct objects, so a declaration that ranges over and works on one
+	// slice states nothing about a pair.
+	if operand != rounds || rounds == values {
 		return nil, nil, false
 	}
 	if _, variadic := roundsField.Type.(*ast.Ellipsis); variadic {

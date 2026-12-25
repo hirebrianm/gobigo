@@ -7,10 +7,14 @@ import (
 	"slices"
 )
 
-// lifetimeSpace recognizes a loop that copies the second slice into a fresh
-// buffer on each iteration over the first slice. Only the integer result of
-// copy reaches the accumulator. No reference to the buffer survives the
-// iteration, regardless of when the runtime reclaims storage.
+// lifetimeSpace recognizes a loop that copies one slice parameter into a fresh
+// buffer on each iteration of a bare range over a second slice parameter. Only
+// the integer result of copy reaches the accumulator. No reference to the
+// buffer survives the iteration, regardless of when the runtime reclaims storage.
+//
+// Which parameter plays which role comes from the syntax that uses them: the
+// ranged operand fixes the count of iterations, and the copied one fixes the size
+// of each buffer. The declaration may therefore spell the pair in either order.
 func (a *analyzer) lifetimeSpace(declaration *ast.FuncDecl) (*Space, bool) {
 	if declaration.Recv != nil || declaration.Type.TypeParams != nil {
 		return nil, false
@@ -21,22 +25,22 @@ func (a *analyzer) lifetimeSpace(declaration *ast.FuncDecl) (*Space, bool) {
 	if !a.resultIsPlainInt(declaration) {
 		return nil, false
 	}
-	// The two parameters are the declaration's own, each its own object, so a
-	// pair over one slice written twice states nothing.
-	rounds, values, ok := a.indexedSlices(declaration)
-	if !ok || rounds == values {
-		return nil, false
-	}
 	body := declaration.Body
 	if body == nil || len(body.List) != 3 {
 		return nil, false
 	}
-	accumulator, ok := a.zeroedAccumulator(body.List[0], declaration, body.List[1])
+	loop, ok := body.List[1].(*ast.RangeStmt)
 	if !ok {
 		return nil, false
 	}
-	loop, ok := body.List[1].(*ast.RangeStmt)
-	if !ok || !a.lifetimeHeader(loop, rounds) {
+	// The same shared role check the scan loop uses keeps the range bare, reads the
+	// two roles off its operand and holds the pair to two distinct checker objects.
+	rounds, values, ok := a.loopRoleParameters(declaration, loop)
+	if !ok {
+		return nil, false
+	}
+	accumulator, ok := a.zeroedAccumulator(body.List[0], declaration, body.List[1])
+	if !ok {
 		return nil, false
 	}
 	if !a.lifetimeBody(loop.Body, accumulator, values) {
@@ -57,15 +61,6 @@ func (a *analyzer) lifetimeSpace(declaration *ast.FuncDecl) (*Space, bool) {
 		Scope:                SpaceScope,
 		Evidence:             lifetimeEvidence(outer, inner),
 	}, true
-}
-
-// lifetimeHeader requires a direct range with both operands omitted.
-func (a *analyzer) lifetimeHeader(loop *ast.RangeStmt, parameter *types.Var) bool {
-	// for range rounds has Tok = ILLEGAL (0) because there is no assignment.
-	if loop.Key != nil || loop.Value != nil {
-		return false
-	}
-	return a.objectOf(loop.X) == parameter
 }
 
 // lifetimeBody requires exactly two statements: a fresh make binding, and the
