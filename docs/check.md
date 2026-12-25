@@ -187,11 +187,12 @@ everywhere, so a repository can adopt the comparison without first proving every
 gobigo compare --protect-proven before.json after.json
 ```
 
-The flag reads the same two reports under the same matching. It takes no value, cannot be repeated, and goes before
-`--`, after which every remaining argument is a report name. It protects every declaration the **older** report
-proved: each unique `within` or `over` verdict, keyed by the exact file and receiver-qualified name. A proof is
-retained while the newer report still carries a unique `within` or `over` for that key, so a move from over budget to
-within budget is a retained proof. Every change, count and caution the plain comparison states is printed unchanged.
+The flag takes no value, cannot be repeated and goes before `--`, after which every remaining argument is a report
+name. It reads the same two reports under the same matching. It protects every declaration the **older** report
+proved, each unique `within` or `over` verdict keyed by the exact file and receiver-qualified name. A proof is
+retained while the newer report still carries a unique `within` or `over` for that key. A move from over budget to
+within budget is retained. The protected report keeps the ordinary changes, counts and cautions and marks each
+lost proof.
 
 | Exit | Meaning with `--protect-proven` |
 | --- | --- |
@@ -199,46 +200,56 @@ within budget is a retained proof. Every change, count and caution the plain com
 | `3` | No proof is retained, a proof was lost, the pair carries ambiguity or a type gap on either side, or an assessed statement is over budget in either report. |
 | `0` | Every baseline proof is retained, nothing new was proved over budget, and no assessed statement is over budget in either report. |
 
-The counts state retention of a conclusive verdict, not unchanged cost or continued compliance: an `over` proof that
+The counts state retention of a conclusive verdict, not unchanged cost or continued compliance. An `over` proof that
 stays `over` is retained, and its violation remains. A proof is lost when its key is removed, renamed, made
-ambiguous, excluded whole, reduced to partial coverage or left inconclusive. A conditional bound is inconclusive, so
-it is never a proof to protect, and a duplicated name is never one on either side.
-The change line of every declaration that costs a proof ends with the stable marker `[lost baseline proof]`, so a
-long protected log can be searched for the losses without a second list. The marker marks the line alone: the counts
-and the caution still state the losses, a new violation does not hide them, and the plain comparison prints none.
+ambiguous, excluded whole, reduced to partial coverage or left inconclusive. A conditional bound is never a proof,
+and a duplicated name never is on either side. Every declaration that costs a proof ends its change line with the
+stable marker `[lost baseline proof]`, so a long log is searchable for the losses without a second list.
+The marker remains visible when a new violation takes priority. Plain comparisons omit the marker.
 
-Other incomplete declarations stay visible as `incomplete`. They may stay, appear or disappear, and they are never
-reported as within budget. An incomplete declaration that is not a baseline proof cannot block a retained-proof pass
-by itself; what it shares a report with can. Assessed statements are tallied per report and never matched across the
-two, so one is never counted new, resolved or cleared: while either report carries an assessed statement over budget,
-the protected run is inconclusive at `3` unless a new whole-declaration violation wins with `2`. **Exit `0` here
-means the baseline's proofs survived and no assessed statement is over budget. It is not a claim that the package is
-within budget**, and the report says so beside the counts.
+Incomplete declarations stay visible as `incomplete`. They may stay, appear or disappear, and they are never
+reported as within budget. One that is not a baseline proof never blocks a retained-proof pass by itself. Assessed
+statements are tallied per report and never matched across the two, so one is never counted new, resolved or cleared.
+**Exit `0` here means the baseline's proofs survived and no assessed statement is over budget.** It is not a claim
+that the package is within budget, and the report says so beside the counts.
 
-A protected report also names every file the two saved reports mark with a type gap, so a gap is not left as a bare
-count. Each occurrence is one line stating its side (`before` or `after`), whether the file was a target or `context`
-only, and its path; the before side comes first, each side is sorted by raw path, and a path gapped on both sides is
-stated twice. Unselected package siblings appear because their gaps hold the comparison too, and the section is
-absent when neither report carries one. It repeats the paths only: for each gap, the [stderr of the
-check](#json-reports) that produced the report states a first diagnostic only when the analysis reported one, with
-its physical position when it knows one, and the unloaded-import warning only for a file that declares imports.
+A protected report also names every file the two saved reports mark with a type gap. Each occurrence is one line
+stating its side (`before` or `after`), whether the file was a target or `context` only, and its path. The before
+side comes first, each side is sorted by raw path, and a path gapped on both sides is stated twice. Unselected
+package siblings appear because their gaps hold the comparison too, and the section is absent when neither report
+carries one. The listing repeats the paths only. For each gap, the [stderr of the check](#json-reports) that
+produced the report states a first diagnostic only when the analysis reported one, with its physical position when
+it knows one, and the unloaded-import warning only for a file that declares imports.
 
-The baseline carries the whole weight, so keep the rules from the section above: a trusted report from the same
-installed binary, the same working directory, the same targets, package mode and flags. The comparison cannot verify
-which code produced a report, so an untrusted baseline can hide a lost proof. A baseline with no proof at all leaves
-nothing to protect, and the run exits `3` unless a new whole-declaration violation wins with `2`.
-
-To adopt the flag in CI, keep the [safe recipe](#adopt-the-comparison-in-ci) and replace only its final compare
-line:
+To adopt the gate in CI, keep the [safe recipe](#adopt-the-comparison-in-ci) and its safeguards, put a fixed,
+reviewed list of package targets in place of `./...`, and replace its final compare line with:
 
 ```bash
 gobigo compare --protect-proven "$baseline" "$after"
 ```
 
-The job then fails on a lost proof, a new violation or an over-budget assessed statement. Read the report rather
-than the exit alone: the protected counts state what survived, the incomplete count states what was never judged,
-and the statement caution gives the over-budget assessed statement count of each report; those statements are
-never listed individually, because they cannot be matched across the two reports.
+Run the recipe once, on the candidate. Produce the trusted `before.json` from the baseline revision with the same
+check, the same list of relative target paths and the same installed binary, flags, package mode, build context and
+working directory. Files and build tags change between revisions, so a fixed list does not promise the same active
+files on both sides. Keep the list fixed, and review a failure deliberately instead of removing a target silently.
+
+Keep a separate advisory run over `./...` that records its result without gating the job, so the rest of the tree
+stays visible. The comparison cannot verify which code produced a report, so an untrusted baseline can hide a lost
+proof. With no baseline proof the comparison exits `3` unless a new whole-declaration violation takes priority and
+gives `2`.
+
+**Pilot example.** A repository pins the gate to the fixed list `internal/scan` and `internal/store` for the
+baseline report and the candidate run. The baseline proves `ScanAll` and `Put` and leaves the validation scan
+`Valid` unknown. Three later candidate runs show the three exits:
+
+- `Valid` stays unknown and both proofs are retained: exit `0`. An incomplete declaration that is not a proof does
+  not block a retained-proof pass.
+- An edit makes `Put` partial: exit `3`, and `Put`'s change line ends with `[lost baseline proof]`. The newer report
+  no longer carries a conclusive verdict for a declaration the baseline proved.
+- A change brings `Valid` into the exact shape of a
+  [full validation scan](analysis/values.md#checking-every-rune-of-a-string), so the analysis proves Θ(1 + n) over
+  the string's byte length, which exceeds the constant budget: exit `2`. `Valid` now carries a proven over-budget
+  verdict it did not have before.
 
 ## How the check decides
 

@@ -5,7 +5,8 @@
 // using the shared file set from [syntax.DiscoverTogether]. Callers select the
 // files. [AnalyzeDirectory] takes the active non-test set one directory loader
 // selected, verifies the caller still holds exactly that set, and settles what
-// the completeness establishes for nil, len and cap shadowing.
+// the completeness establishes for predeclared built-in shadowing: nil, len,
+// cap, min, max and the fixed-width scalar type names a conversion writes.
 // Analysis does no file I/O, loads no imports and executes no source.
 //
 // Each [Report] holds a [Result] per target in discovery order. Results refer to

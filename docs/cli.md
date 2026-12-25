@@ -87,41 +87,32 @@ The budget command can exit 2 or 3 even when the analysis ran successfully.
 - **Failures.** A candidate source symlink, conflicting package names or invalid active
   syntax fails that directory. Other directories can still report results. A type error
   in any active file prevents a budget pass, even in a file used only for context.
-- **Nil proofs.** When the active set resolves `nil` to the predeclared identifier, the
-  nil-shadow assumption behind nil comparisons, guard returns, direct nil returns and
-  nil-guarded setters is replaced by the evidence that every active non-test file was
-  checked together. A bound becomes an established `Θ(1)`, recognized by a constant
-  budget, only when that was its last assumption. A type error anywhere in the checked
-  set, an active `import "C"`, a dot import, an import aliased `nil` or a declaration of
-  the name `nil` refuses settlement, and when `nil` is actually shadowed the nil proof
-  may be absent rather than conditional. See
-  [comparisons with nil](analysis/branches.md#comparisons-with-nil).
-- **Len and cap proofs.** The same settlement covers the constant-time `len` and `cap`
-  descriptor reads: a slice length, a string length or a capacity read over an existing
-  variable or field keeps the evidence that every active non-test file was checked
-  together in place of the shadow assumption, and becomes an established `Θ(1)` when
-  that was its last assumption. A map length read keeps its entry-count assumption and
-  stays conditional. A declaration or an explicit import alias binding `len` or `cap`
-  refuses the settlement of that name alone, and never the nil one; the refusals that
-  cloud the whole checked set listed above still refuse all of them. See
-  [slice capacity](analysis/values.md#slice-capacity) and
-  [reading a string length](analysis/values.md#reading-a-string-length).
-- **Conversion proofs.** The same settlement covers a conversion to a predeclared
-  fixed-width scalar type: its shadow assumption is replaced by the evidence that every
-  active non-test file was checked together, and the bound becomes an established `Θ(1)`
-  when that was its last assumption. Settlement covers the names go/types resolves in
-  its own Universe scope, `byte` and `rune` included. A declaration or an explicit import
-  alias binding the name a conversion writes refuses that name's settlement alone, and
-  the refusals that cloud the whole checked set listed above still refuse all of them. A
-  conversion to a non-scalar such as `string` keeps its own assumption. See
-  [fixed-width scalar conversions](analysis/values.md#fixed-width-scalar-conversions).
-- **Selection proofs.** The same settlement covers the predeclared `min` and `max`
-  built-ins: their shadow assumptions are replaced by the evidence that every active
-  non-test file was checked together, and the bound becomes an established `Θ(1)` when
-  that was its last assumption. A declaration or an explicit import alias binding `min`
-  or `max` refuses that name's settlement alone, and never the other's; the refusals
-  that cloud the whole checked set listed above still refuse all of them. See
-  [numeric min and max](analysis/values.md#numeric-min-and-max).
+- **Package proofs.** With `--package` the loader checks the active non-test files of
+  the directory together. That completeness says something only about shadowing, and
+  it replaces the shadow assumption behind the constant-time rules below. It replaces
+  no other shadow assumption about a predeclared name. A bound becomes an established
+  `Θ(1)`, recognized by a constant budget, only when that was its last assumption. A
+  type error anywhere in the checked set, an active `import "C"`, a dot import, an
+  import aliased `nil` or a declaration of the name `nil` refuses the improvement for
+  the whole directory. It refuses that improvement alone, so a bound that states no
+  shadow assumption keeps its own proof. The rules that gain from it are:
+  - nil comparisons, guard returns, direct nil returns and nil-guarded setters. When
+    `nil` is actually shadowed the proof may be absent rather than conditional. See
+    [comparisons with nil](analysis/branches.md#comparisons-with-nil).
+  - slice length, string length and capacity reads over an existing variable or field.
+    A map length read keeps its entry-count assumption and stays conditional. See
+    [slice capacity](analysis/values.md#slice-capacity) and
+    [reading a string length](analysis/values.md#reading-a-string-length).
+  - conversions to a predeclared fixed-width scalar type, including the `byte` and
+    `rune` names go/types resolves in its own Universe scope. A conversion to a
+    non-scalar such as `string` keeps its own assumption. See
+    [fixed-width scalar conversions](analysis/values.md#fixed-width-scalar-conversions).
+  - the predeclared `min` and `max` built-ins. See
+    [numeric min and max](analysis/values.md#numeric-min-and-max).
+
+  A declaration or an explicit import alias binding `len`, `cap`, `min`, `max` or the
+  type name a conversion writes refuses that name's improvement alone and never
+  another's. The refusals that cloud the whole checked set still refuse all of them.
 
 Use `--package` once before `--`, without a value. It is available only on
 `analyze`, `explain` and `check`.
