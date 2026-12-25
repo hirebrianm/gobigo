@@ -22,9 +22,14 @@ make install-tools
 
 ## Local quality assurance
 
-Run `make qa` before submitting a change. It checks formatting, runs `go vet`, lints Go
-and Markdown, runs gosec and the race tests, and checks whitespace. It leaves source files
-unchanged. Run it again after staging to verify the proposed commit.
+Run `make qa` after the final edit of each implementation, correction or recovery.
+It checks formatting, runs `go vet`, lints Go and Markdown, runs gosec
+and the race tests, and checks whitespace. It leaves source files unchanged.
+
+Review the staged changes before committing and confirm they match the
+validated work. Staging unchanged content does not require repeating
+full QA. If the proposed commit differs from the validated work,
+validate the proposed changes before acceptance.
 
 Use `make help` to list all targets.
 

@@ -30,20 +30,32 @@ GoBigO explains the time and space costs of Go code. Prefer an honest
 
 ## Implement and verify
 
-- Preserve unrelated work. Keep scratch files and build outputs out of commits.
-  Update affected guides and examples alongside behavior changes.
-- For each new rule, derive expected results independently. Test a supported
-  case, a boundary and a near miss that invalidates the proof. Reproduce
-  defects with regression tests. Never weaken checks to obtain a pass.
+- Preserve unrelated work. Keep scratch files and build outputs out of
+  commits. Update affected guides and examples alongside behavior changes.
+- Prefer the smallest complete implementation. Reuse existing patterns,
+  helpers, fixtures and test tables. Avoid speculative abstractions,
+  redundant scaffolding and unrelated refactoring.
+- Derive expected results independently. For each new rule, test a
+  supported case, a boundary and a near miss that invalidates the proof.
+  Reproduce defects with focused regression tests. Never weaken checks
+  to obtain a pass.
+- Keep explanations concise and technically precise. Ensure comments,
+  examples and documentation accurately describe implemented behavior.
 - Run focused tests while iterating. Format only changed Go files with
-  `gofmt -s -w`. Run `make qa` after the last edit of each implementation,
-  correction or recovery. It includes linting. Fix failures and rerun,
-  or report what remains blocked.
-- When using Qwen Handoff, Qwen owns implementation and routine QA. Codex reviews
-  the diff and proof independently, handles local Git operations and decides acceptance.
-  Avoid duplicate QA per item. Report access refusals promptly.
-- At final acceptance, run `make build` and check CLI behavior when affected.
-  Use `make test-cover` for analyzer changes. Keep `make complexity-check` advisory.
+  `gofmt -s -w`. Avoid unnecessary validation outside the assignment.
+- Review the complete diff before handoff. Remove unnecessary changes
+  and temporary artifacts.
+- Run `make qa` after the last edit of each implementation, correction
+  or recovery. It includes linting. Fix failures and rerun, or report
+  what remains blocked.
+- When using Qwen Handoff, Qwen owns implementation and routine QA.
+  Codex reviews the diff and proof independently, handles authorized
+  local Git operations and decides acceptance. Report access refusals
+  promptly. Avoid duplicate QA for unchanged work.
+- At final session acceptance, Codex may run `make qa` once on the
+  combined result. Run `make build` and check CLI behavior when affected.
+  Use `make test-cover` for analyzer changes. Keep `make complexity-check`
+  advisory.
 
 ## Git and branch management
 
