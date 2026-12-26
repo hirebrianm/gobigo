@@ -117,6 +117,32 @@ The budget command can exit 2 or 3 even when the analysis ran successfully.
 Use `--package` once before `--`, without a value. It is available only on
 `analyze`, `explain` and `check`.
 
+### Finding a declaration in a large report
+
+A report over a whole repository is long, so navigate it instead of reading it. From the
+repository root, run these commands in order. They chain with `&&`, so a failed
+`mktemp` or a failed report stops the sequence instead of writing to a fallback path.
+`explain` keeps its notices on stderr and its report on stdout, so the report goes to one
+temporary file that `mktemp` creates outside the checkout. Remove that file with
+`rm "$report"` when you are done.
+
+```bash
+report=$(mktemp) &&
+gobigo explain --package cmd/... internal/... > "$report" &&
+awk '/^[^ ]+\.go$/ {file=$0} /^  func compareStatus,/ {print file, $0}' "$report"
+
+gobigo explain --package cmd/gobigo/compare.go
+```
+
+The query prints the enclosing file header and the matching declaration line, and the
+last command analyzes that one file with its siblings as context. `compareStatus` is
+`Θ(1)` because its switch selects among a fixed list of string cases. A length mismatch
+ends each test at once, and the byte comparisons that do run stay within the lengths of
+those case strings, so the source bounds the work. The switch statement itself and each
+case clause stay unknown in the statement list, because which branch runs depends on a
+value this analysis does not evaluate. Each individual `return` is reported `Θ(1)` on its
+own, because every returned value is a supported fixed-width scalar.
+
 ## Annotate and strip commands
 
 Preview changes before writing. From the repository root, try the educational view.

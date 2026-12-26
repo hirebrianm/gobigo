@@ -223,10 +223,10 @@ progress, supporting evidence and open blockers here.
   commands and results. Measure whole-function bounds separately from statement and storage
   evidence. Check repeatability, runtime, memory and report size. Rank the common reasons
   for unknown results and agree on a short list of improvements with measurable goals.
-- [ ] **Improve the selected cases.** Check the goals against the same inputs. Review
+- [x] **Improve the selected cases.** Check the goals against the same inputs. Review
   supported cases, boundaries and near misses independently. Preserve uncertainty whenever
   the evidence falls short.
-- [ ] **Verify the review workflow.** From a clean checkout, follow the quickstart, find
+- [x] **Verify the review workflow.** From a clean checkout, follow the quickstart, find
   and explain a result in a large report, refresh and strip annotations byte for byte,
   and detect a known regression with `compare --protect-proven`. Freeze features here.
 - [ ] **Prepare the candidate.** Verify versioned builds and installation on supported
@@ -301,6 +301,29 @@ counts:
 - 10 more whole-declaration time bounds from scalar stores through pointers followed by
   returning a converted pointer
 - 8 more declarations with storage evidence for simple field getters
+
+#### Improvement and review evidence
+
+At `bed1460`, on the identical baseline sources, the bounded statements from literal
+string returns grew by 220, 7 and 91 in groups 1, 2 and 3, which is 318 more.
+Fourteen further declarations became established from scalar stores through a pointer,
+all of them in `pflag`, and their stores and returns added 28 statement bounds. That is
+346 more bounded statements overall. Declarations with space evidence grew by 0, 1 and
+10, which is 11 more getters. No statement bound, storage proof or declaration proof was
+lost. The totals are now 227 established, 113 conditional and 3175 unknown of 3515. The
+gains are concentrated in one shape of code and do not generalize. Supported cases,
+boundaries and near misses were reviewed independently, and uncertainty stays wherever
+the evidence falls short.
+
+At `b67f9cb`, from a clean source export on macOS arm64, the quickstart and an isolated
+install worked. The [report navigation example](cli.md#finding-a-declaration-in-a-large-report)
+located `compareStatus` in a 124627-line report. Eighteen annotation round trips covered
+six fixtures at the default, summary and educational levels, including CRLF endings, a
+byte-order mark and a missing final newline, with stable refresh and byte-exact strip.
+`compare --protect-proven` returned `0` for an unchanged pair, `3` for a lost proof and
+`2` for a newly proved traversal over the constant budget alongside an unknown. Features
+are frozen here. Candidate preparation and the audit stay open, CI has not yet run on
+the exact candidate, and no readiness is claimed.
 
 ### Completed milestones
 
