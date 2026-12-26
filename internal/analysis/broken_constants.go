@@ -9,18 +9,9 @@ import (
 )
 
 // indexBrokenConstants fills ev.brokenConstants with the constants the checker
-// will not vouch for, and every constant derived from one. Only a check that
-// reported a diagnostic walks the declarations at all, and the field stays nil
-// when no constant is faulty.
-//
-// A duplicate package-level declaration leaves go/types holding a usable object
-// and value for the name even though the source declares it twice and the
-// program does not compile, and a constant whose value reads one of them
-// inherits that same recovered value. A spec that states no value repeats the
-// value list of the spec before it in the same block and inherits the fault the
-// same way, and a value list the names cannot map states no count for any name
-// it declares, however many values the checker recovered for them. None of these
-// states an established fixed count, so the readers of a count decline them all.
+// will not vouch for, and every constant derived from one. The field stays nil
+// when no constant is faulty, which is the case a diagnostic that reaches no
+// declaration leaves it in.
 //
 // The test is the checker's own and nothing else: a diagnostic inside a declared
 // name's or value expression's physical range in the shared file set, and object
@@ -34,6 +25,57 @@ func indexBrokenConstants(ev *evidence, files []*ast.File, diagnostics []error) 
 		// withholds every confident result and this index would add nothing.
 		return
 	}
+	if !constDeclarationHoldsDiagnostic(files, positions) {
+		// An unrelated diagnostic — an unloaded import is the common one — costs no
+		// graph and walks no constant expression.
+		return
+	}
+	broken := faultyConstants(ev, files, positions)
+	if len(broken) > 0 {
+		ev.brokenConstants = broken
+	}
+}
+
+// constDeclarationHoldsDiagnostic reports whether any const declaration of any
+// selected tree states a physical range holding a diagnostic.
+func constDeclarationHoldsDiagnostic(files []*ast.File, positions []token.Pos) bool {
+	for _, file := range files {
+		found := false
+		ast.Inspect(file, func(node ast.Node) bool {
+			if found || node == nil {
+				return false
+			}
+			// Pos and End can recurse through a deep expression chain, so the
+			// descent prunes only on these cheap enclosing ranges.
+			switch n := node.(type) {
+			case *ast.File, *ast.FuncDecl, *ast.BlockStmt:
+				return diagnosticAt(positions, n.Pos(), n.End())
+			case *ast.GenDecl:
+				held := diagnosticAt(positions, n.Pos(), n.End())
+				found = held && n.Tok == token.CONST
+				return held
+			}
+			return true
+		})
+		if found {
+			return true
+		}
+	}
+	return false
+}
+
+// faultyConstants indexes the constants the diagnostics reach and returns the ones
+// the readers of a fixed count must decline.
+//
+// A duplicate package-level declaration leaves go/types holding a usable object
+// and value for the name even though the source declares it twice and the program
+// does not compile, and a constant whose value reads one of them inherits that
+// same recovered value. A spec that states no value repeats the value list of the
+// spec before it in the same block and inherits the fault the same way, and a
+// value list the names cannot map states no count for any name it declares,
+// however many values the checker recovered for them. None of these states an
+// established fixed count, so the readers of a count decline them all.
+func faultyConstants(ev *evidence, files []*ast.File, positions []token.Pos) map[*types.Const]bool {
 	// outputs holds each distinct value expression once, with every constant the
 	// declaration maps to it: an implicit repetition shares the expression node of
 	// the value it repeats, and one value can serve several names. affected is the
@@ -141,9 +183,7 @@ func indexBrokenConstants(ev *evidence, files []*ast.File, diagnostics []error) 
 			}
 		}
 	}
-	if len(broken) > 0 {
-		ev.brokenConstants = broken
-	}
+	return broken
 }
 
 // diagnosticPositions collects the physical positions of the checker's diagnostics
