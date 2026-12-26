@@ -51,10 +51,9 @@ direct statement. The exemption changes the coverage of the check and leaves the
 Partial coverage certifies only the remaining statements. Excluding everything leaves no basis for a
 pass.
 
-The [advisory self-check](development.md#the-advisory-self-check-trial) runs this inventory on
-GoBigO itself. Both CI pipelines run it after QA and before the build. It stays advisory while
-single-file analysis leaves most declaration costs unknown. Before enforcing a budget, measure proof
-coverage and stability over repeated runs. You can [compare two revisions](check.md#compare-two-revisions)
+Both CI pipelines run this inventory on GoBigO itself after QA and before the build.
+The [self-check](development.md#the-advisory-self-check-trial) stays advisory because single-file
+analysis leaves most declaration costs unknown. You can [compare two revisions](check.md#compare-two-revisions)
 under a constant-time budget. Other budgets and project-level policy are possible extensions.
 
 ## 3. Complexity model
@@ -215,12 +214,10 @@ hashing assumptions the expected time requires. It leaves the implementation unc
 
 The goal for `v0.1.0-rc.1` is to help Go developers explain a function, preview and
 remove complexity comments, and catch regressions in previously proved code.
-The [self-check](development.md#the-advisory-self-check-trial) stays advisory.
 Dependency loading, additional budgets and repository-wide enforcement are outside M10.
 
 The first unchecked item is next unless a release blocker takes priority. Record
-progress, supporting evidence and open blockers here. Report the final audit decision
-in the handoff so the audited commit stays unchanged.
+progress, supporting evidence and open blockers here.
 
 - [ ] **Measure usefulness.** Pin representative Go projects and record the tool revision,
   commands and results. Measure whole-function bounds separately from statement and storage
@@ -237,10 +234,16 @@ in the handoff so the audited commit stays unchanged.
 - [ ] **Audit the candidate revision.** Independently check proofs, budget verdicts,
   deterministic JSON, exit codes and source preservation. Review test coverage and
   performance against the baseline. Confirm [QA and CI](development.md#continuous-integration)
-  on the exact revision and identify it by commit ID in the ready or hold decision.
+  on the exact revision. Include the commit ID and the **Ready** or **Hold** decision
+  in the handoff.
 
 Incorrect established bounds, false budget passes and unsafe source edits block release
 at any stage. After the freeze, defer new capabilities and recheck fixes before acceptance.
+
+For a **Hold** decision, leave the audit unchecked, record the blockers and audit the
+corrected revision. After a **Ready** decision and acceptance of the candidate, use a
+separate documentation commit to check the final item and record the accepted commit ID
+here. The audited commit remains the release candidate.
 
 ### Completed milestones
 
@@ -272,9 +275,7 @@ The reference examples through M6 are implemented.
 The [analysis guide](analysis.md) groups supported patterns by topic and explains
 the assumptions and limits of each rule.
 
-#### Package analysis and next milestones
-
-These milestones are implemented.
+#### M6.5 through M9
 
 - **M6.5** adds [read-only package analysis](cli.md#package-analysis). Sibling files
   can resolve aliases and [scalar calls](analysis/functions.md#one-call-one-leaf). Imported
@@ -303,9 +304,6 @@ These milestones are implemented.
 Later work expanded [search analysis](analysis/search.md), [guarded returns](analysis/branches.md)
 and [access to strings, slices and maps](analysis/values.md). See the
 [analysis topics](analysis.md#the-supported-rules) for the current rules and examples.
-
-The [self-check](development.md#the-advisory-self-check-trial) stays advisory while we
-measure proof coverage and stability.
 
 ## 8. Initial correctness strategy
 
