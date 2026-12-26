@@ -1,6 +1,7 @@
 package analysis_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -706,5 +707,176 @@ func TestRepeatedScanCountdownTwoPasses(t *testing.T) {
 		if !strings.Contains(evidence, "counts down by one") {
 			t.Errorf("%s: the loop does not word its descent: %s", testCase.loop, evidence)
 		}
+	}
+}
+
+// TestRepeatedScanFaultyNamedCount covers the repeated scan's named count when the
+// checker will not vouch for the constant that states it.
+//
+// Reasoning: go/types keeps a usable object and value for a package name the source
+// declares twice, and a constant derived from one inherits that value, so the
+// recovered figure would otherwise certify a fixed number of scans over a program
+// that does not compile. The scan therefore states no bound, and no scope leaks the
+// count it was offered. A clean named count keeps the proof and still states its own
+// decimal figure, which is what shows the refusal is the declaration's fault.
+func TestRepeatedScanFaultyNamedCount(t *testing.T) {
+	for _, testCase := range []struct {
+		label    string
+		decl     string
+		caller   string
+		illTyped bool
+		want     string
+	}{
+		{label: "a clean named count", decl: "const Passes = 8", caller: repeatedCaller("Passes"),
+			want: linearBound},
+		{label: "a conflicting redeclaration", decl: "const Passes = 8\nconst Passes = 0",
+			caller: repeatedCaller("Passes"), illTyped: true, want: boundUnknown},
+		{label: "the conflict in the other order", decl: "const Passes = 0\nconst Passes = 8",
+			caller: repeatedCaller("Passes"), illTyped: true, want: boundUnknown},
+		{label: "a sibling variable", decl: "const Passes = 8\nvar Passes = 0",
+			caller: repeatedCaller("Passes"), illTyped: true, want: boundUnknown},
+		{label: "a count derived from the conflict", decl: "const Passes = 8\nconst Passes = 0\nconst Steps = Passes + 1",
+			caller: repeatedCaller("Steps"), illTyped: true, want: boundUnknown},
+		{label: "a clean derived count", decl: "const Passes = 8\nconst Steps = Passes + 1",
+			caller: repeatedCaller("Steps"), want: linearBound},
+		{label: "an unrelated literal beside the conflict", decl: "const Passes = 8\nconst Passes = 0",
+			caller: repeatedCaller("8"), illTyped: true, want: linearBound},
+	} {
+		t.Run(testCase.label, func(t *testing.T) {
+			src := "package demo\n" + testCase.decl + "\n" + repeatedScanSum + "\n" + testCase.caller
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped != testCase.illTyped {
+				t.Fatalf("ill typed = %v, want %v: %v", report.IllTyped, testCase.illTyped, report.TypeErrors)
+			}
+			whole := declarationOf(t, report, "SumMany")
+			if got := describeBound(whole); got != testCase.want {
+				t.Fatalf("declaration = %s, want %s\n  reason: %s", got, testCase.want, whole.Reason)
+			}
+			if testCase.want == boundUnknown {
+				// No scope may keep the scan proof or the count it would have stated.
+				for label, result := range map[string]analysis.Result{
+					"declaration": whole,
+					"loop":        onlyResultAt(t, report, src, "for i := 0", analysis.TargetStatement, ""),
+					"addition": onlyResultAt(t, report, src, "total += sum(xs)",
+						analysis.TargetStatement, ""),
+					"call": onlyResultAt(t, report, src, "sum(xs)", analysis.TargetExpression, ""),
+				} {
+					if result.Time.Supported() || len(result.Time.Evidence) != 0 ||
+						strings.Contains(result.Reason, "8") || containsEvidence(result.Time.Evidence, "8") {
+						t.Errorf("%s: leaked a scan proof or its count: %s", label, result.Reason)
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestRepeatedScanFaultyDerivedForms covers a derived count under the scan's other
+// headers. An implicit repetition states no value of its own, so it repeats the
+// group's first value and inherits its conflict the same way, and neither the
+// descending header nor the bare integer range over it admits a scan. The controls
+// show the shapes themselves are admissible: the same derived repetition without the
+// conflict keeps the linear bound. Steps is the group's second spec, so its repeated
+// value carries that spec's own iota and states nine scans, which the control checks.
+func TestRepeatedScanFaultyDerivedForms(t *testing.T) {
+	const conflict = "const Passes = 8\nconst Passes = 0"
+	const group = "const (\n\tFirst = Passes + iota\n\tSteps\n)"
+	descending := strings.Replace(repeatedCaller("Steps"),
+		"i := 0; i < Steps; i++", "i := Steps; i > 0; i--", 1)
+	for _, testCase := range []struct {
+		label    string
+		decl     string
+		caller   string
+		loop     string
+		illTyped bool
+		want     string
+	}{
+		{label: "a descending header", decl: conflict + "\n" + group, caller: descending,
+			loop: "for i := Steps", illTyped: true, want: boundUnknown},
+		{label: "a bare range", decl: conflict + "\n" + group, caller: bareCaller("Steps"),
+			loop: "for range Steps", illTyped: true, want: boundUnknown},
+		{label: "the descending control", decl: "const Passes = 8\n" + group, caller: descending,
+			loop: "for i := Steps", want: linearBound},
+		{label: "the bare range control", decl: "const Passes = 8\n" + group, caller: bareCaller("Steps"),
+			loop: "for range Steps", want: linearBound},
+	} {
+		t.Run(testCase.label, func(t *testing.T) {
+			src := "package demo\n" + testCase.decl + "\n" + repeatedScanSum + "\n" + testCase.caller
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped != testCase.illTyped {
+				t.Fatalf("ill typed = %v, want %v: %v", report.IllTyped, testCase.illTyped, report.TypeErrors)
+			}
+			whole := declarationOf(t, report, "SumMany")
+			if got := describeBound(whole); got != testCase.want {
+				t.Fatalf("declaration = %s, want %s\n  reason: %s", got, testCase.want, whole.Reason)
+			}
+			if testCase.want == linearBound {
+				if !strings.Contains(whole.Reason, "9") && !containsEvidence(whole.Time.Evidence, "9") {
+					t.Errorf("the control does not state its figure: %s %v", whole.Reason, whole.Time.Evidence)
+				}
+				return
+			}
+			// No scope may keep the scan proof or the count it would have stated.
+			for label, result := range map[string]analysis.Result{
+				"declaration": whole,
+				"loop":        onlyResultAt(t, report, src, testCase.loop, analysis.TargetStatement, ""),
+				"addition": onlyResultAt(t, report, src, "total += sum(xs)",
+					analysis.TargetStatement, ""),
+				"call": onlyResultAt(t, report, src, "sum(xs)", analysis.TargetExpression, ""),
+			} {
+				if result.Time.Supported() || len(result.Time.Evidence) != 0 ||
+					strings.Contains(result.Reason, "9") || containsEvidence(result.Time.Evidence, "9") {
+					t.Errorf("%s: leaked a scan proof or its count: %s", label, result.Reason)
+				}
+			}
+		})
+	}
+}
+
+// TestRepeatedScanFaultyNamedCountAcrossFiles covers the same refusal in a package
+// selection, where the conflicting declarations and the caller sit in different files
+// and the check order is by path rather than by the caller's order.
+func TestRepeatedScanFaultyNamedCountAcrossFiles(t *testing.T) {
+	for _, testCase := range []struct {
+		label   string
+		sibling string
+		use     string
+		want    string
+	}{
+		{label: "the conflict split across two files", sibling: "const Passes = 0",
+			use: strings.ReplaceAll(repeatedCaller("Passes"), "xs", "n"), want: boundUnknown},
+		{label: "a count derived across files", sibling: "const Passes = 0",
+			use:  "const Steps = Passes + 1\n" + strings.ReplaceAll(repeatedCaller("Steps"), "xs", "n"),
+			want: boundUnknown},
+		// The control: a clean sibling keeps the caller's proof. The caller's own
+		// parameter is named n, so its size is stated in m.
+		{label: "a clean sibling", sibling: "const Other = 8",
+			use: strings.ReplaceAll(repeatedCaller("Other"), "xs", "n"), want: "Θ(1 + m)/established"},
+	} {
+		t.Run(testCase.label, func(t *testing.T) {
+			snaps := []source.Snapshot{
+				packageInput("helper.go", repeatedScanSum),
+				packageInput("a.go", "const Passes = 8"),
+				packageInput("b.go", testCase.sibling),
+				packageInput("caller.go", testCase.use),
+			}
+			files, set := syntax.DiscoverTogether(snaps)
+			group := files
+			for range 2 {
+				reports := packageReports(t, group, set)
+				byPath := map[string]analysis.Report{}
+				for _, report := range reports {
+					byPath[report.Path] = report
+				}
+				caller := byPath["/fixtures/caller.go"]
+				if caller.IllTyped {
+					t.Errorf("the caller file owns a diagnostic it does not carry: %v", caller.TypeErrors)
+				}
+				if got := describeBound(declarationOf(t, caller, "SumMany")); got != testCase.want {
+					t.Errorf("declaration = %s, want %s", got, testCase.want)
+				}
+				slices.Reverse(group)
+			}
+		})
 	}
 }

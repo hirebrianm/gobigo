@@ -200,6 +200,13 @@ func (a *analyzer) intRangeBody(loop *ast.RangeStmt, state traversal) (classific
 // type is checked too. Zero is a count a fixed loop header itself states — the body
 // never runs and the setup still runs — so this reader admits it, and a rule that
 // needs a strictly positive count refuses zero itself.
+//
+// A named bound the checker will not vouch for names no count either. go/types
+// keeps a usable object and value for a name the source declares twice, and a
+// constant derived from one inherits that value, so the recovered figure is not a
+// fact about the program. This reader declines both, by the constant's object
+// identity and never by its name or by any diagnostic prose, so a clean constant
+// that shares a name with a faulty one still states its count.
 func (a *analyzer) nonnegativeCount(bound ast.Expr) (uint64, bool) {
 	switch expr := bound.(type) {
 	case *ast.BasicLit:
@@ -208,7 +215,7 @@ func (a *analyzer) nonnegativeCount(bound ast.Expr) (uint64, bool) {
 		}
 	case *ast.Ident:
 		konst, ok := a.evidence.object(expr).(*types.Const)
-		if !ok {
+		if !ok || a.evidence.brokenConstants[konst] {
 			return 0, false
 		}
 		if basic, ok := types.Unalias(konst.Type()).(*types.Basic); !ok ||

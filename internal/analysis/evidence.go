@@ -36,6 +36,14 @@ type evidence struct {
 	// shared across a package selection: a method file must see the spec
 	// diagnostics of the file that declares its receiver type.
 	brokenStructs map[*types.Struct]bool
+	// brokenConstants marks the constants a checker diagnostic reaches by name or
+	// value expression, and every constant whose value reads one. A duplicate
+	// package declaration still leaves go/types holding a usable object and value
+	// for the name, so the recovered value alone cannot show the count is sound.
+	// One map is shared across a package selection: a caller in one file must see a
+	// faulty declaration in another, and a derived constant must inherit its
+	// base's fault. Only the readers of a fixed count consult it.
+	brokenConstants map[*types.Const]bool
 }
 
 // problem is one type error the checker reported, with the physical position it
@@ -133,6 +141,8 @@ func newEvidence() evidence {
 		uses:          map[*ast.Ident]types.Object{},
 		selections:    map[*ast.SelectorExpr]*types.Selection{},
 		brokenStructs: map[*types.Struct]bool{},
+		// brokenConstants stays nil until an erroneous check fills it, so a
+		// clean check allocates nothing for it.
 	}
 }
 
@@ -151,6 +161,11 @@ func newEvidence() evidence {
 // discarded because the collected diagnostics already hold every report, and the
 // package result is not needed: the rules read individual expression types, not
 // the package as a whole.
+//
+// A check that reported anything also fills the evidence's broken-constant
+// index, from the same diagnostics and the same checked objects, before the
+// replay. A clean check reports nothing and leaves the index nil, so nothing is
+// walked and nothing is allocated for it.
 func typeCheck(fset *token.FileSet, ev *evidence, pkg string, files []*ast.File, report func(error)) {
 	info := &types.Info{
 		Types:      ev.types,
@@ -162,6 +177,9 @@ func typeCheck(fset *token.FileSet, ev *evidence, pkg string, files []*ast.File,
 	var diagnostics []error
 	conf := types.Config{Importer: nil, Error: func(err error) { diagnostics = append(diagnostics, err) }}
 	_, _ = conf.Check(pkg, fset, files, info)
+	if len(diagnostics) > 0 {
+		indexBrokenConstants(ev, files, diagnostics)
+	}
 	replayDiagnostics(info, files, diagnostics, report)
 }
 

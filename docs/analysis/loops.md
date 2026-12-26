@@ -198,6 +198,16 @@ fixed-count proof no longer applies.
 Both [fixed work per slice element](#fixed-work-per-slice-element) and
 [the fixed number of scans](functions.md#a-fixed-number-of-scans) read the limit the same way.
 
+A named limit the checker will not vouch for states no count either. go/types keeps a usable object
+and value for a package name the source declares twice, and still reports the redeclaration, so a
+program that does not compile can leave a recovered figure behind. A constant whose value reads such
+a declaration inherits it, and a spec that states no value repeats the value before it and inherits
+the same way. A value list the names cannot map also states no count for any name it declares: one
+value never declares several names, and several values never declare one, whatever the checker
+recovered for them. All of these are declined, by the constant's object identity and never by its
+spelling or by any diagnostic prose, so a clean constant that happens to share a name, an
+independent valid value beside a faulty one and a local that hides the name all keep working.
+
 A fixed loop also states a zero limit. When `K` is zero, the loop pays only setup and any initial
 guard check, so an empty fixed loop keeps its Θ(1). The scan rule needs a strictly positive count,
 so a zero count admits nothing there.

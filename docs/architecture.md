@@ -125,6 +125,20 @@ checks whether an error falls within a node's half-open byte range. Unrelated
 declarations keep their results, and diagnostics retain their original order.
 If the checker cannot locate an error, GoBigO withholds bounds across the checked set.
 
+A node range cannot catch every faulty declaration, because a constant is read from
+where it is used. go/types keeps a usable object and value for a package name the
+source declares twice and still reports the redeclaration, and a constant whose
+value reads one inherits that value — including a spec that states no value and so
+repeats the value before it — so the recovered figure is not a fact about the
+program. A value list the names cannot map states no count for any name it declares
+as well. A check that reported anything therefore also indexes the constants a
+diagnostic reaches by name or value expression, together with every constant
+derived from one, and the readers of a fixed count decline both. The index is keyed
+by the checker's own constant object and matched by the sorted physical diagnostic
+positions of the shared file set, so a clean constant that shares a name, an
+independent valid value beside a faulty one and a shadowing local all keep their
+results. A clean check allocates nothing for it.
+
 Before classifying callers, each file contributes [scalar leaves](analysis/functions.md#one-call-one-leaf)
 and [proven slice scans](analysis/functions.md#returning-the-result-of-a-slice-scan) to separate
 indexes. Both use the function object the checker resolved, and each helper is checked in

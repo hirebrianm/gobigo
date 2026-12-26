@@ -1,10 +1,13 @@
 package analysis_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/hirebrianm/gobigo/internal/analysis"
+	"github.com/hirebrianm/gobigo/internal/source"
+	"github.com/hirebrianm/gobigo/internal/syntax"
 )
 
 const fixedCountFile = `package demo
@@ -695,5 +698,296 @@ func TestFixedBodyCountdownRefusals(t *testing.T) {
 			inner.Space != nil || len(inner.Time.Assumptions) != 0 {
 			t.Errorf("%s: the inner loop leaked a proof: %+v", testCase.body, inner)
 		}
+	}
+}
+
+// faultyCountDeclines states what one declaration block costs a loop whose bound is
+// the named constant. A declaration the checker reported a problem in states no
+// count, and neither does a constant derived from one, so the loop and the whole
+// declaration stay unknown with the ordinary unknown for a loop and no assumption or
+// additional fact beside them. A clean declaration in the same block keeps the proof.
+func faultyCountDeclines(t *testing.T, label string, decls []string, bound, want string) {
+	t.Helper()
+	src := decl(append(append([]string{}, decls...),
+		"func Fixed() int { total := 0; for i := 0; i < "+bound+"; i++ { total += i }; return total }")...)
+	report, _ := analyzeSource(t, src)
+	declaration, loop := declarationOf(t, report, "Fixed"), resultAt(t, report, src, "for i := 0;")
+	if got := describeBound(declaration); got != want {
+		t.Errorf("%s: declaration = %s, want %s\n  reason: %s", label, got, want, declaration.Reason)
+	}
+	if got := describeBound(loop); got != want {
+		t.Errorf("%s: loop = %s, want %s\n  reason: %s", label, got, want, loop.Reason)
+	}
+	if want == boundUnknown {
+		if !strings.Contains(loop.Reason, "could not prove this loop's total cost") {
+			t.Errorf("%s: the loop keeps no ordinary unknown for a loop: %q", label, loop.Reason)
+		}
+	}
+	for name, result := range map[string]analysis.Result{"declaration": declaration, "loop": loop} {
+		if len(result.Time.Assumptions) != 0 || carriesAForeignFact(result) {
+			t.Errorf("%s: %s carries an assumption or an unrelated fact: %+v", label, name, result)
+		}
+		if want != boundUnknown && len(result.Time.Evidence) == 0 {
+			t.Errorf("%s: %s: a supported bound carries no evidence", label, name)
+		}
+	}
+}
+
+// TestFixedCountFaultyConstantDeclines covers the count a faulty declaration cannot
+// state, in one file.
+//
+// Reasoning: go/types keeps a usable object and value for a package name the source
+// declares twice and still reports the redeclaration for, so the recovered figure
+// would otherwise certify a fixed loop over a program that does not compile. The
+// reader of a count therefore declines that constant and every constant derived from
+// it. The control rows show the refusal is the declaration's fault and not the shape:
+// a literal bound, an independent valid declaration beside the conflict, a clean
+// derived constant and a valid iota grouping all keep the proof, and a local that
+// shadows the name is still resolved to the local.
+func TestFixedCountFaultyConstantDeclines(t *testing.T) {
+	const conflict = "const Passes = 4\nconst Passes = 0"
+	for _, testCase := range []struct {
+		label string
+		decls []string
+		bound string
+		want  string
+	}{
+		{"a clean declaration", []string{"const Passes = 4"}, "Passes", establishedBound},
+		{"a conflicting redeclaration", []string{conflict}, "Passes", boundUnknown},
+		{"the conflict in the other order", []string{"const Passes = 0\nconst Passes = 4"}, "Passes", boundUnknown},
+		{"a sibling variable", []string{"const Passes = 4\nvar Passes = 0"}, "Passes", boundUnknown},
+		{"a duplicate that agrees", []string{"const Passes = 4\nconst Passes = 4"}, "Passes", boundUnknown},
+		{"a count derived from the conflict", []string{conflict + "\nconst Steps = Passes + 1"}, "Steps", boundUnknown},
+		{"a chain of derived counts", []string{conflict + "\nconst Steps = Passes + 1\nconst More = Steps * 2"},
+			"More", boundUnknown},
+		// The controls: none of these reads the faulty declaration.
+		{"an unrelated literal beside the conflict", []string{conflict}, "4", establishedBound},
+		{"an independent declaration beside the conflict", []string{conflict + "\nconst Other = 4"},
+			"Other", establishedBound},
+		{"a clean derived constant", []string{"const Passes = 4\nconst Steps = Passes + 1"}, "Steps", establishedBound},
+		{"a valid iota grouping", []string{"const (\n\tZero = iota\n\tPasses = 4\n)"}, "Passes", establishedBound},
+		// The grouped forms: an implicit repetition states no value of its own, so it
+		// repeats the group's first value and inherits its conflict, while a clean
+		// value beside a faulty one in the same group keeps its proof.
+		{"an implicit repetition of the conflict",
+			[]string{conflict + "\nconst (\n\tFirst = Passes + iota\n\tSteps\n)"}, "Steps", boundUnknown},
+		{"a clean implicit repetition",
+			[]string{"const (\n\tBase = 4\n\tSteps = Base + iota\n\tMore\n)"}, "More", establishedBound},
+		{"a clean value beside a faulty one in one group",
+			[]string{conflict + "\nconst (\n\tBad = Passes + 1\n\tClean = 7\n)"}, "Clean", establishedBound},
+	} {
+		faultyCountDeclines(t, testCase.label, testCase.decls, testCase.bound, testCase.want)
+	}
+	// A local declaration that hides the name resolves to the local, so the refusal
+	// follows the checker's object and never the spelling: the loop states the local
+	// constant's count exactly as it would in a package with no conflict at all.
+	src := decl(conflict,
+		"func Fixed() int { const Passes = 4; total := 0; for i := 0; i < Passes; i++ { total += i }; return total }")
+	report, _ := analyzeSource(t, src)
+	if got := describeBound(declarationOf(t, report, "Fixed")); got != establishedBound {
+		t.Errorf("a hiding local constant: bound = %s, want %s\n  reason: %s",
+			got, establishedBound, declarationOf(t, report, "Fixed").Reason)
+	}
+}
+
+// TestFixedCountFaultyConstantSiblings covers one multi-name declaration beside the
+// conflict: the value that reads the faulty constant declines, and the independent
+// value declared beside it in the same spec keeps its proof. The refusal follows the
+// value expression each name declares, never the whole declaration.
+func TestFixedCountFaultyConstantSiblings(t *testing.T) {
+	src := decl("const Passes = 4\nconst Passes = 0\nconst Bad, Clean = Passes + 1, 7",
+		"func Faulty() int { total := 0; for i := 0; i < Bad; i++ { total += i }; return total }",
+		"func Kept() int { total := 0; for i := 0; i < Clean; i++ { total += i }; return total }")
+	report, _ := analyzeSource(t, src)
+	for _, testCase := range []struct{ name, want string }{
+		{"Faulty", boundUnknown},
+		{"Kept", establishedBound},
+	} {
+		result := declarationOf(t, report, testCase.name)
+		if got := describeBound(result); got != testCase.want {
+			t.Errorf("%s: bound = %s, want %s\n  reason: %s", testCase.name, got, testCase.want, result.Reason)
+		}
+	}
+}
+
+// TestFixedCountInvalidValueListDeclines covers a value list the names cannot map.
+//
+// Reasoning: one value never declares several names and one name never takes
+// several values, so a list of any other length states no count for any name the
+// spec declares, even where the checker recovered an int value for the first of
+// them and still holds a usable object for it. The checker names only the name or
+// the value the list miscounts, so the reader of a count declines the whole spec
+// rather than the one name the diagnostic touched. A clean spec beside an invalid
+// one keeps its proof: the refusal is that spec's list, never the group or the file.
+func TestFixedCountInvalidValueListDeclines(t *testing.T) {
+	const shortList = "const Passes, Extra = 4"
+	const longList = "const Passes = 4, 8"
+	const shortRepetition = "const (\n\tBase = 4\n\tSteps, More\n)"
+	for _, testCase := range []struct {
+		label string
+		decls []string
+		bound string
+		want  string
+	}{
+		{"one value for two names", []string{shortList}, "Passes", boundUnknown},
+		{"the peer of the short list", []string{shortList}, "Extra", boundUnknown},
+		{"one name for two values", []string{longList}, "Passes", boundUnknown},
+		{"a repetition with too many names", []string{shortRepetition}, "Steps", boundUnknown},
+		{"the other name of that repetition", []string{shortRepetition}, "More", boundUnknown},
+		{"a clean spec beside the short list", []string{"const Base = 4", shortList}, "Base", establishedBound},
+		{"a clean group beside the short repetition", []string{"const (\n\tClean = 4\n)", shortRepetition},
+			"Clean", establishedBound},
+	} {
+		faultyCountDeclines(t, testCase.label, testCase.decls, testCase.bound, testCase.want)
+	}
+}
+
+// TestFixedCountSharedValueListDeclines covers one value list that serves several
+// names and reads several constants, with a repetition of it beside the group.
+//
+// Reasoning: an implicit repetition shares the expression node of the value it
+// repeats, so one list declares every name of the group at its own ordinal. The
+// list here reads two constants, one of them faulty through the conflict and the
+// other faulty by derivation from it, so both the list's own names and the
+// repetition's decline; the clean ordinal beside them and its repetition read only
+// a literal and keep their proofs.
+func TestFixedCountSharedValueListDeclines(t *testing.T) {
+	const group = "const Passes = 4\nconst Passes = 0\nconst Steps = Passes * 2\n" +
+		"const (\n\tBad, Good = Passes + Steps, 7\n\tMore, Kept\n)"
+	for _, testCase := range []struct{ bound, want string }{
+		{"Bad", boundUnknown},
+		{"More", boundUnknown},
+		{"Good", establishedBound},
+		{"Kept", establishedBound},
+	} {
+		faultyCountDeclines(t, "a shared value list at "+testCase.bound, []string{group}, testCase.bound, testCase.want)
+	}
+}
+
+// TestFixedCountFaultyConstantAcrossFiles covers the same refusal in a package
+// selection, where the conflicting declarations and the loop sit in different files
+// and the check order is by path rather than by the caller's order.
+//
+// Reasoning: the recovered object is the checker's, not the file's, so a caller in a
+// third file must see a fault declared in either of the other two. A conflict is
+// diagnosed at both declaration names — once as the redeclaration and once as the
+// other declaration — so each declaration file owns one diagnostic and the caller
+// owns none, and the caller's loop keeps the ordinary unknown for a loop rather
+// than the refusal a problem inside its own subtree would carry.
+func TestFixedCountFaultyConstantAcrossFiles(t *testing.T) {
+	const counted = "func Fixed() int { total := 0; for i := 0; i < Passes; i++ { total += i }; return total }"
+	const derived = "const Steps = Passes + 1\n" +
+		"func Fixed() int { total := 0; for i := 0; i < Steps; i++ { total += i }; return total }"
+	const repeated = "const (\n\tFirst = Passes + iota\n\tSteps\n)\n" +
+		"func Fixed() int { total := 0; for i := 0; i < Steps; i++ { total += i }; return total }"
+	const independent = "const Other = 4\n" +
+		"func Fixed() int { total := 0; for i := 0; i < Other; i++ { total += i }; return total }"
+	for _, testCase := range []struct {
+		label   string
+		first   string
+		sibling string
+		use     string
+		anchor  string
+		want    string
+	}{
+		{label: "the conflict split across two files", first: "const Passes = 4", sibling: "const Passes = 0",
+			use: counted, anchor: "for i := 0; i < Passes;", want: boundUnknown},
+		{label: "the conflict in the other order", first: "const Passes = 0", sibling: "const Passes = 4",
+			use: counted, anchor: "for i := 0; i < Passes;", want: boundUnknown},
+		{label: "a count derived across files", first: "const Passes = 4", sibling: "const Passes = 0",
+			use: derived, anchor: "for i := 0; i < Steps;", want: boundUnknown},
+		{label: "an implicit repetition across files", first: "const Passes = 4", sibling: "const Passes = 0",
+			use: repeated, anchor: "for i := 0; i < Steps;", want: boundUnknown},
+		// The control: an independent valid declaration beside the conflict keeps its
+		// proof even though the two declaration files still own their diagnostics.
+		{label: "an independent declaration beside the conflict", first: "const Passes = 4", sibling: "const Passes = 0",
+			use: independent, anchor: "for i := 0; i < Other;", want: establishedBound},
+	} {
+		t.Run(testCase.label, func(t *testing.T) {
+			snaps := []source.Snapshot{
+				packageInput("a.go", testCase.first),
+				packageInput("b.go", testCase.sibling),
+				packageInput("c.go", testCase.use),
+			}
+			files, set := syntax.DiscoverTogether(snaps)
+			group := files
+			for range 2 {
+				reports := packageReports(t, group, set)
+				byPath := map[string]analysis.Report{}
+				for _, report := range reports {
+					byPath[report.Path] = report
+				}
+				// Each declaration file owns one diagnostic of the conflict and the
+				// caller file owns none in any row, so the fault is attributed to the
+				// files that declare it and never to the caller.
+				for _, path := range []string{"/fixtures/a.go", "/fixtures/b.go"} {
+					if !byPath[path].IllTyped {
+						t.Errorf("%s: %s owns no declaration diagnostic: %v", testCase.label, path,
+							byPath[path].TypeErrors)
+					}
+				}
+				caller := byPath["/fixtures/c.go"]
+				if caller.IllTyped {
+					t.Errorf("the caller file owns a diagnostic it does not carry: %v", caller.TypeErrors)
+				}
+				declaration := declarationOf(t, caller, "Fixed")
+				if got := describeBound(declaration); got != testCase.want {
+					t.Errorf("declaration = %s, want %s\n  reason: %s", got, testCase.want, declaration.Reason)
+				}
+				if testCase.want == boundUnknown {
+					// The refusal is the count's, not a problem inside the loop's own
+					// subtree, so the loop keeps the ordinary unknown for a loop.
+					loop := resultAt(t, caller, string(snaps[2].Data), testCase.anchor)
+					if describeBound(loop) != boundUnknown ||
+						!strings.Contains(loop.Reason, "could not prove this loop's total cost") {
+						t.Errorf("the loop keeps no ordinary unknown for a loop: %s / %q",
+							describeBound(loop), loop.Reason)
+					}
+				}
+				slices.Reverse(group)
+			}
+		})
+	}
+}
+
+// TestFixedCountFaultyConstantSiblingsAcrossFiles covers the multi-name case across a
+// package selection: the conflict sits in the sibling files and one declaration in
+// the second of them declares a faulty value beside an independent one. Only the
+// faulty value declines, the caller file owns no diagnostic, and the check order is
+// by path rather than by the caller's order.
+func TestFixedCountFaultyConstantSiblingsAcrossFiles(t *testing.T) {
+	snaps := []source.Snapshot{
+		packageInput("a.go", "const Passes = 4"),
+		packageInput("b.go", "const Passes = 0\nconst Bad, Clean = Passes + 1, 7"),
+		packageInput("c.go", "func Faulty() int { total := 0; for i := 0; i < Bad; i++ { total += i }; return total }\n"+
+			"func Kept() int { total := 0; for i := 0; i < Clean; i++ { total += i }; return total }"),
+	}
+	files, set := syntax.DiscoverTogether(snaps)
+	group := files
+	for range 2 {
+		reports := packageReports(t, group, set)
+		byPath := map[string]analysis.Report{}
+		for _, report := range reports {
+			byPath[report.Path] = report
+		}
+		for _, path := range []string{"/fixtures/a.go", "/fixtures/b.go"} {
+			if !byPath[path].IllTyped {
+				t.Errorf("%s owns no declaration diagnostic: %v", path, byPath[path].TypeErrors)
+			}
+		}
+		caller := byPath["/fixtures/c.go"]
+		if caller.IllTyped {
+			t.Errorf("the caller file owns a diagnostic it does not carry: %v", caller.TypeErrors)
+		}
+		for _, testCase := range []struct{ name, want string }{
+			{"Faulty", boundUnknown},
+			{"Kept", establishedBound},
+		} {
+			result := declarationOf(t, caller, testCase.name)
+			if got := describeBound(result); got != testCase.want {
+				t.Errorf("%s: bound = %s, want %s\n  reason: %s", testCase.name, got, testCase.want, result.Reason)
+			}
+		}
+		slices.Reverse(group)
 	}
 }
