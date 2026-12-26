@@ -622,7 +622,11 @@ func (a *analyzer) repeatedScanCount(bound ast.Expr) (uint64, bool) {
 func (header repeatedScanHeader) evidence(name, parameter, iterations string, passes int) []string {
 	fact := "the index starts at zero and advances by one up to the exclusive limit " + iterations
 	if header.index == nil {
-		fact = "the header states a fixed count of " + iterations + " iterations and declares no index"
+		unit := "iterations"
+		if header.count == 1 {
+			unit = "iteration"
+		}
+		fact = "the header states a fixed count of " + iterations + " " + unit + " and declares no index"
 	} else if header.direction == integerCountDown {
 		figures := iterations + " passes, " + iterations + " decrements"
 		if header.count == 1 {

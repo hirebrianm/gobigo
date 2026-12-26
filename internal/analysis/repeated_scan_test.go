@@ -180,6 +180,38 @@ func TestRepeatedScanBareLimits(t *testing.T) {
 	}
 }
 
+// TestRepeatedScanBareHeaderSingular keeps the bare header's own fact grammatical at the
+// smallest count. The clause is shared by every helper, so a count of one reads as one
+// iteration under either proved helper and under a named constant that spells one, while
+// any other count keeps the plural.
+func TestRepeatedScanBareHeaderSingular(t *testing.T) {
+	for _, testCase := range []struct{ decl, helper, limit, call, fact string }{
+		{"", repeatedScanSum, "1", "sum(xs)",
+			"the header states a fixed count of 1 iteration and declares no index"},
+		{"", scanTwice, "1", "twice(xs)",
+			"the header states a fixed count of 1 iteration and declares no index"},
+		{"const Passes = 1", repeatedScanSum, "Passes", "sum(xs)",
+			"the header states a fixed count of 1 iteration and declares no index"},
+		{"", repeatedScanSum, "2", "sum(xs)",
+			"the header states a fixed count of 2 iterations and declares no index"},
+	} {
+		src := "package demo\n" + testCase.decl + "\n" + testCase.helper + "\n" +
+			strings.Replace(bareCaller(testCase.limit), "sum(xs)", testCase.call, 1)
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped {
+			t.Fatalf("%s over %s: %v", testCase.decl, testCase.limit, report.TypeErrors)
+		}
+		loop := onlyResultAt(t, report, src, "for range "+testCase.limit, analysis.TargetStatement, "")
+		if describeBound(loop) != linearBound || carriesAForeignFact(loop) {
+			t.Fatalf("%s over %s: unexpected cost: %+v", testCase.decl, testCase.limit, loop)
+		}
+		if !containsEvidence(loop.Time.Evidence, testCase.fact) {
+			t.Errorf("%s over %s: the loop states the count as: %v",
+				testCase.decl, testCase.limit, loop.Time.Evidence)
+		}
+	}
+}
+
 // TestRepeatedScanBareRefusals covers the bare header's near misses. An argument that is
 // not the caller's own slice and a helper whose traversal is conditional each leave all
 // four scopes without a bound, so neither leaks the scan proof it was offered.
