@@ -166,6 +166,178 @@ func TestStringConstRefusesIllTypedReturn(t *testing.T) {
 	}
 }
 
+// The local cost of one return of a string literal is Θ(1) per execution even
+// inside a declaration no rule proves: one switch clause returns the literal
+// while every other value runs a call the rules do not bound. The declaration,
+// the switch and the fallback return stay unknown, and the statement claims
+// nothing beyond its own execution: no assumption, no storage, no reach
+// frequency and no literal text.
+func TestLiteralStringReturnStatement(t *testing.T) {
+	const src = `package demo
+
+func Label(n int) string {
+	switch n {
+	case 1:
+		return "low"
+	}
+	return slow(n)
+}
+
+func slow(n int) string { return "" }
+`
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("unexpected type errors: %v", report.TypeErrors)
+	}
+	if got := describeBound(declarationOf(t, report, "Label")); got != boundUnknown {
+		t.Errorf("Label reports %s, want %s", got, boundUnknown)
+	}
+	if got := describeBound(wantResult(t, report, src, analysis.TargetStatement, "switch n {")); got != boundUnknown {
+		t.Errorf("the switch statement reports %s, want unknown", got)
+	}
+	if got := describeBound(wantResult(t, report, src, analysis.TargetStatement, "return slow(n)")); got != boundUnknown {
+		t.Errorf("the fallback return reports %s, want unknown", got)
+	}
+	stmt := wantResult(t, report, src, analysis.TargetStatement, `return "low"`)
+	if got := describeBound(stmt); got != establishedBound {
+		t.Fatalf("the literal return reports %s, want %s\n  reason: %s", got, establishedBound, stmt.Reason)
+	}
+	if len(stmt.Time.Assumptions) != 0 || stmt.Space != nil || carriesAForeignFact(stmt) {
+		t.Errorf("carried assumptions, storage or foreign facts: %+v", stmt)
+	}
+	if len(stmt.Time.Evidence) == 0 {
+		t.Fatal("the supported bound carries no evidence")
+	}
+	text := stmt.Reason + " " + strings.Join(stmt.Time.Evidence, " ")
+	if strings.Contains(text, "low") {
+		t.Errorf("leaked literal text: %s", text)
+	}
+	if !strings.Contains(text, "fixed-size") {
+		t.Errorf("the proof does not name the fixed-size descriptor: %s", text)
+	}
+}
+
+// Both literal forms carry the local bound at statement level: the fixture's
+// quoted return and its multiline backtick-raw return. Each record names the
+// fixed-size descriptor and leaks neither the literal's text nor a line break.
+func TestLiteralStringReturnBothForms(t *testing.T) {
+	report, _ := analyzeSource(t, stringConstFile)
+	for _, anchor := range []string{`return "alpha"`, "return `alpha\nbeta`"} {
+		stmt := wantResult(t, report, stringConstFile, analysis.TargetStatement, anchor)
+		if got := describeBound(stmt); got != establishedBound {
+			t.Errorf("the statement at %q reports %s, want %s\n  reason: %s",
+				anchor, got, establishedBound, stmt.Reason)
+			continue
+		}
+		if len(stmt.Time.Assumptions) != 0 || stmt.Space != nil || carriesAForeignFact(stmt) {
+			t.Errorf("carried assumptions, storage or foreign facts: %+v", stmt)
+		}
+		text := stmt.Reason + " " + strings.Join(stmt.Time.Evidence, " ")
+		if strings.Contains(text, "alpha") || strings.Contains(text, "beta") || strings.ContainsAny(text, "\r\n") {
+			t.Errorf("leaked literal text or line breaks: %s", text)
+		}
+		if !strings.Contains(text, "fixed-size") {
+			t.Errorf("the proof does not name the fixed-size descriptor: %s", text)
+		}
+	}
+}
+
+// The innermost enclosing function is what a literal return is checked against:
+// the bound lands inside a closure whose declaration stays unknown, a
+// defined-result closure keeps its return unknown, and a literal return of the
+// unproved declaration itself is proved on its own without proving the
+// declaration.
+func TestLiteralStringReturnClosureBoundary(t *testing.T) {
+	const src = `package demo
+
+type Name string
+
+func Wrap(n int) string {
+	pre := func() string { return "in" }
+	def := func() Name { return "out" }
+	_, _ = pre, def
+	return "wrap"
+}
+`
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("unexpected type errors: %v", report.TypeErrors)
+	}
+	if got := describeBound(declarationOf(t, report, "Wrap")); got != boundUnknown {
+		t.Errorf("Wrap reports %s, want %s", got, boundUnknown)
+	}
+	if got := describeBound(wantResult(t, report, src, analysis.TargetStatement, `return "in"`)); got != establishedBound {
+		t.Errorf("the closure literal return reports %s, want %s", got, establishedBound)
+	}
+	if got := describeBound(wantResult(t, report, src, analysis.TargetStatement, `return "out"`)); got != boundUnknown {
+		t.Errorf("the defined-result closure return reports %s, want unknown", got)
+	}
+	if got := describeBound(wantResult(t, report, src, analysis.TargetStatement, `return "wrap"`)); got != establishedBound {
+		t.Errorf("the declaration literal return reports %s, want %s", got, establishedBound)
+	}
+}
+
+// Every shape near the rule keeps its statement unknown: the proof admits one
+// string literal handed to one unnamed result of the predeclared string type,
+// and nothing beside it. A fixture may carry a declaration the ordinary rules
+// do prove — the constant-string pick helper and the guard-shaped Var — which
+// is not what this test is about.
+func TestLiteralStringReturnNearMisses(t *testing.T) {
+	for _, tc := range []struct{ name, anchor, src string }{
+		{"parenthesized", `return ("x")`,
+			decl(`func Paren(n int) string { if n == 1 { return ("x") }; return "" }`)},
+		{"concatenation", `return "a" + "b"`,
+			decl(`func Joined(n int) string { if n == 1 { return "a" + "b" }; return "" }`)},
+		{"conversion", `return string(b)`,
+			decl(`func Conv(b byte) string { if b == 1 { return string(b) }; return "" }`)},
+		{"call", `return pick()`,
+			decl(`func pick() string { return "" }`,
+				`func Called(n int) string { if n == 1 { return pick() }; return "" }`)},
+		{"variable", `return s`,
+			decl(`func Var(s string) string { if s == "" { return "x" }; return s }`)},
+		{"named result", `return "x"`,
+			decl(`func Named(n int) (out string) { if n == 1 { return "x" }; return "" }`)},
+		{"defined type", `return "x"`,
+			decl(`type Name string`,
+				`func Defined(n int) Name { if n == 1 { return "x" }; return "" }`)},
+		{"aliased type", `return "x"`,
+			decl(`type Alias = string`,
+				`func Aliased(n int) Alias { if n == 1 { return "x" }; return "" }`)},
+		{"shadowed string", `return "x"`,
+			decl(`type string interface{}`,
+				`func Shadowed(n int) string { if n == 1 { return "x" }; return "" }`)},
+		{"multiple results", `return "a", "b"`,
+			decl(`func Two(n int) (string, string) { if n == 1 { return "a", "b" }; return "", "" }`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, tc.src)
+			if report.IllTyped {
+				t.Fatalf("unexpected type errors: %v", report.TypeErrors)
+			}
+			if got := describeBound(wantResult(t, report, tc.src, analysis.TargetStatement, tc.anchor)); got != boundUnknown {
+				t.Errorf("the statement reports %s, want unknown", got)
+			}
+		})
+	}
+}
+
+// A type error the checker places on another statement leaves the declaration
+// unknown; the literal return's local claim rests on the source-fixed literal
+// and is undisturbed by an error it does not contain.
+func TestLiteralStringReturnIllTypedDeclaration(t *testing.T) {
+	src := decl(`func Bad(s string) string { if s == 0 { return "none" }; return s }`)
+	report, _ := analyzeSource(t, src)
+	if !report.IllTyped || len(report.TypeErrors) == 0 {
+		t.Fatalf("the fixture should be ill typed, but is not: %v", report.TypeErrors)
+	}
+	if got := describeBound(declarationOf(t, report, "Bad")); got != boundUnknown {
+		t.Errorf("Bad reports %s, want %s", got, boundUnknown)
+	}
+	if got := describeBound(wantResult(t, report, src, analysis.TargetStatement, `return "none"`)); got != establishedBound {
+		t.Errorf("the literal return reports %s, want %s", got, establishedBound)
+	}
+}
+
 // Each fixture isolates the receiver and method from errors in other cases.
 func TestStringConstMethodReceivers(t *testing.T) {
 	const header = `package demo

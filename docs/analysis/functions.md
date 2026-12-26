@@ -627,8 +627,46 @@ generic receivers and value receivers whose underlying type is a slice, map or s
 
 Concatenating text at runtime falls outside the constant-string rule. It also excludes
 calls and conversions, even when the checker can fold them in isolation. For example,
-`min("a", "b")` could call a function named `min` in another file. The proof applies
-to the declaration alone.
+`min("a", "b")` could call a function named `min` in another file. The whole-declaration
+proof above applies to the declaration alone; a literal return also carries the local
+bound described below.
+
+#### Local cost of a literal return
+
+A `return` of one string literal reports **Θ(1)** per execution on the statement
+itself, whether the literal is double-quoted or backtick-raw, even when no rule bounds
+the enclosing declaration — a guard arm beside a variable return, one switch clause
+beside a call the rules do not bound, or the body of a closure:
+
+```go
+func Label(n int) string {
+    switch n {
+    case 1:
+        return "low"
+    }
+    return slow(n)
+}
+
+func slow(n int) string { return "" }
+```
+
+When `n` is 1 the clause returns the literal; for every other value the switch matches
+no clause and `return slow(n)` runs. `Label` stays unknown, but `return "low"` is
+established: returning a source-fixed literal copies one fixed-size string descriptor,
+with no scan and no call. The bound is the statement's own per-execution cost. It
+claims nothing about how often the statement is reached, the cost of the enclosing
+declaration, or allocation, and the literal's text never enters the record.
+
+The rule requires one plain literal — not parenthesized, concatenated, converted or
+called — handed to the single unnamed result of the innermost enclosing function or
+closure, spelled `string` and resolved by the checker to the predeclared type. A named
+result, a defined or aliased string type, a shadowed `string`, and a type error the
+checker reports inside the statement keep the statement unknown. Multiple results and a
+variable return are also outside this rule, but
+[the direct return rule](#direct-returns-of-existing-values) and
+[returning a fixed list of values](#returning-a-fixed-list-of-values) already prove
+those shapes when the whole body is that one return, so the exclusion is a limit of
+this proof, not a claim that the statement stays unknown.
 
 ### Converting a string-backed value
 

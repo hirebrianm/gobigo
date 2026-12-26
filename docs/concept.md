@@ -219,7 +219,7 @@ Dependency loading, additional budgets and repository-wide enforcement are outsi
 The first unchecked item is next unless a release blocker takes priority. Record
 progress, supporting evidence and open blockers here.
 
-- [ ] **Measure usefulness.** Pin representative Go projects and record the tool revision,
+- [x] **Measure usefulness.** Pin representative Go projects and record the tool revision,
   commands and results. Measure whole-function bounds separately from statement and storage
   evidence. Check repeatability, runtime, memory and report size. Rank the common reasons
   for unknown results and agree on a short list of improvements with measurable goals.
@@ -292,6 +292,15 @@ not imply that every unknown is solvable.
 
 These are observations of this sample, and target paths affect the reported byte
 sizes.
+
+The M10 goals are this bounded selection of improvements, to be checked against the
+same pinned sources above. Preserve the baseline proofs and never trade soundness for
+counts:
+
+- at least 100 additional bounded statements from literal string returns common in branches
+- 10 more whole-declaration time bounds from scalar stores through pointers followed by
+  returning a converted pointer
+- 8 more declarations with storage evidence for simple field getters
 
 ### Completed milestones
 

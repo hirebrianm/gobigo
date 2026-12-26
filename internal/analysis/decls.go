@@ -73,6 +73,14 @@ func (a *analyzer) recordStatement(stmt ast.Stmt) {
 	}
 	if discovered := a.nodes[stmt]; discovered != nil {
 		classified := a.classifyStatement(stmt)
+		if classified.failed() {
+			// One return of a string literal is Θ(1) per execution on its own,
+			// even when no rule bounds the enclosing function. The memo stays
+			// untouched: only this record changes, never the composition.
+			if proved, ok := a.literalStringReturnProof(discovered, stmt); ok {
+				classified = proved
+			}
+		}
 		// An enclosing loop can supply a separate cumulative cost
 		// before the walk reaches this statement.
 		classified.cumulative = a.cumulative[stmt]

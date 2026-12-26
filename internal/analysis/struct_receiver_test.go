@@ -188,7 +188,9 @@ func TestStructValueReceiverRefusals(t *testing.T) {
 
 // TestGuardedStructValueReceiver covers the guard rule over the same receivers: a
 // flat struct passes and a nested one does not. The declaration proof stays
-// whole-body, so each guarded return keeps the standalone cost the rules give it.
+// whole-body, so each guarded return keeps its own standalone record: the
+// literal return carries the local bound of the literal-return rule and the
+// field return keeps the standalone cost the rules give it.
 func TestGuardedStructValueReceiver(t *testing.T) {
 	src := decl(
 		"type Failure struct{ msg string }",
@@ -203,9 +205,8 @@ func TestGuardedStructValueReceiver(t *testing.T) {
 	}
 	wantNoCarriedFacts(t, wantAt(t, report, src, analysis.TargetFunction, "func (f Failure) Labeled", establishedBound))
 	wantNoCarriedFacts(t, wantAt(t, report, src, analysis.TargetFunction, "func (o Outer) Picked", boundUnknown))
-	for _, anchor := range []string{`return "unset"`, "return f.msg"} {
-		wantAt(t, report, src, analysis.TargetStatement, anchor, boundUnknown)
-	}
+	wantNoCarriedFacts(t, wantAt(t, report, src, analysis.TargetStatement, `return "unset"`, establishedBound))
+	wantAt(t, report, src, analysis.TargetStatement, "return f.msg", boundUnknown)
 }
 
 // TestBrokenStructSpecReceivers covers the false positive the checker's field

@@ -4,6 +4,8 @@ import (
 	"go/ast"
 	gobconstant "go/constant"
 	"go/types"
+
+	"github.com/hirebrianm/gobigo/internal/syntax"
 )
 
 // composeStringConst proves Θ(1) for a declaration whose whole body is one return of a compile-time string.
@@ -63,6 +65,37 @@ func (a *analyzer) composeStringConst(declaration *ast.FuncDecl) (classification
 		evidence = append(evidence, receiverCopyEvidence(signature.Recv().Type()))
 	}
 	return constant(evidence, "the "+subject+" returns "+outcome+" with no other work, so each invocation takes Θ(1)"), true
+}
+
+// literalStringReturnProof establishes the local cost of one return of a string
+// literal — double-quoted or backtick-raw —: Θ(1) per execution, in any branch.
+// Returning a source-fixed literal copies one fixed-size string descriptor; there
+// is no scan and no call. The proof claims nothing about how often the statement
+// is reached, the cost of the enclosing declaration, or allocation, and it only
+// ever lands on a return no rule has already classified. The literal's own text
+// never enters the record.
+func (a *analyzer) literalStringReturnProof(node *syntax.Node, stmt ast.Stmt) (classification, bool) {
+	if !isStringLiteralReturn(stmt) || a.unsound(node) {
+		return classification{}, false
+	}
+	returning := stmt.(*ast.ReturnStmt).Results[0]
+	if value := a.evidence.types[returning].Value; value == nil || value.Kind() != gobconstant.String {
+		return classification{}, false
+	}
+	fields, ok := a.enclosingResults(stmt)
+	if !ok || fields == nil || len(fields.List) != 1 {
+		return classification{}, false
+	}
+	field := fields.List[0]
+	if len(field.Names) != 0 || !a.isPredeclared(field.Type, types.Typ[types.String]) {
+		return classification{}, false
+	}
+	return constant([]string{
+		"the statement is one return of one source-fixed string literal",
+		"the innermost enclosing function declares one unnamed result whose type the checker " +
+			"resolved to the predeclared string type",
+		"returning the literal copies one fixed-size string descriptor, scanning nothing and calling nothing",
+	}, "returning a string literal copies one fixed-size descriptor, so the statement takes Θ(1) per execution"), true
 }
 
 // fixedCostReceiver checks the receiver against the declared type and the method

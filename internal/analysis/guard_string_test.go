@@ -209,12 +209,22 @@ func TestGuardedStringEvidence(t *testing.T) {
 	}
 }
 
-// TestGuardedStringStatementScope covers the two facts the declaration proof
-// must not disturb: the if statement stays unknown in isolation, and the
-// string returns keep their own standalone cost, which the rules do not bound.
+// TestGuardedStringStatementScope covers the facts the declaration proof must
+// not disturb: the if statement stays unknown in isolation, the variable return
+// keeps the standalone cost the rules give it, and the literal return carries
+// the local bound of the literal-return rule instead of the guard's.
 func TestGuardedStringStatementScope(t *testing.T) {
 	src := decl(`func OrDefault(s string) string { if s == "" { return "none" }; return s }`)
-	checkGuardScope(t, src, "OrDefault", establishedBound, "if s ==", `return "none"`, "return s")
+	report, _ := analyzeSource(t, src)
+	checkGuardScope(t, src, "OrDefault", establishedBound, "if s ==", "return s")
+	stmt := wantResult(t, report, src, analysis.TargetStatement, `return "none"`)
+	if got := describeBound(stmt); got != establishedBound {
+		t.Errorf("the guarded return %q reports %s, want %s\n  reason: %s",
+			`return "none"`, got, establishedBound, stmt.Reason)
+	}
+	if len(stmt.Time.Assumptions) != 0 || stmt.Space != nil || carriesAForeignFact(stmt) {
+		t.Errorf("carried assumptions, storage or foreign facts: %+v", stmt)
+	}
 }
 
 // TestStringGuardLeavesLeafCallsUnknown holds the line the scalar rules draw:
