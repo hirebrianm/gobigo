@@ -281,6 +281,9 @@ func (a *analyzer) spaceFacts(declaration *ast.FuncDecl) *Space {
 	if space, ok := a.lifetimeSpace(declaration); ok {
 		return space
 	}
+	if space, ok := a.fieldGetterSpace(declaration); ok {
+		return space
+	}
 	space, _ := a.cloneSpace(declaration)
 	return space
 }
@@ -311,6 +314,139 @@ func (a *analyzer) scalarSpace(declaration *ast.FuncDecl) (*Space, bool) {
 		Scope:      SpaceScope,
 		Evidence:   spaceEvidence(),
 	}, true
+}
+
+// The facts the getter record states: one frame fact, and one returned-form fact per
+// shape, because a copied scalar and a copied string descriptor state different things.
+const (
+	fieldGetterFrameFact = "one logical call frame holding the pointer receiver and the bounded " +
+		"temporaries of the field read, excluding the inputs and the result"
+	fieldGetterValueFact = "the one fixed-width scalar the field holds, copied into the result"
+	fieldGetterTextFact  = "the one string descriptor copied into the result, while the " +
+		"field's existing string bytes stay shared and are not copied"
+)
+
+// fieldGetterSpace proves the storage of the simplest pointer-receiver field getter:
+//
+//	type Options struct{ label string; count int }
+//	func (o *Options) Label() string { return o.label }
+//	func (o *Options) Count() int { return o.count }
+//
+// The whole body is one read of one direct field of the receiver itself and its
+// return, so the invocation sets aside one logical call frame — the pointer receiver
+// and the bounded temporaries of that read — beyond its inputs and its result, and
+// the result copies the one value the field holds. The read follows the receiver, so
+// the measure covers an execution that completes it, and nothing here proves the
+// receiver is nonnil.
+//
+// A string field states the descriptor alone: the bytes it names stay shared input
+// and are not copied.
+func (a *analyzer) fieldGetterSpace(declaration *ast.FuncDecl) (*Space, bool) {
+	if declaration.Body == nil || len(declaration.Body.List) != 1 || declaration.Recv == nil ||
+		declaration.Name.Name == "_" {
+		return nil, false
+	}
+	function, ok := a.evidence.defs[declaration.Name].(*types.Func)
+	if !ok || a.declarationHasProblems(declaration) {
+		return nil, false
+	}
+	signature := function.Signature()
+	if signature.Recv() == nil || signature.TypeParams().Len() != 0 || signature.Params().Len() != 0 ||
+		signature.Results().Len() != 1 || signature.Results().At(0).Name() != "" {
+		return nil, false
+	}
+	closing, ok := declaration.Body.List[0].(*ast.ReturnStmt)
+	if !ok || len(closing.Results) != 1 {
+		return nil, false
+	}
+	receiver, structure, ok := a.fieldGetterReceiver(declaration, function)
+	if !ok {
+		return nil, false
+	}
+	field, ok := a.directReceiverField(closing.Results[0], receiver, structure)
+	if !ok {
+		return nil, false
+	}
+	value, ok := fieldGetterValue(field.Type(), signature.Results().At(0).Type())
+	if !ok {
+		return nil, false
+	}
+	return &Space{
+		Additional: spaceMeasure([]string{fieldGetterFrameFact}),
+		Output:     spaceMeasure([]string{value}),
+		Scope:      SpaceScope,
+		Evidence:   []string{fieldGetterFrameFact, value},
+	}, true
+}
+
+// fieldGetterReceiver admits the receiver this rule reads: one named nonblank pointer
+// receiver of a local, non-generic named struct whose spec the checker accepted. The
+// signature's receiver is the very object the body reads, and the broken-spec indexes
+// are shared across a package selection, so a faulty receiver declaration in a sibling
+// file vetoes the proof too while a faulty unrelated one does not.
+func (a *analyzer) fieldGetterReceiver(declaration *ast.FuncDecl, function *types.Func) (*types.Var, *types.Struct, bool) {
+	if len(declaration.Recv.List) != 1 || len(declaration.Recv.List[0].Names) != 1 ||
+		declaration.Recv.List[0].Names[0].Name == "_" {
+		return nil, nil, false
+	}
+	if !a.fixedCostReceiver(declaration, function) {
+		return nil, nil, false
+	}
+	pointer, ok := types.Unalias(a.evidence.typeOf(declaration.Recv.List[0].Type)).(*types.Pointer)
+	if !ok || pointer == nil {
+		return nil, nil, false
+	}
+	named := receiverNamedType(pointer)
+	if named == nil || a.evidence.brokenTypeNames[named.Obj()] {
+		return nil, nil, false
+	}
+	structure, ok := named.Underlying().(*types.Struct)
+	if !ok || a.evidence.brokenStructs[structure] {
+		return nil, nil, false
+	}
+	return function.Signature().Recv(), structure, true
+}
+
+// directReceiverField matches the returned expression against one direct, named,
+// non-embedded field of the receiver itself. The selector's base denotes the receiver
+// variable by the checker's own object, the selection is a field value at one index,
+// and that index names the very field the struct declares there. A promoted field has
+// a longer index path, and an embedded field is not one the declaration names.
+func (a *analyzer) directReceiverField(returned ast.Expr, receiver *types.Var,
+	structure *types.Struct) (*types.Var, bool) {
+	selector, ok := ast.Unparen(returned).(*ast.SelectorExpr)
+	if !ok || a.objectOf(selector.X) != receiver {
+		return nil, false
+	}
+	recorded := a.evidence.selections[selector]
+	if recorded == nil || recorded.Kind() != types.FieldVal || len(recorded.Index()) != 1 {
+		return nil, false
+	}
+	index := recorded.Index()[0]
+	field, ok := recorded.Obj().(*types.Var)
+	if !ok || field == nil || !field.IsField() || field.Embedded() ||
+		index < 0 || index >= structure.NumFields() || structure.Field(index) != field {
+		return nil, false
+	}
+	return field, true
+}
+
+// fieldGetterValue returns the fact the getter's returned value earns. The field and
+// the result must each be a predeclared type itself — a fixed-width numeric or boolean
+// type, or the predeclared string — because types.Identical erases a user alias and
+// would let one through when only one side is checked.
+func fieldGetterValue(field, result types.Type) (string, bool) {
+	if !types.Identical(field, result) {
+		return "", false
+	}
+	switch {
+	case isPredeclaredFixedWidthScalar(field) && isPredeclaredFixedWidthScalar(result):
+		return fieldGetterValueFact, true
+	case field == types.Typ[types.String] && result == types.Typ[types.String]:
+		return fieldGetterTextFact, true
+	default:
+		return "", false
+	}
 }
 
 // sumFacts checks a zeroed accumulator — written `total := 0` or as a bare

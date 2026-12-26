@@ -108,6 +108,57 @@ the doubling loop, the record states no total, stack, cumulative allocation or p
 statement inside the declaration carries a storage measure. A near miss of these shapes states nothing;
 another rule may still prove a bound for the same declaration.
 
+## Declaration storage for a pointer-receiver field getter
+
+The simplest getter reads one field of its receiver and returns it. Save this as `options.go`.
+
+```go
+package demo
+
+type Options struct {
+    label string
+    count int
+}
+
+func (o *Options) Label() string { return o.label }
+func (o *Options) Count() int    { return o.count }
+```
+
+`analyze`, `explain` and the annotation summary show two measures for each method, both `Θ(1)`.
+
+- **Additional space** is Θ(1): one logical call frame holding the pointer receiver and the
+  bounded temporaries of the one field read, excluding the inputs and the result.
+- **Output space** is Θ(1): the one value the result holds, which is the copied fixed-width
+  scalar for `Count` and the copied string descriptor for `Label`.
+
+Both measures are established and unconditional, and this rule proves them from the
+declaration shape independently of the [time bound](functions.md#direct-returns-of-existing-values)
+the return rules already prove. The record claims no total, stack or cumulative allocation,
+and no statement inside the declaration carries a storage measure.
+
+A string field copies one descriptor, and the bytes that descriptor names are the field's own
+existing bytes. They are shared with the receiver and are not copied, so nothing here says how
+long they live, who else can reach them, or how much memory the returned value retains. A
+numeric field copies the value itself, and no data behind either value is traversed.
+
+The measure covers an execution that completes the read, because the read follows the
+receiver. Nothing here proves the receiver is nonnil, and a caller that keeps the result keeps
+whatever the result names.
+
+The method must carry a non-blank name, take no parameters and declare one unnamed result on
+a named, nonblank pointer receiver of a local, non-generic named struct whose spec the checker
+accepted. The whole body must be one return of one direct, named, non-embedded field selected
+on the receiver itself. The field and the result must be the same predeclared type — one of
+the fixed-width numeric and boolean types or the built-in `string`. A user alias of a
+predeclared type is not itself predeclared, so it fails on either side.
+
+A value or generic receiver, a parameter, a named result, a promoted or nested field, another
+variable, a constant, a method value, a conversion, a defined or user-aliased scalar or string
+type, a blank method name, a body with any other statement, or a declaration or receiver spec
+the checker rejected each states no storage; the time rules may still bound the same
+declaration. Under a package selection a faulty sibling spec is read the same way, and a
+sound getter beside a faulty one keeps its record.
+
 ## Total space for the canonical slice sum
 
 The supported function takes one `[]int`, initializes a local from zero with `total := 0`

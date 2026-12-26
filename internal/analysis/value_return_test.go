@@ -273,16 +273,21 @@ type Slot[T any] struct{}
 var plain = "alpha"
 var tags = []string{}
 `
-	for _, tt := range []struct{ name, receiver, method, want string }{
-		{"PointerField", "b *Box", `Title() string { return b.Name }`, establishedBound},
-		{"PointerSelf", "b *Pair", `Self() *Pair { return b }`, establishedBound},
-		{"Scalar", "c Count", `Title() string { return plain }`, establishedBound},
-		{"Empty", "e Empty", `Tags() []string { return tags }`, establishedBound},
-		{"Parameter", "b *Box", `Title(v string) string { return v }`, establishedBound},
-		{"Nonempty", "p Pair", `Title() string { return plain }`, establishedBound},
-		{"Value", "b Box", `Title() string { return b.Name }`, establishedBound},
-		{"GenericPointer", "b *Slot[T]", `Title() string { return plain }`, boundUnknown},
-		{"AggregateParam", "b *Box", `Title(p Pair) string { return plain }`, boundUnknown},
+	// storage marks the row whose declaration also states a storage measure: the
+	// pointer-receiver field getter, which the field getter storage rule covers.
+	for _, tt := range []struct {
+		name, receiver, method, want string
+		storage                      bool
+	}{
+		{"PointerField", "b *Box", `Title() string { return b.Name }`, establishedBound, true},
+		{"PointerSelf", "b *Pair", `Self() *Pair { return b }`, establishedBound, false},
+		{"Scalar", "c Count", `Title() string { return plain }`, establishedBound, false},
+		{"Empty", "e Empty", `Tags() []string { return tags }`, establishedBound, false},
+		{"Parameter", "b *Box", `Title(v string) string { return v }`, establishedBound, false},
+		{"Nonempty", "p Pair", `Title() string { return plain }`, establishedBound, false},
+		{"Value", "b Box", `Title() string { return b.Name }`, establishedBound, false},
+		{"GenericPointer", "b *Slot[T]", `Title() string { return plain }`, boundUnknown, false},
+		{"AggregateParam", "b *Box", `Title(p Pair) string { return plain }`, boundUnknown, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			src := header + "\nfunc (" + tt.receiver + ") " + tt.method + "\n"
@@ -294,11 +299,14 @@ var tags = []string{}
 			if got := describeBound(*result); got != tt.want {
 				t.Fatalf("got %s, want %s (%s)", got, tt.want, result.Reason)
 			}
+			if stated := result.Space != nil; stated != tt.storage {
+				t.Errorf("%s: storage stated = %t, want %t", tt.name, stated, tt.storage)
+			}
 			if tt.want == boundUnknown {
 				return
 			}
 			joined := strings.Join(result.Time.Evidence, " ")
-			if !strings.Contains(joined, "receiver") || len(result.Time.Assumptions) != 0 || result.Space != nil {
+			if !strings.Contains(joined, "receiver") || len(result.Time.Assumptions) != 0 {
 				t.Errorf("unexpected method evidence: %+v", result)
 			}
 		})

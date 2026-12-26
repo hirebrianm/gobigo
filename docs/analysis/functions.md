@@ -919,6 +919,10 @@ must match the single unnamed result exactly. The function must be non-generic a
 non-variadic. Each parameter must have fixed scalar or descriptor cost. Methods follow
 the [same receiver restrictions](#constant-string-returns) as constant-string returns.
 
+A method that returns one direct field of its pointer receiver, and whose field and result
+are each a predeclared scalar or `string`, also states a storage record: see
+[the field getter's declaration storage](storage.md#declaration-storage-for-a-pointer-receiver-field-getter).
+
 A local, non-generic named struct with fixed-cost fields can also be the single
 result. Return a variable or a field reached from one, as in
 `return b.inner.val`. Its type must match exactly after alias resolution.
