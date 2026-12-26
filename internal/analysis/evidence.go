@@ -36,6 +36,13 @@ type evidence struct {
 	// shared across a package selection: a method file must see the spec
 	// diagnostics of the file that declares its receiver type.
 	brokenStructs map[*types.Struct]bool
+	// brokenTypeNames marks the type objects a checker diagnostic reaches, keyed
+	// by the object the checker's own scope resolves for the declared name. A
+	// redeclared type spec still leaves go/types holding a usable object for the
+	// name, so the recovered type alone cannot show the declaration was sound. One
+	// map is shared across a package selection: a proof in one file must see a
+	// faulty declaration in another.
+	brokenTypeNames map[*types.TypeName]bool
 	// brokenConstants marks the constants a checker diagnostic reaches by name or
 	// value expression, and every constant whose value reads one. A duplicate
 	// package declaration still leaves go/types holding a usable object and value
@@ -85,12 +92,15 @@ func collectEvidence(parsed *ast.File, fset *token.FileSet) evidence {
 	return ev
 }
 
-// indexBrokenStructs marks the underlying struct of every top-level type spec the
-// checker reported a problem inside, keyed by the checked struct's identity.
-// Recovered fields alone cannot show a malformed spec was sound; an unlocated
-// diagnostic marks every top-level struct spec. Parentheses around the struct
-// are transparent.
-func indexBrokenStructs(fset *token.FileSet, parsed *ast.File, ev evidence, index problemIndex) {
+// indexBrokenTypes marks every top-level type spec the checker reported a problem
+// inside. The name the checker's own scope resolves for that spec goes into
+// brokenTypeNames, and the underlying struct of a struct spec goes into
+// brokenStructs. Neither recovered type nor recovered field shows the spec was
+// sound. A redeclared spec has no definition of its own, so the surviving
+// declaration carries the mark the readers of that name consult. Parentheses
+// around the type are transparent, and an unlocated diagnostic marks every
+// top-level type spec.
+func indexBrokenTypes(fset *token.FileSet, parsed *ast.File, ev evidence, index problemIndex) {
 	if !index.invalid && len(index.offsets) == 0 {
 		return
 	}
@@ -101,17 +111,15 @@ func indexBrokenStructs(fset *token.FileSet, parsed *ast.File, ev evidence, inde
 		}
 		for _, spec := range general.Specs {
 			typeSpec, ok := spec.(*ast.TypeSpec)
-			if !ok {
-				continue
-			}
-			if _, isStruct := ast.Unparen(typeSpec.Type).(*ast.StructType); !isStruct {
-				continue
-			}
-			if !index.invalid && !specHoldsProblem(fset, typeSpec, index) {
+			if !ok || (!index.invalid && !specHoldsProblem(fset, typeSpec, index)) {
 				continue
 			}
 			typeName, ok := ev.defs[typeSpec.Name].(*types.TypeName)
 			if !ok {
+				continue
+			}
+			ev.brokenTypeNames[typeName] = true
+			if _, isStruct := ast.Unparen(typeSpec.Type).(*ast.StructType); !isStruct {
 				continue
 			}
 			if structure, ok := underlyingOf(typeName.Type()).(*types.Struct); ok {
@@ -129,18 +137,19 @@ func specHoldsProblem(fset *token.FileSet, spec *ast.TypeSpec, index problemInde
 	return start.Valid() && end.Valid() && index.contains(start.Offset, end.Offset)
 }
 
-// newEvidence creates the maps one go/types run fills, plus the broken-struct
-// index the diagnostic pass fills. A caller that checks a selection of files
+// newEvidence creates the maps one go/types run fills, plus the broken-declaration
+// indexes the diagnostic pass fills. A caller that checks a selection of files
 // together shares one set of them across the whole batch, because each is keyed
 // by the syntax node or the checked type it records and no node belongs to two
 // trees.
 func newEvidence() evidence {
 	return evidence{
-		types:         map[ast.Expr]types.TypeAndValue{},
-		defs:          map[*ast.Ident]types.Object{},
-		uses:          map[*ast.Ident]types.Object{},
-		selections:    map[*ast.SelectorExpr]*types.Selection{},
-		brokenStructs: map[*types.Struct]bool{},
+		types:           map[ast.Expr]types.TypeAndValue{},
+		defs:            map[*ast.Ident]types.Object{},
+		uses:            map[*ast.Ident]types.Object{},
+		selections:      map[*ast.SelectorExpr]*types.Selection{},
+		brokenStructs:   map[*types.Struct]bool{},
+		brokenTypeNames: map[*types.TypeName]bool{},
 		// brokenConstants stays nil until an erroneous check fills it, so a
 		// clean check allocates nothing for it.
 	}

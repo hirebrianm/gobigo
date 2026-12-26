@@ -44,6 +44,61 @@ when the cost of `fetch` is unknown. This rule covers numeric and boolean scalar
 types, including named types and aliases. It excludes strings, slices, interfaces,
 pointers and type parameters. It gives no storage bound.
 
+### Initializing a scalar through a pointer
+
+A free function can initialize one scalar through a pointer parameter and return
+the same pointer converted to point at a package-local defined scalar type. Save
+this as `init.go` and run `gobigo explain init.go`.
+
+```go
+package demo
+
+type Count int
+
+func initCount(x int, out *int) *Count {
+    *out = x
+    return (*Count)(out)
+}
+```
+
+`initCount` takes **Θ(1)** time per invocation. The store writes one fixed-width
+scalar into the pointee, and the conversion and the return copy one fixed-size
+pointer regardless of any other data the package holds. The assignment takes
+**Θ(1)** each time it executes, and so does the return. The proof claims no
+storage bound and no safety guarantee. As with the direct field setter it covers
+valid executions, and nothing proves the pointer is nonnil.
+
+The function must be a named free function with exactly two named nonblank
+parameters in order, a scalar with a predeclared fixed-width numeric or boolean
+type first and a pointer to exactly that scalar second, plus one unnamed result.
+The body must be exactly the store of the first parameter through the second and
+the return of the second parameter converted to the result type. The conversion
+must be genuine, converting that same pointer to a pointer to a non-generic
+package-local defined scalar with the identical underlying type, and never a call
+through a function or a function pointer.
+
+No alias belongs to the shape. The conversion target, the declared result and the
+pointer parameter must each be spelled by the type itself, so an alias of the
+defined scalar and an alias of the pointer type are both outside the rule. Each
+pointer element is read the same way, so a result whose element is an alias of the
+target and a pointer over an alias of the scalar are outside the rule too. The
+predeclared `byte` and `rune` names are the exception, because the checker
+resolves each to the basic type it names. The target declaration must be sound
+too. A duplicate or otherwise faulty type
+declaration still leaves the checker holding a usable type for the name, so the
+rule refuses a target the checker reported a problem in. One faulty declaration
+does not veto the package, and a sound target beside it keeps its proof. The
+target may be declared in an active sibling file under
+[`--package`](../cli.md#package-analysis). Single-file analysis cannot resolve a
+sibling declaration and keeps the declaration unknown.
+
+Also outside the rule are a named scalar input, a string or aggregate target, a
+generic target, a target from another package, an expression as the stored value,
+another pointer in the conversion, a named result and any further statement.
+Every name is read through the checker's own resolution, so a local declaration
+that shadows the type name or either parameter resolves to a different object and
+leaves the shape.
+
 ### Numeric min and max
 
 The predeclared `min` and `max` built-ins select among fixed-width numeric

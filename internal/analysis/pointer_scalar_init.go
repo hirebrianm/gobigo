@@ -1,0 +1,182 @@
+package analysis
+
+import (
+	"go/ast"
+	"go/token"
+	"go/types"
+)
+
+// A pointer-initialized scalar form initializes one scalar through a pointer
+// parameter and returns the same pointer converted to point at a package-local
+// defined scalar type of the identical underlying type:
+//
+//	type Count int
+//	func InitCount(x int, out *int) *Count { *out = x; return (*Count)(out) }
+//
+// The store writes one fixed-width scalar, and the conversion and the return copy
+// one fixed-size pointer whatever else the package holds, so a valid execution
+// takes Θ(1). Nothing here proves the pointer is nonnil, and the proof claims no
+// storage measure, no isolated expression and no caller claim.
+//
+// The shape is read as the types the source spells, because types.Identical erases
+// an element alias: a pointer over a user alias of the scalar and a result over an
+// alias of the target both leave the rule, while the predeclared byte and rune
+// aliases resolve to basic types and stay valid. The statement records are written
+// only once the whole proof holds.
+func (a *analyzer) composePointerScalarInit(declaration *ast.FuncDecl) (classification, bool) {
+	if declaration.Body == nil || declaration.Recv != nil || declaration.Name.Name == "_" {
+		return classification{}, false
+	}
+	function, ok := a.evidence.defs[declaration.Name].(*types.Func)
+	if !ok || a.declarationHasProblems(declaration) {
+		return classification{}, false
+	}
+	signature := function.Signature()
+	if signature.Recv() != nil || signature.TypeParams().Len() != 0 || signature.Variadic() ||
+		signature.Params().Len() != 2 || signature.Results().Len() != 1 {
+		return classification{}, false
+	}
+	// A scalar first, a pointer to exactly that scalar second, each under its own
+	// nonblank name, and one unnamed result.
+	input, pointer := signature.Params().At(0), signature.Params().At(1)
+	if input.Name() == "" || input.Name() == "_" || pointer.Name() == "" || pointer.Name() == "_" ||
+		signature.Results().At(0).Name() != "" {
+		return classification{}, false
+	}
+	if !isPredeclaredFixedWidthScalar(input.Type()) {
+		return classification{}, false
+	}
+	// The pointee is read as the type itself, so a pointer declared over a user
+	// alias of the scalar is refused rather than matched.
+	pointed, ok := pointer.Type().(*types.Pointer)
+	if !ok {
+		return classification{}, false
+	}
+	if scalar, ok := pointed.Elem().(*types.Basic); !ok || !types.Identical(scalar, input.Type()) {
+		return classification{}, false
+	}
+	// Exactly two statements: the store of the input through the pointer parameter,
+	// and the return of the converted pointer.
+	list := declaration.Body.List
+	if len(list) != 2 {
+		return classification{}, false
+	}
+	assign, ok := list[0].(*ast.AssignStmt)
+	if !ok || assign.Tok != token.ASSIGN || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
+		return classification{}, false
+	}
+	closing, ok := list[1].(*ast.ReturnStmt)
+	if !ok || len(closing.Results) != 1 {
+		return classification{}, false
+	}
+	if a.objectOf(ast.Unparen(assign.Rhs[0])) != input {
+		return classification{}, false
+	}
+	stored, ok := assign.Lhs[0].(*ast.StarExpr)
+	if !ok || a.objectOf(stored.X) != pointer {
+		return classification{}, false
+	}
+	target, ok := a.pointerScalarInitTarget(closing.Results[0], function)
+	if !ok {
+		return classification{}, false
+	}
+	result, ok := signature.Results().At(0).Type().(*types.Pointer)
+	if !ok {
+		return classification{}, false
+	}
+	// The result element is read the same way, so a result declared over an alias of
+	// the target leaves the shape.
+	if named, ok := result.Elem().(*types.Named); !ok || named != target {
+		return classification{}, false
+	}
+	a.statements[assign] = pointerScalarInitStoreCost()
+	a.statements[closing] = pointerScalarInitReturnCost()
+	return constant(pointerScalarInitEvidence(), pointerScalarInitReason), true
+}
+
+// pointerScalarInitTarget matches the returned conversion: one star over one name
+// the checker resolved to a package-local, non-generic, non-alias defined scalar
+// whose underlying type is the input's, converting the pointer parameter itself to
+// exactly the declared result type. A call, a generic, an alias, an aggregate, a
+// foreign name and any name a checker diagnostic reaches are refused, because a
+// recovered type alone does not show the declaration was sound. The broken-name
+// index is consulted per name, so one faulty declaration elsewhere never vetoes
+// another target.
+func (a *analyzer) pointerScalarInitTarget(returned ast.Expr, function *types.Func) (*types.Named, bool) {
+	call, ok := returned.(*ast.CallExpr)
+	if !ok || call.Ellipsis.IsValid() || len(call.Args) != 1 || !a.evidence.resolved(call) {
+		return nil, false
+	}
+	// A parenthesized spelling is the same conversion, and a name denoting a
+	// variable makes this a call however much it resembles one.
+	star, ok := ast.Unparen(call.Fun).(*ast.StarExpr)
+	if !ok {
+		return nil, false
+	}
+	name, ok := star.X.(*ast.Ident)
+	if !ok {
+		return nil, false
+	}
+	typeName, ok := a.evidence.object(name).(*types.TypeName)
+	if !ok || typeName.IsAlias() || a.evidence.brokenTypeNames[typeName] {
+		return nil, false
+	}
+	target, ok := typeName.Type().(*types.Named)
+	if !ok || target.TypeParams().Len() != 0 || target.Obj().Pkg() != function.Pkg() {
+		return nil, false
+	}
+	signature := function.Signature()
+	if !types.Identical(underlyingOf(target), signature.Params().At(0).Type()) ||
+		a.objectOf(call.Args[0]) != signature.Params().At(1) {
+		return nil, false
+	}
+	if !types.Identical(a.evidence.typeOf(call), signature.Results().At(0).Type()) {
+		return nil, false
+	}
+	return target, true
+}
+
+// isPredeclaredFixedWidthScalar reports whether a type is one of the fixed-width
+// numeric or boolean types go/types resolves in its own Universe scope. A named
+// type, a string and an aggregate are refused: only these state a width without a
+// declaration the rule would have to read.
+func isPredeclaredFixedWidthScalar(typ types.Type) bool {
+	basic, ok := typ.(*types.Basic)
+	if !ok || !isFixedWidthScalar(basic) {
+		return false
+	}
+	typeName, ok := types.Universe.Lookup(basic.Name()).(*types.TypeName)
+	return ok && types.Identical(typeName.Type(), basic)
+}
+
+// pointerScalarInitStoreCost states the store's own proof. The bound covers a
+// valid pointer; nothing here proves the pointer is nonnil.
+func pointerScalarInitStoreCost() classification {
+	return constant([]string{
+		"the destination is the pointee of the pointer parameter itself, matched by the checker's own object",
+		"the stored value is the scalar parameter itself, one fixed-width value copied into one fixed-width pointee",
+		"the store performs no call and follows nothing else",
+	}, "store of one fixed-width scalar through the pointer parameter")
+}
+
+// pointerScalarInitReturnCost states the return's own proof: a pointer conversion
+// copies one pointer and traverses nothing the pointer refers to.
+func pointerScalarInitReturnCost() classification {
+	return constant([]string{
+		"the returned expression converts the pointer parameter itself to the declared result type",
+		"the conversion is genuine, not a call, and copies one fixed-size pointer",
+	}, "return of the pointer parameter converted to a pointer to a local defined scalar type")
+}
+
+// pointerScalarInitEvidence names the facts the declaration's bound rests on.
+func pointerScalarInitEvidence() []string {
+	return []string{
+		"the body is exactly one store through the pointer parameter and one return of the converted pointer, and performs no other work",
+		"the first parameter has a predeclared fixed-width numeric or boolean type and the second points to exactly that scalar",
+		"the return converts the second parameter itself to the declared result, copying one fixed-size pointer to a package-local defined scalar type with the identical underlying type",
+	}
+}
+
+// pointerScalarInitReason states the declaration's bound in one line.
+const pointerScalarInitReason = "store of one fixed-width scalar through the pointer parameter and return of " +
+	"the same pointer converted to a pointer to a local defined scalar type"

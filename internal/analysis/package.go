@@ -281,14 +281,16 @@ func preparePackageFile(fset *token.FileSet, selected *packageFile, shared evide
 	selected.evidence.uses = shared.uses
 	selected.evidence.selections = shared.selections
 	selected.evidence.brokenStructs = shared.brokenStructs
+	selected.evidence.brokenTypeNames = shared.brokenTypeNames
 	selected.evidence.brokenConstants = shared.brokenConstants
 	selected.evidence.collectImports(selected.parsed, fset)
 	a := newAnalyzer(selected.file, selected.evidence, scalarLeaves, scanHelpers)
 	a.packageMode = true
 	a.modelsMathBits = modelsMathBitsImport(selected.parsed)
-	// Index this file's spec diagnostics into the shared map before any method is
+	// Index this file's spec diagnostics into the shared maps before any method is
 	// classified: a method file must see the spec diagnostics of the file that
-	// declares its receiver type.
-	indexBrokenStructs(fset, selected.parsed, selected.evidence, a.problems)
+	// declares its receiver type, and a proof must see a faulty declaration
+	// anywhere in the selection.
+	indexBrokenTypes(fset, selected.parsed, selected.evidence, a.problems)
 	return a
 }
