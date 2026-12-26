@@ -121,7 +121,8 @@ type Options struct {
 }
 
 func (o *Options) Label() string { return o.label }
-func (o *Options) Count() int    { return o.count }
+
+func (o *Options) Count() int { return o.count }
 ```
 
 `analyze`, `explain` and the annotation summary show two measures for each method, both `Θ(1)`.
