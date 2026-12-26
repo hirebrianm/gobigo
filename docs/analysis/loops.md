@@ -167,50 +167,52 @@ func Sum() int {
 Run `gobigo analyze fixed.go`. GoBigO reports `Θ(1)` for `Sum`. Run `gobigo explain fixed.go` to see the
 loop's cost. Each of the 12 additions takes constant time, and the loop tests its condition 13 times.
 
-This rule covers a loop directly inside a non-generic function or method. A fresh index starts at zero,
-stays below a nonnegative integer limit that fits in an `int`, and advances by exactly one in one of
-four one-step forms: `i++`, `i += 1`, `i = i + 1` or `i = 1 + i`. The other counted-loop rules reuse
-those forms. The guard admits exactly the strict comparison's two spellings, `i < K` and `K > i`, and
-nothing else. The body may be empty or perform supported local scalar operations. It cannot write to
-the index. Replacing `i` in `total += i` with a call to an unknown function leaves the time unknown
-even though the bound is still 12.
-The rule supplies no separate iteration count or space estimate.
+Inside a non-generic function or method, a loop can count up or down by one. The loop must be a
+direct statement of the body and declare a fresh index. For a fixed count `K`, GoBigO recognizes
+these forms.
 
-A loop in this direct position may count in either direction. A countdown header states the same
-fixed count at the fresh index's start, admits exactly the positive integers through the guard —
-`i > 0`, `0 < i`, `i >= 1` or `1 <= i` — and decrements that index by one in one of three forms:
-`i--`, `i -= 1` or `i = i - 1`. Each pass subtracts one and the guard stops the index at zero, so
-the index never wraps even where the count is the integer type's maximum, and a zero count runs no
-passes while the setup still runs. The loop's own record words the descent: the count fixes the
-passes, the decrements and the guard checks it states.
-[Fixed work per slice element](#fixed-work-per-slice-element) and
-[the fixed number of scans](functions.md#a-fixed-number-of-scans) read this same header.
+| Direction | Guard | Step |
+| --- | --- | --- |
+| Up, from `0` | `i < K` or `K > i` | `i++`, `i += 1`, `i = i + 1` or `i = 1 + i` |
+| Down, from `K` | `i > 0`, `0 < i`, `i >= 1` or `1 <= i` | `i--`, `i -= 1` or `i = i - 1` |
 
-The shorter `for i := range 12 { total += i }` gives the same result. A loop that needs no index,
-such as `for range 5 { x += 2 }`, also qualifies. Both forms require a nonnegative integer limit and
-the same restrictions on the body.
+Both directions execute the body `K` times and test the guard `K + 1` times. The index stops at
+`K` on the way up and at zero on the way down. Neither step can overflow, even when `K` is the
+maximum `int`. This countdown runs eight times:
+
+```go
+total := 0
+for i := 8; i > 0; i-- {
+    total += i
+}
+```
+
+The body may be empty or perform supported local scalar operations. It cannot write to the index.
+Replacing `i` in `total += i` with a call to an unknown function leaves the time unknown even
+when the iteration count is fixed. The rule supplies no separate iteration count or space
+estimate.
+
+In the original Sum example, `for i := range 12 { total += i }` gives the same result. A loop
+that needs no index, such as `for range 5 { x += 2 }`, also qualifies. Both forms require a
+nonnegative integer limit and the same restrictions on the body.
 
 Use a nonnegative integer literal or the name of an `int` or untyped integer constant that fits in
 an `int`. An alias of `int` works too. For example, `const Passes = 2 * 4` lets you use `Passes`
-directly. The rule excludes inline arithmetic, rune and floating-point constants, and other integer
-types. If a variable hides `Passes`, the checker resolves the name to that variable and the
-fixed-count proof no longer applies.
-Both [fixed work per slice element](#fixed-work-per-slice-element) and
-[the fixed number of scans](functions.md#a-fixed-number-of-scans) read the limit the same way.
+directly. The rule excludes inline arithmetic, rune and floating-point constants, and other
+integer types. If a variable hides `Passes`, the checker resolves the name to that variable and
+the fixed-count proof no longer applies. Both
+[fixed work per slice element](#fixed-work-per-slice-element) and
+[the fixed number of scans](functions.md#a-fixed-number-of-scans) use these same headers and
+limit rules.
 
-A named limit the checker will not vouch for states no count either. go/types keeps a usable object
-and value for a package name the source declares twice, and still reports the redeclaration, so a
-program that does not compile can leave a recovered figure behind. A constant whose value reads such
-a declaration inherits it, and a spec that states no value repeats the value before it and inherits
-the same way. A value list the names cannot map also states no count for any name it declares: one
-value never declares several names, and several values never declare one, whatever the checker
-recovered for them. All of these are declined, by the constant's object identity and never by its
-spelling or by any diagnostic prose, so a clean constant that happens to share a name, an
-independent valid value beside a faulty one and a local that hides the name all keep working.
+If two declarations conflict, GoBigO rejects the constant and any count derived from it. An
+omitted initializer in a constant group repeats the previous expression list. Its `iota` value
+can change, but its dependencies remain. Mismatched numbers of names and expressions invalidate
+every count in that declaration. Independent constants keep their proofs, including local
+constants that hide a conflicting name.
 
-A fixed loop also states a zero limit. When `K` is zero, the loop pays only setup and any initial
-guard check, so an empty fixed loop keeps its Θ(1). The scan rule needs a strictly positive count,
-so a zero count admits nothing there.
+At `K = 0`, setup and any initial guard check still cost Θ(1). A repeated scan needs a positive
+count because otherwise the helper never runs.
 
 ### Fixed work per slice element
 
@@ -245,19 +247,13 @@ The inner loop may also be the shorter range form over an integer limit, as in
 `for range 4 { total += x }`. It carries the same restrictions: a nonnegative integer limit that
 fits an `int`, a fresh index or no index, and a body that cannot assign to any loop variable of
 either loop. Zero is allowed, so `for range 0` still costs one fixed block per entry. The Θ(n)
-above is the cumulative work of the inner loop over `n` entries; the whole scan, setup included,
+above is the cumulative work of the inner loop over `n` entries. The whole scan, setup included,
 stays Θ(1 + n).
 
-The counted inner loop may also run downward:
+A countdown also works as the inner loop. For example,
 `for _, x := range xs { for i := 4; i > 0; i-- { total += i * x } }` carries the same proof.
-Its fresh index starts at a fixed limit the way [Fixed-count loops](#fixed-count-loops) reads
-the limit — an integer literal or a named constant that fits an `int` — the guard admits exactly
-the positive integers, `i > 0`, `0 < i`, `i >= 1` or `1 <= i`, and the post is that index's own
-one-step decrement, `i--`, `i -= 1` or `i = i - 1`. Each pass subtracts one and the guard stops
-the index at zero, so the index never wraps even where the limit is the integer type's maximum,
-and a zero limit runs no inner passes while the entry still pays its setup. The body keeps the
-same restrictions, and the loop's own record words the descent: the limit fixes the passes, the
-decrements and the guard checks it states.
+A zero limit runs no inner passes while the entry still pays its setup, and the body keeps the
+same restrictions.
 
 ### Loops over an integer parameter
 

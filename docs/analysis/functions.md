@@ -199,24 +199,16 @@ Eight calls to `sum` each traverse `n = len(values)` elements. The loop and the 
 `gobigo check --max-time=constant total.go` reports this declaration over the O(1) budget
 and exits 2.
 
-The proof requires a fresh counter that starts at zero, advances by one and is compared
-strictly against the count, as in the two spellings `i < 8` and `8 > i`. The count itself
-follows the limit rules of [fixed-count loops](loops.md#fixed-count-loops), with one
-stricter demand, because a zero count skips every scan and supports no conclusion. A
-variable hiding a constant therefore states no count here, and another supported proof may
-still cover the declaration.
+The count must be positive. With zero iterations the helper never runs, so this rule cannot
+prove linear time. A variable that hides a named constant also prevents this proof. Other rules
+may still apply.
 
-The same eight passes may be spelled as a countdown: `for i := 8; i > 0; i--`. A fresh
-index starts at the count, the guard admits exactly the positive integers — `i > 0`, `0 < i`,
-`i >= 1` or `1 <= i` — and the post is that index's own one-step decrement, `i--`, `i -= 1` or
-`i = i - 1`. The guard stops the index at zero, so the index never wraps even where the count
-is the integer type's maximum, and the stricter demand still refuses a zero count. The count
-may again be a named constant. The loop's record states the count in decimal and words the
-descent: 8 passes, 8 decrements and 8 + 1 guard checks, counted mathematically; at a count of
-one the figures read one pass, one decrement and 1 + 1 guard checks.
+The example counts up from zero. You can also count down with `for i := 8; i > 0; i--`. Both
+forms follow the [fixed-count loop rules](loops.md#fixed-count-loops). The countdown makes
+eight passes, eight decrements and nine guard checks. GoBigO writes the check count as `8 + 1`
+so the calculation remains valid even at the maximum `int` count.
 
-The same eight passes may be spelled as a bare integer range, which declares no counter at
-all, and the count may be a named constant. Add this function beside the two above.
+A bare integer range needs no counter. Add this function beside the two above.
 
 ```go
 const passes = 2 * 4
@@ -232,10 +224,10 @@ func EightRanges(values []int) int {
 
 The bare header states the count and declares no index. The call and the addition inside it
 still report one scan each. The accumulator may be written `total := 0` or `var total int`
-under either header. Both hand the caller's slice to the helper unchanged, which fixes the
-slice's length and nothing about its elements, so an eligible helper may still store into the
-elements it visits. The helper has to be a proven scan of that same slice, and an unknown
-callback keeps its cost unknown even when the loop count is fixed.
+with any of these headers. All three forms pass the caller's slice to the helper unchanged,
+which fixes the slice's length and nothing about its elements, so an eligible helper may
+still store into the elements it visits. The helper has to be a proven scan of that same
+slice, and an unknown callback keeps its cost unknown even when the loop count is fixed.
 
 #### Scans accumulated over a slice
 
