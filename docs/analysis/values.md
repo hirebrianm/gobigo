@@ -86,7 +86,11 @@ predeclared `byte` and `rune` names are the exception, because the checker
 resolves each to the basic type it names. The target declaration must be sound
 too. A duplicate or otherwise faulty type
 declaration still leaves the checker holding a usable type for the name, so the
-rule refuses a target the checker reported a problem in. One faulty declaration
+rule refuses a target the checker reported a problem in, and it refuses a target
+declared over such a name too: a derived declaration inherits the fault of the
+name the source reads, however many names sit between them, through an alias or a
+parenthesized name, and whether it is declared before or after its base. One
+faulty declaration
 does not veto the package, and a sound target beside it keeps its proof. The
 target may be declared in an active sibling file under
 [`--package`](../cli.md#package-analysis). Single-file analysis cannot resolve a

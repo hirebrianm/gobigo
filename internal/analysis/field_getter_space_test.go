@@ -288,6 +288,91 @@ func TestFieldGetterSpaceRefusesBrokenDeclarations(t *testing.T) {
 	}
 }
 
+// TestFieldGetterSpaceRefusesABrokenDerivation covers the false proof a derived
+// receiver used to produce: a faulty base declaration leaves go/types holding a
+// usable object for the name the receiver is declared over, so the refusal follows
+// the declaration graph from the faulty name to the receiver, not the spelling of
+// either. A parenthesized name, a chain, an alias, a receiver declared before its
+// base and a faulty cycle are all refused, while the struct the chain reads and a
+// getter derived independently from it keep their records.
+func TestFieldGetterSpaceRefusesABrokenDerivation(t *testing.T) {
+	for _, tc := range []struct{ name, types string }{
+		{"one derived name", "type Data struct{ count int }\n\ntype Base Data\n\ntype Base string\n\ntype R Base"},
+		{"a parenthesized name", "type Data struct{ count int }\n\ntype Base Data\n\ntype Base string\n\ntype R (Base)"},
+		{"a chain of two", "type Data struct{ count int }\n\ntype Base Data\n\ntype Base string\n\ntype Mid Base\n\ntype R Mid"},
+		{"through an alias", "type Data struct{ count int }\n\ntype Base Data\n\ntype Base string\n\ntype Alias = Base\n\ntype R Alias"},
+		{"declared before its base", "type Data struct{ count int }\n\ntype R Base\n\ntype Base Data\n\ntype Base string"},
+		{"a faulty cycle", "type Data struct{ count int }\n\ntype Ping Pong\n\ntype Pong Ping\n\ntype R Ping"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := decl(tc.types, "func (r *R) Read() int { return r.count }")
+			report, _ := analyzeSource(t, src)
+			if !report.IllTyped {
+				t.Fatalf("the checker must reject the fixture: %v", report.TypeErrors)
+			}
+			if space := declarationOf(t, report, "Read").Space; space != nil {
+				t.Errorf("a getter over a derived receiver states space: %+v", space)
+			}
+		})
+	}
+}
+
+// TestFieldGetterSpaceKeepsASoundDerivation pins the boundary the graph must not
+// cross: the struct a faulty chain reads stays usable, a getter over it and one over
+// an independently derived type keep their records, and only the names the faulty
+// declaration reaches lose theirs.
+func TestFieldGetterSpaceKeepsASoundDerivation(t *testing.T) {
+	src := decl("type Data struct{ count int }",
+		"func (d *Data) Direct() int { return d.count }",
+		"type Other Data",
+		"func (o *Other) Independently() int { return o.count }",
+		"type Base Data",
+		"func (b *Base) ThroughBase() int { return b.count }",
+		"type Broken Base", "type Broken Base",
+		"type Derived Broken",
+		"func (d *Derived) ThroughBroken() int { return d.count }")
+	report, _ := analyzeSource(t, src)
+	if !report.IllTyped {
+		t.Fatalf("the checker must reject the faulty declaration: %v", report.TypeErrors)
+	}
+	for _, name := range []string{"Direct", "Independently", "ThroughBase"} {
+		if space := declarationOf(t, report, name).Space; space == nil {
+			t.Errorf("%s states no space beside a faulty declaration:\n%s", name, dumpResults(report))
+		}
+	}
+	if space := declarationOf(t, report, "ThroughBroken").Space; space != nil {
+		t.Errorf("a getter over a derived receiver states space: %+v", space)
+	}
+}
+
+// TestFieldGetterSpaceSiblingBrokenDerivation reads the same graph under a package
+// selection, where the faulty base, the derived receiver type and the getters live in
+// three different files, so the closure cannot rest on one file's declarations. Both
+// file orders carry the same proof, and a getter over the sound struct the chain reads
+// keeps its record.
+func TestFieldGetterSpaceSiblingBrokenDerivation(t *testing.T) {
+	const base = "type Data struct{ count int }\n\ntype Base Data\n\ntype Base string"
+	const derived = "type Mid = (Base)\n\ntype R Mid\n\ntype Fine Data"
+	use := "func (r *R) Read() int { return r.count }" +
+		"\n\nfunc (f *Fine) OK() int { return f.count }"
+	for _, paths := range [][2]string{{"a.go", "z.go"}, {"z.go", "a.go"}} {
+		files, set := syntax.DiscoverTogether([]source.Snapshot{
+			packageInput(paths[0], base),
+			packageInput(paths[1], derived),
+			packageInput("m.go", use),
+		})
+		report := packageReports(t, files, set)[2]
+		if space := declarationOf(t, report, "Read").Space; space != nil {
+			t.Errorf("%s-%s: a getter over a derived receiver states space beside a faulty sibling chain: %+v",
+				paths[0], paths[1], space)
+		}
+		if space := declarationOf(t, report, "OK").Space; space == nil {
+			t.Errorf("%s-%s: OK states no space beside a faulty sibling chain:\n%s",
+				paths[0], paths[1], dumpResults(report))
+		}
+	}
+}
+
 // TestFieldGetterSpaceSiblingType covers the declarations supplied by active sibling
 // files: under a package selection the checker resolves the receiver in the sibling
 // and the proof holds, while single-file analysis cannot resolve it and states no

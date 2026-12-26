@@ -270,6 +270,86 @@ func TestPointerScalarInitRefusesABrokenTarget(t *testing.T) {
 	}
 }
 
+// TestPointerScalarInitRefusesABrokenDerivation covers the false proof a derived
+// target used to produce. go/types keeps a usable object for `type Count Base`
+// even when the checker rejects Base itself, so a faulty declaration one level up
+// reached the conversion target only through the name the source reads. The refusal
+// follows the declaration graph, not the spelling: a parenthesized name, a chain of
+// any length and a target declared before its own base are read the same way, a
+// faulty cycle terminates, and a sound chain beside the defect keeps its proof.
+func TestPointerScalarInitRefusesABrokenDerivation(t *testing.T) {
+	// work is the declaration every fixture carries, over the target the case names.
+	const work = "func Work(x int, out *int) *Count { *out = x; return (*Count)(out) }"
+	for _, tc := range []struct{ name, types string }{
+		{"one derived name", "type Base int\n\ntype Base int\n\ntype Count Base"},
+		{"a parenthesized name", "type Base int\n\ntype Base int\n\ntype Count (Base)"},
+		{"a chain of two", "type Base int\n\ntype Base int\n\ntype Mid Base\n\ntype Count Mid"},
+		{"through an alias", "type Base int\n\ntype Base int\n\ntype Alias = Base\n\ntype Count Alias"},
+		{"declared before its base", "type Count Base\n\ntype Base int\n\ntype Base int"},
+		{"a faulty cycle", "type Ping Pong\n\ntype Pong Ping\n\ntype Count Ping"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := decl(tc.types, work)
+			report, _ := analyzeSource(t, src)
+			if !report.IllTyped {
+				t.Fatalf("the checker must reject the fixture: %v", report.TypeErrors)
+			}
+			wantUnknownDecl(t, report, "Work")
+			for _, anchor := range []string{"*out = x", "return (*Count)(out)"} {
+				wantAt(t, report, src, analysis.TargetStatement, anchor, boundUnknown)
+			}
+		})
+	}
+}
+
+// TestPointerScalarInitKeepsASoundDerivation pins the other side of the graph: a
+// type derived from a sound base keeps the proof even beside a faulty declaration,
+// because no faulty name reaches it.
+func TestPointerScalarInitKeepsASoundDerivation(t *testing.T) {
+	src := decl("type Base int", "type Count Base",
+		"func Work(x int, out *int) *Count { *out = x; return (*Count)(out) }",
+		"type Broken int", "type Broken int", "type Derived Broken",
+		"func Bad(x int, out *int) *Derived { *out = x; return (*Derived)(out) }")
+	report, _ := analyzeSource(t, src)
+	if !report.IllTyped {
+		t.Fatalf("the checker must reject the faulty declaration: %v", report.TypeErrors)
+	}
+	if declaration := declarationOf(t, report, "Work"); describeBound(declaration) != establishedBound {
+		t.Errorf("Work reports %s beside a faulty declaration, want %s\n  reason: %s",
+			describeBound(declaration), establishedBound, declaration.Reason)
+	}
+	for _, anchor := range []string{"*out = x", "return (*Count)(out)"} {
+		wantAt(t, report, src, analysis.TargetStatement, anchor, establishedBound)
+	}
+	wantUnknownDecl(t, report, "Bad")
+}
+
+// TestPointerScalarInitSiblingBrokenDerivation reads the same graph under a package
+// selection, where the faulty base, the derived target and the declaration that
+// reads it live in three different files, so the closure cannot rest on one file's
+// declarations. Both file orders carry the same proof, and a target derived
+// independently of the faulty name keeps it.
+func TestPointerScalarInitSiblingBrokenDerivation(t *testing.T) {
+	const base = "type Base int\n\ntype Base string\n\ntype Good int"
+	const derived = "type Mid = (Base)\n\ntype Count Mid\n\ntype Fine Good"
+	use := pointerScalarInitFunc("Work") +
+		"\n\nfunc OK(x int, out *int) *Fine { *out = x; return (*Fine)(out) }"
+	for _, paths := range [][2]string{{"a.go", "z.go"}, {"z.go", "a.go"}} {
+		files, set := syntax.DiscoverTogether([]source.Snapshot{
+			packageInput(paths[0], base),
+			packageInput(paths[1], derived),
+			packageInput("m.go", use),
+		})
+		report := packageReports(t, files, set)[2]
+		wantUnknownDecl(t, report, "Work")
+		kept := declarationOf(t, report, "OK")
+		if got := describeBound(kept); got != establishedBound {
+			t.Errorf("%s-%s: OK reports %s beside a faulty sibling chain, want %s\n  reason: %s",
+				paths[0], paths[1], got, establishedBound, kept.Reason)
+		}
+	}
+}
+
 // TestPointerScalarInitSiblingType covers the declarations supplied by active
 // sibling files: under a package selection the checker resolves the target in the
 // sibling and the proof holds, while single-file analysis cannot resolve it and

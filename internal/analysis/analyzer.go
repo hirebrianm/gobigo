@@ -149,6 +149,7 @@ func analyze(file syntax.File, usage *FileUsage) (Report, error) {
 
 	a := newAnalyzer(file, collectEvidence(parsed, fset), map[*types.Func]bool{}, map[*types.Func]int{})
 	indexBrokenTypes(fset, parsed, a.evidence, a.problems)
+	propagateBrokenTypes(a.evidence, []*ast.File{parsed})
 	a.modelsMathBits = modelsMathBitsImport(parsed)
 	a.indexScalarLeaves(parsed)
 	a.indexScanHelpers(parsed)

@@ -129,6 +129,75 @@ func indexBrokenTypes(fset *token.FileSet, parsed *ast.File, ev evidence, index 
 	}
 }
 
+// propagateBrokenTypes closes the broken-name index over the declarations that read
+// a broken name. go/types holds a usable object for `type Count Base` even when the
+// checker rejects Base itself, so a recovered type alone does not show a derived
+// declaration was sound either: whatever a faulty declaration reaches through the
+// names the source reads is faulty as well.
+//
+// The analyzer builds the reverse edges from the checker's own objects for whole
+// right-hand-side names, parentheses and aliases included, so no spelling, underlying
+// type or struct identity takes part and only top-level declarations are walked. An
+// edge runs from a name a spec reads to the name the spec declares, and a worklist
+// seeded by the directly marked names visits each name once, so a chain settles
+// without recursion and a cyclic declaration cannot loop. A struct is never marked
+// broken because a name derived from it is faulty, so a sound getter over a struct a
+// broken chain reads keeps its proof.
+//
+// The caller must run this once every direct mark of the selection exists, because
+// the closure is only as wide as the marks it is seeded with.
+func propagateBrokenTypes(ev evidence, files []*ast.File) {
+	if len(ev.brokenTypeNames) == 0 {
+		return
+	}
+	// reads holds the reverse graph, from a name a spec reads to every name that
+	// spec declares over it. Parentheses around the read name are transparent, and a
+	// spec whose objects the checker declined is no edge at all.
+	reads := map[*types.TypeName][]*types.TypeName{}
+	for _, parsed := range files {
+		for _, declaration := range parsed.Decls {
+			general, ok := declaration.(*ast.GenDecl)
+			if !ok || general.Tok != token.TYPE {
+				continue
+			}
+			for _, spec := range general.Specs {
+				typeSpec, ok := spec.(*ast.TypeSpec)
+				if !ok {
+					continue
+				}
+				name, ok := ast.Unparen(typeSpec.Type).(*ast.Ident)
+				if !ok {
+					continue
+				}
+				read, ok := ev.uses[name].(*types.TypeName)
+				if !ok {
+					continue
+				}
+				declared, ok := ev.defs[typeSpec.Name].(*types.TypeName)
+				if !ok {
+					continue
+				}
+				reads[read] = append(reads[read], declared)
+			}
+		}
+	}
+	var queue []*types.TypeName
+	for name := range ev.brokenTypeNames {
+		queue = append(queue, name)
+	}
+	for len(queue) > 0 {
+		name := queue[len(queue)-1]
+		queue = queue[:len(queue)-1]
+		for _, dependent := range reads[name] {
+			if ev.brokenTypeNames[dependent] {
+				continue
+			}
+			ev.brokenTypeNames[dependent] = true
+			queue = append(queue, dependent)
+		}
+	}
+}
+
 // specHoldsProblem reports whether the checker reported a problem inside the
 // spec's own physical range.
 func specHoldsProblem(fset *token.FileSet, spec *ast.TypeSpec, index problemIndex) bool {

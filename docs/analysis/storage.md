@@ -157,7 +157,12 @@ A value or generic receiver, a parameter, a named result, a promoted or nested f
 variable, a constant, a method value, a conversion, a defined or user-aliased scalar or string
 type, a blank method name, a body with any other statement, or a declaration or receiver spec
 the checker rejected each states no storage; the time rules may still bound the same
-declaration. Under a package selection a faulty sibling spec is read the same way, and a
+declaration. A receiver declared over a name the checker rejected is refused the same way, and
+so is one declared over a name derived from it: the fault follows the declaration graph through
+any number of intermediate names, an alias or a parenthesized name, and in either declaration
+order. A faulty chain reaches only what reads the faulty name, so the sound underlying struct it
+reads and any type derived independently from that same struct keep their proofs, and so does a
+getter over either. Under a package selection a faulty sibling spec is read the same way, and a
 sound getter beside a faulty one keeps its record.
 
 ## Total space for the canonical slice sum

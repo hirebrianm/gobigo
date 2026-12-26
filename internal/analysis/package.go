@@ -71,6 +71,10 @@ func checkPackage(files []syntax.File, fset *token.FileSet) ([]Report, []package
 		a.indexScalarLeaves(selected[index].parsed)
 		prepared[index] = a
 	}
+	// Close the broken-name index over the declarations that read a faulty one only
+	// once every file of the selection is indexed, so the closure never depends on
+	// declaration or file order.
+	propagateBrokenTypes(shared, trees)
 	for _, index := range order {
 		prepared[index].indexScanHelpers(selected[index].parsed)
 	}

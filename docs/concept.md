@@ -324,6 +324,18 @@ byte-order mark and a missing final newline, with stable refresh and byte-exact 
 `2` for a newly proved traversal over the constant budget alongside an unknown. Features
 are frozen here.
 
+A later independent reproduction found a false proof in both of the new whole-declaration
+rules. A target or receiver declared over a type the checker rejected — `type Count Base`
+where `Base` is itself faulty — still stated its bound, because only the directly diagnosed
+specification was refused and the checker holds a usable object for the derived name. Both
+rules now close the broken-name index over the declarations that read a faulty name. The
+results lost are exactly those of the derived declaration: for the pointer-initialized scalar
+form the initializer time becomes unknown and the store and return statements lose their
+bounds with it, and for the field getter the receiver loses its space record while a time
+bound proved independently of the receiver type may still stand. Independent proofs beside
+the defect are unchanged. The audit stays unchecked and the decision stays **Hold** until the
+corrected revision is audited.
+
 #### Candidate preparation and release notes
 
 Independently, from a clean export of `17a2fef` with Go 1.27.4, the versioned binary was
