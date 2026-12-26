@@ -13,8 +13,25 @@ make build
 ./bin/gobigo analyze examples/traversal.go
 ```
 
-Development builds report `dev`. To override the version at link time, run
-`make build VERSION=v0.1.0`. The examples below use the [installed command](../README.md#install).
+To build a versioned binary from the checkout, override the version at link time.
+`v0.1.0-rc.1` is an example linker label and makes no claim about tags or availability.
+
+```bash
+make build VERSION=v0.1.0-rc.1
+./bin/gobigo --version
+```
+
+Or install the same versioned binary into the configured Go bin directory.
+
+```bash
+go install -trimpath -ldflags "-X main.version=v0.1.0-rc.1" ./cmd/gobigo
+gobigo --version
+```
+
+Both version checks print `gobigo v0.1.0-rc.1`. After a plain `make build` or
+`go install ./cmd/gobigo`, the resulting binary reports `gobigo dev` with `--version`.
+To check the intended installation, put the [Go bin directory](../README.md#install)
+first on `PATH` or run that binary by path. The examples below use the installed command.
 You can substitute `./bin/gobigo` in the checkout.
 
 ## Commands

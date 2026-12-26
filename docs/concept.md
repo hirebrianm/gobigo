@@ -229,7 +229,7 @@ progress, supporting evidence and open blockers here.
 - [x] **Verify the review workflow.** From a clean checkout, follow the quickstart, find
   and explain a result in a large report, refresh and strip annotations byte for byte,
   and detect a known regression with `compare --protect-proven`. Freeze features here.
-- [ ] **Prepare the candidate.** Verify versioned builds and installation on supported
+- [x] **Prepare the candidate.** Verify versioned builds and installation on supported
   platforms. Document the release changes, limitations and any deferred improvements.
 - [ ] **Audit the candidate revision.** Independently check proofs, budget verdicts,
   deterministic JSON, exit codes and source preservation. Review test coverage and
@@ -322,8 +322,31 @@ six fixtures at the default, summary and educational levels, including CRLF endi
 byte-order mark and a missing final newline, with stable refresh and byte-exact strip.
 `compare --protect-proven` returned `0` for an unchanged pair, `3` for a lost proof and
 `2` for a newly proved traversal over the constant budget alongside an unknown. Features
-are frozen here. Candidate preparation and the audit stay open, CI has not yet run on
-the exact candidate, and no readiness is claimed.
+are frozen here.
+
+#### Candidate preparation and release notes
+
+Independently, from a clean export of `17a2fef` with Go 1.27.4, the versioned binary was
+built and installed to an isolated `GOBIN` on macOS arm64 and in an offline Alpine Linux
+arm64 container with `CGO_ENABLED=0`. Each platform ran the [build and version checks](cli.md#building-and-running-the-cli)
+and verified `--version` and `--help`, a constant budget check and a protected comparison
+over unchanged reports, and annotation refresh with byte-exact strip. The container built
+with `go build` directly using the same flags as `make build`. This evidence covers those
+two platforms only.
+
+This first candidate offers time and space explanations for Go functions, reversible
+complexity annotations, constant budget checks with cross-revision comparison and proof
+protection, and read-only package analysis. M10 adds three improvements. Per-execution
+statement bounds now cover the [local cost of a string literal return](analysis/functions.md#local-cost-of-a-literal-return).
+Whole-declaration time bounds now cover
+[initializing a scalar through a pointer](analysis/values.md#initializing-a-scalar-through-a-pointer).
+Whole-declaration storage evidence now covers
+[declaration storage for a pointer-receiver field getter](analysis/storage.md#declaration-storage-for-a-pointer-receiver-field-getter).
+Work that the evidence does not prove stays unknown, and imports are never loaded. The
+improvements deferred at the M10 boundaries recorded above stay out of this candidate.
+
+The decision is **Hold**. An independent audit and an authoritative GitLab CI run on this
+exact revision are still pending.
 
 ### Completed milestones
 
