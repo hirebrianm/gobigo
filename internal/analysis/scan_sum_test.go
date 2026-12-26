@@ -34,6 +34,10 @@ type scanSumOperand struct {
 // lends it, either helper may hold either pass count in either operand, and the same
 // helper may hold both.
 func TestScanSum(t *testing.T) {
+	onePass, twoPass := "one linear traversal", "two full"
+	size := func(name, symbol string) analysis.Dimension {
+		return analysis.Dimension{Name: name, Symbol: symbol, Definition: symbol + " = len(" + name + ")"}
+	}
 	for _, tc := range []struct {
 		name, caller, expression string
 		growth                   analysis.Growth
@@ -46,98 +50,64 @@ func TestScanSum(t *testing.T) {
 			caller:     "func Combined(a, b []int) int { return total(b) + twice(a) }",
 			expression: "1 + n + m",
 			growth:     analysis.GrowthSequentialRanges,
-			sizes: [2]analysis.Dimension{
-				{Name: "b", Symbol: "n", Definition: "n = len(b)"},
-				{Name: "a", Symbol: "m", Definition: "m = len(a)"},
-			},
-			operands: [2]scanSumOperand{
-				{anchor: "total(b)", traversal: "one linear traversal"},
-				{anchor: "twice(a)", traversal: "two full"},
-			},
+			sizes:      [2]analysis.Dimension{size("b", "n"), size("a", "m")},
+			operands:   [2]scanSumOperand{{"total(b)", onePass}, {"twice(a)", twoPass}},
 		},
 		{
 			name:       "the parameters are named n and m",
 			caller:     "func Combined(n, m []int) int { return total(m) + twice(n) }",
 			expression: "1 + p + q",
 			growth:     analysis.GrowthSequentialRanges,
-			sizes: [2]analysis.Dimension{
-				{Name: "m", Symbol: "p", Definition: "p = len(m)"},
-				{Name: "n", Symbol: "q", Definition: "q = len(n)"},
-			},
-			operands: [2]scanSumOperand{
-				{anchor: "total(m)", traversal: "one linear traversal"},
-				{anchor: "twice(n)", traversal: "two full"},
-			},
+			sizes:      [2]analysis.Dimension{size("m", "p"), size("n", "q")},
+			operands:   [2]scanSumOperand{{"total(m)", onePass}, {"twice(n)", twoPass}},
 		},
 		{
 			name:       "only the first parameter is named n",
 			caller:     "func Combined(xs, n []int) int { return total(n) + twice(xs) }",
 			expression: "1 + m + p",
 			growth:     analysis.GrowthSequentialRanges,
-			sizes: [2]analysis.Dimension{
-				{Name: "n", Symbol: "m", Definition: "m = len(n)"},
-				{Name: "xs", Symbol: "p", Definition: "p = len(xs)"},
-			},
-			operands: [2]scanSumOperand{
-				{anchor: "total(n)", traversal: "one linear traversal"},
-				{anchor: "twice(xs)", traversal: "two full"},
-			},
+			sizes:      [2]analysis.Dimension{size("n", "m"), size("xs", "p")},
+			operands:   [2]scanSumOperand{{"total(n)", onePass}, {"twice(xs)", twoPass}},
 		},
 		{
 			name:       "the two-pass helper first",
 			caller:     "func Combined(a, b []int) int { return twice(a) + total(b) }",
 			expression: "1 + n + m",
 			growth:     analysis.GrowthSequentialRanges,
-			sizes: [2]analysis.Dimension{
-				{Name: "a", Symbol: "n", Definition: "n = len(a)"},
-				{Name: "b", Symbol: "m", Definition: "m = len(b)"},
-			},
-			operands: [2]scanSumOperand{
-				{anchor: "twice(a)", traversal: "two full"},
-				{anchor: "total(b)", traversal: "one linear traversal"},
-			},
+			sizes:      [2]analysis.Dimension{size("a", "n"), size("b", "m")},
+			operands:   [2]scanSumOperand{{"twice(a)", twoPass}, {"total(b)", onePass}},
 		},
 		{
 			name:       "one helper in both operands",
 			caller:     "func Combined(a, b []int) int { return total(b) + total(a) }",
 			expression: "1 + n + m",
 			growth:     analysis.GrowthSequentialRanges,
-			sizes: [2]analysis.Dimension{
-				{Name: "b", Symbol: "n", Definition: "n = len(b)"},
-				{Name: "a", Symbol: "m", Definition: "m = len(a)"},
-			},
-			operands: [2]scanSumOperand{
-				{anchor: "total(b)", traversal: "one linear traversal"},
-				{anchor: "total(a)", traversal: "one linear traversal"},
-			},
+			sizes:      [2]analysis.Dimension{size("b", "n"), size("a", "m")},
+			operands:   [2]scanSumOperand{{"total(b)", onePass}, {"total(a)", onePass}},
 		},
 		{
 			name:       "the counter helper",
 			caller:     "func Combined(a, b []int) int { return count(b) + count(a) }",
 			expression: "1 + n + m",
 			growth:     analysis.GrowthSequentialRanges,
-			sizes: [2]analysis.Dimension{
-				{Name: "b", Symbol: "n", Definition: "n = len(b)"},
-				{Name: "a", Symbol: "m", Definition: "m = len(a)"},
-			},
-			operands: [2]scanSumOperand{
-				{anchor: "count(b)", traversal: "one linear traversal"},
-				{anchor: "count(a)", traversal: "one linear traversal"},
-			},
+			sizes:      [2]analysis.Dimension{size("b", "n"), size("a", "m")},
+			operands:   [2]scanSumOperand{{"count(b)", onePass}, {"count(a)", onePass}},
+		},
+		{
+			name:       "the pair is written as separate fields",
+			caller:     "func Combined(a []int, b []int) int { return total(b) + twice(a) }",
+			expression: "1 + n + m",
+			growth:     analysis.GrowthSequentialRanges,
+			sizes:      [2]analysis.Dimension{size("b", "n"), size("a", "m")},
+			operands:   [2]scanSumOperand{{"total(b)", onePass}, {"twice(a)", twoPass}},
 		},
 		{
 			name:       "one parameter scanned twice",
 			caller:     "func Combined(xs []int) int { return total(xs) + twice(xs) }",
 			expression: "1 + n",
 			growth:     analysis.GrowthLinear,
-			sizes: [2]analysis.Dimension{
-				{Name: "xs", Symbol: "n", Definition: "n = len(xs)"},
-				{Name: "xs", Symbol: "n", Definition: "n = len(xs)"},
-			},
-			operands: [2]scanSumOperand{
-				{anchor: "total(xs)", traversal: "one linear traversal"},
-				{anchor: "twice(xs)", traversal: "two full"},
-			},
+			sizes:      [2]analysis.Dimension{size("xs", "n"), size("xs", "n")},
+			operands:   [2]scanSumOperand{{"total(xs)", onePass}, {"twice(xs)", twoPass}},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -147,14 +117,13 @@ func TestScanSum(t *testing.T) {
 				t.Fatalf("invalid fixture: %v", report.TypeErrors)
 			}
 			addition := tc.operands[0].anchor + " + " + tc.operands[1].anchor
+			returned := onlyResultAt(t, report, src, "return "+addition, analysis.TargetStatement, "")
+			sum := onlyResultAt(t, report, src, addition, analysis.TargetExpression, "addition")
 			declared := declarationOf(t, report, "Combined")
-			if got := describeBound(declared); got != "Θ("+tc.expression+")/established" {
-				t.Errorf("Combined is %s, want Θ(%s)/established\n  reason: %s",
-					got, tc.expression, declared.Reason)
-			}
-			if declared.Time.Growth != tc.growth {
-				t.Errorf("Combined growth = %v, want %v", declared.Time.Growth, tc.growth)
-			}
+			// The whole body is one return of one addition, so every enclosing record
+			// states the same sum, states it in the sizes this pair assigned, and says
+			// why it holds.
+			//
 			// The pair keeps its first size on the declaration and its second on the
 			// inner dimension; both operands over one parameter state that one size and
 			// leave the inner dimension absent.
@@ -162,15 +131,6 @@ func TestScanSum(t *testing.T) {
 			if tc.sizes[0] == tc.sizes[1] {
 				inner = analysis.Dimension{}
 			}
-			if declared.Time.Dimension != tc.sizes[0] || declared.Time.InnerDimension != inner {
-				t.Errorf("Combined dimensions = %+v and %+v, want %+v and %+v",
-					declared.Time.Dimension, declared.Time.InnerDimension, tc.sizes[0], inner)
-			}
-			returned := onlyResultAt(t, report, src, "return "+addition, analysis.TargetStatement, "")
-			sum := onlyResultAt(t, report, src, addition, analysis.TargetExpression, "addition")
-			// The whole body is one return of one addition, so every enclosing record
-			// states the same sum, states it in the sizes this pair assigned, and says
-			// why it holds.
 			for _, scope := range []struct {
 				name   string
 				result analysis.Result
@@ -182,6 +142,14 @@ func TestScanSum(t *testing.T) {
 				if got := describeBound(scope.result); got != "Θ("+tc.expression+")/established" {
 					t.Errorf("%s is %s, want Θ(%s)/established\n  reason: %s",
 						scope.name, got, tc.expression, scope.result.Reason)
+				}
+				if scope.result.Time.Growth != tc.growth {
+					t.Errorf("%s growth = %v, want %v", scope.name, scope.result.Time.Growth, tc.growth)
+				}
+				if scope.result.Time.Dimension != tc.sizes[0] || scope.result.Time.InnerDimension != inner {
+					t.Errorf("%s dimensions = %+v and %+v, want %+v and %+v",
+						scope.name, scope.result.Time.Dimension, scope.result.Time.InnerDimension,
+						tc.sizes[0], inner)
 				}
 				for _, clause := range []string{"one direct call to", "copies one slice descriptor",
 					"complete traversals the rules proved", "nil or empty"} {
@@ -351,6 +319,21 @@ func TestScanSumRefusals(t *testing.T) {
 			name:   "a third parameter",
 			left:   "total(b)",
 			caller: "func Combined(a, b, c []int) int { return total(b) + twice(a) }",
+		},
+		{
+			name:   "a variadic parameter",
+			left:   "total(rest)",
+			caller: "func Combined(xs []int, rest ...int) int { return total(rest) + twice(xs) }",
+		},
+		{
+			name:   "an unused blank slice parameter",
+			left:   "total(a)",
+			caller: "func Combined(a, _ []int) int { return total(a) + twice(a) }",
+		},
+		{
+			name:   "the caller is generic",
+			left:   "total(b)",
+			caller: "func Combined[T any](a, b []int) int { return total(b) + twice(a) }",
 		},
 		{
 			name:   "a named result",

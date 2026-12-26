@@ -74,8 +74,6 @@ type scanSumOperand struct {
 func (a *analyzer) scanSumOperandOf(declaration *ast.FuncDecl, call *ast.CallExpr,
 	parameters [2]*types.Var,
 ) (scanSumOperand, bool) {
-	// One argument is the arity every indexed helper was held to, and the guard is what
-	// makes the argument below safe to read.
 	if len(call.Args) != 1 {
 		return scanSumOperand{}, false
 	}
@@ -90,63 +88,47 @@ func (a *analyzer) scanSumOperandOf(declaration *ast.FuncDecl, call *ast.CallExp
 	return scanSumOperand{call: call, callee: callee, parameter: argument, passes: passes}, true
 }
 
-// scanSumParameters returns the two parameters the operands may forward: the one
-// parameter and a nil, or the two distinct ones.
-//
-// The one-parameter form is exactly the signature scanDeclaration already checks, down
-// to the parameter's own object, so that form is asked for it. The two-parameter form
-// is a non-generic free function with one unnamed plain int result over exactly two
-// distinct named plain []int parameters, which indexedSlices establishes for the pair
-// and which the receiver and the result then complete.
+// scanSumParameters accepts one or two plain []int parameters. NumFields
+// counts both a and b in a grouped declaration such as a, b []int.
+// The operand checks require every parameter to be forwarded.
 func (a *analyzer) scanSumParameters(declaration *ast.FuncDecl) ([2]*types.Var, bool) {
-	params := declaration.Type.Params
-	if params == nil {
-		return [2]*types.Var{}, false
-	}
-	// The count is the names and not the fields, because one field may spell both.
-	names := 0
-	for _, field := range params.List {
-		names += len(field.Names)
-	}
-	if names == 1 {
+	switch declaration.Type.Params.NumFields() {
+	case 1:
 		_, parameter, ok := a.scanDeclaration(declaration)
 		return [2]*types.Var{parameter, nil}, ok
+	case 2:
+		if declaration.Recv != nil || !a.resultIsPlainInt(declaration) {
+			return [2]*types.Var{}, false
+		}
+		first, second, ok := a.indexedSlices(declaration)
+		return [2]*types.Var{first, second}, ok
 	}
-	if names != 2 || declaration.Recv != nil || !a.resultIsPlainInt(declaration) {
-		return [2]*types.Var{}, false
-	}
-	first, second, ok := a.indexedSlices(declaration)
-	return [2]*types.Var{first, second}, ok
+	return [2]*types.Var{}, false
 }
 
 // scanSumClass builds the one bound the declaration, the return and the addition all
-// carry, together with the size each operand's own call is stated in: the two sizes
-// added in the order the return spells them, or the one size where both operands
-// forward the same parameter.
+// carry, together with the size each operand's own scan is stated in: the pair's
+// collision-safe symbols in the order the return spells them, or the one size where
+// both operands forward the same parameter.
 func scanSumClass(operands [2]scanSumOperand) (classification, [2]Dimension) {
 	paired := operands[0].parameter != operands[1].parameter
-	sizes := scanSumSizes(operands, paired)
+	var sizes [2]Dimension
+	if paired {
+		symbols := NestedSymbols(operands[0].parameter.Name(), operands[1].parameter.Name())
+		sizes = [2]Dimension{
+			nestedDimension(operands[0].parameter, symbols[0]),
+			nestedDimension(operands[1].parameter, symbols[1]),
+		}
+	} else {
+		size := scanDimension(operands[0].parameter)
+		sizes = [2]Dimension{size, size}
+	}
 	evidence := scanSumEvidence(operands, sizes, paired)
 	reason := scanSumReason(operands, sizes, paired)
 	if !paired {
 		return linear(evidence, sizes[0], reason), sizes
 	}
 	return sequentialRanges(evidence, sizes[0], sizes[1], reason), sizes
-}
-
-// scanSumSizes states each operand's own scan in the size its own parameter states: the
-// pair's collision-safe symbols in the order the return spells them, or the one size
-// where both operands forward the same parameter.
-func scanSumSizes(operands [2]scanSumOperand, paired bool) [2]Dimension {
-	if !paired {
-		size := scanDimension(operands[0].parameter)
-		return [2]Dimension{size, size}
-	}
-	symbols := NestedSymbols(operands[0].parameter.Name(), operands[1].parameter.Name())
-	return [2]Dimension{
-		nestedDimension(operands[0].parameter, symbols[0]),
-		nestedDimension(operands[1].parameter, symbols[1]),
-	}
 }
 
 // scanSumEvidence states the whole proof in the clauses all three scopes share: what
