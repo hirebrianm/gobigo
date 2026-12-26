@@ -211,6 +211,39 @@ hashing assumptions the expected time requires. It leaves the implementation unc
 
 ## 7. Milestones
 
+### M10 — First release candidate
+
+The goal for `v0.1.0-rc.1` is to help Go developers explain a function, preview and
+remove complexity comments, and catch regressions in previously proved code.
+The [self-check](development.md#the-advisory-self-check-trial) stays advisory.
+Dependency loading, additional budgets and repository-wide enforcement are outside M10.
+
+The first unchecked item is next unless a release blocker takes priority. Record
+progress, supporting evidence and open blockers here. Report the final audit decision
+in the handoff so the audited commit stays unchanged.
+
+- [ ] **Measure usefulness.** Pin representative Go projects and record the tool revision,
+  commands and results. Measure whole-function bounds separately from statement and storage
+  evidence. Check repeatability, runtime, memory and report size. Rank the common reasons
+  for unknown results and agree on a short list of improvements with measurable goals.
+- [ ] **Improve the selected cases.** Check the goals against the same inputs. Review
+  supported cases, boundaries and near misses independently. Preserve uncertainty whenever
+  the evidence falls short.
+- [ ] **Verify the review workflow.** From a clean checkout, follow the quickstart, find
+  and explain a result in a large report, refresh and strip annotations byte for byte,
+  and detect a known regression with `compare --protect-proven`. Freeze features here.
+- [ ] **Prepare the candidate.** Verify versioned builds and installation on supported
+  platforms. Document the release changes, limitations and any deferred improvements.
+- [ ] **Audit the candidate revision.** Independently check proofs, budget verdicts,
+  deterministic JSON, exit codes and source preservation. Review test coverage and
+  performance against the baseline. Confirm [QA and CI](development.md#continuous-integration)
+  on the exact revision and identify it by commit ID in the ready or hold decision.
+
+Incorrect established bounds, false budget passes and unsafe source edits block release
+at any stage. After the freeze, defer new capabilities and recheck fixes before acceptance.
+
+### Completed milestones
+
 The reference examples through M6 are implemented.
 
 - M1 — [reversible annotations](annotations/examples.md#71-round-trip-before-annotated-stripped),
@@ -239,7 +272,7 @@ The reference examples through M6 are implemented.
 The [analysis guide](analysis.md) groups supported patterns by topic and explains
 the assumptions and limits of each rule.
 
-### Package analysis and next milestones
+#### Package analysis and next milestones
 
 These milestones are implemented.
 

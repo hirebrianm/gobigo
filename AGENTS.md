@@ -5,6 +5,8 @@ GoBigO explains the time and space costs of Go code. Prefer an honest
 
 ## Keep the design simple
 
+- For milestone work, use the [roadmap](docs/concept.md#7-milestones) to select
+  the next task and record accepted progress and blockers there.
 - Read the relevant [architecture](docs/architecture.md) and
   [development](docs/development.md) guidance before changing behavior.
 - Start with a concrete example. Extend existing analysis and evidence

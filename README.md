@@ -77,8 +77,8 @@ See [commands and flags](docs/cli.md) and [annotation safety](docs/cli.md#annota
 
 GoBigO checks each file independently by default and leaves unproved costs unknown.
 Use [`--package`](docs/cli.md#package-analysis) to include neighboring definitions.
-Conditional bounds list their assumptions. See [project progress](docs/concept.md#package-analysis-and-next-milestones)
-for the latest supported patterns.
+Conditional bounds list their assumptions. See the [analysis guide](docs/analysis.md) for supported
+patterns and the [roadmap](docs/concept.md#7-milestones) for current priorities and progress.
 
 - [Run eight examples](examples/README.md) and [understand the results](docs/analysis.md).
 - [Check a budget](docs/check.md) or [compare two revisions](docs/check.md#compare-two-revisions).
