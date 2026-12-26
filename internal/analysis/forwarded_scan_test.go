@@ -809,6 +809,71 @@ func TestScanLoopReversed(t *testing.T) {
 	}
 }
 
+// TestScanLoopExplicitSum covers the accumulation written out in either operand order,
+// over a reversed declaration whose parameters are themselves named n and m. Every
+// scope keeps the cost the bare `+=` earns, the written-out sum carries its own
+// statement's per-iteration bound, and the body count stays the range's alone.
+func TestScanLoopExplicitSum(t *testing.T) {
+	rounds := analysis.Dimension{Name: "rounds", Symbol: "n", Definition: "n = len(rounds)"}
+	values := analysis.Dimension{Name: "values", Symbol: "m", Definition: "m = len(values)"}
+	for _, tc := range []struct {
+		name, params, ranged, accumulation, scanned string
+		outer, inner                                analysis.Dimension
+	}{
+		{"the accumulator first", "rounds, values []int", "rounds", "count = count + total(values)",
+			"values", rounds, values},
+		{"the sum first", "rounds, values []int", "rounds", "count = total(values) + count",
+			"values", rounds, values},
+		{"a reversed pair named n and m", "n []int, m []bool", "m", "count = total(n) + count",
+			"n", analysis.Dimension{Name: "m", Symbol: "p", Definition: "p = len(m)"},
+			analysis.Dimension{Name: "n", Symbol: "q", Definition: "q = len(n)"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caller := "func Work(" + tc.params + ") int { count := 0; for range " + tc.ranged +
+				" { " + tc.accumulation + " }; return count }"
+			src := "package demo\n\n" + scanSum + "\n\n" + caller + "\n"
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped {
+				t.Fatalf("invalid fixture: %v", report.TypeErrors)
+			}
+			product := "Θ(1 + " + tc.outer.Symbol + "·(" + tc.inner.Symbol + " + 1))/established"
+			perIteration := "Θ(1 + " + tc.inner.Symbol + ")/established"
+			if got := describeBound(declarationOf(t, report, "Work")); got != product {
+				t.Errorf("Work is %s, want %s", got, product)
+			}
+			loop := onlyResultAt(t, report, src, "for range "+tc.ranged, analysis.TargetStatement, "")
+			if got := describeBound(loop); got != product || loop.Time.Dimension != tc.outer {
+				t.Errorf("the loop is %s in %+v, want %s in %+v", got, loop.Time.Dimension, product, tc.outer)
+			}
+			if loop.Trips == nil || loop.Trips.Dimension != tc.outer ||
+				loop.Trips.Certainty != analysis.CertaintyEstablished {
+				t.Errorf("the loop's count %+v is not the established ranged size %+v", loop.Trips, tc.outer)
+			}
+			// The written-out sum is the accumulation less the store it makes, and it
+			// starts after that store's target, so it shares its start column with the
+			// call alone where the call comes first, and the reason tells those apart.
+			sum := onlyResultAt(t, report, src, strings.TrimPrefix(tc.accumulation, "count = "),
+				analysis.TargetExpression, "one execution includes")
+			call := onlyResultAt(t, report, src, "total("+tc.scanned+")", analysis.TargetExpression,
+				"the invocation forwards")
+			for label, result := range map[string]analysis.Result{
+				"the statement": onlyResultAt(t, report, src, tc.accumulation, analysis.TargetStatement, ""),
+				"the sum":       sum,
+				"the call":      call,
+			} {
+				if got := describeBound(result); got != perIteration || result.Time.Dimension != tc.inner {
+					t.Errorf("%s is %s in %+v, want %s in %+v", label, got, result.Time.Dimension,
+						perIteration, tc.inner)
+				}
+				// The body count belongs to the range alone.
+				if carriesAForeignFact(result) {
+					t.Errorf("%s carries a fact the range does not: %+v", label, result)
+				}
+			}
+		})
+	}
+}
+
 // TestScanLoopSymbolCollisions keeps the symbols consistent when the parameters
 // themselves are named n or m: the pair takes the collision-safe symbols, and the
 // per-execution records state the scanned size with the very symbol the pair
@@ -1012,6 +1077,18 @@ func TestScanLoopRefusals(t *testing.T) {
 			name: "the addend is more than the bare call",
 			caller: "func Work(rounds, values []int) int { count := 0; for range rounds { " +
 				"count += total(values) + 1 }; return count }",
+		},
+		{
+			// The written-out sum keeps both gates: it has to add the call to the
+			// accumulator, and that call still has to take the scanned parameter.
+			name: "the written-out sum adds nothing",
+			caller: "func Work(rounds, values []int) int { count := 0; for range rounds { " +
+				"count = total(values) }; return count }",
+		},
+		{
+			name: "the written-out sum scans the ranged slice",
+			caller: "func Work(rounds, values []int) int { count := 0; for range rounds { " +
+				"count = count + total(rounds) }; return count }",
 		},
 		{
 			name: "the descriptor is rewritten before the loop",

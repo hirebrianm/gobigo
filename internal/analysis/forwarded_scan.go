@@ -197,6 +197,72 @@ func (a *analyzer) scanHelperCall(declaration *ast.FuncDecl,
 	return callee, passes, true
 }
 
+// scanAddend is the one statement a scan rule adds into, the written-out addition it
+// holds when it spells that sum, and the call whose proof the rules then check.
+type scanAddend struct {
+	assign   *ast.AssignStmt
+	addition *ast.BinaryExpr
+	call     *ast.CallExpr
+}
+
+// scanAddendInto reads the single statement the two scan rules accumulate into: the
+// bare `total += call`, or that same addition written out as `total = total + call` or
+// `total = call + total`. Both spellings assign once to the accumulator's own object
+// and add one int to it, so each rule reads the same addend from either. In the
+// written-out form exactly one operand may denote the accumulator and the other has to
+// be the one call, so a sum of two calls, a nested addition and an operand that is
+// neither are refused rather than read as a second store. The call's own gates stay
+// with the caller, and addendInto keeps the one strict form the other rules require.
+func (a *analyzer) scanAddendInto(body *ast.BlockStmt, accumulator *types.Var) (scanAddend, bool) {
+	if body == nil || len(body.List) != 1 {
+		return scanAddend{}, false
+	}
+	assign, ok := body.List[0].(*ast.AssignStmt)
+	if !ok || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 ||
+		a.objectOf(assign.Lhs[0]) != accumulator {
+		return scanAddend{}, false
+	}
+	if assign.Tok == token.ADD_ASSIGN {
+		call, ok := assign.Rhs[0].(*ast.CallExpr)
+		if !ok {
+			return scanAddend{}, false
+		}
+		return scanAddend{assign: assign, call: call}, true
+	}
+	if assign.Tok != token.ASSIGN {
+		return scanAddend{}, false
+	}
+	addition, ok := assign.Rhs[0].(*ast.BinaryExpr)
+	if !ok || addition.Op != token.ADD {
+		return scanAddend{}, false
+	}
+	// One swap puts the accumulator on the left, so both operand orders read alike and
+	// the far side has to be the one call.
+	first, second := addition.X, addition.Y
+	if a.objectOf(second) == accumulator {
+		first, second = second, first
+	}
+	if a.objectOf(first) != accumulator {
+		return scanAddend{}, false
+	}
+	call, ok := second.(*ast.CallExpr)
+	if !ok {
+		return scanAddend{}, false
+	}
+	return scanAddend{assign: assign, addition: addition, call: call}, true
+}
+
+// recordScanAddend publishes the one proved addend both scan rules read: the statement
+// carries the addition's cost, the call keeps the forwarded scan's class, and a
+// written-out sum states that same cost, being the addition and nothing further.
+func (a *analyzer) recordScanAddend(addend scanAddend, assignment, call classification) {
+	a.statements[addend.assign] = assignment
+	a.expressions[addend.call] = call
+	if addend.addition != nil {
+		a.expressions[addend.addition] = assignment
+	}
+}
+
 // A positive, fixed number of complete scans preserves linear growth. A zero bound
 // would skip the scans and cannot support the same conclusion. repeatedScanHeader
 // reads the pass count of either accepted header, and everything after it is one
@@ -215,21 +281,11 @@ func (a *analyzer) composeRepeatedScan(declaration *ast.FuncDecl) (classificatio
 	if !ok || !a.returnsAccumulator(body.List[2], accumulator) {
 		return classification{}, false
 	}
-	if header.body == nil || len(header.body.List) != 1 {
-		return classification{}, false
-	}
-	assign, ok := header.body.List[0].(*ast.AssignStmt)
-	if !ok || assign.Tok != token.ADD_ASSIGN || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
-		return classification{}, false
-	}
-	if a.objectOf(assign.Lhs[0]) != accumulator {
-		return classification{}, false
-	}
-	call, ok := assign.Rhs[0].(*ast.CallExpr)
+	addend, ok := a.scanAddendInto(header.body, accumulator)
 	if !ok {
 		return classification{}, false
 	}
-	callee, parameter, passes, ok := a.forwardedScanCall(declaration, call)
+	callee, parameter, passes, ok := a.forwardedScanCall(declaration, addend.call)
 	if !ok {
 		return classification{}, false
 	}
@@ -277,8 +333,7 @@ func (a *analyzer) composeRepeatedScan(declaration *ast.FuncDecl) (classificatio
 	// whose scan is not constant per entry, so they would report no bound at all. Record
 	// the loop's own result here, before that walk, and the walk keeps it.
 	a.statements[header.node] = loopClass
-	a.statements[assign] = assignmentClass
-	a.expressions[call] = callClass
+	a.recordScanAddend(addend, assignmentClass, callClass)
 	return declarationClass, true
 }
 
@@ -286,7 +341,9 @@ func (a *analyzer) composeRepeatedScan(declaration *ast.FuncDecl) (classificatio
 // its two distinct slice parameters, adds one proved scan of the other parameter into
 // that local once per iteration, and returns that local. Each iteration makes one
 // direct call, so the invocation costs the fixed setup plus one call plus one addition
-// per iteration the range counts.
+// per iteration the range counts. The addition may be the bare `count += total(values)`
+// or that same sum written out in either operand order, and the two spellings cost the
+// same per iteration.
 //
 // Which parameter plays which role comes from the syntax that uses them, so the
 // declaration may spell the two in either order. The two sizes travel in the
@@ -319,16 +376,12 @@ func (a *analyzer) composeScanLoop(declaration *ast.FuncDecl) (classification, b
 	if !ok || !a.returnsAccumulator(body.List[2], accumulator) {
 		return classification{}, false
 	}
-	assign, ok := a.addendInto(loop.Body, accumulator)
-	if !ok {
-		return classification{}, false
-	}
-	call, ok := assign.Rhs[0].(*ast.CallExpr)
+	addend, ok := a.scanAddendInto(loop.Body, accumulator)
 	if !ok {
 		return classification{}, false
 	}
 	// The one argument and its object are the helper's own arity and identity checks.
-	callee, passes, ok := a.scanHelperCall(declaration, call, values)
+	callee, passes, ok := a.scanHelperCall(declaration, addend.call, values)
 	if !ok {
 		return classification{}, false
 	}
@@ -363,8 +416,7 @@ func (a *analyzer) composeScanLoop(declaration *ast.FuncDecl) (classification, b
 	// report no bound at all. Record the loop and the addition here, before that
 	// walk; the walk keeps them, and the call keeps the forwarded scan's own class.
 	a.statements[loop] = loopClass
-	a.statements[assign] = additionClass
-	a.expressions[call] = callClass
+	a.recordScanAddend(addend, additionClass, callClass)
 	return declarationClass, true
 }
 
@@ -436,10 +488,10 @@ func (a *analyzer) loopRoleParameters(declaration *ast.FuncDecl, loop *ast.Range
 }
 
 // scanLoopCompletion states why the traversal reaches every entry. The body is the one
-// addition addendInto requires, so nothing in it can transfer control out of the range,
-// the call it makes is one the rules proved complete over its own argument, and neither
-// the call nor the addition rewrites either parameter's length however the elements
-// change.
+// addition scanAddendInto requires, so nothing in it can transfer control out of the
+// range, the call it makes is one the rules proved complete over its own argument,
+// and neither the call nor the addition rewrites either parameter's length however
+// the elements change.
 const scanLoopCompletion = "the body's only statement is one fixed-width addition of the result of a call to " +
 	"a helper that the rules proved complete over its own argument, so no path leaves the traversal early and " +
 	"neither the call nor the addition rewrites the length the range counts"

@@ -82,6 +82,72 @@ func TestRepeatedScanCosts(t *testing.T) {
 	}
 }
 
+// TestRepeatedScanExplicitSum covers the accumulation written out, with the call either
+// added to the accumulator or in front of it, under both headers and a descending one,
+// over both proved helpers and at a count of one. Every scope keeps the cost the bare
+// `+=` earns and the sum itself costs what its statement costs; only the loop and the
+// declaration state the pass count, and no scope picks up a fact from another.
+func TestRepeatedScanExplicitSum(t *testing.T) {
+	dim := analysis.Dimension{Name: "xs", Symbol: "n", Definition: "n = len(xs)"}
+	for _, tc := range []struct {
+		name, caller, helper, callee, loop, count, want string
+		sumFirst                                        bool
+	}{
+		{"the accumulator first", repeatedCaller("8"), repeatedScanSum, "sum", "for i := 0", "8", "", false},
+		{"the sum first", repeatedCaller("8"), repeatedScanSum, "sum", "for i := 0", "8", "", true},
+		{"a bare header", bareCaller("8"), repeatedScanSum, "sum", "for range 8", "8", "", true},
+		{"a descending header", countdownCaller("for i := 8; i > 0; i--"), repeatedScanSum, "sum",
+			"for i := 8", "8", "", false},
+		{"a two-pass helper", strings.ReplaceAll(repeatedCaller("8"), "sum(xs)", "twice(xs)"),
+			scanTwice, "twice", "for i := 0", "8", "", true},
+		{"a count of one", strings.ReplaceAll(repeatedCaller("1"), "sum(xs)", "twice(xs)"),
+			scanTwice, "twice", "for i := 0", "1", "one call with two full traversals costs", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sum := "total + " + tc.callee + "(xs)"
+			if tc.sumFirst {
+				sum = tc.callee + "(xs) + total"
+			}
+			src := "package demo\n" + tc.helper + "\n" +
+				strings.Replace(tc.caller, "total += "+tc.callee+"(xs)", "total = "+sum, 1)
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped {
+				t.Fatal(report.TypeErrors)
+			}
+			whole := declarationOf(t, report, "SumMany")
+			// The written-out sum starts after the assignment's target, so it shares its
+			// start with the call alone where the call comes first, and the reason is
+			// what tells those two apart.
+			for label, result := range map[string]analysis.Result{
+				"declaration": whole,
+				"loop":        onlyResultAt(t, report, src, tc.loop, analysis.TargetStatement, ""),
+				"statement":   onlyResultAt(t, report, src, "total = "+sum, analysis.TargetStatement, ""),
+				"sum":         onlyResultAt(t, report, src, sum, analysis.TargetExpression, "one execution includes"),
+				"call": onlyResultAt(t, report, src, tc.callee+"(xs)", analysis.TargetExpression,
+					"the invocation forwards"),
+			} {
+				if describeBound(result) != linearBound || result.Time.Dimension != dim ||
+					carriesAForeignFact(result) {
+					t.Errorf("%s: unexpected cost or unrelated evidence: %+v", label, result)
+				}
+				// A single-digit count also appears in every Θ(1 + n) bound, so the
+				// count-of-one row reads its figure from want instead.
+				if tc.count != "1" {
+					counted := strings.Contains(result.Reason, tc.count) ||
+						containsEvidence(result.Time.Evidence, tc.count)
+					if counted != (label == "loop" || label == "declaration") {
+						t.Errorf("%s: wrong pass count %q: %s %v", label, tc.count,
+							result.Reason, result.Time.Evidence)
+					}
+				}
+			}
+			if tc.want != "" && !strings.Contains(whole.Reason, tc.want) {
+				t.Errorf("the declaration does not read as one pass: %s", whole.Reason)
+			}
+		})
+	}
+}
+
 // TestRepeatedScanBareLimits covers the bare header's count. A positive integer literal
 // in any of Go's spellings, and a positive named integer constant, fix the same pass
 // count, while a zero or negative bound, a rune spelling and a count too large for int
@@ -364,30 +430,48 @@ func wrap(x []int) int { return sum(x) }
 func cond(x []int) int { s:=0; for i:=0;i<len(x);i++ { s+=x[i] };return s }
 type box struct{}
 `
-	for _, tc := range []struct{ from, to, call string }{
-		{"total := 0", "total := 1", "sum(xs)"},
-		{"return total", "return total+1", "sum(xs)"},
-		{"total +=", "total = total +", "sum(xs)"},
-		{"total +=", "total *=", "sum(xs)"},
-		{"total +=", "i +=", "sum(xs)"},
-		{"i++", "i += 2", "sum(xs)"},
-		{"i < 8", "i <= 8", "sum(xs)"},
-		{"sum(xs)", "sum(xs);total++", "sum(xs)"},
-		{"sum(xs)", "sum(xs[:])", "sum(xs[:])"},
-		{"sum(xs)", "sum(shared)", "sum(shared)"},
-		{"func SumMany", "func (b box) SumMany", "sum(xs)"},
-		{"sum(xs)", "wrap(xs)", "wrap(xs)"},
-		{"sum(xs)", "cond(xs)", "cond(xs)"},
-		{"sum(xs)", "SumMany(xs)", "SumMany(xs)"},
+	// body is the source text the loop's one statement begins with, which is the
+	// statement the accumulation is offered to and not any other part of the fixture.
+	for _, tc := range []struct{ from, to, body, call string }{
+		{"total := 0", "total := 1", "total += sum(xs)", "sum(xs)"},
+		{"return total", "return total+1", "total += sum(xs)", "sum(xs)"},
+		{"total +=", "total = i +", "total = i + sum(xs)", "sum(xs)"},
+		{"total +=", "total *=", "total *= sum(xs)", "sum(xs)"},
+		{"total +=", "i +=", "i += sum(xs)", "sum(xs)"},
+		{"i++", "i += 2", "total += sum(xs)", "sum(xs)"},
+		{"i < 8", "i <= 8", "total += sum(xs)", "sum(xs)"},
+		{"sum(xs)", "sum(xs);total++", "total += sum(xs)", "sum(xs)"},
+		{"sum(xs)", "sum(xs[:])", "total += sum(xs[:])", "sum(xs[:])"},
+		{"sum(xs)", "sum(shared)", "total += sum(shared)", "sum(shared)"},
+		{"func SumMany", "func (b box) SumMany", "total += sum(xs)", "sum(xs)"},
+		{"sum(xs)", "wrap(xs)", "total += wrap(xs)", "wrap(xs)"},
+		{"sum(xs)", "cond(xs)", "total += cond(xs)", "cond(xs)"},
+		{"sum(xs)", "SumMany(xs)", "total += SumMany(xs)", "SumMany(xs)"},
+		// The written-out sum keeps the same gates: an assignment with no addition,
+		// one that writes the fresh index, one that adds two calls, a nested sum and
+		// a helper the rules did not prove each admit nothing.
+		{"total += sum(xs)", "total = sum(xs)", "total = sum(xs)", "sum(xs)"},
+		{"total += sum(xs)", "i = i + sum(xs)", "i = i + sum(xs)", "sum(xs)"},
+		{"total += sum(xs)", "total = sum(xs) + sum(shared)", "total = sum(xs) + sum(shared)", "sum(shared)"},
+		{"total += sum(xs)", "total = total + sum(xs) + 1", "total = total + sum(xs) + 1", "sum(xs)"},
+		{"total += sum(xs)", "total = total + wrap(xs)", "total = total + wrap(xs)", "wrap(xs)"},
 	} {
 		src := "package demo\n" + repeatedScanSum + helpers + strings.Replace(repeatedCaller("8"), tc.from, tc.to, 1)
 		report, _ := analyzeSource(t, src)
 		if report.IllTyped {
 			t.Fatalf("%s: %v", tc.to, report.TypeErrors)
 		}
-		call := onlyResultAt(t, report, src, tc.call, analysis.TargetExpression, "")
-		if call.Time.Supported() || declarationOf(t, report, "SumMany").Time.Supported() {
-			t.Errorf("%q admitted an unproved scan", tc.to)
+		// No scope keeps the proof this shape was offered, nor the count it would
+		// have stated for it.
+		for label, result := range map[string]analysis.Result{
+			"declaration": declarationOf(t, report, "SumMany"),
+			"loop":        onlyResultAt(t, report, src, "for i := 0", analysis.TargetStatement, ""),
+			"addition":    onlyResultAt(t, report, src, tc.body, analysis.TargetStatement, ""),
+			"call":        onlyResultAt(t, report, src, tc.call, analysis.TargetExpression, ""),
+		} {
+			if result.Time.Supported() || len(result.Time.Evidence) != 0 {
+				t.Errorf("%q: %s leaked a scan proof: %s", tc.to, label, result.Reason)
+			}
 		}
 	}
 }
@@ -630,8 +714,9 @@ func TestRepeatedScanCountdownSingleCall(t *testing.T) {
 // a zero count, which skips every scan, a dynamic bound at the start, a post
 // that ascends, an ascending guard over a descending start, a stride other than
 // one, guards that are not exactly the positive integers, a start that is not a
-// constant, and a body that writes the index instead of the accumulator. Each
-// leaves the declaration unknown.
+// constant, a body that writes the index instead of the accumulator, and a header
+// whose fresh index shadows the accumulator by name, so the body stores into that
+// index while the return reads the zeroed one. Each leaves the declaration unknown.
 func TestRepeatedScanCountdownRefusals(t *testing.T) {
 	for _, testCase := range []struct{ decl, caller string }{
 		{"", countdownCaller("for i := 0; i > 0; i--")},
@@ -645,6 +730,8 @@ func TestRepeatedScanCountdownRefusals(t *testing.T) {
 		{"var Passes = 8", countdownCaller("for i := Passes; i > 0; i--")},
 		{"", strings.Replace(countdownCaller("for i := 8; i > 0; i--"),
 			"total += sum(xs)", "i += sum(xs)", 1)},
+		{"", strings.Replace(countdownCaller("for total := 8; total > 0; total--"),
+			"total += sum(xs)", "total = total + sum(xs)", 1)},
 	} {
 		src := "package demo\n" + testCase.decl + "\n" + repeatedScanSum + "\n" + testCase.caller
 		report, _ := analyzeSource(t, src)

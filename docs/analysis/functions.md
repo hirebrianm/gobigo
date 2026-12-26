@@ -199,6 +199,13 @@ Eight calls to `sum` each traverse `n = len(values)` elements. The loop and the 
 `gobigo check --max-time=constant total.go` reports this declaration over the O(1) budget
 and exits 2.
 
+You can replace `total += sum(values)` with `total = total + sum(values)` or
+`total = sum(values) + total`. The addition and assignment each include the same call and cost
+Θ(1 + n) per execution.
+
+An assignment with no addition, a sum of two calls, a nested sum, and a sum that names the loop
+index or any local but the accumulator each leave the declaration unknown.
+
 The count must be positive. With zero iterations the helper never runs, so this rule cannot
 prove linear time. A variable that hides a named constant also prevents this proof. Other rules
 may still apply.
@@ -257,9 +264,10 @@ length, so the count depends on neither `m` nor the helper's pass count.
 
 The declaration must be a non-generic free function with two distinct named parameters and
 one unnamed `int` result. The header must be a bare range over one parameter, and the body
-must be exactly one `+=` of one direct call to a proved scan helper, one pass or two, over
-the other. The accumulator may be written `total := 0` or `var total int` ahead of the
-loop, and the declaration returns it unchanged.
+must be exactly one addition of one direct call to a proved scan helper, one pass or two,
+over the other, written either as `total += sum(values)` or as that same sum written out in
+either operand order. The accumulator may be written `total := 0` or `var total int` ahead of
+the loop, and the declaration returns it unchanged.
 
 The roles follow that use, and the declaration order decides nothing. The range operand is
 the outer size and the helper argument is the inner one, so this spelling reports the same
@@ -289,7 +297,7 @@ it traverses holds across iterations even where the two parameters share backing
 the helper stores into its elements. Nothing in the record claims the elements are left as
 they were.
 
-Scanning the range's own slice, keeping a range key, an addend beyond the bare call, another
+Scanning the range's own slice, keeping a range key, an addend beyond that one call, another
 statement in the body, rewriting either descriptor before the loop, a conditional or
 forwarding helper, a call through a package variable that holds the helper, a method and a
 named result each leave the declaration unknown. The helper may sit in a sibling file of the
