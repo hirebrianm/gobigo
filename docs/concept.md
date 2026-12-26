@@ -245,6 +245,54 @@ corrected revision. After a **Ready** decision and acceptance of the candidate, 
 separate documentation commit to check the final item and record the accepted commit ID
 here. The audited commit remains the release candidate.
 
+#### Measurement baseline
+
+The baseline was recorded at revision `28de361` on Darwin arm64 with Go 1.27.4. The
+binary was built from that revision's sources with
+`go build -trimpath -o <binary> ./cmd/gobigo`. Hold source revisions fixed when
+comparing a later binary. Each group received one combined invocation of
+`gobigo check --package --json --max-time=constant <targets>`, which exited `3` on
+every row, and `gobigo explain --package <targets>`, which exited `0`. Each command
+ran once as a warmup followed by three timed runs into files. The tables report the
+median wall time, the maximum child peak RSS and the stdout byte count. Repeated runs
+produced identical stdout, stderr and exit status.
+
+| Group | Targets | Declarations | Established | Conditional | Unknown | Statement headers with a bound | Declarations with space |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | GoBigO itself | 1694 | 60 | 91 | 1543 | 1483 of 14370 | 0 |
+| 2 | Selected `GOROOT/src` directories | 476 | 53 | 4 | 419 | 834 of 3268 | 4 |
+| 3 | Selected module roots | 1345 | 100 | 18 | 1227 | 936 of 8096 | 0 |
+
+Group 1 is this repository's `cmd/...` and `internal/...` at `28de361`. Group 2 is
+the nonrecursive directories `slices`, `strings`, `bytes`, `sort`, `strconv`,
+`encoding/json` and `math/bits` under the Go 1.27.4 `GOROOT/src`. Group 3 lists module
+root directories only (nonrecursive, from the local Go module cache), namely
+`github.com/google/uuid@v1.6.0`, `github.com/spf13/cobra@v1.10.2`,
+`github.com/spf13/pflag@v1.0.10`, `github.com/BurntSushi/toml@v1.6.0` and
+`github.com/buger/jsonparser@v1.6.1`.
+
+Declaration counts come from the `check` JSON report, which counts each declaration
+once. Statement bounds and space rows were counted in the `explain` output. Count a
+`statement, line L:C:` header with a reported bound, including a conditional bound,
+when exactly four leading spaces precede it, and count space evidence as four-space
+`additional space:` rows.
+
+| Group | check | explain |
+| --- | --- | --- |
+| 1 | 116.2 ms, 131.12 MiB, 980075 B | 201.3 ms, 122.17 MiB, 7186670 B |
+| 2 | 36.5 ms, 21.30 MiB, 237362 B | 56.0 ms, 22.64 MiB, 1628116 B |
+| 3 | 64.0 ms, 35.81 MiB, 690051 B | 104.9 ms, 39.45 MiB, 3333828 B |
+
+Across the 3189 unknown declarations, the most common first reported obstacles,
+after stripping the declaration prefix, splitting at the first semicolon and
+normalizing variable and call names within the same wording, are non-fixed-width
+storage (983), unrecognized enclosing branch context (701) and an unresolved call
+through a name (533). The categories overlap in underlying cause, and the counts do
+not imply that every unknown is solvable.
+
+These are observations of this sample, and target paths affect the reported byte
+sizes.
+
 ### Completed milestones
 
 The reference examples through M6 are implemented.
