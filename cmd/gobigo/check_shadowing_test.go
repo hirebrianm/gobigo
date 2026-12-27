@@ -90,6 +90,132 @@ func Join(a, b int) int {
 	}
 }
 
+// Two equal-length strings can still cost a linear comparison, so a package-level
+// declaration of true or false invalidates a proof built on the constants.
+const booleanNames = "package demo\nvar true, false string\nvar A, B = &true, &false\n"
+const booleanOps = "package demo\nfunc Equal() bool { return true == false }\n"
+
+func TestCheckBooleanConstantConflict(t *testing.T) {
+	root := workspace(t, map[string]string{"names.go": booleanNames, "ops.go": booleanOps + unaffected})
+	before := snapshotTree(t, root)
+	var first string
+	for _, targets := range [][]string{{"names.go", "ops.go"}, {"ops.go", "names.go"}} {
+		stdout, stderr, code := execute(t, append([]string{"check", "--max-time=constant"}, targets...)...)
+		if code != checkInconclusive || stderr != "" {
+			t.Fatalf("%v: code %d, %s\n%s", targets, code, stderr, stdout)
+		}
+		if first != "" && stdout != first {
+			t.Errorf("order changed output for %v", targets)
+		}
+		first = stdout
+		flat := flatten(stdout)
+		firstClause, secondClause := strings.Index(flat, "predeclared Boolean constant false"),
+			strings.Index(flat, "predeclared Boolean constant true")
+		for _, want := range []string{"ops.go: func Equal, line 2: unknown", "is shadowed by names.go line 2",
+			"ops.go: func Safe, line 3: Θ(1)", "1 within, 0 over, 1 inconclusive", "outcome: inconclusive",
+			"0 with a type-checking gap"} {
+			if !strings.Contains(flat, want) {
+				t.Errorf("%v missing %q:\n%s", targets, want, stdout)
+			}
+		}
+		if firstClause < 0 || secondClause <= firstClause {
+			t.Errorf("%v did not name both constants in order:\n%s", targets, stdout)
+		}
+	}
+	// Only the selected file is checked in isolation, so its own proof stands.
+	stdout, stderr, code := execute(t, "check", "--max-time=constant", "ops.go")
+	if code != exitSuccess || stderr != "" || !strings.Contains(flatten(stdout), "func Equal, line 2: Θ(1)") {
+		t.Errorf("unselected sibling affected verdict: %d %s %s", code, stderr, stdout)
+	}
+	// A bare inventory keeps the single-file analysis results.
+	stdout, _, code = execute(t, "check", ".")
+	if code != checkInconclusive || !strings.Contains(flatten(stdout), "func Equal, line 2: Θ(1)") {
+		t.Errorf("bare inventory changed: %d %s", code, stdout)
+	}
+	requireTreeUnchanged(t, root, before)
+}
+
+func TestCheckBooleanConstantScope(t *testing.T) {
+	const pre = "package demo\n"
+	const ops = booleanOps
+	const linear = "func Sum(n int) int { c := 0; for range n { c++ }; return c }\n"
+	const transitive = "package demo\nvar a, b = true, false\nfunc Chain() bool { return Chain2() }\n" +
+		"func Chain2() bool { return a == b }\n"
+	const shifted = "package demo\n//line imaginary.go:900\nvar true, false string\n"
+	const partial = `package demo
+func Equal() bool {
+ //gobigo:skip-check separate work
+ flag := true
+ return flag == false
+}
+`
+	for _, tt := range []struct {
+		name  string
+		args  []string
+		files map[string]string
+		code  int
+		words []string
+	}{
+		{"Const", []string{"check", "--max-time=constant", "./..."},
+			map[string]string{"ops.go": ops, "names.go": pre + "const true, false = 1, 2\n"},
+			checkInconclusive, []string{"func Equal, line 2: unknown", "predeclared Boolean constant false",
+				"predeclared Boolean constant true", "names.go line 2"}},
+		{"PhysicalLine", []string{"check", "--max-time=constant", "./..."},
+			map[string]string{"ops.go": ops, "names.go": shifted},
+			checkInconclusive, []string{"func Equal, line 2: unknown", "names.go line 3"}},
+		{"Transitive", []string{"check", "--max-time=constant", "./..."},
+			map[string]string{"ops.go": transitive, "names.go": booleanNames},
+			checkInconclusive, []string{"func Chain, line 3: unknown", "func Chain2, line 4: unknown",
+				"is shadowed by names.go line 2", "0 within, 0 over, 2 inconclusive"}},
+		{"Partial", []string{"check", "--max-time=constant", "./..."},
+			map[string]string{"ops.go": partial, "names.go": booleanNames},
+			checkInconclusive, []string{"declaration bound unknown", "separate work", "line 5: unknown",
+				"names.go line 2", "0 within, 0 over, 1 inconclusive"}},
+		{"Violation", []string{"check", "--max-time=constant", "./..."},
+			map[string]string{"ops.go": ops + linear, "names.go": booleanNames},
+			checkNeedsImprovement, []string{"func Equal, line 2: unknown", "func Sum, line 3: Θ(1 + N)",
+				"1 over", "1 inconclusive", "outcome: needs improvement"}},
+		{"Package", []string{"check", "--package", "--max-time=constant", "./..."},
+			map[string]string{"ops.go": ops, "names.go": booleanNames},
+			checkInconclusive, []string{"func Equal, line 2: unknown", "0 within"}},
+		{"Directory", []string{"check", "--max-time=constant", "./..."},
+			map[string]string{"ops.go": ops, "sub/names.go": booleanNames},
+			exitSuccess, []string{"func Equal, line 2: Θ(1)", "1 within"}},
+		{"OtherPackage", []string{"check", "--max-time=constant", "./..."},
+			map[string]string{"ops.go": ops, "names.go": "package other\nvar true, false string\n"},
+			exitSuccess, []string{"func Equal, line 2: Θ(1)", "1 within"}},
+		{"Local", []string{"check", "--max-time=constant", "./..."},
+			map[string]string{"ops.go": ops, "names.go": pre + "func Other(n int) int { var true = n; return true }\n"},
+			exitSuccess, []string{"func Equal, line 2: Θ(1)", "func Other, line 2: Θ(1)", "2 within"}},
+		// The universe's iota is an untyped counter, not a Boolean constant, so a
+		// package-level iota cannot invalidate a Boolean proof.
+		{"Iota", []string{"check", "--max-time=constant", "./..."},
+			map[string]string{"a.go": "package demo\nconst k = iota\nfunc Stable() bool { return k == 0 }\n",
+				"b.go": "package demo\nconst iota = 1\n"},
+			exitSuccess, []string{"func Stable, line 3: Θ(1)", "1 within"}},
+		{"MethodAndField", []string{"check", "--max-time=constant", "./..."},
+			map[string]string{"ops.go": ops,
+				"names.go": pre + "type box struct{ true string }\nfunc (b box) Get() string { return b.true }\n" +
+					"type other struct{}\nfunc (other) true() string { return \"y\" }\n"},
+			exitSuccess, []string{"func Equal, line 2: Θ(1)"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := workspace(t, tt.files)
+			before := snapshotTree(t, root)
+			stdout, stderr, code := execute(t, tt.args...)
+			if code != tt.code {
+				t.Errorf("exit %d, want %d: %s %s", code, tt.code, stdout, stderr)
+			}
+			for _, word := range tt.words {
+				if !strings.Contains(flatten(stdout), word) {
+					t.Errorf("missing %q in %s", word, stdout)
+				}
+			}
+			requireTreeUnchanged(t, root, before)
+		})
+	}
+}
+
 func TestCheckShadowOrder(t *testing.T) {
 	root := workspace(t, map[string]string{
 		"a.go":   "package demo\ntype string = []byte\n",

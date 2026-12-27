@@ -293,8 +293,9 @@ type checked struct {
 }
 
 // Analyze all selected files before comparing any bounds. A later file
-// can shadow a type used by an earlier one. Independent findings survive
-// load errors, malformed directives and conflicts elsewhere.
+// can shadow a predeclared type or Boolean constant an earlier one uses.
+// Independent findings survive load errors, malformed directives and
+// conflicts elsewhere.
 func (r *runner) evaluate(budget complexityqa.Budget, files []string) checked {
 	var result checked
 	var collected []fileEvidence
@@ -399,8 +400,8 @@ type fileEvidence struct {
 }
 
 type shadowConflict struct {
-	// Type is the predeclared type that is shadowed.
-	Type string
+	// Name is the predeclared type or Boolean constant the declaration hides.
+	Name string
 	// File is the display path of the shadowing file.
 	File string
 	// Line is the physical line the shadowing declaration begins on.
@@ -424,7 +425,7 @@ func withholdShadowedBounds(collected []fileEvidence) {
 				shadows[group] = map[string][]shadowConflict{}
 			}
 			shadows[group][shadow.Name] = append(shadows[group][shadow.Name], shadowConflict{
-				Type: shadow.Name,
+				Name: shadow.Name,
 				File: evidence.display,
 				Line: shadow.Line,
 			})
@@ -445,7 +446,7 @@ func withholdShadowedBounds(collected []fileEvidence) {
 			if len(conflicts) == 0 {
 				continue
 			}
-			// Type names and paths are sorted. Specs follow source order.
+			// Predeclared names and paths are sorted. Specs follow source order.
 			withholdBound(declaration, shadowReason(conflicts))
 		}
 	}
@@ -470,11 +471,19 @@ func shadowReason(conflicts []shadowConflict) string {
 	clauses := make([]string, 0, len(conflicts))
 	for _, conflict := range conflicts {
 		clauses = append(clauses, fmt.Sprintf(
-			"predeclared type %s is shadowed by %s line %d",
-			conflict.Type, conflict.File, conflict.Line))
+			"%s is shadowed by %s line %d", shadowSubject(conflict.Name), conflict.File, conflict.Line))
 	}
 	return strings.Join(clauses, ". ") +
 		". Single-file analysis cannot verify this bound"
+}
+
+// A hidden type name and a hidden Boolean constant invalidate a bound for
+// different reasons, so each clause names what the declaration hides.
+func shadowSubject(name string) string {
+	if analysis.PredeclaredBoolean(name) {
+		return "predeclared Boolean constant " + name
+	}
+	return "predeclared type " + name
 }
 
 // directives reports every attempted exclusion that is not a valid directive, each

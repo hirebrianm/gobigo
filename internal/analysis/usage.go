@@ -9,23 +9,24 @@ import (
 	"github.com/hirebrianm/gobigo/internal/syntax"
 )
 
-// FileUsage records package-level shadows and type dependencies without
-// retaining the syntax tree. Declarations uses the same indices as Report.Results.
-// Only function and method entries carry dependencies.
+// FileUsage records package-level shadows and predeclared-name dependencies
+// without retaining the syntax tree. Declarations uses the same indices as
+// Report.Results. Only function and method entries carry dependencies.
 type FileUsage struct {
 	Package      string
 	Shadows      []ShadowedType
 	Declarations []DeclarationUsage
 }
 
-// ShadowedType locates a package-level type with a predeclared name.
+// ShadowedType locates a package-level declaration that hides a predeclared
+// type or Boolean constant name.
 type ShadowedType struct {
 	Name string
 	Line int
 }
 
-// DeclarationUsage lists the predeclared types reached directly or through
-// same-file declarations. Names are unique and sorted.
+// DeclarationUsage lists the predeclared types and Boolean constants reached
+// directly or through same-file declarations. Names are unique and sorted.
 type DeclarationUsage struct {
 	Universe []string
 }
@@ -87,12 +88,20 @@ func gatherUsage(a *analyzer, parsed *ast.File) *propagation {
 	return u
 }
 
-// A type shadow must be declared at package scope.
+// A shadow must be declared at package scope. A method or field of a predeclared
+// name is not a package-level declaration, and a local of that name hides it only
+// inside its own scope, so neither hides the name for the other files.
 func (u *propagation) indexOwners(a *analyzer, parsed *ast.File) {
 	for _, decl := range parsed.Decls {
 		switch node := decl.(type) {
 		case *ast.FuncDecl:
 			u.owner(node, a.evidence.defs[node.Name])
+			if node.Recv == nil && PredeclaredBoolean(node.Name.Name) {
+				u.shadows = append(u.shadows, ShadowedType{
+					Name: node.Name.Name,
+					Line: physicalLine(a, node),
+				})
+			}
 		case *ast.GenDecl:
 			u.indexSpecs(a, node)
 		}
@@ -107,10 +116,10 @@ func (u *propagation) indexSpecs(a *analyzer, decl *ast.GenDecl) {
 		switch spec := spec.(type) {
 		case *ast.TypeSpec:
 			u.owner(spec, a.evidence.defs[spec.Name])
-			if universeTypeName(spec.Name.Name) != nil {
+			if universeTypeName(spec.Name.Name) != nil || PredeclaredBoolean(spec.Name.Name) {
 				u.shadows = append(u.shadows, ShadowedType{
 					Name: spec.Name.Name,
-					Line: specLine(a, spec),
+					Line: physicalLine(a, spec),
 				})
 			}
 		case *ast.ValueSpec:
@@ -122,6 +131,12 @@ func (u *propagation) indexSpecs(a *analyzer, decl *ast.GenDecl) {
 			}
 			for _, name := range spec.Names {
 				u.owner(owner, a.evidence.defs[name])
+				if PredeclaredBoolean(name.Name) {
+					u.shadows = append(u.shadows, ShadowedType{
+						Name: name.Name,
+						Line: physicalLine(a, spec),
+					})
+				}
 			}
 		}
 	}
@@ -143,7 +158,8 @@ func (u *propagation) owner(node ast.Node, object types.Object) {
 	u.direct[node] = &ownerUsage{depends: map[ast.Node]bool{}}
 }
 
-// Use resolved objects so a local name cannot masquerade as a predeclared type.
+// Use resolved objects so a local, parameter or member name cannot masquerade
+// as a predeclared type or Boolean constant.
 func (u *propagation) gatherReferences(a *analyzer) {
 	for _, owner := range u.order {
 		direct := u.direct[owner]
@@ -167,6 +183,10 @@ func (u *propagation) reference(object types.Object, direct *ownerUsage) {
 	}
 	if typeName, ok := object.(*types.TypeName); ok && types.Universe.Lookup(typeName.Name()) == typeName {
 		direct.universe = append(direct.universe, typeName.Name())
+		return
+	}
+	if universeBoolean(object.Name()) == object {
+		direct.universe = append(direct.universe, object.Name())
 		return
 	}
 	if dependency := u.owners[object]; dependency != nil {
@@ -212,8 +232,8 @@ func (u *propagation) resolve() {
 }
 
 // Use the physical position, including in files with line directives.
-func specLine(a *analyzer, spec *ast.TypeSpec) int {
-	if found := a.nodes[spec]; found != nil && found.Range.Start.Valid() {
+func physicalLine(a *analyzer, node ast.Node) int {
+	if found := a.nodes[node]; found != nil && found.Range.Start.Valid() {
 		return found.Range.Start.Line
 	}
 	return 0
@@ -225,4 +245,24 @@ func universeTypeName(name string) *types.TypeName {
 		return nil
 	}
 	return typeName
+}
+
+// Only the two predeclared Boolean constants carry the values a Boolean proof
+// reads, so a package-level declaration of either hides one. Match the universe's
+// own objects rather than the spelling.
+func universeBoolean(name string) *types.Const {
+	if name != "true" && name != "false" {
+		return nil
+	}
+	constant, ok := types.Universe.Lookup(name).(*types.Const)
+	if !ok {
+		return nil
+	}
+	return constant
+}
+
+// PredeclaredBoolean reports whether a package-level declaration of name hides
+// one of the two predeclared Boolean constants.
+func PredeclaredBoolean(name string) bool {
+	return universeBoolean(name) != nil
 }

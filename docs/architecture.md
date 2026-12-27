@@ -101,11 +101,12 @@ conversions and built-ins, including shadowed names such as `len` or `append`.
 
 ### Selected files and type names
 
-The default [budget check](check.md#when-selected-files-disagree-about-a-type) compares type
-names across selected files after single-file analysis. A package-level declaration
-in one file can hide a predeclared type such as `int` in another. The check withholds
-affected bounds before comparing them with the budget. It never loads extra files
-or changes the underlying analysis reports.
+The default [budget check](check.md#when-selected-files-disagree-about-a-type) compares the predeclared
+type names and Boolean constants a declaration reaches across selected files after single-file
+analysis. A package-level declaration in one file can hide a predeclared type such as `int`, or one of
+the two predeclared Boolean constants such as `true`, in another. The check withholds affected bounds
+before comparing them with the budget. It never loads extra files or changes the underlying analysis
+reports.
 
 ### Package type evidence
 

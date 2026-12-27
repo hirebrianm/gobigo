@@ -336,6 +336,18 @@ bound proved independently of the receiver type may still stand. Independent pro
 the defect are unchanged. The audit stays unchecked and the decision stays **Hold** until the
 corrected revision is audited.
 
+A further reproduction on `3a94f7b` found a false pass in the selected-file guard. Two files
+compose the defect: `ops.go` holds `func Equal() bool { return true == false }`, which alone reads as a
+comparison of the two predeclared Boolean constants, and `names.go` holds the package-level
+`var true, false string`, so the checker resolves both names to strings and equal-length strings can
+still cost a linear comparison. The guard now records the package-level declarations that hide `true`
+or `false` — a variable, constant, type definition or plain function, never a method or field — and the
+uses that reach them through the universe objects the checker resolved, then withholds the affected
+bounds and names a hidden Boolean constant apart from a hidden type. Only those two names qualify.
+A local shadow stays inside its own scope and does not hide the constants for the rest of the package.
+Selecting a single file keeps its isolated proof, and `--package` resolves the shadow as it does for a
+type. The audit stays unchecked and the decision stays **Hold** until the corrected revision is audited.
+
 #### Candidate preparation and release notes
 
 Independently, from a clean export of `17a2fef` with Go 1.27.4, the versioned binary was

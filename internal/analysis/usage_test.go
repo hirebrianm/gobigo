@@ -40,6 +40,97 @@ func Join(a,b int) int { return a+b }
 	t.Fatal("missing Join")
 }
 
+// Every package-level declaration form that hides a predeclared Boolean constant
+// is a shadow, and every form that cannot reach package scope is not.
+func TestUsageBooleanConstantShadows(t *testing.T) {
+	const pre = "package demo\n"
+	for _, tt := range []struct {
+		name string
+		src  string
+		want []analysis.ShadowedType
+	}{
+		{"Vars", pre + "var true, false = \"a\", \"b\"\nvar A, B = &true, &false\n",
+			[]analysis.ShadowedType{{Name: "true", Line: 2}, {Name: "false", Line: 2}}},
+		{"Const", pre + "const (\n//line imaginary.go:900\ntrue, false = 1, 2\n)\n",
+			[]analysis.ShadowedType{{Name: "true", Line: 4}, {Name: "false", Line: 4}}},
+		{"Type", pre + "type true = string\n",
+			[]analysis.ShadowedType{{Name: "true", Line: 2}}},
+		{"Func", pre + "func true() string { return \"y\" }\n",
+			[]analysis.ShadowedType{{Name: "true", Line: 2}}},
+		{"Method", pre + "type other struct{}\nfunc (other) true() string { return \"y\" }\n", nil},
+		{"Field", pre + "type box struct{ true string }\nfunc (b box) Get() string { return b.true }\n", nil},
+		{"Local", pre + "func Other() string { var true = \"y\"; return true }\n", nil},
+		{"Iota", pre + "const iota = 1\nconst other = iota\n", nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, usage, err := analysis.AnalyzeWithUsage(discoverSource(t, tt.src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(usage.Shadows) != len(tt.want) || !slices.Equal(usage.Shadows, tt.want) {
+				t.Fatalf("shadows in %q: got %v, want %v", tt.src, usage.Shadows, tt.want)
+			}
+		})
+	}
+}
+
+// A reference counts only when the checker resolved it to the universe's own
+// Boolean constant, and the use travels through same-file declarations.
+func TestUsageTracksBooleanConstantUses(t *testing.T) {
+	const src = `package demo
+func Equal() bool {return true == false}
+var Flag = true
+func Chain() bool {return Chain2()}
+func Chain2() bool {return Flag}
+func Parameter(true, false string) bool {return true == false}
+func Field(s struct{ true string }) bool {return s.true == s.true}
+func Local() bool {const true, false = 1, 2; return true == 1}
+const Zero = iota
+func Stable() bool {return Zero == 0}
+type other struct{}
+func (other) Flag() bool {return false}
+func Member(o other) bool {return o.Flag()}
+`
+	file := discoverSource(t, src)
+	plain, err := analysis.Analyze(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, usage, err := analysis.AnalyzeWithUsage(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(report, plain) {
+		t.Fatal("collecting Boolean constant uses changed the analysis report")
+	}
+	want := map[string][]string{
+		"Equal": {"bool", "false", "true"}, "Chain": {"bool", "true"}, "Chain2": {"bool", "true"},
+		"Parameter": {"bool", "string"}, "Field": {"bool", "string"}, "Local": {"bool"},
+		"Flag": {"bool", "false"}, "Member": {"bool", "false"}, "Stable": {"bool"},
+	}
+	if len(usage.Shadows) != 0 {
+		t.Errorf("unexpected shadows %v", usage.Shadows)
+	}
+	for i, result := range report.Results {
+		if result.Kind != analysis.TargetFunction {
+			continue
+		}
+		name := result.Name
+		expected, ok := want[name]
+		if !ok {
+			t.Errorf("unexpected declaration %s", name)
+			continue
+		}
+		if got := usage.Declarations[i].Universe; !slices.Equal(got, expected) {
+			t.Errorf("%s: got %v, want %v", name, got, expected)
+		}
+		delete(want, name)
+	}
+	if len(want) != 0 {
+		t.Errorf("missing declarations %v", want)
+	}
+}
+
 func TestUsageTracksResolvedDependencies(t *testing.T) {
 	const src = `package demo
 type ID = int

@@ -343,6 +343,12 @@ gobigo check --package --max-time=constant ops.go
 The checker now sees `names.go`. The string concatenation has no established constant bound, so the check exits 3.
 Change the alias to `type int = int64` and the same command recognizes fixed-width addition and exits 0.
 
+The same guard covers the two predeclared Boolean constants. A package-level `var true, false string` hides them
+for the whole package, so `func Equal() bool { return true == false }` compares two strings, and equal-length
+strings can still cost a linear comparison. With both files selected the check names each hidden constant and its
+file, marks `Equal` unknown and exits 3. Selecting only the file that spells the comparison keeps its isolated
+proof, and `--package` resolves the shadow the same way it does for a type.
+
 [Package analysis](cli.md#package-analysis) checks active sources in the directory together. Only selected active
 declarations count toward the budget and exemptions apply to those declarations. A type error in a context file
 still prevents a pass, and with no budget the same flag gives an inventory from the shared type information.
