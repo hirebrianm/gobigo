@@ -10,9 +10,9 @@ import (
 	"github.com/hirebrianm/gobigo/internal/analysis"
 	"github.com/hirebrianm/gobigo/internal/annotate"
 	"github.com/hirebrianm/gobigo/internal/annotationplan"
-	"github.com/hirebrianm/gobigo/internal/paths"
 	"github.com/hirebrianm/gobigo/internal/report"
 	"github.com/hirebrianm/gobigo/internal/syntax"
+	"github.com/hirebrianm/gobigo/internal/targets"
 	"github.com/hirebrianm/gobigo/internal/workflow"
 	"github.com/hirebrianm/gobigo/internal/writeback"
 )
@@ -32,7 +32,7 @@ func runMutation(command string, args []string, stdout, stderr io.Writer) int {
 		return printText(stdout, mutationUsage(command))
 	}
 
-	origin, err := paths.Base(base)
+	origin, err := targets.NewDisplayBase(base)
 	if err != nil {
 		failWriter(stderr, "gobigo: "+command+": cannot resolve the current directory: "+report.Escape(err.Error()))
 		return exitFailure
@@ -366,7 +366,7 @@ func (r *mutationRenderer) report(result workflow.Report) {
 }
 
 func (r *mutationRenderer) file(file workflow.FileResult, record annotationRecord) {
-	display := report.Path(r.origin, file.Physical)
+	display := r.display(file.Physical)
 	outcome := "unchanged"
 	switch {
 	case file.Err != nil:

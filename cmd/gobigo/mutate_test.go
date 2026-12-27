@@ -295,7 +295,7 @@ func TestParseFailureSuppressionReadsDiagnosticsNotWording(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var stderr strings.Builder
-			renderer := mutationRenderer{runner: runner{stderr: &stderr, origin: root}, command: "annotate"}
+			renderer := mutationRenderer{runner: runner{stderr: &stderr, origin: displayBase(t, root)}, command: "annotate"}
 			renderer.file(tc.result, annotationRecord{})
 			if got := strings.Contains(stderr.String(), tc.result.Err.Error()); got != tc.wantError {
 				t.Errorf("stderr = %q, want the file's error printed = %t", stderr.String(), tc.wantError)
@@ -424,7 +424,7 @@ func TestConflictIsReportedAsConflict(t *testing.T) {
 	root := physicalTempDir(t)
 	var stderr strings.Builder
 	renderer := mutationRenderer{
-		runner:  runner{stderr: &stderr, origin: root},
+		runner:  runner{stderr: &stderr, origin: displayBase(t, root)},
 		command: "annotate",
 	}
 	renderer.file(workflow.FileResult{
@@ -442,7 +442,7 @@ func TestPositionWarningIsReportedForNetZeroChange(t *testing.T) {
 	root := physicalTempDir(t)
 	var stderr strings.Builder
 	renderer := mutationRenderer{
-		runner:  runner{stderr: &stderr, origin: root},
+		runner:  runner{stderr: &stderr, origin: displayBase(t, root)},
 		command: "annotate",
 	}
 	renderer.file(workflow.FileResult{
@@ -473,7 +473,7 @@ func TestPositionWarningAgreesWithTheLineCount(t *testing.T) {
 	} {
 		var stderr strings.Builder
 		renderer := mutationRenderer{
-			runner:  runner{stderr: &stderr, origin: root},
+			runner:  runner{stderr: &stderr, origin: displayBase(t, root)},
 			command: "annotate",
 		}
 		renderer.file(workflow.FileResult{

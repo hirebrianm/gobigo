@@ -147,6 +147,16 @@ func requireFiles(t *testing.T, got, want []string) {
 	}
 }
 
+// requireDisplayBase fails the test unless dir resolves as a display base.
+func requireDisplayBase(t *testing.T, dir string) *targets.DisplayBase {
+	t.Helper()
+	base, err := targets.NewDisplayBase(dir)
+	if err != nil {
+		t.Fatalf("NewDisplayBase(%s): %v", dir, err)
+	}
+	return base
+}
+
 // requireDiagnostic reports a failure unless a diagnostic exists for the
 // given user-specified target with a message containing substr.
 func requireDiagnostic(t *testing.T, diags []targets.Diagnostic, target, substr string) {

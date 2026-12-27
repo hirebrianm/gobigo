@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hirebrianm/gobigo/internal/targets"
 )
 
 // mixed is the fixture the declaration-level expectations are reasoned against.
@@ -93,6 +95,16 @@ func write(t *testing.T, path, content string) {
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatalf("write %s: %v", path, err)
 	}
+}
+
+// displayBase returns the display base of dir for a renderer under test.
+func displayBase(t *testing.T, dir string) *targets.DisplayBase {
+	t.Helper()
+	origin, err := targets.NewDisplayBase(dir)
+	if err != nil {
+		t.Fatalf("NewDisplayBase(%s): %v", dir, err)
+	}
+	return origin
 }
 
 // execute runs the CLI in the current directory and returns its streams.

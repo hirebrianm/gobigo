@@ -40,12 +40,11 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 
 	"github.com/hirebrianm/gobigo/internal/annotate"
-	"github.com/hirebrianm/gobigo/internal/paths"
 	"github.com/hirebrianm/gobigo/internal/preview"
+	"github.com/hirebrianm/gobigo/internal/report"
 	"github.com/hirebrianm/gobigo/internal/source"
 	"github.com/hirebrianm/gobigo/internal/syntax"
 	"github.com/hirebrianm/gobigo/internal/targets"
@@ -116,12 +115,19 @@ func run(base string, args []string, dryRun bool, op operation, requests provide
 		return Report{}, err
 	}
 
+	// Selection has already established the base, so this cannot fail for a run
+	// that reached here; the display base is the one the paths are named under.
+	origin, err := targets.NewDisplayBase(base)
+	if err != nil {
+		return Report{}, err
+	}
+
 	w := worker{
 		op:        op,
 		dryRun:    dryRun,
 		requests:  requests,
 		interfere: interfere,
-		origin:    displayOrigin(base),
+		origin:    origin,
 	}
 
 	// Selection order is the report order, so a caller reads results the same way
@@ -139,13 +145,15 @@ type worker struct {
 	dryRun    bool
 	requests  provider
 	interfere func(path string) error
-	origin    string
+	// origin names the directory this run's preview headers and messages name
+	// paths against.
+	origin *targets.DisplayBase
 }
 
 // process carries one selected file from load to the publication gate. Every step
 // is independent, and every failure is reported on this file alone.
 func (w worker) process(path string) FileResult {
-	res := FileResult{Path: displayPath(w.origin, path), Physical: path}
+	res := FileResult{Path: report.RawPath(w.origin.Dir(), w.origin.For(path)), Physical: path}
 
 	// Loading one path at a time keeps a file that cannot be read from discarding
 	// the results of the files that can.
@@ -316,33 +324,4 @@ func lineCount(data []byte) int {
 		count++
 	}
 	return count
-}
-
-// displayOrigin returns the directory display paths are relative to: the physical
-// location the base denotes. Selection has already established the base, so a
-// failure here cannot reach a file, and the base as spelled is used instead.
-func displayOrigin(base string) string {
-	physical, err := paths.Base(base)
-	if err != nil {
-		return base
-	}
-	return physical
-}
-
-// displayPath returns the path a preview header and a message should name: the
-// file's path relative to the origin with slash separators when it lies beneath
-// it, and its absolute physical path otherwise. The result is deterministic and
-// never depends on the working directory.
-func displayPath(origin, path string) string {
-	relative, err := filepath.Rel(origin, path)
-	if err == nil && !escapesBase(relative) {
-		return filepath.ToSlash(relative)
-	}
-	return filepath.ToSlash(path)
-}
-
-// escapesBase reports whether a relative path climbs out of the directory it was
-// made relative to.
-func escapesBase(relative string) bool {
-	return relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator))
 }

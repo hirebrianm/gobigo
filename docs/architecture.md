@@ -65,6 +65,26 @@ inode. Remapping runs after the traversal and symbolic-link checks, so a refused
 is never rescued, and before a path becomes a selection key, so duplicates, directory
 grouping and the loader agree on one name.
 
+[`targets.DisplayBase`](../internal/targets/targets.go) names the directory a run reports
+paths against, in the same stored spelling, so a base spelled with an alternate case does not
+climb out of itself and report every path beneath it — and every preview diff header — as
+absolute. A shell exports the working directory in `$PWD` as the user typed it, and the
+process reads it back that way. Where the file system cannot settle one of the base's own
+components the validated spelling is kept rather than guessed: a report still needs a base to
+be relative to.
+
+For such a base, `DisplayBase.For` decides how a path is spelled for the report. Where the
+base keeps a spelling no listing confirmed, a differently spelled path can still name the
+very directory the base names — the working directory read back as the shell exported it, and
+an absolute target under a directory that cannot be listed — so the identity of the one
+directory the two share at the base's own depth is examined, and only on identity is the path
+spelled like the base. Each directory at the base's own depth is examined at most once per
+display base, and only for a path the base does not already name lexically; a confirmed base
+is never stat'ed. Each command builds its own display base for its own run — the CLI report
+and a workflow preview do not share one — and it decides how to name a path, never what a
+path denotes: selection, the traversal and the write scope are settled before anything is
+rendered.
+
 Where the file system cannot settle a spelling, selection refuses instead of guessing. A
 spelling matching several entries at once names no entry the file system can single out.
 So does a directory that was read and holds no such spelling while its entries cannot prove
@@ -492,4 +512,5 @@ See [budget checks](check.md) for the reporting rules.
 
 **[internal/report](../internal/report/report.go)** owns presentation only. It handles display paths,
 bound rendering, control-character escaping and text wrapping. An unsupported bound renders as
-unknown and never as a constant.
+unknown and never as a constant. It reads nothing: a display path is rendered from the base the
+caller supplies and the path the caller has already settled.

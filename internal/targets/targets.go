@@ -98,6 +98,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -237,6 +238,107 @@ func Select(base string, args []string) (Result, error) {
 		return s.res.Diagnostics[i].order < s.res.Diagnostics[j].order
 	})
 	return s.res, nil
+}
+
+// DisplayBase names the directory one run reports paths against: the resolution
+// base in the physical spelling Select gives the paths beneath it, so a run
+// reports relative paths however the base was spelled. A base spelled with an
+// alternate case would otherwise climb out of itself.
+//
+// Where no listing settled one of the base's own components the validated
+// spelling is kept rather than guessed, because a report still needs a base to
+// be relative to where selection would drop the target. Such a base can be named
+// differently by a path that denotes it, so For asks the file system's identity
+// rather than the spelling alone.
+type DisplayBase struct {
+	dir       string
+	confirmed bool
+	// proved caches the identity of each directory examined at the base's own
+	// depth, so a run renders many paths for the cost of one examination each.
+	proved map[string]bool
+}
+
+// NewDisplayBase returns the display base for base, resolved with the same
+// stored spellings Select gives the paths beneath it. It reads the base's own
+// components, listing each at most once and never examining the files beneath
+// it. Like Select it never modifies the file system and never changes the
+// process working directory.
+func NewDisplayBase(base string) (*DisplayBase, error) {
+	physical, err := paths.Base(base)
+	if err != nil {
+		return nil, err
+	}
+	s := &selection{
+		base:          base,
+		listings:      make(map[string]directoryListing),
+		identityCache: make(map[string]identitySet),
+		unconfirmed:   make(map[string]bool),
+	}
+	stored, state := s.normalize(physical)
+	return &DisplayBase{dir: stored, confirmed: state == nameStored}, nil
+}
+
+// Dir returns the directory a report renders paths against.
+func (d *DisplayBase) Dir() string {
+	return d.dir
+}
+
+// For returns path for a report to render against Dir, so that rendering stays
+// lexical: a path the base does not already name lexically but that denotes it
+// is rewritten to the base's spelling. Only an unconfirmed base can reach the
+// identity check.
+//
+// The check covers the one directory the two share at the base's own depth, so a
+// descendant named by another spelling comes back spelled like the base, a path
+// that names the base comes back as the base — a report then states "." rather
+// than repeating its name — and a directory that is not the base's, at that
+// depth or a lesser one, stands. Nothing here chooses between spellings or
+// changes what a path denotes: selection, the traversal and the write scope are
+// settled before a path is rendered.
+func (d *DisplayBase) For(path string) string {
+	if d.confirmed {
+		return path
+	}
+	separator := string(filepath.Separator)
+	base := strings.Split(filepath.Clean(d.dir), separator)
+	components := strings.Split(filepath.Clean(path), separator)
+	if len(components) < len(base) || slices.Equal(components[:len(base)], base) {
+		// The path is above the base, or the base already names it.
+		return path
+	}
+	prefix := strings.Join(components[:len(base)], separator)
+	proved, examined := d.proved[prefix]
+	if !examined {
+		proved = sameDirectory(d.dir, prefix)
+		if d.proved == nil {
+			d.proved = make(map[string]bool, 1)
+		}
+		d.proved[prefix] = proved
+	}
+	if !proved {
+		return path
+	}
+	// The components below the base are already clean, so only the base's own
+	// prefix is replaced. They are joined as split, because the leading element
+	// of an absolute path is empty and a join would drop the separator with it.
+	return strings.Join(append(slices.Clone(base), components[len(base):]...), separator)
+}
+
+// sameDirectory reports whether two paths denote one directory, by the file
+// system's own identity and never by spelling.
+func sameDirectory(a, b string) bool {
+	if a == b {
+		return true
+	}
+	first, err := os.Lstat(a)
+	if err != nil {
+		return false
+	}
+	second, err := os.Lstat(b)
+	if err != nil {
+		return false
+	}
+	return first.IsDir() && second.IsDir() && os.SameFile(first, second)
 }
 
 // kind is the classification of one target argument.

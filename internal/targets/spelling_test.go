@@ -394,6 +394,140 @@ func TestSelectNormalizesBaseSpelling(t *testing.T) {
 	}
 }
 
+// TestDisplayBaseNamesTheBaseAsSelectionNamesIt verifies the other half of the
+// same mapping: the base a report is relative to carries the stored spellings
+// the selected paths beneath it carry, so one path is relative however the base
+// was spelled. Where no listing settled a component the validated spelling is
+// kept rather than guessed, because a report needs a base to be relative to even
+// where selection would drop the target.
+func TestDisplayBaseNamesTheBaseAsSelectionNamesIt(t *testing.T) {
+	root := physicalTempDir(t)
+	writeString(t, filepath.Join(root, "Work", "ops.go"), pkg+"func A() int { return 1 }\n")
+	altBase := filepath.Join(root, "WORK")
+	aliased := sameEntry(t, filepath.Join(root, "Work"), altBase)
+	if !aliased {
+		// A case-sensitive file system holds WORK as an entry of its own, so the
+		// entry has to exist for the base to resolve, and it has to stay distinct
+		// from Work.
+		if err := os.Mkdir(altBase, 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", altBase, err)
+		}
+		if sameEntry(t, filepath.Join(root, "Work"), altBase) {
+			t.Fatal("the two spellings denote one entry after all")
+		}
+	}
+
+	t.Run("a distinct entry keeps its own spelling", func(t *testing.T) {
+		// The exact spelling is the stored one, so no identity evidence is
+		// involved and every component is confirmed.
+		if aliased {
+			t.Skip("the two spellings are one entry, so neither is distinct")
+		}
+		if got := requireDisplayBase(t, altBase).Dir(); got != altBase {
+			t.Errorf("Dir() = %q, want it unchanged", got)
+		}
+	})
+	if !aliased {
+		t.Skip("file system does not accept an alternate-case spelling of the base")
+	}
+
+	base := requireDisplayBase(t, altBase)
+	want := filepath.Join(root, "Work")
+	if got := base.Dir(); got != want {
+		t.Errorf("Dir() = %q, want the stored spelling %q", got, want)
+	}
+	// The selected paths sit beneath it, which is what lets a report be relative.
+	res, err := targets.Select(altBase, []string{"ops.go"})
+	if err != nil {
+		t.Fatalf("Select: %v", err)
+	}
+	requireFiles(t, relative(t, root, res.Files), []string{"Work/ops.go"})
+	if len(res.Files) == 1 && filepath.Dir(res.Files[0]) != base.Dir() {
+		t.Errorf("the selected path sits under %q, not the reported base %q", res.Files[0], base.Dir())
+	}
+
+	t.Run("an unlistable ancestor keeps the validated spelling", func(t *testing.T) {
+		// The base's own parent cannot be listed, so nothing proves which entry
+		// WORK denotes and the spelling the caller used stands. Selection keeps
+		// the same spelling beneath it, so the two halves still agree.
+		closed := filepath.Join(root, "closed")
+		writeString(t, filepath.Join(closed, "Work", "ops.go"), pkg)
+		altClosed := filepath.Join(closed, "WORK")
+		if !sameEntry(t, filepath.Join(closed, "Work"), altClosed) {
+			t.Skip("file system does not accept an alternate-case spelling of the base")
+		}
+		unlistable(t, closed)
+		base := requireDisplayBase(t, altClosed)
+		if got := base.Dir(); got != altClosed {
+			t.Errorf("Dir() = %q, want the validated spelling kept", got)
+		}
+		res, err := targets.Select(altClosed, []string{"ops.go"})
+		if err != nil {
+			t.Fatalf("Select: %v", err)
+		}
+		requireFiles(t, relative(t, closed, res.Files), []string{"WORK/ops.go"})
+		if len(res.Files) == 1 && filepath.Dir(res.Files[0]) != base.Dir() {
+			t.Errorf("the selected path sits under %q, not the reported base %q", res.Files[0], base.Dir())
+		}
+	})
+}
+
+// TestDisplayBaseProvesIdentityAtTheBaseDepth covers what the identity fallback
+// names and what it leaves alone. The base below keeps the validated spelling,
+// because the directory holding it cannot be listed, so a path the base does not
+// name lexically has to earn a relative rendering: the directory it shares with
+// the base at the base's own depth is examined, and only on identity is the path
+// spelled like the base. A different directory at that depth, a descendant of
+// one, a path above it, and a directory that cannot be examined all stay
+// absolute.
+func TestDisplayBaseProvesIdentityAtTheBaseDepth(t *testing.T) {
+	root := physicalTempDir(t)
+	closed := filepath.Join(root, "closed")
+	writeString(t, filepath.Join(closed, "base", "ops.go"), pkg)
+	writeString(t, filepath.Join(closed, "elsewhere", "ops.go"), pkg)
+	writeString(t, filepath.Join(root, "outside.go"), pkg)
+	unlistable(t, closed)
+
+	base := requireDisplayBase(t, filepath.Join(closed, "base"))
+	if got := base.Dir(); got != filepath.Join(closed, "base") {
+		t.Errorf("Dir() = %q, want the validated spelling kept", got)
+	}
+
+	t.Run("the directory the two share is proved", func(t *testing.T) {
+		alias := filepath.Join(closed, "BASE")
+		if !sameEntry(t, filepath.Join(closed, "base"), alias) {
+			t.Skip("file system does not accept an alternate-case spelling of one entry")
+		}
+		// A path that names the base comes back as the base, so a report states
+		// the directory rather than climbing out of it.
+		if got := base.For(alias); got != base.Dir() {
+			t.Errorf("For(%q) = %q, want the base %q", alias, got, base.Dir())
+		}
+		deeper := filepath.Join(alias, "deep", "ops.go")
+		want := filepath.Join(base.Dir(), "deep", "ops.go")
+		if got := base.For(deeper); got != want {
+			t.Errorf("For(%q) = %q, want %q", deeper, got, want)
+		}
+	})
+	// The base itself always exists: a base that does not is a resolution error,
+	// so an unavailable path here is one beside the base, never beneath it.
+	for _, tc := range []struct {
+		name string
+		path string
+	}{
+		{"another directory at the same depth", filepath.Join(closed, "elsewhere", "ops.go")},
+		{"a descendant of another directory", filepath.Join(closed, "elsewhere", "deep", "ops.go")},
+		{"a directory that cannot be examined", filepath.Join(closed, "gone", "ops.go")},
+		{"a path above the base", filepath.Join(root, "outside.go")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := base.For(tc.path); got != tc.path {
+				t.Errorf("For(%q) = %q, want the absolute path unchanged", tc.path, got)
+			}
+		})
+	}
+}
+
 // TestSelectUnconfirmedDirectorySpellings verifies the refusal for a directory
 // the file system will not list: two spellings of one directory that no listing
 // can confirm must not split the selection in two, at the files' own parent or

@@ -13,7 +13,6 @@ import (
 	"github.com/hirebrianm/gobigo/internal/checkreport"
 	"github.com/hirebrianm/gobigo/internal/complexityqa"
 	"github.com/hirebrianm/gobigo/internal/exemption"
-	"github.com/hirebrianm/gobigo/internal/paths"
 	"github.com/hirebrianm/gobigo/internal/report"
 	"github.com/hirebrianm/gobigo/internal/source"
 	"github.com/hirebrianm/gobigo/internal/syntax"
@@ -82,7 +81,7 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 	}
 
 	r := runner{stdout: stdout, stderr: stderr, targets: list, packageMode: packageMode, jsonMode: jsonOut}
-	origin, err := paths.Base(base)
+	origin, err := targets.NewDisplayBase(base)
 	if err != nil {
 		r.fail("gobigo: check: cannot resolve the current directory: " + report.Escape(err.Error()))
 		return exitFailure
@@ -310,7 +309,7 @@ func (r *runner) evaluate(budget complexityqa.Budget, files []string) checked {
 			// Every loaded source is listed, in load order, with the raw display
 			// path. A file-mode target is always a selected file.
 			result.files = append(result.files, checkreport.File{
-				Path:     report.RawPath(r.origin, path),
+				Path:     r.rawPath(path),
 				Selected: true,
 				TypeGap:  typeGap(found.report),
 				Imports:  len(importsOf(found.file)),
@@ -356,7 +355,7 @@ func (r *runner) evaluatePackage(budget complexityqa.Budget, files []string) che
 	r.runPackage(files, func(found packageEvidence) {
 		// The raw display path is what the report names a declaration by and what
 		// the JSON file list carries; the escaped display names the diagnostics.
-		raw := report.RawPath(r.origin, found.file.Path)
+		raw := r.rawPath(found.file.Path)
 		if r.jsonMode {
 			// Every loaded source is listed, in load order, including the context
 			// files that supplied type evidence but are not targets.
@@ -562,7 +561,14 @@ func typeGap(result analysis.Report) bool {
 // never carries a path the reader cannot resolve and never quotes a machine path
 // that belongs in a diagnostic rather than in a finding.
 func (r *runner) display(path string) string {
-	return report.Path(r.origin, path)
+	return report.Path(r.origin.Dir(), r.origin.For(path))
+}
+
+// rawPath is display before terminal escaping, for the JSON report, which needs
+// the original text so that a literal escape sequence and a control character
+// remain distinct.
+func (r *runner) rawPath(path string) string {
+	return report.RawPath(r.origin.Dir(), r.origin.For(path))
 }
 
 // importDependents qualifies the limitation when an import model applied.
@@ -664,7 +670,7 @@ func (r *runner) declarations(path string) (evaluated, error) {
 	}
 	exemptions := exemption.Recognize(snapshots[0], file)
 	// Each renderer escapes the path for its output format.
-	declarations, universe := named(result, usage.Declarations, exemptions, file, report.RawPath(r.origin, path))
+	declarations, universe := named(result, usage.Declarations, exemptions, file, r.rawPath(path))
 	return evaluated{
 		file:         file,
 		declarations: declarations,

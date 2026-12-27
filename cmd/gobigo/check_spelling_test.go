@@ -185,6 +185,160 @@ func TestCheckAlternateSpellingsConverge(t *testing.T) {
 	}
 }
 
+// TestReportedPathsAgreeUnderAlternateWorkingDirectory reopens the same
+// blocker from the reporting side. Selection names a selected path with the
+// stored spelling of the entry it denotes, while the working directory keeps the
+// spelling the shell exported in PWD and the process reads it back with. A
+// reported path is relative to the working directory and absolute outside it, so
+// a base spelled differently from its own stored entry climbs out of it and
+// turns every path beneath it — and every diff header — into an absolute path.
+// The same invocations must report exactly the same bytes from either spelling.
+func TestReportedPathsAgreeUnderAlternateWorkingDirectory(t *testing.T) {
+	const demo = "package demo\n\nfunc A() int { return 1 }\n"
+	root := physicalTempDir(t)
+	write(t, filepath.Join(root, "spelled", "demo.go"), demo)
+	if !alternateSpelling(t, root, "spelled", "SPELLED") {
+		t.Skip("file system does not accept an alternate-case spelling of one entry")
+	}
+	// One invocation per report the run prints — the check report in text and in
+	// JSON, in file and in package mode, the analysis heading, and the preview
+	// diff a write command prints for a file it did not touch — and the phrases
+	// each has to state to have named the file relatively. The target is part of
+	// the invocation, not of the report, so every phrase is a rendered path.
+	invocations := []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"check", "--json", "--max-time=constant", "demo.go"},
+			[]string{`"path":"demo.go"`, `"file":"demo.go"`}},
+		{[]string{"check", "--json", "--package", "--max-time=constant", "demo.go"},
+			[]string{`"path":"demo.go"`, `"file":"demo.go"`}},
+		{[]string{"check", "--max-time=constant", "demo.go"}, []string{"demo.go: func A"}},
+		{[]string{"analyze", "demo.go"}, []string{"\ndemo.go\n"}},
+		{[]string{"annotate", "--dry-run", "demo.go"}, []string{"--- a/demo.go", "+++ b/demo.go"}},
+	}
+	// outcome is one invocation's own streams and status, compared as they are.
+	type outcome struct {
+		stdout string
+		stderr string
+		code   int
+	}
+	under := func(dir string) []outcome {
+		t.Chdir(dir)
+		t.Setenv("PWD", dir)
+		// The reproduction only exists when the working directory is read back
+		// the way it was spelled; without that both runs are the same run.
+		if got, err := os.Getwd(); err != nil || got != dir {
+			t.Skipf("os.Getwd returns %q, %v, not the working directory %q", got, err, dir)
+		}
+		outcomes := make([]outcome, 0, len(invocations))
+		for _, invocation := range invocations {
+			stdout, stderr, code := execute(t, invocation.args...)
+			outcomes = append(outcomes, outcome{stdout: stdout, stderr: stderr, code: code})
+		}
+		return outcomes
+	}
+
+	// The stored spelling is the expectation, and it has to state the relative
+	// path itself: two runs that both leaked the absolute path would compare
+	// equal and prove nothing.
+	control := under(filepath.Join(root, "spelled"))
+	for i, invocation := range invocations {
+		report := control[i]
+		if report.code != exitSuccess {
+			t.Errorf("%v: exit code = %d, want %d (%s)", invocation.args, report.code, exitSuccess, report.stderr)
+		}
+		text := report.stdout + report.stderr
+		for _, want := range invocation.want {
+			if !strings.Contains(text, want) {
+				t.Errorf("%v does not report %q:\n%s", invocation.args, want, text)
+			}
+		}
+		if strings.Contains(text, root) {
+			t.Errorf("%v reports an absolute path:\n%s", invocation.args, text)
+		}
+	}
+	alternate := under(filepath.Join(root, "SPELLED"))
+	for i, invocation := range invocations {
+		if alternate[i] != control[i] {
+			t.Errorf("%v differs from the stored-spelling working directory\nwant: %+v\ngot:  %+v",
+				invocation.args, control[i], alternate[i])
+		}
+	}
+}
+
+// TestAbsoluteTargetUnderUnlistableParentReportsRelative keeps one further
+// discrepancy closed. Where the working directory's own parent cannot be
+// listed, no listing settles the spelling of the working directory or of the
+// directory an absolute target names, so both keep the spelling they were
+// validated with: the report base carries the one the shell exported and the
+// target carries the one it was written with. Both name one directory, which
+// identity proves, so the file is named the same way whichever spelling the
+// target used — and a file outside that directory stays absolute.
+func TestAbsoluteTargetUnderUnlistableParentReportsRelative(t *testing.T) {
+	const demo = "package demo\n\nfunc A() int { return 1 }\n"
+	root := physicalTempDir(t)
+	write(t, filepath.Join(root, "closed", "spelled", "demo.go"), demo)
+	write(t, filepath.Join(root, "closed", "spelled", "deep", "other.go"), demo)
+	write(t, filepath.Join(root, "closed", "elsewhere", "other.go"), demo)
+	write(t, filepath.Join(root, "outside.go"), demo)
+	if !alternateSpelling(t, root, "closed/spelled", "closed/SPELLED") {
+		t.Skip("file system does not accept an alternate-case spelling of one entry")
+	}
+	unlistable(t, filepath.Join(root, "closed"))
+	t.Chdir(filepath.Join(root, "closed", "SPELLED"))
+	t.Setenv("PWD", filepath.Join(root, "closed", "SPELLED"))
+	if got, err := os.Getwd(); err != nil || got != filepath.Join(root, "closed", "SPELLED") {
+		t.Skipf("os.Getwd returns %q, %v, not the working directory", got, err)
+	}
+
+	for _, invocation := range []struct {
+		name  string
+		args  []string
+		want  string
+		avoid string
+	}{
+		{"a file named by the other spelling", []string{
+			"check", "--json", "--max-time=constant", filepath.Join(root, "closed", "spelled", "demo.go"),
+		}, `"path":"demo.go"`, root},
+		{"a descendant named by the other spelling", []string{
+			"check", "--json", "--max-time=constant", filepath.Join(root, "closed", "spelled", "deep"),
+		}, `"path":"deep/other.go"`, root},
+		{"a preview header for the other spelling", []string{
+			"annotate", "--dry-run", filepath.Join(root, "closed", "spelled", "demo.go"),
+		}, "--- a/demo.go", root},
+		{"a file outside the directory stays absolute", []string{
+			"check", "--json", "--max-time=constant", filepath.Join(root, "outside.go"),
+		}, `"path":"` + filepath.Join(root, "outside.go") + `"`, ""},
+		{"a sibling directory at the same depth stays absolute", []string{
+			"check", "--json", "--max-time=constant", filepath.Join(root, "closed", "elsewhere"),
+		}, `"path":"` + filepath.Join(root, "closed", "elsewhere", "other.go") + `"`, ""},
+		// The package heading names the directory the files sit in, so the same
+		// directory the base names has to come back as the base itself: the
+		// heading is "." and not the base's own name, and not an absolute path.
+		{"a package heading for the directory the base names", []string{
+			"check", "--package", "--max-time=constant", filepath.Join(root, "closed", "spelled"),
+		}, "Package files in .:", root},
+		{"a package heading for a sibling stays absolute", []string{
+			"check", "--package", "--max-time=constant", filepath.Join(root, "closed", "elsewhere"),
+		}, filepath.Join(root, "closed", "elsewhere") + ":", ""},
+	} {
+		t.Run(invocation.name, func(t *testing.T) {
+			stdout, stderr, code := execute(t, invocation.args...)
+			if code != exitSuccess {
+				t.Fatalf("exit code = %d, want %d (%s)", code, exitSuccess, stderr)
+			}
+			text := stdout + stderr
+			if !strings.Contains(text, invocation.want) {
+				t.Errorf("the report does not state %q:\n%s", invocation.want, text)
+			}
+			if invocation.avoid != "" && strings.Contains(text, invocation.avoid) {
+				t.Errorf("the report leaks %q:\n%s", invocation.avoid, text)
+			}
+		})
+	}
+}
+
 // TestCheckRefusesUnsettledSpellings covers the spellings the file system
 // cannot settle. Each must fail the run with an actionable selection error:
 // exit 1, no JSON report, and no outcome stated. The target is refused rather

@@ -413,6 +413,17 @@ The exclusion of `Get` itself, `ops.go` alone and the `--package` verdict are un
 from an unrelated declaration keeps its own bound. The audit stays unchecked and the decision stays **Hold** until
 the corrected revision is audited.
 
+A further reproduction on `eb82458` found the stored-spelling mapping applied to only one half of a report: a shell
+exports the working directory in `$PWD` as the user typed it, so from a directory whose stored name differs in case
+the selected path carried the stored spelling while the base it is reported against kept the typed one, and the
+relative path climbed out of its own base. Every source command named the absolute path instead — the check report in
+text and JSON, package mode, the analysis heading and the `annotate --dry-run` diff header. The base is now named
+with the same mapping selection uses, keeping the validated spelling where no listing settled a component; and where
+that leaves a base a differently spelled path can denote, the identity of the one directory the two share at the
+base's own depth decides — a path naming that directory, the directory itself included, is rendered relative and a
+path outside it stays absolute. Selection, the write scope, the traversal, the exit codes and the report schema are
+unchanged. The audit stays unchecked and the decision stays **Hold** until the corrected revision is audited.
+
 #### Candidate preparation and release notes
 
 Independently, from a clean export of `17a2fef` with Go 1.27.4, the versioned binary was

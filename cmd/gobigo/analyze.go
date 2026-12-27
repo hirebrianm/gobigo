@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/hirebrianm/gobigo/internal/analysis"
-	"github.com/hirebrianm/gobigo/internal/paths"
 	"github.com/hirebrianm/gobigo/internal/report"
 	"github.com/hirebrianm/gobigo/internal/source"
 	"github.com/hirebrianm/gobigo/internal/syntax"
@@ -62,7 +61,7 @@ func runAnalysis(command string, args []string, stdout, stderr io.Writer) int {
 		return exitFailure
 	}
 
-	origin, err := paths.Base(base)
+	origin, err := targets.NewDisplayBase(base)
 	if err != nil {
 		r.fail("gobigo: " + command + ": cannot resolve the current directory: " + report.Escape(err.Error()))
 		return exitFailure
@@ -167,7 +166,9 @@ func parseTargets(args []string) (list []string, help bool, problem string) {
 // failed write fails the run: a report that did not reach the user is not a
 // successful report.
 type runner struct {
-	origin string
+	// origin names the directory this invocation reports paths against, in the
+	// stored spelling selection gives the paths beneath it.
+	origin *targets.DisplayBase
 	stdout io.Writer
 	stderr io.Writer
 	detail bool
@@ -218,7 +219,7 @@ func (r *runner) diagnostics(diagnostics []targets.Diagnostic) {
 	for _, diagnostic := range diagnostics {
 		message := fmt.Sprintf("%q: %s", diagnostic.Target, report.Escape(diagnostic.Message))
 		if diagnostic.Path != "" && diagnostic.Path != diagnostic.Target {
-			message += " (at " + report.Path(r.origin, diagnostic.Path) + ")"
+			message += " (at " + r.display(diagnostic.Path) + ")"
 		}
 		if diagnostic.Level == targets.LevelFailure {
 			r.fail("gobigo: " + message)
@@ -232,7 +233,7 @@ func (r *runner) diagnostics(diagnostics []targets.Diagnostic) {
 // Each step is independent, so a file that fails reports its own problem and the
 // remaining files are still processed.
 func (r *runner) file(path string) {
-	display := report.Path(r.origin, path)
+	display := r.display(path)
 
 	snapshots, err := source.Load([]string{path})
 	if err != nil {

@@ -53,7 +53,8 @@ Each command below also accepts `-h` or `--help`, as in `gobigo compare --help`.
 
 For a source command, supply at least one Go file, directory or recursive pattern such as `./...`.
 Combine targets freely. Overlapping selections process each file once. Paths are
-relative to the current directory. A standalone file needs no module or Git repository.
+relative to the current directory, however that directory itself was spelled. A standalone
+file needs no module or Git repository.
 Flags and targets can mix until `--`. After it, even a name beginning with a dash is a target.
 A file system that accepts more than one spelling for one directory entry
 selects the stored spelling once, however the target was spelled, and the name

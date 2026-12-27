@@ -70,9 +70,10 @@ Read `verdict` directly. For example, both searches below are inconclusive under
 - [Range membership](analysis/search.md#testing-membership) has established best and worst cases.
   JSON reports `unknown` for the single time bound. Use `explain` to see both cases.
 
-Paths under the working directory are relative and others are absolute. JSON preserves filename characters, including
-newlines, and paths must be valid UTF-8. Treat filenames and reasons as data and escape them before terminal display.
-Explanatory wording can change, so keep repeated names such as `func init` separate.
+Paths under the working directory are relative and others are absolute, however the working directory itself was
+spelled. JSON preserves filename characters, including newlines, and paths must be valid UTF-8. Treat filenames and
+reasons as data and escape them before terminal display. Explanatory wording can change, so keep repeated names such
+as `func init` separate.
 
 ## Compare two revisions
 
