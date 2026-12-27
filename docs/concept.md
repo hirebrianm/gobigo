@@ -401,6 +401,18 @@ refused path stays out of the selection and so out of the write scope, while oth
 unaffected. The audit stays unchecked and the decision stays **Hold** until the corrected revision is
 audited.
 
+A further reproduction on `eb82458` found the selected-file guard following a method call only when the checker
+resolved the selector to the declared method. `ops.go` holds `type Box[T any] struct{}` with
+`func (Box[T]) Get() (z int) {return}`, `var x, y = Box[bool]{}.Get(), Box[bool]{}.Get()`, `var A, B = &x, &y`
+and `func Eq() bool {return x == y}`, and `names.go` holds `type int = string`, so in the package `x` and `y` are
+strings and the comparison can cost a linear scan, while the selected file passed. A selection over an
+instantiated generic type resolves to an instantiated method object no declaration indexes, so the edge to `Get`
+was lost; a bound method value and a method expression lost it the same way. The guard now recovers the declared
+owner of a method reference by object identity, never by spelling, on both the selector and the identifier route.
+The exclusion of `Get` itself, `ops.go` alone and the `--package` verdict are unchanged, and a value that comes
+from an unrelated declaration keeps its own bound. The audit stays unchecked and the decision stays **Hold** until
+the corrected revision is audited.
+
 #### Candidate preparation and release notes
 
 Independently, from a clean export of `17a2fef` with Go 1.27.4, the versioned binary was

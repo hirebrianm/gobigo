@@ -237,6 +237,25 @@ var pointer *int = nil
 func Zero() bool { return pointer == nil }
 func NilParameter(nil *int, other *int) bool { return nil == other }
 func NilLocal() bool { nil := 1; return nil == 1 }
+type Box[T any] struct{}
+func (Box[T]) Grab() (z int) { return }
+var p, q = Box[bool]{}.Grab(), Box[bool]{}.Grab()
+var P, Q = &p, &q
+func GrabEq() bool { return p == q }
+var holder Box[bool]
+var bound = holder.Grab
+var r, s = bound(), bound()
+var R, S = &r, &s
+func BoundEq() bool { return r == s }
+var expression = Box[bool].Grab
+var v, w = expression(holder), expression(holder)
+var V, W = &v, &w
+func ExprEq() bool { return v == w }
+type Tag[U any] struct{}
+func (Tag[U]) Read() (z int32) { return }
+var h, k = Tag[bool]{}.Read(), Tag[bool]{}.Read()
+var H, K = &h, &k
+func TagEq() bool { return h == k }
 `
 	file := discoverSource(t, src)
 	plain, err := analysis.Analyze(file)
@@ -260,6 +279,12 @@ func NilLocal() bool { nil := 1; return nil == 1 }
 		// infers, and the parameter and local named nil stay their own objects.
 		"pick": {"any"}, "ZeroEq": {"any", "bool", "nil"}, "Zero": {"bool", "int", "nil"},
 		"NilParameter": {"bool", "int"}, "NilLocal": {"bool"},
+		// A method selected through an instantiated type, a bound method value or a
+		// method expression reaches its own declaration, so GrabEq, BoundEq and
+		// ExprEq carry the int Grab declares and TagEq carries only int32.
+		"Grab": {"any", "int"}, "GrabEq": {"any", "bool", "int"},
+		"BoundEq": {"any", "bool", "int"}, "ExprEq": {"any", "bool", "int"},
+		"Read": {"any", "int32"}, "TagEq": {"any", "bool", "int32"},
 	}
 	if len(usage.Shadows) != 0 {
 		t.Errorf("unexpected shadows %v", usage.Shadows)

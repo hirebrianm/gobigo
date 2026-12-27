@@ -185,6 +185,7 @@ func (u *propagation) reference(object types.Object, direct *ownerUsage) {
 	if object == nil {
 		return
 	}
+	object = declaredObject(object)
 	if name := universeName(object); name != "" {
 		direct.universe = append(direct.universe, name)
 		return
@@ -237,6 +238,18 @@ func physicalLine(a *analyzer, node ast.Node) int {
 		return found.Range.Start.Line
 	}
 	return 0
+}
+
+// A method selected through an instantiated generic type, a bound method value
+// or a method expression resolves to an instantiated method object, which no
+// declaration indexes. Origin returns the declaration the method came from, by
+// identity and never by spelling, so each of those routes still names its own
+// owner and an unrelated method keeps its own.
+func declaredObject(object types.Object) types.Object {
+	if method, ok := object.(*types.Func); ok {
+		return method.Origin()
+	}
+	return object
 }
 
 // universeName returns name when object is the universe block's own object of

@@ -242,6 +242,30 @@ func TestCheckPredeclaredNameConflict(t *testing.T) {
 	const zeroNames = "package demo\n\nvar nil *any\n"
 	const zeroLocal = "package demo\nfunc Other() bool { nil := 1; return nil == 1 }\n" +
 		"func Picked(nil, other int) bool { return nil == other }\n"
+	// A method selected through an instantiated type resolves to an instantiated
+	// method object, so the values it returns reach the declaration that spells
+	// the shadowed int only when that object is traced back to its origin. A bound
+	// method value and a method expression share the cause, and a value from an
+	// unrelated declaration keeps its own bound.
+	const genericOps = "package demo\ntype Box[T any] struct{}\n\n" +
+		"//gobigo:skip-check helper\nfunc (Box[T]) Get() (z int) {return}\n\n" +
+		"var x, y = Box[bool]{}.Get(), Box[bool]{}.Get()\nvar A, B = &x, &y\n\n" +
+		"func Eq() bool {return x == y}\n\nfunc Safe(flag bool) bool { return !flag }\n"
+	const boundOps = "package demo\ntype Box[T any] struct{}\n\n" +
+		"//gobigo:skip-check helper\nfunc (Box[T]) Get() (z int) {return}\n\n" +
+		"var holder Box[bool]\nvar get = holder.Get\n\n" +
+		"var x, y = get(), get()\nvar A, B = &x, &y\n\n" +
+		"func Eq() bool {return x == y}\n"
+	const expressionOps = "package demo\ntype Box[T any] struct{}\n\n" +
+		"//gobigo:skip-check helper\nfunc (Box[T]) Get() (z int) {return}\n\n" +
+		"var get = Box[bool].Get\nvar holder Box[bool]\n\n" +
+		"var x, y = get(holder), get(holder)\nvar A, B = &x, &y\n\n" +
+		"func Eq() bool {return x == y}\n"
+	const unrelatedOps = "package demo\ntype Box[T any] struct{}\n\n" +
+		"//gobigo:skip-check helper\nfunc (Box[T]) Get() (z int) {return}\n\n" +
+		"type Count int32\nfunc Read() Count { return 7 }\n\n" +
+		"var x, y = Read(), Read()\nvar A, B = &x, &y\n\n" +
+		"func Eq() bool {return x == y}\n"
 	for _, tt := range []struct {
 		name  string
 		args  []string
@@ -280,6 +304,29 @@ func TestCheckPredeclaredNameConflict(t *testing.T) {
 		{"ZeroValueLocal", []string{"check", "--max-time=constant", "./..."},
 			map[string]string{"ops.go": zeroOps, "names.go": zeroLocal},
 			exitSuccess, []string{"func Eq, line 10: Θ(1)", "4 within"}},
+		{"GenericMethod", []string{"check", "--max-time=constant", "./..."},
+			map[string]string{"ops.go": genericOps, "names.go": shadowNames},
+			checkInconclusive, []string{"func Eq, line 10: unknown", "predeclared type int",
+				"names.go line 3", "excluded by directive", "func Safe, line 12: Θ(1)",
+				"1 within, 0 over, 1 inconclusive"}},
+		{"GenericMethodUnselected", []string{"check", "--max-time=constant", "ops.go"},
+			map[string]string{"ops.go": genericOps, "names.go": shadowNames},
+			exitSuccess, []string{"func Eq, line 10: Θ(1)", "2 within"}},
+		{"GenericMethodPackage", []string{"check", "--package", "--max-time=constant", "./..."},
+			map[string]string{"ops.go": genericOps, "names.go": shadowNames},
+			checkInconclusive, []string{"func Eq, line 10: unknown", "func Safe, line 12: Θ(1)",
+				"1 within, 0 over, 1 inconclusive"}},
+		{"BoundMethodValue", []string{"check", "--max-time=constant", "./..."},
+			map[string]string{"ops.go": boundOps, "names.go": shadowNames},
+			checkInconclusive, []string{"func Eq, line 13: unknown", "predeclared type int",
+				"names.go line 3", "0 within, 0 over, 1 inconclusive"}},
+		{"MethodExpression", []string{"check", "--max-time=constant", "./..."},
+			map[string]string{"ops.go": expressionOps, "names.go": shadowNames},
+			checkInconclusive, []string{"func Eq, line 13: unknown", "predeclared type int",
+				"names.go line 3", "0 within, 0 over, 1 inconclusive"}},
+		{"UnrelatedMethod", []string{"check", "--max-time=constant", "./..."},
+			map[string]string{"ops.go": unrelatedOps, "names.go": shadowNames},
+			exitSuccess, []string{"func Eq, line 13: Θ(1)", "2 within"}},
 		{"Transitive", []string{"check", "--max-time=constant", "./..."},
 			map[string]string{"ops.go": transitive, "names.go": intLen},
 			checkInconclusive, []string{"func Via, line 3: unknown", "func Sized, line 4: unknown",

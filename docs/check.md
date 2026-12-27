@@ -361,6 +361,14 @@ function, never a method, field or local. Each clause names the kind the declara
 predeclared Boolean constant, a predeclared constant, a predeclared zero value or a predeclared function — and the
 same selection, package and exemption rules apply.
 
+How a proof reaches a declaration matters as much as what it reads. A method called through an instantiated generic
+type, a bound method value such as `var get = holder.Get` or a method expression such as `var get = Box[bool].Get`
+resolves to an instantiated method object rather than the declaration in the source, so `ops.go`'s
+`func (Box[T]) Get() (z int) {return}` with `var x, y = Box[bool]{}.Get(), Box[bool]{}.Get()` and
+`func Eq() bool {return x == y}` is withheld once `names.go` hides `int`, exactly as a direct call is. The trace
+follows each of those forms back to the declaration it came from by object identity, never by the method's spelling,
+so a value that comes from an unrelated declaration keeps its own bound.
+
 [Package analysis](cli.md#package-analysis) checks active sources in the directory together. Only selected active
 declarations count toward the budget and exemptions apply to those declarations. A type error in a context file
 still prevents a pass, and with no budget the same flag gives an inventory from the shared type information.

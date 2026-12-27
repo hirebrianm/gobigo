@@ -136,7 +136,10 @@ of the two Boolean constants such as `true`, the counter `iota`, the zero value 
 `len`. A hidden name changes the value a proof reads rather than the cost of a global's initialization: a
 hidden type, function or zero value can give a mutable global an inferred type the selected file never saw.
 The check withholds affected bounds before comparing them with the budget, naming the kind each hidden name
-is. It never loads extra files or changes the underlying analysis reports.
+is. It never loads extra files or changes the underlying analysis reports. A reference is followed by object
+identity: a method reached through an instantiated generic type, a bound method value or a method expression
+resolves to an instantiated method object, so the trace recovers the declaration it came from with `Func.Origin`
+instead of losing the edge, and an unrelated method keeps its own declaration.
 
 ### Package type evidence
 
