@@ -99,14 +99,16 @@ loaded, and never reopens a file, invokes the Go command or executes analyzed co
 Syntax discovery records calls. The type checker distinguishes functions,
 conversions and built-ins, including shadowed names such as `len` or `append`.
 
-### Selected files and type names
+### Selected files and predeclared names
 
-The default [budget check](check.md#when-selected-files-disagree-about-a-type) compares the predeclared
-type names and Boolean constants a declaration reaches across selected files after single-file
-analysis. A package-level declaration in one file can hide a predeclared type such as `int`, or one of
-the two predeclared Boolean constants such as `true`, in another. The check withholds affected bounds
-before comparing them with the budget. It never loads extra files or changes the underlying analysis
-reports.
+The default [budget check](check.md#when-selected-files-disagree-about-a-type) compares the predeclared names
+a declaration reaches across selected files after single-file analysis. A package-level declaration in one
+file hides the universe object of that name for the whole package, whether it is a type such as `int`, one
+of the two Boolean constants such as `true`, the counter `iota`, the zero value `nil`, or a function such as
+`len`. A hidden name changes the value a proof reads rather than the cost of a global's initialization: a
+hidden type, function or zero value can give a mutable global an inferred type the selected file never saw.
+The check withholds affected bounds before comparing them with the budget, naming the kind each hidden name
+is. It never loads extra files or changes the underlying analysis reports.
 
 ### Package type evidence
 

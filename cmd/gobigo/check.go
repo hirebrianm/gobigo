@@ -293,7 +293,7 @@ type checked struct {
 }
 
 // Analyze all selected files before comparing any bounds. A later file
-// can shadow a predeclared type or Boolean constant an earlier one uses.
+// can shadow a predeclared name an earlier one uses.
 // Independent findings survive load errors, malformed directives and
 // conflicts elsewhere.
 func (r *runner) evaluate(budget complexityqa.Budget, files []string) checked {
@@ -400,7 +400,7 @@ type fileEvidence struct {
 }
 
 type shadowConflict struct {
-	// Name is the predeclared type or Boolean constant the declaration hides.
+	// Name is the predeclared name the declaration hides.
 	Name string
 	// File is the display path of the shadowing file.
 	File string
@@ -477,13 +477,23 @@ func shadowReason(conflicts []shadowConflict) string {
 		". Single-file analysis cannot verify this bound"
 }
 
-// A hidden type name and a hidden Boolean constant invalidate a bound for
-// different reasons, so each clause names what the declaration hides.
+// A hidden type, Boolean constant, constant, zero value or function invalidates a
+// bound for a different reason, so each clause names the kind the declaration
+// hides.
 func shadowSubject(name string) string {
-	if analysis.PredeclaredBoolean(name) {
+	switch analysis.Predeclared(name) {
+	case analysis.PredeclaredBoolean:
 		return "predeclared Boolean constant " + name
+	case analysis.PredeclaredConstant:
+		return "predeclared constant " + name
+	case analysis.PredeclaredNil:
+		return "predeclared zero value " + name
+	case analysis.PredeclaredFunction:
+		return "predeclared function " + name
+	default:
+		// A conflict always names a universe object, and a type is what remains.
+		return "predeclared type " + name
 	}
-	return "predeclared type " + name
 }
 
 // directives reports every attempted exclusion that is not a valid directive, each

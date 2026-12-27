@@ -190,14 +190,120 @@ func Equal() bool {
 		// The universe's iota is an untyped counter, not a Boolean constant, so a
 		// package-level iota cannot invalidate a Boolean proof.
 		{"Iota", []string{"check", "--max-time=constant", "./..."},
-			map[string]string{"a.go": "package demo\nconst k = iota\nfunc Stable() bool { return k == 0 }\n",
-				"b.go": "package demo\nconst iota = 1\n"},
-			exitSuccess, []string{"func Stable, line 3: Θ(1)", "1 within"}},
+			map[string]string{"ops.go": ops, "names.go": pre + "const iota = 1\n"},
+			exitSuccess, []string{"func Equal, line 2: Θ(1)", "1 within"}},
 		{"MethodAndField", []string{"check", "--max-time=constant", "./..."},
 			map[string]string{"ops.go": ops,
 				"names.go": pre + "type box struct{ true string }\nfunc (b box) Get() string { return b.true }\n" +
 					"type other struct{}\nfunc (other) true() string { return \"y\" }\n"},
 			exitSuccess, []string{"func Equal, line 2: Θ(1)"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := workspace(t, tt.files)
+			before := snapshotTree(t, root)
+			stdout, stderr, code := execute(t, tt.args...)
+			if code != tt.code {
+				t.Errorf("exit %d, want %d: %s %s", code, tt.code, stdout, stderr)
+			}
+			for _, word := range tt.words {
+				if !strings.Contains(flatten(stdout), word) {
+					t.Errorf("missing %q in %s", word, stdout)
+				}
+			}
+			requireTreeUnchanged(t, root, before)
+		})
+	}
+}
+
+// A package-level declaration of any predeclared name replaces the universe's
+// object for the whole package, so a proof that reads one of them in another file
+// cannot be verified in isolation. Every fixture is valid Go on its own and
+// together, and the inferred globals are mutable through A and B, so the sibling's
+// declaration really does change the type Eq compares.
+func TestCheckPredeclaredNameConflict(t *testing.T) {
+	const pre = "package demo\n"
+	const inferred = "package demo\nvar x, y = int(1), int(2)\nvar A, B = &x, &y\nfunc Eq() bool { return x == y }\n"
+	const typeNames = "package demo\nvar int = func(n int64) string { return \"z\" }\n"
+	const inferredLen = "package demo\nvar x, y = len(\"a\"), len(\"b\")\nvar A, B = &x, &y\nfunc Eq() bool { return x == y }\n"
+	const stringLen = "package demo\nvar len = func(s string) string { return s }\n"
+	const inferredCount = "package demo\nconst k = iota\nvar x, y = k, k\nvar A, B = &x, &y\nfunc Eq() bool { return x == y }\n"
+	const sized = "package demo\nfunc Sized(s string) int { return len(s) }\n"
+	// intLen shadows len without changing what Sized returns, so the direct and
+	// transitive controls type-check as a package as well as file by file.
+	const intLen = "package demo\nvar len = func(s string) int { return 0 }\n"
+	const transitive = "package demo\nvar text = \"ab\"\nfunc Via() int { return Sized() }\nfunc Sized() int { return len(text) }\n"
+	const linear = "func Sum(n int) int { c := 0; for range n { c++ }; return c }\n"
+	// A generic argument spells the universe's zero value, so a sibling's package-level
+	// nil decides the type pick infers and the type Eq then compares. The directive
+	// excludes the helper only, and Safe is an unrelated bound the guard must keep.
+	const zeroOps = "package demo\n\n//gobigo:skip-check separate helper\nfunc pick[T any](a *T, v T) T {return v}\n\n" +
+		"var x, y = pick(nil, 1), pick(nil, 2)\n\nvar A, B = &x, &y\n\nfunc Eq() bool {return x == y}\n\n" +
+		"func Safe(flag bool) bool { return !flag }\n"
+	const zeroNames = "package demo\n\nvar nil *any\n"
+	const zeroLocal = "package demo\nfunc Other() bool { nil := 1; return nil == 1 }\n" +
+		"func Picked(nil, other int) bool { return nil == other }\n"
+	for _, tt := range []struct {
+		name  string
+		args  []string
+		files map[string]string
+		code  int
+		words []string
+	}{
+		{"InferredType", []string{"check", "--max-time=constant", "./..."},
+			map[string]string{"ops.go": inferred, "names.go": typeNames},
+			checkInconclusive, []string{"func Eq, line 4: unknown", "predeclared type int",
+				"names.go line 2", "0 within, 0 over, 1 inconclusive"}},
+		{"InferredBuiltin", []string{"check", "--max-time=constant", "./..."},
+			map[string]string{"ops.go": inferredLen, "names.go": stringLen},
+			checkInconclusive, []string{"func Eq, line 4: unknown", "predeclared function len",
+				"names.go line 2", "0 within, 0 over, 1 inconclusive"}},
+		{"InferredConstant", []string{"check", "--max-time=constant", "./..."},
+			map[string]string{"a.go": inferredCount, "b.go": pre + "const iota = \"abc\"\n"},
+			checkInconclusive, []string{"func Eq, line 5: unknown", "predeclared constant iota",
+				"b.go line 2", "0 within, 0 over, 1 inconclusive"}},
+		{"DeclaredFunction", []string{"check", "--max-time=constant", "./..."},
+			map[string]string{"ops.go": sized, "names.go": pre + "func len(s string) int { return 0 }\n"},
+			checkInconclusive, []string{"func Sized, line 2: unknown", "predeclared function len",
+				"names.go line 2"}},
+		{"ZeroValue", []string{"check", "--max-time=constant", "./..."},
+			map[string]string{"ops.go": zeroOps, "names.go": zeroNames},
+			checkInconclusive, []string{"func Eq, line 10: unknown", "predeclared zero value nil",
+				"names.go line 3", "excluded by directive", "func Safe, line 12: Θ(1)",
+				"1 within, 0 over, 1 inconclusive"}},
+		{"ZeroValueViolation", []string{"check", "--max-time=constant", "./..."},
+			map[string]string{"ops.go": zeroOps + linear, "names.go": zeroNames},
+			checkNeedsImprovement, []string{"func Eq, line 10: unknown", "func Sum, line 13: Θ(1 + N)",
+				"1 over", "1 inconclusive", "outcome: needs improvement"}},
+		{"ZeroValueUnselected", []string{"check", "--max-time=constant", "ops.go"},
+			map[string]string{"ops.go": zeroOps, "names.go": zeroNames},
+			exitSuccess, []string{"func Eq, line 10: Θ(1)", "2 within"}},
+		{"ZeroValueLocal", []string{"check", "--max-time=constant", "./..."},
+			map[string]string{"ops.go": zeroOps, "names.go": zeroLocal},
+			exitSuccess, []string{"func Eq, line 10: Θ(1)", "4 within"}},
+		{"Transitive", []string{"check", "--max-time=constant", "./..."},
+			map[string]string{"ops.go": transitive, "names.go": intLen},
+			checkInconclusive, []string{"func Via, line 3: unknown", "func Sized, line 4: unknown",
+				"is shadowed by names.go line 2", "0 within, 0 over, 2 inconclusive"}},
+		{"Violation", []string{"check", "--max-time=constant", "./..."},
+			map[string]string{"ops.go": sized + linear, "names.go": intLen},
+			checkNeedsImprovement, []string{"func Sized, line 2: unknown", "func Sum, line 3: Θ(1 + N)",
+				"1 over", "1 inconclusive", "outcome: needs improvement"}},
+		{"Unselected", []string{"check", "--max-time=constant", "ops.go"},
+			map[string]string{"ops.go": inferred, "names.go": typeNames},
+			exitSuccess, []string{"func Eq, line 4: Θ(1)", "1 within"}},
+		// A bare inventory keeps the single-file results, established or not.
+		{"Bare", []string{"check", "."},
+			map[string]string{"ops.go": inferred, "names.go": typeNames},
+			checkInconclusive, []string{"func Eq, line 4: Θ(1)", "1 established"}},
+		{"Local", []string{"check", "--max-time=constant", "./..."},
+			map[string]string{"ops.go": inferred, "names.go": pre + "func Other() { var int = 1; _ = int }\n"},
+			exitSuccess, []string{"func Eq, line 4: Θ(1)", "func Other, line 2: Θ(1)", "2 within"}},
+		{"OtherPackage", []string{"check", "--max-time=constant", "./..."},
+			map[string]string{"ops.go": inferred, "names.go": "package other\nvar int = 1\n"},
+			exitSuccess, []string{"func Eq, line 4: Θ(1)", "1 within"}},
+		{"Unrelated", []string{"check", "--max-time=constant", "./..."},
+			map[string]string{"ops.go": inferred, "names.go": pre + "var intt = 1\nfunc Number() int { return intt }\n"},
+			exitSuccess, []string{"func Eq, line 4: Θ(1)", "2 within"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			root := workspace(t, tt.files)

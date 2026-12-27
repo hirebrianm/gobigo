@@ -349,6 +349,18 @@ strings can still cost a linear comparison. With both files selected the check n
 file, marks `Equal` unknown and exits 3. Selecting only the file that spells the comparison keeps its isolated
 proof, and `--package` resolves the shadow the same way it does for a type.
 
+It covers the rest of the universe too. What changes is the value a proof reads, not the cost of initializing a
+global. A package-level `var int = func(n int64) string { return "z" }` hides the predeclared type `int` for the
+whole package, so the `int(1)` of `ops.go`'s `var x, y = int(1), int(2)` calls that function, and the mutable globals
+`x` and `y`, reachable through `var A, B = &x, &y`, hold `string` rather than `int`. `func Eq() bool { return x == y }`
+then compares two strings, which can cost a linear scan. A `var len = func(s string) string { return s }` hides the
+function `len` the same way, `const iota = "abc"` hides the counter a `const k = iota` reads, and `var nil *any`
+hides the universe's zero value, so a generic call such as `pick(nil, 1)` infers a different type in the package than
+in the selected file. Any package-level declaration form hides a name: a variable, constant, type definition or plain
+function, never a method, field or local. Each clause names the kind the declaration hides — a predeclared type, a
+predeclared Boolean constant, a predeclared constant, a predeclared zero value or a predeclared function — and the
+same selection, package and exemption rules apply.
+
 [Package analysis](cli.md#package-analysis) checks active sources in the directory together. Only selected active
 declarations count toward the budget and exemptions apply to those declarations. A type error in a context file
 still prevents a pass, and with no budget the same flag gives an inventory from the shared type information.

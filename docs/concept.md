@@ -364,6 +364,30 @@ struct that only mentions a separately faulty type name in one field, since the 
 problem in that struct itself. A fault reported inside the struct spec still suppresses its space.
 The audit stays unchecked and the decision stays **Hold** until the corrected revision is audited.
 
+A further reproduction on `5432db6` found the selected-file guard tracking type declarations that hide a
+predeclared type and, in every declaration form, declarations that hide one of the two Boolean constants,
+and reading nothing else of the universe. Three more pairs compose the defect, and each is valid Go: `ops.go`
+holds `var x, y = int(1), int(2)` with `func Eq() bool { return x == y }` and `names.go` holds the
+package-level `var int = func(n int64) string { return "z" }`; `var x, y = len("a"), len("b")` reads a
+function a sibling replaces with `var len = func(s string) string { return s }`; and `const k = iota` reads
+a counter a sibling replaces with `const iota = "abc"`. Each pair keeps `var A, B = &x, &y`, so the mutable
+globals take the type the sibling gives them and `Eq` no longer compares what the isolated proof read.
+The guard now records a package-level declaration of any predeclared name — a variable, constant, type
+definition or plain function, never a method or field — and every use that reaches it through the universe
+objects the checker resolved, carried through same-file variables, constants and functions alike. Each clause
+names the kind it hides. A local shadow still stays inside its own scope. Selecting a single file keeps its
+isolated proof, and `--package` resolves the shadow as it does for a type. The audit stays unchecked and the
+decision stays **Hold** until the corrected revision is audited.
+
+A review of that guard found one more valid pass, because the universe's zero value was still not recorded.
+`ops.go` holds `func pick[T any](a *T, v T) T {return v}` with `var x, y = pick(nil, 1), pick(nil, 2)`,
+`var A, B = &x, &y` and `func Eq() bool {return x == y}`, which passes on the selected file because the
+argument is that zero value and `pick` infers `int`; `names.go` holds `var nil *any`, so in the package the
+same call infers `any` and `Eq` can compare two dynamic strings. The guard now records a package-level
+declaration of the zero value as well and names it a predeclared zero value, while the helper's exclusion,
+the unrelated bounds and any proven violation keep their precedence. The audit stays unchecked and the
+decision stays **Hold** until the corrected revision is audited.
+
 #### Candidate preparation and release notes
 
 Independently, from a clean export of `17a2fef` with Go 1.27.4, the versioned binary was

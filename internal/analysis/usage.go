@@ -12,6 +12,10 @@ import (
 // FileUsage records package-level shadows and predeclared-name dependencies
 // without retaining the syntax tree. Declarations uses the same indices as
 // Report.Results. Only function and method entries carry dependencies.
+//
+// A shadow is a package-level declaration that hides a predeclared type,
+// constant, function or the zero value nil, which the whole package then reads
+// as its own declaration.
 type FileUsage struct {
 	Package      string
 	Shadows      []ShadowedType
@@ -19,14 +23,15 @@ type FileUsage struct {
 }
 
 // ShadowedType locates a package-level declaration that hides a predeclared
-// type or Boolean constant name.
+// name.
 type ShadowedType struct {
 	Name string
 	Line int
 }
 
-// DeclarationUsage lists the predeclared types and Boolean constants reached
-// directly or through same-file declarations. Names are unique and sorted.
+// DeclarationUsage lists the predeclared names reached directly or through
+// same-file declarations: types, constants, functions and the zero value nil.
+// Names are unique and sorted.
 type DeclarationUsage struct {
 	Universe []string
 }
@@ -96,16 +101,25 @@ func (u *propagation) indexOwners(a *analyzer, parsed *ast.File) {
 		switch node := decl.(type) {
 		case *ast.FuncDecl:
 			u.owner(node, a.evidence.defs[node.Name])
-			if node.Recv == nil && PredeclaredBoolean(node.Name.Name) {
-				u.shadows = append(u.shadows, ShadowedType{
-					Name: node.Name.Name,
-					Line: physicalLine(a, node),
-				})
+			if node.Recv == nil {
+				u.noteShadow(a, node.Name.Name, node)
 			}
 		case *ast.GenDecl:
 			u.indexSpecs(a, node)
 		}
 	}
+}
+
+// A declaration of a predeclared name replaces the universe's object with the
+// package's own for the whole package, however the declaration is spelled.
+func (u *propagation) noteShadow(a *analyzer, name string, node ast.Node) {
+	if Predeclared(name) == NotPredeclared {
+		return
+	}
+	u.shadows = append(u.shadows, ShadowedType{
+		Name: name,
+		Line: physicalLine(a, node),
+	})
 }
 
 // In a const group an omitted expression list repeats the last explicit
@@ -116,12 +130,7 @@ func (u *propagation) indexSpecs(a *analyzer, decl *ast.GenDecl) {
 		switch spec := spec.(type) {
 		case *ast.TypeSpec:
 			u.owner(spec, a.evidence.defs[spec.Name])
-			if universeTypeName(spec.Name.Name) != nil || PredeclaredBoolean(spec.Name.Name) {
-				u.shadows = append(u.shadows, ShadowedType{
-					Name: spec.Name.Name,
-					Line: physicalLine(a, spec),
-				})
-			}
+			u.noteShadow(a, spec.Name.Name, spec)
 		case *ast.ValueSpec:
 			owner := spec
 			if decl.Tok == token.CONST && len(spec.Values) == 0 && explicit != nil {
@@ -131,12 +140,7 @@ func (u *propagation) indexSpecs(a *analyzer, decl *ast.GenDecl) {
 			}
 			for _, name := range spec.Names {
 				u.owner(owner, a.evidence.defs[name])
-				if PredeclaredBoolean(name.Name) {
-					u.shadows = append(u.shadows, ShadowedType{
-						Name: name.Name,
-						Line: physicalLine(a, spec),
-					})
-				}
+				u.noteShadow(a, name.Name, spec)
 			}
 		}
 	}
@@ -159,7 +163,7 @@ func (u *propagation) owner(node ast.Node, object types.Object) {
 }
 
 // Use resolved objects so a local, parameter or member name cannot masquerade
-// as a predeclared type or Boolean constant.
+// as any predeclared name.
 func (u *propagation) gatherReferences(a *analyzer) {
 	for _, owner := range u.order {
 		direct := u.direct[owner]
@@ -181,12 +185,8 @@ func (u *propagation) reference(object types.Object, direct *ownerUsage) {
 	if object == nil {
 		return
 	}
-	if typeName, ok := object.(*types.TypeName); ok && types.Universe.Lookup(typeName.Name()) == typeName {
-		direct.universe = append(direct.universe, typeName.Name())
-		return
-	}
-	if universeBoolean(object.Name()) == object {
-		direct.universe = append(direct.universe, object.Name())
+	if name := universeName(object); name != "" {
+		direct.universe = append(direct.universe, name)
 		return
 	}
 	if dependency := u.owners[object]; dependency != nil {
@@ -239,30 +239,57 @@ func physicalLine(a *analyzer, node ast.Node) int {
 	return 0
 }
 
-func universeTypeName(name string) *types.TypeName {
-	typeName, ok := types.Universe.Lookup(name).(*types.TypeName)
-	if !ok {
-		return nil
+// universeName returns name when object is the universe block's own object of
+// that name, so a local, parameter, member or field of the same spelling cannot
+// masquerade as a predeclared name. Every kind of universe object can be hidden,
+// the zero value nil included, so one lookup of the resolved object's name
+// answers the reference instead of classifying the spelling.
+func universeName(object types.Object) string {
+	name := object.Name()
+	if types.Universe.Lookup(name) != object {
+		return ""
 	}
-	return typeName
+	return name
 }
 
-// Only the two predeclared Boolean constants carry the values a Boolean proof
-// reads, so a package-level declaration of either hides one. Match the universe's
-// own objects rather than the spelling.
-func universeBoolean(name string) *types.Const {
-	if name != "true" && name != "false" {
-		return nil
-	}
-	constant, ok := types.Universe.Lookup(name).(*types.Const)
-	if !ok {
-		return nil
-	}
-	return constant
-}
+// PredeclaredKind names the category of a predeclared identifier, following the
+// grouping the Go specification uses for them.
+type PredeclaredKind int
 
-// PredeclaredBoolean reports whether a package-level declaration of name hides
-// one of the two predeclared Boolean constants.
-func PredeclaredBoolean(name string) bool {
-	return universeBoolean(name) != nil
+const (
+	// NotPredeclared is the kind of every name the universe block does not declare.
+	NotPredeclared PredeclaredKind = iota
+	// PredeclaredType is a universe type such as int, string or error.
+	PredeclaredType
+	// PredeclaredBoolean is one of the two universe Boolean constants true and false.
+	PredeclaredBoolean
+	// PredeclaredConstant is the remaining universe constant, iota.
+	PredeclaredConstant
+	// PredeclaredNil is the universe's zero value, which the Go specification
+	// lists apart from its types, constants and functions.
+	PredeclaredNil
+	// PredeclaredFunction is a universe function such as len, cap or make.
+	PredeclaredFunction
+)
+
+// Predeclared reports the kind of the universe object named name. It matches the
+// universe's own declaration of the name, not the spelling of a local one. A
+// package-level declaration reads its kind to decide whether it hides anything
+// and diagnostics read it to name what is hidden; a reference is matched by
+// object identity instead.
+func Predeclared(name string) PredeclaredKind {
+	switch object := types.Universe.Lookup(name).(type) {
+	case *types.TypeName:
+		return PredeclaredType
+	case *types.Const:
+		if object.Name() == "true" || object.Name() == "false" {
+			return PredeclaredBoolean
+		}
+		return PredeclaredConstant
+	case *types.Nil:
+		return PredeclaredNil
+	case *types.Builtin:
+		return PredeclaredFunction
+	}
+	return NotPredeclared
 }

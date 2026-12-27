@@ -40,6 +40,77 @@ func Join(a,b int) int { return a+b }
 	t.Fatal("missing Join")
 }
 
+// The universe declares four kinds of name a package-level declaration can hide:
+// a type, a Boolean constant, a counter and a function, plus the zero value nil,
+// which the specification lists apart from the other three.
+func TestUsagePredeclaredKinds(t *testing.T) {
+	for name, want := range map[string]analysis.PredeclaredKind{
+		"bool":   analysis.PredeclaredType,
+		"int":    analysis.PredeclaredType,
+		"string": analysis.PredeclaredType,
+		"error":  analysis.PredeclaredType,
+		"any":    analysis.PredeclaredType,
+		"true":   analysis.PredeclaredBoolean,
+		"false":  analysis.PredeclaredBoolean,
+		// iota is a counter, not a Boolean constant.
+		"iota": analysis.PredeclaredConstant,
+		// nil is the universe's zero value, not a constant or a function.
+		"nil":  analysis.PredeclaredNil,
+		"len":  analysis.PredeclaredFunction,
+		"cap":  analysis.PredeclaredFunction,
+		"make": analysis.PredeclaredFunction,
+		"min":  analysis.PredeclaredFunction,
+		"Bool": analysis.NotPredeclared,
+		"":     analysis.NotPredeclared,
+	} {
+		if got := analysis.Predeclared(name); got != want {
+			t.Errorf("Predeclared(%q) = %d, want %d", name, got, want)
+		}
+	}
+}
+
+// Every package-level declaration form that hides a predeclared type, constant,
+// function or the zero value nil is a shadow, and every form that cannot reach
+// package scope is not.
+func TestUsagePredeclaredShadows(t *testing.T) {
+	const pre = "package demo\n"
+	for _, tt := range []struct {
+		name string
+		src  string
+		want []analysis.ShadowedType
+	}{
+		{"VarType", pre + "var int = func(n int64) string { return \"z\" }\n",
+			[]analysis.ShadowedType{{Name: "int", Line: 2}}},
+		{"VarBuiltin", pre + "var len = func(s string) string { return s }\n",
+			[]analysis.ShadowedType{{Name: "len", Line: 2}}},
+		{"ConstConstant", pre + "const iota = \"abc\"\n",
+			[]analysis.ShadowedType{{Name: "iota", Line: 2}}},
+		{"FuncType", pre + "func int() int64 { return 0 }\n",
+			[]analysis.ShadowedType{{Name: "int", Line: 2}}},
+		{"FuncBuiltin", pre + "func len(s string) int { return 0 }\n",
+			[]analysis.ShadowedType{{Name: "len", Line: 2}}},
+		{"Group", pre + "var (\n//line imaginary.go:700\n\tlen, cap = 1, 2\n)\n",
+			[]analysis.ShadowedType{{Name: "len", Line: 4}, {Name: "cap", Line: 4}}},
+		// A package-level nil hides the universe's zero value like any other name.
+		{"VarNil", pre + "var nil *any\n",
+			[]analysis.ShadowedType{{Name: "nil", Line: 2}}},
+		{"Unrelated", pre + "var lenna = 1\nfunc Length(s string) int { return len(s) }\n", nil},
+		{"Method", pre + "type box struct{}\nfunc (box) len() int { return 0 }\n", nil},
+		{"Field", pre + "type box struct{ len int }\n", nil},
+		{"Local", pre + "func Other(s string) int { var len = 1; return len }\n", nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, usage, err := analysis.AnalyzeWithUsage(discoverSource(t, tt.src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(usage.Shadows) != len(tt.want) || !slices.Equal(usage.Shadows, tt.want) {
+				t.Fatalf("shadows in %q: got %v, want %v", tt.src, usage.Shadows, tt.want)
+			}
+		})
+	}
+}
+
 // Every package-level declaration form that hides a predeclared Boolean constant
 // is a shadow, and every form that cannot reach package scope is not.
 func TestUsageBooleanConstantShadows(t *testing.T) {
@@ -60,7 +131,11 @@ func TestUsageBooleanConstantShadows(t *testing.T) {
 		{"Method", pre + "type other struct{}\nfunc (other) true() string { return \"y\" }\n", nil},
 		{"Field", pre + "type box struct{ true string }\nfunc (b box) Get() string { return b.true }\n", nil},
 		{"Local", pre + "func Other() string { var true = \"y\"; return true }\n", nil},
-		{"Iota", pre + "const iota = 1\nconst other = iota\n", nil},
+		// A package-level iota hides the universe counter, which is its own kind and
+		// never hides one of the two Boolean constants.
+		{"Iota", pre + "const iota = 1\nconst other = iota\n",
+			[]analysis.ShadowedType{{Name: "iota", Line: 2}}},
+		{"LocalIota", pre + "func Other() int { const iota = 1; return iota }\n", nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			_, usage, err := analysis.AnalyzeWithUsage(discoverSource(t, tt.src))
@@ -75,7 +150,8 @@ func TestUsageBooleanConstantShadows(t *testing.T) {
 }
 
 // A reference counts only when the checker resolved it to the universe's own
-// Boolean constant, and the use travels through same-file declarations.
+// Boolean constant, and the use travels through same-file declarations. The
+// constant Zero reads the universe counter, which is a different kind.
 func TestUsageTracksBooleanConstantUses(t *testing.T) {
 	const src = `package demo
 func Equal() bool {return true == false}
@@ -106,7 +182,84 @@ func Member(o other) bool {return o.Flag()}
 	want := map[string][]string{
 		"Equal": {"bool", "false", "true"}, "Chain": {"bool", "true"}, "Chain2": {"bool", "true"},
 		"Parameter": {"bool", "string"}, "Field": {"bool", "string"}, "Local": {"bool"},
-		"Flag": {"bool", "false"}, "Member": {"bool", "false"}, "Stable": {"bool"},
+		"Flag": {"bool", "false"}, "Member": {"bool", "false"}, "Stable": {"bool", "iota"},
+	}
+	if len(usage.Shadows) != 0 {
+		t.Errorf("unexpected shadows %v", usage.Shadows)
+	}
+	for i, result := range report.Results {
+		if result.Kind != analysis.TargetFunction {
+			continue
+		}
+		name := result.Name
+		expected, ok := want[name]
+		if !ok {
+			t.Errorf("unexpected declaration %s", name)
+			continue
+		}
+		if got := usage.Declarations[i].Universe; !slices.Equal(got, expected) {
+			t.Errorf("%s: got %v, want %v", name, got, expected)
+		}
+		delete(want, name)
+	}
+	if len(want) != 0 {
+		t.Errorf("missing declarations %v", want)
+	}
+}
+
+// The uses a package-level shadow can invalidate are not only Boolean constants:
+// an inferred type read from a universe type, a call of a universe function, a
+// value read from the universe counter and the zero value a generic argument
+// spells all travel the same way. A local or parameter of the same spelling does
+// not, because the checker resolves it to its own object.
+func TestUsageTracksPredeclaredUses(t *testing.T) {
+	const src = `package demo
+var x, y = int(1), int(2)
+var A, B = &x, &y
+func Eq() bool { return x == y }
+var text, other = "ab", "abc"
+func Lengths() bool { return len(text) == len(other) }
+func Direct() bool { return len(text) == 2 }
+func Via() int { return Sized() }
+func Sized() int { return len(text) }
+func Sum() int { return x + y }
+const Counter = iota
+func Count() int { return Counter }
+func Parameter(len, int string) bool { return len == int }
+func Field(s struct{ len int }) bool { return s.len == 0 }
+func Local() int { const len = 1; var x = len; return x }
+func IntLocal() bool { const int = 1; return int == 1 }
+func pick[T any](a *T, v T) T {return v}
+var first, second = pick(nil, 1), pick(nil, 2)
+var C, D = &first, &second
+func ZeroEq() bool { return first == second }
+var pointer *int = nil
+func Zero() bool { return pointer == nil }
+func NilParameter(nil *int, other *int) bool { return nil == other }
+func NilLocal() bool { nil := 1; return nil == 1 }
+`
+	file := discoverSource(t, src)
+	plain, err := analysis.Analyze(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, usage, err := analysis.AnalyzeWithUsage(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(report, plain) {
+		t.Fatal("collecting predeclared uses changed the analysis report")
+	}
+	want := map[string][]string{
+		"Eq": {"bool", "int"}, "Lengths": {"bool", "len"}, "Direct": {"bool", "len"},
+		"Via": {"int", "len"}, "Sized": {"int", "len"}, "Sum": {"int"},
+		"Count": {"int", "iota"}, "Parameter": {"bool", "string"},
+		// The field named len is not a universe function, but its own type int is.
+		"Field": {"bool", "int"}, "Local": {"int"}, "IntLocal": {"bool"},
+		// The zero value travels from the generic argument to the variables it
+		// infers, and the parameter and local named nil stay their own objects.
+		"pick": {"any"}, "ZeroEq": {"any", "bool", "nil"}, "Zero": {"bool", "int", "nil"},
+		"NilParameter": {"bool", "int"}, "NilLocal": {"bool"},
 	}
 	if len(usage.Shadows) != 0 {
 		t.Errorf("unexpected shadows %v", usage.Shadows)
