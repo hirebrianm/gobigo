@@ -55,6 +55,34 @@ Overlapping selections yield one sorted, deduplicated list of absolute physical 
 Diagnostics follow target order, and a notice describes a policy skip without failing the
 run.
 
+On a file system that accepts more than one spelling for one directory entry — case or
+Unicode-normalization variants, as macOS does — selection maps every resolved component to
+the stored spelling of the entry it denotes, so one entry is selected once however the
+target spelled it. The exact directory-entry spelling takes precedence; an alternate
+spelling is remapped only on file-system identity evidence, never by a platform assumption.
+Distinct entries stay distinct and separately selectable, and no file is deduplicated by
+inode. Remapping runs after the traversal and symbolic-link checks, so a refused traversal
+is never rescued, and before a path becomes a selection key, so duplicates, directory
+grouping and the loader agree on one name.
+
+Where the file system cannot settle a spelling, selection refuses instead of guessing. A
+spelling matching several entries at once names no entry the file system can single out.
+So does a directory that was read and holds no such spelling while its entries cannot prove
+which one it denotes: passing that spelling on unconfirmed lets a package-mode run skip the
+file it names as though it were not in the package. A directory whose entries cannot be
+read keeps the validated spelling rather than a guessed one, so ordinary paths beneath it
+select normally. Two spellings of that one directory, however high above the selected files
+they differ, or of one file under one such parent, would split it in two — repeating
+findings, hiding siblings from the guards that group them, and stating one declaration
+twice — so selecting both is refused too, decided on the identity of the entries themselves.
+A file collision is scoped to one parent, because distinct parents hold distinct directory
+entries; under a single unlistable parent the evidence cannot tell one entry spelled twice
+from two hard-linked siblings, so that refusal is conservative and stays so. Every refusal
+is reported as a selection failure against the target that selected each dropped path, at
+that target's argument position, and the path stays out of the selection, which is the whole
+scope the write commands may modify. An identity scan that could not read every entry is
+not proof and never remaps.
+
 Selection includes tests and files excluded by build constraints. It needs no module, no
 repository and no `go list`. Automatic discovery skips hidden and underscore-prefixed
 entries, `vendor` and `testdata` directories, generated files and nested modules. A caller

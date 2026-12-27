@@ -31,6 +31,26 @@
 // link it refused to follow, or an explicitly selected generated file, which is
 // selected and reported, not skipped.
 //
+// On a file system that accepts more than one spelling for the same directory
+// entry — case or Unicode-normalization variants, as macOS does — every
+// selected component carries the stored spelling of the entry it denotes, so
+// one entry is selected once however the target spelled it. The mapping asks
+// the file system, never the platform: the exact directory-entry spelling takes
+// precedence, and an alternate spelling is remapped only on file-system
+// identity evidence. Distinct entries stay distinct and separately selectable,
+// and no file is deduplicated by inode.
+//
+// Where the file system cannot settle a spelling, selection refuses rather than
+// guesses: a spelling matching several entries at once, and a directory that
+// was read and holds no such spelling without proving which entry it denotes,
+// are reported and select nothing, while their exact names stay selectable. A
+// directory that cannot be read at all keeps the validated spelling, so
+// ordinary paths beneath it select normally. But two spellings of one directory,
+// at any depth, or of one file under one parent, would split it in two —
+// repeating findings and hiding siblings from the guards that group them — so
+// selecting both is refused too. A refusal is reported as a failure and the
+// path stays out of the selection.
+//
 // Path policy (the paths package states it in full): every selected path is a
 // physical path, and a path that reaches its final component through a
 // symbolic link is reported and skipped rather than silently canonicalized.
@@ -175,16 +195,19 @@ func Select(base string, args []string) (Result, error) {
 	}
 
 	s := &selection{
-		base:    base,
-		seen:    make(map[string]bool),
-		pending: make([]pendingTarget, 0, len(args)),
+		base:          base,
+		owner:         make(map[string]ownership),
+		pending:       make([]pendingTarget, 0, len(args)),
+		listings:      make(map[string]directoryListing),
+		identityCache: make(map[string]identitySet),
+		unconfirmed:   make(map[string]bool),
 	}
 
 	// First pass: classify explicit (non-pattern) targets. Explicit file
 	// targets are added immediately so that explicitly selected generated
 	// files take precedence over their exclusion from automatic discovery.
 	for i, arg := range args {
-		s.order = i
+		s.target, s.order = arg, i
 		pending, kind, message := classify(arg)
 		switch kind {
 		case kindDirectory:
@@ -201,9 +224,13 @@ func Select(base string, args []string) (Result, error) {
 	// generated, hidden, and underscore-prefixed files, so explicitly selected
 	// files are preserved without conflict.
 	for _, p := range s.pending {
-		s.order = p.order
+		s.target, s.order = p.target, p.order
 		s.expand(p)
 	}
+
+	// Spellings no listing could confirm are reconciled before the results are
+	// ordered.
+	s.refuseUnconfirmedSpellings()
 
 	sort.Strings(s.res.Files)
 	sort.SliceStable(s.res.Diagnostics, func(i, j int) bool {
@@ -238,16 +265,46 @@ type pendingTarget struct {
 	order int
 }
 
+// ownership records the target that selected a path, as the caller wrote it,
+// and its position in the argument list.
+type ownership struct {
+	target string
+	order  int
+}
+
 // selection carries the mutable state of one Select call.
 type selection struct {
 	// base is the resolution base exactly as the caller specified it.
-	base    string
-	res     Result
-	seen    map[string]bool
+	base string
+	res  Result
+	// owner records, per selected path, the target that selected it. Its
+	// presence is the deduplication record: a path is selected at most once.
+	owner map[string]ownership
+	// target and order are the target as the caller wrote it that is being
+	// processed and its position in the argument list. Both tag the diagnostics
+	// of the target being resolved and the paths it selects.
+	target  string
+	order   int
 	pending []pendingTarget
-	// order is the position in the argument list of the target currently
-	// being processed, used to tag its diagnostics.
-	order int
+	// listings caches one directory reading per selection, keyed by the
+	// directory whose entries were read. A failed reading is cached too, so a
+	// path whose ancestor cannot be listed keeps its validated spelling without
+	// repeating the read.
+	listings map[string]directoryListing
+	// identityCache holds the stat information of one directory's entries,
+	// gathered at most once and only for a directory that has an alternate
+	// spelling to settle.
+	identityCache map[string]identitySet
+	// unconfirmed records the path components no directory listing confirmed,
+	// because the directory holding them could not be read.
+	unconfirmed map[string]bool
+}
+
+// directoryListing is one cached reading of a directory, and whether it
+// succeeded.
+type directoryListing struct {
+	entries []fs.DirEntry
+	ok      bool
 }
 
 // classify determines what a target argument denotes, returning the pending
@@ -305,6 +362,13 @@ func (s *selection) resolveFile(arg string) {
 		s.diagnosePath(arg, err)
 		return
 	}
+	// The traversal has validated every component and the symbolic-link policy
+	// is settled; the stored spellings are established here, before the path
+	// becomes a selection key.
+	physical, state := s.normalize(physical)
+	if s.refuseSpelling(arg, physical, state) {
+		return
+	}
 
 	info, err := os.Lstat(physical)
 	if err != nil {
@@ -350,6 +414,12 @@ func (s *selection) expand(p pendingTarget) {
 	// before any scanning begins.
 	if p.recursive && anchor == string(filepath.Separator) {
 		s.diagnose(p.target, anchor, "recursive selection is not permitted at the filesystem root")
+		return
+	}
+	// The anchor's stored spelling is established before discovery, so every
+	// path scan builds from it carries the file system's own names.
+	anchor, state := s.normalize(anchor)
+	if s.refuseSpelling(p.target, anchor, state) {
 		return
 	}
 
@@ -430,20 +500,335 @@ func eligible(e fs.DirEntry) bool {
 	return e.Type().IsRegular() && filepath.Ext(e.Name()) == ".go" && !isExcludedName(e.Name())
 }
 
-// add records a selected file, deduplicating by absolute physical path.
+// add records a selected file, deduplicating by absolute physical path, and
+// keeps the target that selected it so a later refusal can be reported against
+// the argument that asked for it.
 func (s *selection) add(path string) {
-	if s.seen[path] {
+	if _, ok := s.owner[path]; ok {
 		return
 	}
-	s.seen[path] = true
+	s.owner[path] = ownership{target: s.target, order: s.order}
 	s.res.Files = append(s.res.Files, path)
+}
+
+// nameState is what the file system proved about one path component. The values
+// run from settled to refused, so a path carries the state of its least settled
+// component.
+type nameState int
+
+const (
+	// nameStored is the exact directory-entry spelling, or an alternate
+	// spelling the listing proved to denote one of its entries.
+	nameStored nameState = iota
+	// nameUnconfirmed had no listing at all, because the directory holding it
+	// could not be read, so the validated spelling is kept and recorded for
+	// later reconciliation.
+	nameUnconfirmed
+	// nameUnsettled: the directory was read, holds no entry with this spelling,
+	// and the entries cannot prove which one it denotes.
+	nameUnsettled
+	// nameAmbiguous matched several entries at once, so the file system cannot
+	// say which entry the spelling denotes.
+	nameAmbiguous
+)
+
+// normalize maps every component of a resolved absolute path to the stored
+// spelling of the directory entry it denotes, so spellings the file system
+// accepts for one entry converge on one deterministic path. It reports the
+// state of the least settled component, so a component below an unreadable
+// parent cannot pass as confirmed while its parent's spelling is still in
+// question. Remapping asks the file system through its own directory entries and
+// stat identity, never the platform, and the exact spelling always takes
+// precedence; a component whose directory could not be read keeps the validated
+// spelling and is recorded, and one the listing cannot place is refused by the
+// caller. Discovery builds paths from directory entries already, so only
+// explicitly resolved targets and directory anchors need this.
+func (s *selection) normalize(path string) (string, nameState) {
+	dir := filepath.Dir(path)
+	if dir == path {
+		// A root: the separator names no entry, so it carries no alternate
+		// spelling.
+		return path, nameStored
+	}
+	base := filepath.Base(path)
+	parent, state := s.normalize(dir)
+	stored, own := s.storedName(parent, base)
+	spelling := base
+	if own == nameStored {
+		spelling = stored
+	}
+	spelling = filepath.Join(parent, spelling)
+	if own == nameUnconfirmed {
+		s.unconfirmed[spelling] = true
+	}
+	if own > state {
+		state = own
+	}
+	return spelling, state
+}
+
+// storedName returns the stored spelling of the directory entry that name
+// denotes inside dir, and what the listing proved about it. The exact spelling
+// wins without any further file-system access. An alternate spelling is proved
+// only by identity: the component's own stat information must match exactly one
+// listed entry, so a case-sensitive file system with distinct entries never
+// conflates them. A directory that could not be read settles nothing and the
+// validated spelling is kept for the caller to reconcile later; a directory that
+// was read and holds no such spelling proves nothing either, so the spelling is
+// refused rather than passed on as though it had been confirmed.
+func (s *selection) storedName(dir, name string) (string, nameState) {
+	entries, ok := s.listing(dir)
+	if !ok {
+		return "", nameUnconfirmed
+	}
+	// os.ReadDir returns the entries sorted by name, so the exact spelling is
+	// found by bisection instead of a scan of the whole listing.
+	if i := sort.Search(len(entries), func(i int) bool { return entries[i].Name() >= name }); i < len(entries) &&
+		entries[i].Name() == name {
+		return name, nameStored
+	}
+	given, err := os.Lstat(filepath.Join(dir, name))
+	if err != nil {
+		// The listing holds no such spelling and the file system will not stat
+		// one either: the caller reports the target as it stands.
+		return "", nameUnconfirmed
+	}
+	infos, complete := s.identities(dir)
+	var stored string
+	matches := 0
+	for _, info := range infos {
+		if !os.SameFile(given, info) {
+			continue
+		}
+		matches++
+		if matches > 1 {
+			// Hard-linked siblings share one object: the file system cannot
+			// say which entry was meant.
+			return "", nameAmbiguous
+		}
+		stored = info.Name()
+	}
+	if !complete || matches != 1 {
+		// No entry is proved, whether the scan missed one or none matched: the
+		// caller refuses rather than pass the spelling on unconfirmed.
+		return "", nameUnsettled
+	}
+	return stored, nameStored
+}
+
+// identitySet is the stat information of one directory's entries, and whether
+// every entry could be examined.
+type identitySet struct {
+	infos    []fs.FileInfo
+	complete bool
+}
+
+// identities returns the stat information of every entry of dir, gathered at
+// most once per selection. The bool result reports whether every entry could be
+// examined: a gap in the evidence is not proof.
+func (s *selection) identities(dir string) ([]fs.FileInfo, bool) {
+	if set, ok := s.identityCache[dir]; ok {
+		return set.infos, set.complete
+	}
+	entries, ok := s.listing(dir)
+	if !ok {
+		return nil, false
+	}
+	set := identitySet{infos: make([]fs.FileInfo, 0, len(entries)), complete: true}
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err != nil {
+			set.complete = false
+			break
+		}
+		set.infos = append(set.infos, info)
+	}
+	s.identityCache[dir] = set
+	return set.infos, set.complete
+}
+
+// refuseUnconfirmedSpellings drops the selected paths that conflict with another
+// spelling of the same entry, when no listing confirmed either.
+//
+// Such an entry is still reachable and the entries below it still carry their
+// stored names; what cannot be checked is the entry's own name. Two spellings of
+// one directory split it in two — findings repeat, and a file-mode guard looks
+// for a shadowing sibling in a directory the selection never grouped, which can
+// turn a withheld proof into a false pass — and two spellings of one file state
+// its declarations twice. Identity is the only admissible evidence and is asked
+// of the entries themselves, so distinct entries on a case-sensitive file system
+// never conflict. Where one entry really does carry two spellings, every
+// selected path under both is refused with a selection error, so nothing is
+// written to a target whose entry cannot be named and no report claims a verdict
+// for it. A spelling no selected path depends on splits nothing and is left
+// alone.
+func (s *selection) refuseUnconfirmedSpellings() {
+	if len(s.unconfirmed) == 0 {
+		// Every spelling the selection used came from a directory that could be
+		// read, so there is nothing to reconcile.
+		return
+	}
+	for _, group := range s.spellingGroups() {
+		if len(group.paths) < 2 {
+			// One spelling of one entry cannot conflict with itself.
+			continue
+		}
+		// The spellings are named in a fixed order, so the diagnostic reads the
+		// same however the targets were given.
+		names := make([]string, len(group.paths))
+		for i, path := range group.paths {
+			names[i] = filepath.Base(path)
+		}
+		kind, effect := "directory", "split it into two"
+		if !group.info.IsDir() {
+			kind, effect = "file", "state it twice"
+		}
+		message := fmt.Sprintf(
+			"cannot confirm the stored spelling of this %s: %s may name one %s, and selecting the spellings together "+
+				"would %s; select it from one spelling, or under a directory that can be listed",
+			kind, strings.Join(names, ", "), kind, effect)
+		for _, file := range s.res.Files {
+			own, ok := s.owner[file]
+			if !ok || !s.beneathAny(file, group.paths) {
+				continue
+			}
+			// The refusal is reported against the target that selected the file,
+			// at that target's argument position, so interleaved failures keep
+			// the order the targets were given in.
+			s.diagnoseAt(own.target, own.order, file, message)
+			delete(s.owner, file)
+		}
+	}
+	kept := s.res.Files[:0]
+	for _, file := range s.res.Files {
+		if _, ok := s.owner[file]; ok {
+			kept = append(kept, file)
+		}
+	}
+	s.res.Files = kept
+}
+
+// spellingGroups groups the unconfirmed spellings the selection depends on by
+// the file-system object they denote, in a fixed order. Candidates are collected
+// by walking each selected path up through its ancestors, so every spelling the
+// selection uses is visited once.
+//
+// A file collision is scoped to one parent: distinct parents hold distinct
+// directory entries, so they cannot be one entry however the objects beneath
+// them relate. Under one parent that cannot be listed, two spellings denoting a
+// single object may be one entry reached twice, or hard-linked siblings that are
+// genuinely two entries, and the evidence cannot tell them apart — so that
+// conservative refusal stands, documented as a limitation rather than resolved by
+// a guess. A directory conflict is scoped to no parent, because a split directory
+// repeats the findings of everything beneath it.
+func (s *selection) spellingGroups() []spellingGroup {
+	seen := make(map[string]bool)
+	var candidates []string
+	for _, file := range s.res.Files {
+		for path := file; !seen[path]; path = filepath.Dir(path) {
+			seen[path] = true
+			if s.unconfirmed[path] {
+				candidates = append(candidates, path)
+			}
+		}
+	}
+	sort.Strings(candidates)
+	var groups []spellingGroup
+	for _, path := range candidates {
+		info, err := os.Lstat(path)
+		if err != nil {
+			// An entry that cannot be examined confirms no identity, so it
+			// conflicts with nothing.
+			continue
+		}
+		parent := filepath.Dir(path)
+		joined := false
+		for i := range groups {
+			if !info.IsDir() && groups[i].parent != parent {
+				continue
+			}
+			if os.SameFile(info, groups[i].info) {
+				groups[i].paths = append(groups[i].paths, path)
+				joined = true
+				break
+			}
+		}
+		if !joined {
+			groups = append(groups, spellingGroup{info: info, parent: parent, paths: []string{path}})
+		}
+	}
+	return groups
+}
+
+// beneathAny reports whether path is one of the entries or sits beneath one of
+// them, at any depth.
+func (s *selection) beneathAny(path string, entries []string) bool {
+	for _, entry := range entries {
+		if path == entry || strings.HasPrefix(path, entry+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
+// spellingGroup is one file-system object among the candidate spellings, its
+// parent directory, and the paths that proved it.
+type spellingGroup struct {
+	info   fs.FileInfo
+	parent string
+	paths  []string
+}
+
+// listing returns the entries of dir, reading the directory at most once per
+// selection. The bool result reports whether the reading succeeded.
+func (s *selection) listing(dir string) ([]fs.DirEntry, bool) {
+	if listing, ok := s.listings[dir]; ok {
+		return listing.entries, listing.ok
+	}
+	entries, err := os.ReadDir(dir)
+	listing := directoryListing{ok: err == nil}
+	if err == nil {
+		listing.entries = entries
+	}
+	s.listings[dir] = listing
+	return listing.entries, listing.ok
 }
 
 // diagnose records one per-target diagnostic, tagged with the position of the
 // target it concerns so the reported order can be restored.
 func (s *selection) diagnose(target, path, message string) {
+	s.diagnoseAt(target, s.order, path, message)
+}
+
+// diagnoseAt records one diagnostic tagged with an explicit argument position,
+// for a report produced after the target being processed has changed, such as a
+// refusal of a path an earlier target selected.
+func (s *selection) diagnoseAt(target string, order int, path, message string) {
 	s.res.Diagnostics = append(s.res.Diagnostics,
-		Diagnostic{Target: target, Path: path, Message: message, order: s.order})
+		Diagnostic{Target: target, Path: path, Message: message, order: order})
+}
+
+// refuseSpelling reports whether the file system could not settle the spelling
+// of one component of an already-resolved path, having reported and dropped it.
+// The entries below an unreadable directory are not settled here; they are
+// reconciled once every target is resolved. The two refusals below denote
+// nothing the file system can name, so neither may be passed on: naming any one
+// of several entries sharing one object would silently drop the rest, and
+// passing an unplaceable spelling on would let a package-mode run read the
+// directory's own listing, find no such file, and skip a target the user named
+// as though it were not part of the package.
+func (s *selection) refuseSpelling(target, path string, state nameState) bool {
+	switch state {
+	case nameAmbiguous:
+		s.diagnose(target, path, "several entries in this directory are one file: the file system cannot say which one "+
+			"this spelling names, so it is not selected; name the entry exactly as the directory lists it")
+	case nameUnsettled:
+		s.diagnose(target, path, "the directory was read and holds no entry with this spelling, and its entries cannot "+
+			"prove which one this spelling names, so it is not selected; name the entry exactly as the directory lists it")
+	default:
+		return false
+	}
+	return true
 }
 
 // diagnoseNotice records an informational diagnostic: selection did what it was

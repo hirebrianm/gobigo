@@ -55,6 +55,16 @@ For a source command, supply at least one Go file, directory or recursive patter
 Combine targets freely. Overlapping selections process each file once. Paths are
 relative to the current directory. A standalone file needs no module or Git repository.
 Flags and targets can mix until `--`. After it, even a name beginning with a dash is a target.
+A file system that accepts more than one spelling for one directory entry
+selects the stored spelling once, however the target was spelled, and the name
+exactly as the directory lists it always stays selectable. A spelling the file
+system cannot settle fails the run with a selection error and exits 1: a name
+shared by several entries at once, a name the directory listing does not hold
+and its entries cannot place, and two spellings of one directory — at any depth
+— or of one file under one parent that cannot be listed. Where a directory
+cannot be listed the name is kept as validated rather than replaced by a guess.
+A refused path stays out of the selection, which is the whole scope the write
+commands may modify.
 
 Source selection skips symbolic links with a notice. In default file mode, selecting only
 a link exits 0 without a report, except for `check`, which exits 3.

@@ -388,6 +388,19 @@ declaration of the zero value as well and names it a predeclared zero value, whi
 the unrelated bounds and any proven violation keep their precedence. The audit stays unchecked and the
 decision stays **Hold** until the corrected revision is audited.
 
+The candidate audit found a further false pass in physical source selection on file systems that accept
+more than one spelling for one directory entry, such as the macOS default: a target spelled with an
+alternate case selected the entry under the caller's spelling, so overlapping spellings duplicated
+findings, the file-mode guard grouped two spellings of one directory as different directories, and package
+mode skipped an active file whose stored spelling differed. Selection now maps every resolved component to
+the stored spelling of the entry it denotes, on file-system identity evidence rather than a platform
+assumption, and refuses with a selection error where the evidence cannot settle a spelling: a name shared
+by several entries at once, one the directory listing does not hold and its entries cannot place, or two
+spellings of one directory — at any depth — or of one file under one parent that cannot be listed. A
+refused path stays out of the selection and so out of the write scope, while other selected files are
+unaffected. The audit stays unchecked and the decision stays **Hold** until the corrected revision is
+audited.
+
 #### Candidate preparation and release notes
 
 Independently, from a clean export of `17a2fef` with Go 1.27.4, the versioned binary was
