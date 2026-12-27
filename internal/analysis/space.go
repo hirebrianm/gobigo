@@ -383,7 +383,9 @@ func (a *analyzer) fieldGetterSpace(declaration *ast.FuncDecl) (*Space, bool) {
 // receiver of a local, non-generic named struct whose spec the checker accepted. The
 // signature's receiver is the very object the body reads, and the broken-spec indexes
 // are shared across a package selection, so a faulty receiver declaration in a sibling
-// file vetoes the proof too while a faulty unrelated one does not.
+// file vetoes the proof too while a faulty unrelated one does not. The name the
+// receiver spells is read as well as the type it unaliases to, so a faulty alias over a
+// sound struct vetoes the proof too.
 func (a *analyzer) fieldGetterReceiver(declaration *ast.FuncDecl, function *types.Func) (*types.Var, *types.Struct, bool) {
 	if len(declaration.Recv.List) != 1 || len(declaration.Recv.List[0].Names) != 1 ||
 		declaration.Recv.List[0].Names[0].Name == "_" {
@@ -400,11 +402,34 @@ func (a *analyzer) fieldGetterReceiver(declaration *ast.FuncDecl, function *type
 	if named == nil || a.evidence.brokenTypeNames[named.Obj()] {
 		return nil, nil, false
 	}
+	// Unaliasing the receiver erases the name the source wrote, and the type an
+	// alias unaliases to may itself be sound, so the receiver's own syntax is
+	// consulted too: an alias the checker rejected carries its fault to the getter.
+	if a.receiverTypeIsBroken(declaration.Recv.List[0].Type) {
+		return nil, nil, false
+	}
 	structure, ok := named.Underlying().(*types.Struct)
 	if !ok || a.evidence.brokenStructs[structure] {
 		return nil, nil, false
 	}
 	return function.Signature().Recv(), structure, true
+}
+
+// receiverTypeIsBroken reports whether the receiver's own syntax reads a type name the
+// broken-name index reaches. One star is the pointer this rule admits and is
+// transparent, so `*Alias` and `Alias` read the same name; nothing deeper is walked,
+// because the receiver is a name and a pointer to it here.
+func (a *analyzer) receiverTypeIsBroken(expr ast.Expr) bool {
+	expr = ast.Unparen(expr)
+	if star, ok := expr.(*ast.StarExpr); ok {
+		expr = ast.Unparen(star.X)
+	}
+	ident, ok := expr.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	typeName, ok := a.evidence.uses[ident].(*types.TypeName)
+	return ok && a.evidence.brokenTypeNames[typeName]
 }
 
 // directReceiverField matches the returned expression against one direct, named,

@@ -303,6 +303,23 @@ func TestFieldGetterSpaceRefusesABrokenDerivation(t *testing.T) {
 		{"through an alias", "type Data struct{ count int }\n\ntype Base Data\n\ntype Base string\n\ntype Alias = Base\n\ntype R Alias"},
 		{"declared before its base", "type Data struct{ count int }\n\ntype R Base\n\ntype Base Data\n\ntype Base string"},
 		{"a faulty cycle", "type Data struct{ count int }\n\ntype Ping Pong\n\ntype Pong Ping\n\ntype R Ping"},
+		{
+			"an instantiated base",
+			"type Data[T any] struct{ count int }\n\ntype Base[T any] Data[T]\n\n" +
+				"type Base[T any] string\n\ntype R Base[bool]",
+		},
+		{
+			"a duplicate alias",
+			"type Data struct{ count int }\n\ntype R = Data\n\ntype R = string",
+		},
+		{
+			// The receiver's own name is sound and the faulty name hides behind a
+			// slice alias, so neither the receiver's type nor its spelling shows it.
+			"a faulty name behind a slice alias",
+			"type Broken int\n\ntype Broken string\n\n" +
+				"type Names = []Broken\n\ntype V[T any] struct{ count int }\n\n" +
+				"type R V[Names]",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := decl(tc.types, "func (r *R) Read() int { return r.count }")
@@ -319,8 +336,9 @@ func TestFieldGetterSpaceRefusesABrokenDerivation(t *testing.T) {
 
 // TestFieldGetterSpaceKeepsASoundDerivation pins the boundary the graph must not
 // cross: the struct a faulty chain reads stays usable, a getter over it and one over
-// an independently derived type keep their records, and only the names the faulty
-// declaration reaches lose theirs.
+// an independently derived type keep their records, a struct that merely mentions a
+// faulty name in a field stays sound, and only the names the faulty declaration
+// reaches lose theirs.
 func TestFieldGetterSpaceKeepsASoundDerivation(t *testing.T) {
 	src := decl("type Data struct{ count int }",
 		"func (d *Data) Direct() int { return d.count }",
@@ -330,18 +348,30 @@ func TestFieldGetterSpaceKeepsASoundDerivation(t *testing.T) {
 		"func (b *Base) ThroughBase() int { return b.count }",
 		"type Broken Base", "type Broken Base",
 		"type Derived Broken",
-		"func (d *Derived) ThroughBroken() int { return d.count }")
+		"func (d *Derived) ThroughBroken() int { return d.count }",
+		// A struct body is not walked, so a field over a faulty name is no
+		// derivation, and a sound instantiation of the same base keeps its proof.
+		"type Names = []Broken",
+		"type Holder struct{ count int; extra Names }",
+		"func (h *Holder) Unrelated() int { return h.count }",
+		"type Box[T any] struct{ count int }",
+		"type Tainted Box[Names]",
+		"func (t *Tainted) Faulty() int { return t.count }",
+		"type Fresh Box[int]",
+		"func (f *Fresh) Sound() int { return f.count }")
 	report, _ := analyzeSource(t, src)
 	if !report.IllTyped {
 		t.Fatalf("the checker must reject the faulty declaration: %v", report.TypeErrors)
 	}
-	for _, name := range []string{"Direct", "Independently", "ThroughBase"} {
+	for _, name := range []string{"Direct", "Independently", "ThroughBase", "Unrelated", "Sound"} {
 		if space := declarationOf(t, report, name).Space; space == nil {
 			t.Errorf("%s states no space beside a faulty declaration:\n%s", name, dumpResults(report))
 		}
 	}
-	if space := declarationOf(t, report, "ThroughBroken").Space; space != nil {
-		t.Errorf("a getter over a derived receiver states space: %+v", space)
+	for _, name := range []string{"ThroughBroken", "Faulty"} {
+		if space := declarationOf(t, report, name).Space; space != nil {
+			t.Errorf("%s: a getter over a derived receiver states space: %+v", name, space)
+		}
 	}
 }
 
@@ -368,6 +398,36 @@ func TestFieldGetterSpaceSiblingBrokenDerivation(t *testing.T) {
 		}
 		if space := declarationOf(t, report, "OK").Space; space == nil {
 			t.Errorf("%s-%s: OK states no space beside a faulty sibling chain:\n%s",
+				paths[0], paths[1], dumpResults(report))
+		}
+	}
+}
+
+// TestFieldGetterSpaceSiblingBrokenAliasReceiver reads a faulty alias across a package
+// selection: the receivers are written over the rejected alias itself and over a
+// pointer alias of it, while the struct both unalias to stays sound, so the type the
+// receiver resolves to cannot show the fault. Both spellings lose their record and a
+// getter over the sound struct beside them keeps its own.
+func TestFieldGetterSpaceSiblingBrokenAliasReceiver(t *testing.T) {
+	const sound = "type Good struct{ n int }"
+	const alias = "type Alias = Good\n\ntype Alias = string\n\ntype Indirect = *Alias"
+	const use = "func (a *Alias) Read() int { return a.n }" +
+		"\n\nfunc (i Indirect) Via() int { return i.n }" +
+		"\n\nfunc (g *Good) Direct() int { return g.n }"
+	for _, paths := range [][2]string{{"a.go", "z.go"}, {"z.go", "a.go"}} {
+		files, set := syntax.DiscoverTogether([]source.Snapshot{
+			packageInput(paths[0], sound),
+			packageInput(paths[1], alias),
+			packageInput("m.go", use),
+		})
+		report := packageReports(t, files, set)[2]
+		for _, name := range []string{"Read", "Via"} {
+			if space := declarationOf(t, report, name).Space; space != nil {
+				t.Errorf("%s-%s: %s states space over a faulty alias receiver: %+v", paths[0], paths[1], name, space)
+			}
+		}
+		if space := declarationOf(t, report, "Direct").Space; space == nil {
+			t.Errorf("%s-%s: Direct states no space beside a faulty sibling alias:\n%s",
 				paths[0], paths[1], dumpResults(report))
 		}
 	}

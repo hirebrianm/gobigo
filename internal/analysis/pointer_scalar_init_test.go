@@ -287,6 +287,19 @@ func TestPointerScalarInitRefusesABrokenDerivation(t *testing.T) {
 		{"through an alias", "type Base int\n\ntype Base int\n\ntype Alias = Base\n\ntype Count Alias"},
 		{"declared before its base", "type Count Base\n\ntype Base int\n\ntype Base int"},
 		{"a faulty cycle", "type Ping Pong\n\ntype Pong Ping\n\ntype Count Ping"},
+		{"an instantiated base", "type Base[T any] int\n\ntype Base[T any] string\n\ntype Count Base[bool]"},
+		{
+			"a nested type argument",
+			"type Broken int\n\ntype Broken string\n\n" +
+				"type Pair[A, B any] int\n\ntype Count Pair[[]Broken, int]",
+		},
+		{
+			// The alias is the whole right-hand side's shape here, and a slice
+			// carries no evidence that it derives from nothing faulty.
+			"a faulty name behind a slice alias",
+			"type Broken int\n\ntype Broken string\n\n" +
+				"type Names = []Broken\n\ntype Wrap[T any] int\n\ntype Count Wrap[Names]",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := decl(tc.types, work)
@@ -304,12 +317,19 @@ func TestPointerScalarInitRefusesABrokenDerivation(t *testing.T) {
 
 // TestPointerScalarInitKeepsASoundDerivation pins the other side of the graph: a
 // type derived from a sound base keeps the proof even beside a faulty declaration,
-// because no faulty name reaches it.
+// because no faulty name reaches it. Two instantiations of one generic base split the
+// same way: only the one whose type argument reads the faulty name loses its proof.
 func TestPointerScalarInitKeepsASoundDerivation(t *testing.T) {
 	src := decl("type Base int", "type Count Base",
 		"func Work(x int, out *int) *Count { *out = x; return (*Count)(out) }",
 		"type Broken int", "type Broken int", "type Derived Broken",
-		"func Bad(x int, out *int) *Derived { *out = x; return (*Derived)(out) }")
+		"func Bad(x int, out *int) *Derived { *out = x; return (*Derived)(out) }",
+		// Two instantiations of one generic base: the faulty name reaches only
+		// the one whose argument reads it, and the healthy one keeps its proof.
+		"type Names = []Broken", "type Box[T any] int",
+		"type Tainted Box[Names]", "type Fresh Box[int]",
+		"func Faulty(x int, out *int) *Tainted { *out = x; return (*Tainted)(out) }",
+		"func Sound(x int, out *int) *Fresh { *out = x; return (*Fresh)(out) }")
 	report, _ := analyzeSource(t, src)
 	if !report.IllTyped {
 		t.Fatalf("the checker must reject the faulty declaration: %v", report.TypeErrors)
@@ -321,7 +341,13 @@ func TestPointerScalarInitKeepsASoundDerivation(t *testing.T) {
 	for _, anchor := range []string{"*out = x", "return (*Count)(out)"} {
 		wantAt(t, report, src, analysis.TargetStatement, anchor, establishedBound)
 	}
-	wantUnknownDecl(t, report, "Bad")
+	for _, name := range []string{"Bad", "Faulty"} {
+		wantUnknownDecl(t, report, name)
+	}
+	if declaration := declarationOf(t, report, "Sound"); describeBound(declaration) != establishedBound {
+		t.Errorf("Sound reports %s beside a faulty sibling instantiation, want %s\n  reason: %s",
+			describeBound(declaration), establishedBound, declaration.Reason)
+	}
 }
 
 // TestPointerScalarInitSiblingBrokenDerivation reads the same graph under a package

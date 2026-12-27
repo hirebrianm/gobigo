@@ -88,11 +88,11 @@ too. A duplicate or otherwise faulty type
 declaration still leaves the checker holding a usable type for the name, so the
 rule refuses a target the checker reported a problem in, and it refuses a target
 declared over such a name too: a derived declaration inherits the fault of the
-name the source reads, however many names sit between them, through an alias or a
-parenthesized name, and whether it is declared before or after its base. One
-faulty declaration
-does not veto the package, and a sound target beside it keeps its proof. The
-target may be declared in an active sibling file under
+name the source reads, however many names sit between them, through an alias, a
+parenthesized name or a type argument of a generic base — a nested argument
+included — and whether it is declared before or after its base. One faulty
+declaration does not veto the package, and a sound target beside it keeps its
+proof. The target may be declared in an active sibling file under
 [`--package`](../cli.md#package-analysis). Single-file analysis cannot resolve a
 sibling declaration and keeps the declaration unknown.
 

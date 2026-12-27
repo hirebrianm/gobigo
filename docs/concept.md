@@ -348,6 +348,22 @@ A local shadow stays inside its own scope and does not hide the constants for th
 Selecting a single file keeps its isolated proof, and `--package` resolves the shadow as it does for a
 type. The audit stays unchecked and the decision stays **Hold** until the corrected revision is audited.
 
+A further reproduction on `eba365b` found the same two rules reading too little of the declaration
+graph. The closure followed only a whole right-hand-side name, so `type Count Base[bool]` over a
+faulty generic `Base`, or `type Count Pair[int, Broken]` over a faulty `Broken` in a type argument,
+still proved its bound, and a getter over a rejected alias kept its space record over the sound
+struct that alias unaliases to. Widening that walk to a few right-hand-side shapes is not enough
+either: `type A = []Broken` over the same faulty `Broken` left `type Count Wrap[A]` and a getter
+over `type R V[A]` proved, because the slice shape was skipped before the names inside it were read.
+The closure now reads every type name a right-hand side spells, whatever that shape and with nested
+arguments included, and stops only at a struct body, where a field merely mentions a name instead of
+deriving from it. The field getter reads the name its receiver spells as well as the type that name
+unaliases to. No new shape is accepted and no proof is withdrawn from a declaration the fault does
+not reach: a healthy instantiation of the same base keeps its proof, and so does a getter over a
+struct that only mentions a separately faulty type name in one field, since the checker reports no
+problem in that struct itself. A fault reported inside the struct spec still suppresses its space.
+The audit stays unchecked and the decision stays **Hold** until the corrected revision is audited.
+
 #### Candidate preparation and release notes
 
 Independently, from a clean export of `17a2fef` with Go 1.27.4, the versioned binary was

@@ -135,14 +135,15 @@ func indexBrokenTypes(fset *token.FileSet, parsed *ast.File, ev evidence, index 
 // declaration was sound either: whatever a faulty declaration reaches through the
 // names the source reads is faulty as well.
 //
-// The analyzer builds the reverse edges from the checker's own objects for whole
-// right-hand-side names, parentheses and aliases included, so no spelling, underlying
-// type or struct identity takes part and only top-level declarations are walked. An
-// edge runs from a name a spec reads to the name the spec declares, and a worklist
-// seeded by the directly marked names visits each name once, so a chain settles
-// without recursion and a cyclic declaration cannot loop. A struct is never marked
-// broken because a name derived from it is faulty, so a sound getter over a struct a
-// broken chain reads keeps its proof.
+// The analyzer builds the reverse edges from the checker's own objects for every
+// name a right-hand side reads, whatever that shape is and with parentheses and
+// aliases included, so no spelling, underlying type or struct identity takes part
+// and only top-level declarations are walked. An edge runs from a name a spec reads
+// to the name the spec declares, and a worklist seeded by the directly marked names
+// visits each name once, so a chain settles without recursion and a cyclic
+// declaration cannot loop. A struct is never marked broken because a name derived
+// from it is faulty, so a sound getter over a struct a broken chain reads keeps its
+// proof.
 //
 // The caller must run this once every direct mark of the selection exists, because
 // the closure is only as wide as the marks it is seeded with.
@@ -165,19 +166,13 @@ func propagateBrokenTypes(ev evidence, files []*ast.File) {
 				if !ok {
 					continue
 				}
-				name, ok := ast.Unparen(typeSpec.Type).(*ast.Ident)
-				if !ok {
-					continue
-				}
-				read, ok := ev.uses[name].(*types.TypeName)
-				if !ok {
-					continue
-				}
 				declared, ok := ev.defs[typeSpec.Name].(*types.TypeName)
 				if !ok {
 					continue
 				}
-				reads[read] = append(reads[read], declared)
+				for _, read := range typeNamesRead(ev, typeSpec.Type) {
+					reads[read] = append(reads[read], declared)
+				}
 			}
 		}
 	}
@@ -196,6 +191,35 @@ func propagateBrokenTypes(ev evidence, files []*ast.File) {
 			queue = append(queue, dependent)
 		}
 	}
+}
+
+// typeNamesRead lists the type names a right-hand side reads, by the object the
+// checker's own uses resolve each of them to. Every shape is walked, because the
+// right-hand side derives the declaration from whatever it names and the root shape
+// carries no evidence of that: a slice, a map, a function or a pointer over a name
+// reads the names it spells just as a bare name does, and the inspection reaches a
+// nested type argument, so `Pair[[]Broken, int]` reads Broken as well as Pair.
+//
+// A struct body is the one exception. The names a field mentions are not a
+// declaration the struct derives from, so the inspection stops at a struct: a field
+// naming a faulty type does not on its own mark that struct broken, though a problem
+// the checker reports inside the struct spec still does.
+func typeNamesRead(ev evidence, expr ast.Expr) []*types.TypeName {
+	var names []*types.TypeName
+	ast.Inspect(expr, func(node ast.Node) bool {
+		if _, isStruct := node.(*ast.StructType); isStruct {
+			return false
+		}
+		ident, ok := node.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		if typeName, ok := ev.uses[ident].(*types.TypeName); ok {
+			names = append(names, typeName)
+		}
+		return true
+	})
+	return names
 }
 
 // specHoldsProblem reports whether the checker reported a problem inside the

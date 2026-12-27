@@ -159,11 +159,13 @@ type, a blank method name, a body with any other statement, or a declaration or 
 the checker rejected each states no storage; the time rules may still bound the same
 declaration. A receiver declared over a name the checker rejected is refused the same way, and
 so is one declared over a name derived from it: the fault follows the declaration graph through
-any number of intermediate names, an alias or a parenthesized name, and in either declaration
-order. A faulty chain reaches only what reads the faulty name, so the sound underlying struct it
-reads and any type derived independently from that same struct keep their proofs, and so does a
-getter over either. Under a package selection a faulty sibling spec is read the same way, and a
-sound getter beside a faulty one keeps its record.
+any number of intermediate names, an alias, a parenthesized name or a type argument of a generic
+base, and in either declaration order. The name the receiver itself spells is read as well as the
+type it unaliases to, so a faulty alias over a sound struct refuses the receiver too. A faulty chain
+reaches only what reads the faulty name, so the sound underlying struct it reads and any type derived
+independently from that same struct keep their proofs, and so does a getter over either. Under a
+package selection a faulty sibling spec is read the same way, and a sound getter beside a faulty one
+keeps its record.
 
 ## Total space for the canonical slice sum
 
