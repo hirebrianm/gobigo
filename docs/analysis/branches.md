@@ -361,16 +361,18 @@ expression, and the return copies that single fixed-size descriptor. No join
 executes per call, the proof states no assumption, and it claims no storage.
 
 Parentheses and nesting stay transparent, and the join may sit on the early arm,
-the fallback or an `else` block. The limit is the operand. A variable, a field
-or a call may leave work the source does not fix — a built-in such as `min`
-included, because another file could declare an ordinary function of that name
-— so the declaration stays unknown. A named constant or an explicit conversion
-of literals can fold into one constant too, but the rule deliberately keeps the
-narrow syntax of literal leaves. So does a call of unknown cost on any other
-path. A declaration spelling a type name the checker rejected stays unknown
-too, because the fold rests on the types the checker recovers. The bound lands
-on the declaration alone: the return statement keeps the local cost the ordinary
-rules give it, and the direct result rule does not gain the join.
+the fallback or an `else` block. The limit is the operand: only string literals
+qualify, even though a named constant or an explicit conversion of literals could
+fold into one constant too. A variable, a field or a call may leave work the
+source does not fix, so the declaration stays unknown. A built-in such as `min`
+is excluded for the same reason, because another file could declare an ordinary
+function of that name. A call of unknown cost on any path, including a path that
+does not hold the join, blocks this whole-function proof, because the function
+must return on that path too. A declaration spelling a type name the checker
+rejected stays unknown too, because the fold rests on the types the checker
+recovers. The bound lands on the declaration alone: the return statement keeps
+the local cost the ordinary rules give it, and the direct result rule does not
+gain the join.
 
 ### Guarded defined string returns
 

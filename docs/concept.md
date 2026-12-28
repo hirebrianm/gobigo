@@ -298,26 +298,48 @@ same analyzer evidence. Follow the [development checks](development.md#local-qua
   a Boolean field and returns fixed text on either path. The audited tool reports
   the method as unknown. Determine which evidence prevents a whole-method bound
   before selecting the first rule.
-- [ ] Account for the condition and each reachable path. Test an early return, the
+- [x] Account for the condition and each reachable path. Test an early return, the
   fallback and a variant with an unresolved call on one path. Preserve independent
   statement costs. Report how many declarations gained bounds and how many still
   lack evidence beyond the branch.
 
 **Item 1, recorded before any rule change.** At `e004d9b` on the pinned `28de361` sources
-the audited tool reports `(*analyzer).evidenceScope` as unknown. Its negated Boolean field
-test has fixed cost and is not the obstacle. The guard accepts the same text as one literal
-or a named constant, but `fixedStringOperand` rejects the three-literal `+` expression even
-though the checker folds it into one constant string value. The first return is unknown and
-the fallback literal carries an independent local Θ(1).
+the audited tool reported `(*analyzer).evidenceScope` as unknown. Its negated Boolean field
+test had fixed cost and was not the obstacle. The guard accepted the same text as one literal
+or a named constant, but `fixedStringOperand` rejected the three-literal `+` expression even
+though the checker folds it into one constant string value. The first return was unknown and
+the fallback literal carried an independent local Θ(1).
 
-Before changing a rule, set the goal to establish at least that one additional
+The goal, set before changing a rule, was to establish at least that one additional
 whole-declaration Θ(1) in group 1, from 60 to at least 61 established, with no loss in any
-group. Track the 701 M10 unknowns whose listing does not recognize the branch context first,
-440, 106 and 155 by group, independently verified by Codex on all exact pinned sources.
+group. Track the 701 M10 unknowns whose first reported obstacle was unrecognized enclosing
+branch context, 440, 106 and 155 by group, verified on all exact pinned sources.
 Limit new support to checked literal-only string concatenations on existing guarded return
 paths. Runtime joins and unresolved calls on either path must keep the declaration unknown.
 Built-in calls may be folded but are shadowable, so they need the same care, and the existing
 direct variable support stays.
+
+**Item 2, recorded results at `0287d47`.** `0287d47` was compared with `e004d9b`, which
+stays the accepted engineering baseline and the previous accepted tool; the revisions in
+between changed documentation only. Both runs used the same pinned M10 inputs including
+`28de361`, with Go 1.27.4 on Darwin arm64. Group 1 gained exactly one established
+whole-declaration Θ(1) time bound, `(*analyzer).evidenceScope`, moving from 60 to 61
+established with 91 conditional and 1,542 unknown. Groups 2 and 3 did not change. The three
+groups together report 228 established, 113 conditional and 3,174 unknown of 3,515
+declarations. No declaration lost a bound, and statement bounds and storage evidence are
+unchanged.
+
+Of the 701 declarations whose first reported obstacle was unrecognized enclosing branch
+context, 700 still report unknown, 439, 106 and 155 by group. Those declarations fail for
+several different reasons, so the count does not imply one root cause. The remaining
+obstacles stay [outside the guarded string returns](analysis/branches.md#guarded-string-returns)
+rule, which admits a join of string literals only.
+
+The checks behind these numbers covered a call of unknown cost on any path, including a
+shadowable built-in such as `min`, which keeps the declaration unknown; a type name the
+checker rejected, which withholds the new proof; every previously proved declaration, none
+of which lost its bound; and `annotate` refresh and `strip`, which stayed byte-exact. The
+goal was met, so M11 is complete.
 
 #### M12 — Structs, composite literals and strings
 
