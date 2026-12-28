@@ -210,40 +210,195 @@ hashing assumptions the expected time requires. It leaves the implementation unc
 
 ## 7. Milestones
 
-### M10 — First release candidate
+**M10 is awaiting acceptance of the engineering baseline.** The audit is complete.
+The first release candidate and the first public release have no assigned milestone,
+date or version.
 
-The goal for `v0.1.0-rc.1` is to help Go developers explain a function, preview and
-remove complexity comments, and catch regressions in previously proved code.
-Dependency loading, additional budgets and repository-wide enforcement are outside M10.
+Record accepted changes, supporting evidence and blockers here. Start with the first
+unchecked item in the current milestone unless a correctness defect takes priority.
+See the [planned milestones](#planned-milestones), [release decision](#release-decision)
+and [M10 measurements](#measurement-baseline). The [analysis guide](analysis.md)
+describes what works today.
 
-The first unchecked item is next unless a release blocker takes priority. Record
-progress, supporting evidence and open blockers here.
+### M10 — Engineering baseline
 
-- [x] **Measure usefulness.** Pin representative Go projects and record the tool revision,
-  commands and results. Measure whole-function bounds separately from statement and storage
-  evidence. Check repeatability, runtime, memory and report size. Rank the common reasons
-  for unknown results and agree on a short list of improvements with measurable goals.
-- [x] **Improve the selected cases.** Check the goals against the same inputs. Review
-  supported cases, boundaries and near misses independently. Preserve uncertainty whenever
-  the evidence falls short.
-- [x] **Verify the review workflow.** From a clean checkout, follow the quickstart, find
-  and explain a result in a large report, refresh and strip annotations byte for byte,
-  and detect a known regression with `compare --protect-proven`. Freeze features here.
-- [x] **Prepare the candidate.** Verify versioned builds and installation on supported
-  platforms. Document the release changes, limitations and any deferred improvements.
-- [ ] **Audit the candidate revision.** Independently check proofs, budget verdicts,
-  deterministic JSON, exit codes and source preservation. Review test coverage and
-  performance against the baseline. Confirm [QA and CI](development.md#continuous-integration)
-  on the exact revision. Include the commit ID and the **Ready** or **Hold** decision
-  in the handoff.
+M10 measures how well developers can explain a function, preview and remove complexity
+comments, and detect regressions in previously proved code. The original plan targeted
+a first release candidate. The high proportion of unknown results led us to keep M10
+as a comparison point and leave the release decision open.
 
-Incorrect established bounds, false budget passes and unsafe source edits block release
-at any stage. After the freeze, defer new capabilities and recheck fixes before acceptance.
+- [x] **Measure usefulness.** Pin representative Go projects, record commands and
+  resource costs, rank causes of unknown results and set measurable goals.
+- [x] **Improve the selected cases.** Review supported examples, boundaries and near
+  misses. Compare time, statement and storage evidence on the same inputs.
+- [x] **Verify the review workflow.** Follow the quickstart from a clean checkout,
+  navigate a large report, refresh and strip comments byte for byte and detect a
+  regression with `compare --protect-proven`.
+- [x] **Rehearse installation.** Verify versioned builds and installation on the
+  [tested platforms](#build-and-installation-rehearsal). Record limitations.
+- [ ] **Accept the engineering baseline.** Review the [audit results](#audit-results)
+  for `e004d9b`. On acceptance, check this item and record the revision here in a
+  separate documentation commit. Otherwise record any blocker and recheck the
+  corrected revision. Keep new features out of M10. Acceptance lets M11 use the
+  baseline without designating a release candidate.
 
-For a **Hold** decision, leave the audit unchecked, record the blockers and audit the
-corrected revision. After a **Ready** decision and acceptance of the candidate, use a
-separate documentation commit to check the final item and record the accepted commit ID
-here. The audited commit remains the release candidate.
+#### Audit results
+
+The independent audit covered `e004d9bcdfe0f009688bc0018187363f9e269fee` after the
+[correctness fixes](#audit-findings-and-corrections). No unresolved blocker was found
+in the checks below. Authoritative GitLab pipeline #351 on `main` passed QA, the
+advisory self-check and build on that same revision.
+
+- On macOS arm64 with Go 1.27.4, `make qa` passed. The versioned build, help and
+  version checks passed. Tests exercised 94.3% of Go statements overall and 94.6%
+  in the analyzer. These percentages measure which code the tests ran.
+- The review included proof controls, 36 generic method cases, 16 budget scenarios,
+  128 protected comparisons, malformed reports, exit codes, 40 annotation round trips,
+  alias refusals and relative path checks.
+- An offline Linux arm64 run passed 17 cross-compiled test binaries and CLI checks
+  including a source round trip. That run did not exercise the race detector.
+- Repeated checks and explanations gave stable output and exit status. All six pinned
+  reports matched `9e5c6d2` byte for byte. Across the three groups, median check times
+  ranged from 36.7 to 116.9 ms and explain times from 57.0 to 206.1 ms. Peak child
+  RSS reached 129.91 MiB. See the [original measurements](#measurement-baseline)
+  for the inputs and method.
+
+The audited tool produced these results on the pinned inputs.
+
+| Group | Declarations | Established | Conditional | Unknown | Bounded statement headers | Declarations with space evidence |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| GoBigO | 1,694 | 60 | 91 | 1,543 | 1,703 of 14,370 | 0 |
+| Standard library selection | 476 | 53 | 4 | 419 | 841 of 3,268 | 5 |
+| Module selection | 1,345 | 114 | 18 | 1,213 | 1,055 of 8,096 | 10 |
+| Total | 3,515 | 227 | 113 | 3,175 | 3,599 of 25,734 | 15 |
+
+Only 6.5% of these declarations had an established whole-declaration time bound.
+Another 3.2% had a conditional bound. The remaining 90.3% were unknown. A developer
+can still learn the cost of a statement inside an unknown function. A conditional
+bound cannot pass a budget, and a [new loop in an unknown function](check.md#review-the-loops-a-report-cannot-see)
+can escape a protected comparison. This sample cannot predict results for every Go project.
+
+### Planned milestones
+
+For M11 through M15, start with a reproducible gap in the pinned sample. Record the
+affected declarations, a measurable goal and cases that must stay unknown before changing
+a rule. Prefer a rule that helps several real examples over a special case for one
+function. The examples below guide investigation and do not promise support.
+
+At each milestone review, compare the same inputs with the audited M10 tool and the
+previous accepted tool revision. Record the revision, results by group and whether
+the goal was met. Count newly supported cases and lost evidence separately.
+Explain each loss, including corrections to unsound proofs. Review input sizes,
+assumptions and termination independently. Test a supported case, a boundary and
+a near miss, then check the affected reports, budgets and annotations against the
+same analyzer evidence. Follow the [development checks](development.md#local-quality-assurance).
+
+#### M11 — Branches and early returns
+
+- [ ] Reproduce a gap beyond the [existing guards](analysis/branches.md). Start with
+  `(*analyzer).evidenceScope` in `internal/analysis/analyzer.go` at `28de361`. It tests
+  a Boolean field and returns fixed text on either path. The audited tool reports
+  the method as unknown. Determine which evidence prevents a whole-method bound
+  before selecting the first rule.
+- [ ] Account for the condition and each reachable path. Test an early return, the
+  fallback and a variant with an unresolved call on one path. Preserve independent
+  statement costs. Report how many declarations gained bounds and how many still
+  lack evidence beyond the branch.
+
+#### M12 — Structs, composite literals and strings
+
+- [ ] Extend [value construction](analysis/functions.md#constructing-one-struct-value)
+  where field types and initializer costs are known. Compare copying a string or
+  slice descriptor with constructing new contents whose size depends on the input.
+- [ ] Measure time bounds gained for declarations and statements separately.
+  Check aliases, invalid types and an opaque initializer. Fixed-size fields alone
+  cannot establish the cost of computing their values.
+
+#### M13 — Calls across functions and methods
+
+- [ ] Extend [direct call analysis](analysis/functions.md#calls-with-a-known-cost)
+  for a measured gap in a local helper chain. Resolve the callee by Go object
+  identity, map its input sizes to arguments and count repeated calls.
+- [ ] Compare isolated files with read-only package analysis. Change a callee and
+  check the unchanged caller's verdict. Test shadowing, ambiguous dispatch and
+  cycles without a termination proof. Report caller gains separately from callees.
+
+#### M14 — Loops, collections and library operations
+
+- [ ] Select a common unsupported traversal or collection operation. Derive the
+  iteration count and per-step work separately, including setup and a final test
+  where applicable. Model a library operation only with evidence for its identity
+  and cost under the [existing import limits](#source-targeting).
+- [ ] Measure gains in nonconstant bounds as well as local statement costs. Check
+  empty inputs, early exit, mutation and integer boundaries. Distinguish independent
+  sizes and best and worst cases. Check that a newly proved traversal over a
+  constant budget triggers a violation even alongside an unknown result.
+
+#### M15 — Space and allocation lifetimes
+
+- [ ] Expand [logical storage](analysis/storage.md) for a measured family of
+  allocations. Contrast a temporary buffer reused across iterations with retained
+  results. Account separately for peak working storage, output and cumulative allocation.
+- [ ] Count declarations gaining each measure. Check empty inputs, shared backing
+  arrays and uncertain lifetimes. Preserve a time proof when storage remains unknown.
+
+#### M16 — Usability on real projects
+
+- [ ] Repeat the pinned measurements. Also evaluate a separately pinned set of Go
+  projects that did not guide rule development. Record selection criteria, source
+  revisions, build context, commands, exclusions and type gaps. Report each corpus
+  separately. If the independent sample guides subsequent rules, retain it for
+  comparisons and choose a fresh sample for independent evaluation.
+- [ ] From a clean checkout, locate and explain an unfamiliar function, identify
+  an assumption or missing proof, refresh and remove annotations, then review a
+  known regression and a change that stays inconclusive. Record where a developer
+  could draw a wrong conclusion and address the most consequential problems.
+- [ ] Compare runtime, peak memory, report size and repeatability. Summarize useful
+  workflows, gaps and blockers. Recommend a candidate review or further scoped
+  improvements with evidence for the choice.
+
+### Release decision
+
+The owner can request a candidate review when the evidence supports a useful first
+release. M16 is a planned assessment. Neither M16 nor any later milestone automatically
+starts a feature freeze, designates a candidate or authorizes publication.
+
+These proposed benchmarks help evaluate progress. Revisit their feasibility against
+the pinned and independent samples before adopting any threshold. Keep the denominator
+fixed within each comparison and report raw counts. Never weaken proof requirements,
+drop difficult inputs or promote conditional results to meet a target.
+
+| Measure | M10 | Proposed reference point |
+| --- | ---: | ---: |
+| Established whole-declaration time bounds | 6.5% | At least 25% |
+| Established or conditional time bounds | 9.7% | At least 40% |
+| Unknown time bounds, the complement of the preceding row | 90.3% | At most 60% |
+| Go statement coverage from `make test-cover` | 94.3% | At least 90% |
+
+A useful release needs credible results on ordinary projects, understandable limits
+and a repeatable review workflow. Counts alone cannot establish readiness.
+
+1. **Select a revision.** Agree on intended users, supported workflows and platforms.
+   Freeze the proposed candidate's features. Rehearse versioned builds, installation,
+   the quickstart and removal of annotations. Document changes and limitations.
+2. **Audit that exact revision.** Independently review proofs, budget verdicts,
+   deterministic JSON, exit codes, source preservation, test coverage and performance.
+   Confirm [QA and authoritative CI](development.md#continuous-integration) for its
+   commit ID. Record **Hold** with blockers or **Ready** with supporting evidence.
+   Incorrect established bounds, false budget passes and unsafe edits block release.
+   Recheck fixes and audit the corrected revision before lifting a hold.
+3. **Decide separately on publication.** After a Ready assessment and owner acceptance,
+   record the audited commit ID in a separate documentation commit. The audited revision
+   remains the candidate. Review feedback and revalidate changes before deciding on a
+   public release. [Tags and publication](development.md#branch-management) stay with
+   the repository owner.
+
+Possible later work includes dependency-aware analysis, additional budgets and
+repository-wide enforcement. Each needs a separate scope and compatibility review.
+Today analysis stays local, the only budget is constant time, and the inventory
+in CI remains advisory.
+
+### M10 measurement and review record
 
 #### Measurement baseline
 
@@ -293,9 +448,7 @@ not imply that every unknown is solvable.
 These are observations of this sample, and target paths affect the reported byte
 sizes.
 
-The M10 goals are this bounded selection of improvements, to be checked against the
-same pinned sources above. Preserve the baseline proofs and never trade soundness for
-counts:
+M10 set three goals against these pinned sources while preserving sound proofs.
 
 - at least 100 additional bounded statements from literal string returns common in branches
 - 10 more whole-declaration time bounds from scalar stores through pointers followed by
@@ -321,8 +474,13 @@ located `compareStatus` in a 124627-line report. Eighteen annotation round trips
 six fixtures at the default, summary and educational levels, including CRLF endings, a
 byte-order mark and a missing final newline, with stable refresh and byte-exact strip.
 `compare --protect-proven` returned `0` for an unchanged pair, `3` for a lost proof and
-`2` for a newly proved traversal over the constant budget alongside an unknown. Features
-are frozen here.
+`2` for a newly proved traversal over the constant budget alongside an unknown.
+The M10 feature freeze began at this revision.
+
+#### Audit findings and corrections
+
+The following findings held up earlier revisions. The [audit results](#audit-results)
+cover the corrected revision.
 
 A later independent reproduction found a false proof in both of the new whole-declaration
 rules. A target or receiver declared over a type the checker rejected — `type Count Base`
@@ -333,8 +491,7 @@ results lost are exactly those of the derived declaration: for the pointer-initi
 form the initializer time becomes unknown and the store and return statements lose their
 bounds with it, and for the field getter the receiver loses its space record while a time
 bound proved independently of the receiver type may still stand. Independent proofs beside
-the defect are unchanged. The audit stays unchecked and the decision stays **Hold** until the
-corrected revision is audited.
+the defect are unchanged.
 
 A further reproduction on `3a94f7b` found a false pass in the selected-file guard. Two files
 compose the defect: `ops.go` holds `func Equal() bool { return true == false }`, which alone reads as a
@@ -343,10 +500,12 @@ comparison of the two predeclared Boolean constants, and `names.go` holds the pa
 still cost a linear comparison. The guard now records the package-level declarations that hide `true`
 or `false` — a variable, constant, type definition or plain function, never a method or field — and the
 uses that reach them through the universe objects the checker resolved, then withholds the affected
-bounds and names a hidden Boolean constant apart from a hidden type. Only those two names qualify.
+bounds and names a hidden Boolean constant apart from a hidden type. That correction covered
+the two Boolean constants. Later fixes extended the [guard](check.md#when-selected-files-disagree-about-a-type)
+to other predeclared names.
 A local shadow stays inside its own scope and does not hide the constants for the rest of the package.
 Selecting a single file keeps its isolated proof, and `--package` resolves the shadow as it does for a
-type. The audit stays unchecked and the decision stays **Hold** until the corrected revision is audited.
+type.
 
 A further reproduction on `eba365b` found the same two rules reading too little of the declaration
 graph. The closure followed only a whole right-hand-side name, so `type Count Base[bool]` over a
@@ -362,7 +521,6 @@ unaliases to. No new shape is accepted and no proof is withdrawn from a declarat
 not reach: a healthy instantiation of the same base keeps its proof, and so does a getter over a
 struct that only mentions a separately faulty type name in one field, since the checker reports no
 problem in that struct itself. A fault reported inside the struct spec still suppresses its space.
-The audit stays unchecked and the decision stays **Hold** until the corrected revision is audited.
 
 A further reproduction on `5432db6` found the selected-file guard tracking type declarations that hide a
 predeclared type and, in every declaration form, declarations that hide one of the two Boolean constants,
@@ -376,19 +534,17 @@ The guard now records a package-level declaration of any predeclared name — a 
 definition or plain function, never a method or field — and every use that reaches it through the universe
 objects the checker resolved, carried through same-file variables, constants and functions alike. Each clause
 names the kind it hides. A local shadow still stays inside its own scope. Selecting a single file keeps its
-isolated proof, and `--package` resolves the shadow as it does for a type. The audit stays unchecked and the
-decision stays **Hold** until the corrected revision is audited.
+isolated proof, and `--package` resolves the shadow as it does for a type.
 
-A review of that guard found one more valid pass, because the universe's zero value was still not recorded.
+A review of that guard found another false pass in valid Go because the guard still missed `nil`.
 `ops.go` holds `func pick[T any](a *T, v T) T {return v}` with `var x, y = pick(nil, 1), pick(nil, 2)`,
 `var A, B = &x, &y` and `func Eq() bool {return x == y}`, which passes on the selected file because the
 argument is that zero value and `pick` infers `int`; `names.go` holds `var nil *any`, so in the package the
 same call infers `any` and `Eq` can compare two dynamic strings. The guard now records a package-level
 declaration of the zero value as well and names it a predeclared zero value, while the helper's exclusion,
-the unrelated bounds and any proven violation keep their precedence. The audit stays unchecked and the
-decision stays **Hold** until the corrected revision is audited.
+the unrelated bounds and any proven violation keep their precedence.
 
-The candidate audit found a further false pass in physical source selection on file systems that accept
+The M10 audit found a further false pass in physical source selection on file systems that accept
 more than one spelling for one directory entry, such as the macOS default: a target spelled with an
 alternate case selected the entry under the caller's spelling, so overlapping spellings duplicated
 findings, the file-mode guard grouped two spellings of one directory as different directories, and package
@@ -398,8 +554,7 @@ assumption, and refuses with a selection error where the evidence cannot settle 
 by several entries at once, one the directory listing does not hold and its entries cannot place, or two
 spellings of one directory — at any depth — or of one file under one parent that cannot be listed. A
 refused path stays out of the selection and so out of the write scope, while other selected files are
-unaffected. The audit stays unchecked and the decision stays **Hold** until the corrected revision is
-audited.
+unaffected.
 
 A further reproduction on `eb82458` found the selected-file guard following a method call only when the checker
 resolved the selector to the declared method. `ops.go` holds `type Box[T any] struct{}` with
@@ -410,8 +565,7 @@ instantiated generic type resolves to an instantiated method object no declarati
 was lost; a bound method value and a method expression lost it the same way. The guard now recovers the declared
 owner of a method reference by object identity, never by spelling, on both the selector and the identifier route.
 The exclusion of `Get` itself, `ops.go` alone and the `--package` verdict are unchanged, and a value that comes
-from an unrelated declaration keeps its own bound. The audit stays unchecked and the decision stays **Hold** until
-the corrected revision is audited.
+from an unrelated declaration keeps its own bound.
 
 A further reproduction on `eb82458` found the stored-spelling mapping applied to only one half of a report: a shell
 exports the working directory in `$PWD` as the user typed it, so from a directory whose stored name differs in case
@@ -422,9 +576,9 @@ with the same mapping selection uses, keeping the validated spelling where no li
 that leaves a base a differently spelled path can denote, the identity of the one directory the two share at the
 base's own depth decides — a path naming that directory, the directory itself included, is rendered relative and a
 path outside it stays absolute. Selection, the write scope, the traversal, the exit codes and the report schema are
-unchanged. The audit stays unchecked and the decision stays **Hold** until the corrected revision is audited.
+unchanged.
 
-#### Candidate preparation and release notes
+#### Build and installation rehearsal
 
 Independently, from a clean export of `17a2fef` with Go 1.27.4, the versioned binary was
 built and installed to an isolated `GOBIN` on macOS arm64 and in an offline Alpine Linux
@@ -434,7 +588,7 @@ over unchanged reports, and annotation refresh with byte-exact strip. The contai
 with `go build` directly using the same flags as `make build`. This evidence covers those
 two platforms only.
 
-This first candidate offers time and space explanations for Go functions, reversible
+The M10 baseline offers time and space explanations for Go functions, reversible
 complexity annotations, constant budget checks with cross-revision comparison and proof
 protection, and read-only package analysis. M10 adds three improvements. Per-execution
 statement bounds now cover the [local cost of a string literal return](analysis/functions.md#local-cost-of-a-literal-return).
@@ -442,11 +596,9 @@ Whole-declaration time bounds now cover
 [initializing a scalar through a pointer](analysis/values.md#initializing-a-scalar-through-a-pointer).
 Whole-declaration storage evidence now covers
 [declaration storage for a pointer-receiver field getter](analysis/storage.md#declaration-storage-for-a-pointer-receiver-field-getter).
-Work that the evidence does not prove stays unknown, and imports are never loaded. The
-improvements deferred at the M10 boundaries recorded above stay out of this candidate.
-
-The decision is **Hold**. An independent audit and an authoritative GitLab CI run on this
-exact revision are still pending.
+Unsupported work stays unknown and imports are never loaded. The
+[version label](cli.md#building-and-running-the-cli) used for the rehearsal was
+an example supplied at build time.
 
 ### Completed milestones
 
