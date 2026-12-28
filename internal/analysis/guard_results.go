@@ -2,6 +2,8 @@ package analysis
 
 import (
 	"go/ast"
+	gobconstant "go/constant"
+	"go/token"
 	"go/types"
 )
 
@@ -136,6 +138,15 @@ type guardProof struct {
 	// from the type of the returned value to the declared result type. The proof
 	// names the narrowing once, however many results or arms supplied one.
 	narrowed bool
+	// literalJoins is the guard rule's own admission, set once when the proof is
+	// created: only the guard rule accepts a compile-time concatenation of
+	// string literals in a returned expression, because its proof accounts for
+	// every path of the branch. The direct result rule shares these result
+	// checks and keeps the narrower shapes it states for itself.
+	literalJoins bool
+	// foldedJoins records that one proved return concatenated string literals
+	// the checker settles into a single constant string.
+	foldedJoins bool
 }
 
 // accept takes one expression that is a constant per evaluation, carrying the
@@ -179,6 +190,15 @@ const sliceViewClause = "each slice view result does constant work per explicit 
 const structParamClause = "each fixed-cost struct parameter copies one fixed-size value covering a " +
 	"source-fixed number of declared fields, and the copy traverses none of the data those fields refer to"
 
+// literalJoinClause states what one returned concatenation of string literals
+// costs. Every leaf of the tree is a literal, so the expression is a constant
+// the compiler settles before the call runs and the checker records one
+// constant string value for: the return copies that single fixed-size descriptor
+// and no join executes per call. The clause claims nothing about the contents
+// the joined literals name.
+const literalJoinClause = "one returned expression joins string literals into a compile-time constant, " +
+	"so the return copies one fixed-size descriptor and performs no join per call"
+
 // classify states the declaration's bound: the explanation of its shape, the
 // cost of the views and indexed reads it proved, in that order, and the
 // assumptions the returns left.
@@ -199,6 +219,9 @@ func (p guardProof) classify(name string, guards int, declared bool, slots []gua
 func (p guardProof) conclude(evidence []string, reason string) classification {
 	if p.structParams {
 		evidence = append(evidence, structParamClause)
+	}
+	if p.foldedJoins {
+		evidence = append(evidence, literalJoinClause)
 	}
 	if p.indexed {
 		if p.indexedElement {
@@ -352,7 +375,8 @@ func (a *analyzer) guardSliceResult(proof *guardProof, slot guardSlot, returned 
 	return a.rootedVariable(node) != nil
 }
 
-// guardStringResult checks one string expression: a substring view, or
+// guardStringResult checks one string expression: a substring view, a
+// compile-time concatenation of string literals on the guard's own path, or
 // something that supplies a descriptor of the declared type directly. An
 // element read never reaches here; guardSlotResult gives it the shared
 // element proof.
@@ -370,7 +394,52 @@ func (a *analyzer) guardStringResult(proof *guardProof, slot guardSlot, returned
 		proof.views = true
 		return true
 	default:
+		if proof.literalJoins && a.guardLiteralJoin(proof, node) {
+			return true
+		}
 		return a.stringReturnQualifies(slot, node)
+	}
+}
+
+// guardLiteralJoin admits one returned expression the compiler settles before
+// the call runs: a + tree whose every leaf is a string literal, with
+// parentheses transparent at any depth. Such an expression is a constant
+// string and the checker records one constant string value for it, so the
+// return copies one fixed-size descriptor exactly as a single literal does.
+//
+// Nothing else joins. A variable, a field or a call may leave work the source
+// does not fix, and the guard rule refuses them as it always has. A named
+// constant or an explicit conversion of literals can fold into one constant
+// too, but the deliberately narrow syntax of literal leaves excludes them.
+func (a *analyzer) guardLiteralJoin(proof *guardProof, expr ast.Expr) bool {
+	if _, isJoin := ast.Unparen(expr).(*ast.BinaryExpr); !isJoin {
+		return false
+	}
+	if !a.evidence.resolved(expr) {
+		return false
+	}
+	value := a.evidence.types[expr].Value
+	if value == nil || value.Kind() != gobconstant.String {
+		return false
+	}
+	if !literalJoinTree(expr) {
+		return false
+	}
+	proof.foldedJoins = true
+	return true
+}
+
+// literalJoinTree walks one + tree and reports whether every leaf is a string
+// literal. Parentheses are transparent, and any other operator or operand
+// shape refuses the whole tree.
+func literalJoinTree(expr ast.Expr) bool {
+	switch node := ast.Unparen(expr).(type) {
+	case *ast.BasicLit:
+		return node.Kind == token.STRING
+	case *ast.BinaryExpr:
+		return node.Op == token.ADD && literalJoinTree(node.X) && literalJoinTree(node.Y)
+	default:
+		return false
 	}
 }
 

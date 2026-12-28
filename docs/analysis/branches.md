@@ -308,8 +308,9 @@ A guard can return one unnamed result of the built-in string type. Every
 path must return a literal, a known string constant, an existing string
 variable, a field reached from a variable, one element of a slice of the
 built-in `string` (see [guarded string slice reads](#guarded-string-slice-reads)),
-or a substring view of an existing built-in string. A result declared as one
-locally defined string type follows the same rule; see
+a substring view of an existing built-in string, or a concatenation whose
+every operand is a string literal. A result declared as one locally defined
+string type follows the same rule; see
 [guarded defined string returns](#guarded-defined-string-returns).
 
 ```go
@@ -331,10 +332,45 @@ covers chained guards, an `else` arm, a short declaration or initializer, and a
 Assumptions from a built-in such as `len` carry through as they do for a scalar
 guard.
 
-The proof applies to the whole function. Returning a concatenation, a call
-result or an explicit dereference keeps the cost unknown. The condition can
-still use a supported call such as `len(s)` or read a field through a pointer.
-Comparing two variable strings stays unknown.
+The proof applies to the whole function. Returning a call result or an explicit
+dereference keeps the cost unknown, and so does a concatenation that holds
+anything but string literals. The condition can still use a supported call such
+as `len(s)` or read a field through a pointer. Comparing two variable strings
+stays unknown.
+
+A concatenation whose every operand is a string literal is the one join the rule
+admits, because the compiler settles the whole expression before the call runs.
+
+```go
+package demo
+
+// Scope states how the evidence for one result was collected.
+func Scope(packageMode bool) string {
+    if !packageMode {
+        return "single " + "file " + "evidence"
+    }
+    return "checked together"
+}
+```
+
+`Scope` takes `Θ(1)` time per call. The source fixes the maximum number of
+conditions the chain can test and every guard returns immediately, so the call
+terminates after a bounded number of tests. The join reads no input: each
+operand is a literal, the checker records one constant string for the whole
+expression, and the return copies that single fixed-size descriptor. No join
+executes per call, the proof states no assumption, and it claims no storage.
+
+Parentheses and nesting stay transparent, and the join may sit on the early arm,
+the fallback or an `else` block. The limit is the operand. A variable, a field
+or a call may leave work the source does not fix — a built-in such as `min`
+included, because another file could declare an ordinary function of that name
+— so the declaration stays unknown. A named constant or an explicit conversion
+of literals can fold into one constant too, but the rule deliberately keeps the
+narrow syntax of literal leaves. So does a call of unknown cost on any other
+path. A declaration spelling a type name the checker rejected stays unknown
+too, because the fold rests on the types the checker recovers. The bound lands
+on the declaration alone: the return statement keeps the local cost the ordinary
+rules give it, and the direct result rule does not gain the join.
 
 ### Guarded defined string returns
 
@@ -367,11 +403,11 @@ string descriptor. A value receiver of that type qualifies beside the receiver
 shapes a [guarded method](#guarded-methods) already accepts.
 
 Every path must supply the declared type: a literal, a constant, a variable, a
-field, one element of a slice of that same type or a substring view of a value
-of that same type. A concatenation, a call or an explicit conversion keeps the
-bound unknown. Chained guards, `else` arms, initializers and results beside
-scalars or slices follow the same [guarded string returns](#guarded-string-returns)
-rule.
+field, one element of a slice of that same type, a substring view of a value of
+that same type, or a concatenation whose every operand is a string literal. A
+join that holds anything else, a call or an explicit conversion keeps the bound
+unknown. Chained guards, `else` arms, initializers and results beside scalars or
+slices follow the same [guarded string returns](#guarded-string-returns) rule.
 
 An alias declared as the result stays unknown, while a parameter spelled as an
 alias of the type qualifies, because parameters are checked by their underlying
@@ -439,8 +475,8 @@ Assumptions from a built-in such as `len` carry through from every position.
 The proof establishes only the function's time bound. Each string result must
 be declared as the built-in `string` or as one locally defined string type
 (see [guarded defined string returns](#guarded-defined-string-returns)). An
-alias, a string concatenation, a call of unknown cost or a comparison of two
-variable strings keeps the bound unknown.
+alias, a concatenation that holds anything but string literals, a call of
+unknown cost or a comparison of two variable strings keeps the bound unknown.
 
 ### Guarded string slice reads
 

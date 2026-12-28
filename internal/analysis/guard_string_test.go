@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/hirebrianm/gobigo/internal/analysis"
+	"github.com/hirebrianm/gobigo/internal/source"
+	"github.com/hirebrianm/gobigo/internal/syntax"
 )
 
 // TestGuardedStringReturns covers the guard rule over a predeclared string
@@ -104,8 +106,6 @@ func TestGuardedStringReturnsNearMisses(t *testing.T) {
 	for _, tc := range []struct{ name, function, src string }{
 		{"concatenation arm", "Joined",
 			decl(`func Joined(s string) string { if s == "" { return s + "!" }; return s }`)},
-		{"constant concatenation arm", "ConstJoin",
-			decl(`func ConstJoin(s string) string { if s == "" { return "a" + "b" }; return s }`)},
 		{"call arm", "Called",
 			decl("func trim(s string) string { return s }",
 				`func Called(s string) string { if s == "" { return trim(s) }; return s }`)},
@@ -142,6 +142,209 @@ func TestGuardedStringReturnsNearMisses(t *testing.T) {
 	}
 }
 
+// TestGuardedLiteralStringJoins covers the one concatenation a guarded string
+// result may hold: a + tree whose every leaf is a string literal, which the
+// compiler folds into a single constant before the call runs. Parentheses and
+// nesting stay transparent, the join may sit on the early arm, the fallback or
+// an else block, and the proof is the same fixed-size descriptor copy every
+// other string arm carries. A built-in condition still brings its own
+// assumption, and a defined string result follows the same rule.
+func TestGuardedLiteralStringJoins(t *testing.T) {
+	for _, tc := range []struct {
+		name, function, src, want string
+		assumptions               int
+	}{
+		{"constant concatenation arm", "ConstJoin",
+			decl(`func ConstJoin(s string) string { if s == "" { return "a" + "b" }; return s }`),
+			establishedBound, 0},
+		{"fallback arm", "Joined",
+			decl(`func Joined(s string) string { if s == "" { return s }; return "a" + "b" }`),
+			establishedBound, 0},
+		{"else arm", "Joined",
+			decl(`func Joined(s string) string { if s == "" { return "a" + "b" } else { return s } }`),
+			establishedBound, 0},
+		{"three literals on one arm", "Joined",
+			decl(`func Joined(s string) string { if s == "" { return "a" + "b" + "c" }; return s }`),
+			establishedBound, 0},
+		{"parenthesized operands", "Joined",
+			decl(`func Joined(s string) string { if s == "" { return ("a") + ("b") }; return s }`),
+			establishedBound, 0},
+		{"nested joins", "Joined",
+			decl(`func Joined(s string) string { if s == "" { return ("a" + ("b" + "c")) + "d" }; return s }`),
+			establishedBound, 0},
+		{"empty literals", "Joined",
+			decl(`func Joined(s string) string { if s == "" { return "" + "" }; return s }`),
+			establishedBound, 0},
+		{"chained guards", "Joined",
+			decl(`func Joined(s string) string { if s == "" { return "a" + "b" }; if s == "x" { return "c" + "d" }; return s }`),
+			establishedBound, 0},
+		{"pointer method", "Label", decl(
+			"type Row struct{ name string }",
+			`func (r *Row) Label() string { if r.name == "" { return "un" + "set" }; return r.name }`,
+		), establishedBound, 0},
+		{"beside a scalar result", "Joined",
+			decl(`func Joined(s string) (string, bool) { if s == "" { return "a" + "b", false }; return s, true }`),
+			establishedBound, 0},
+		{"defined string result", "Basic", decl(
+			"type Level string",
+			`func Basic(l Level) Level { if l == "" { return "ba" + "sic" }; return l }`,
+		), establishedBound, 0},
+		{"built-in condition", "Joined",
+			decl(`func Joined(s string) string { if len(s) == 0 { return "a" + "b" }; return s }`),
+			conditionalBound, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkGuardReturn(t, tc.src, tc.function, tc.want, tc.assumptions)
+		})
+	}
+}
+
+// TestGuardedLiteralStringJoinsRefusals covers the operands the fold must not
+// reach: anything the compiler cannot settle from the literals alone, and any
+// path whose cost the rules do not know. A call that looks constant in
+// isolation could resolve to an ordinary function in another file, so a call
+// leaf is refused exactly like a variable one.
+func TestGuardedLiteralStringJoinsRefusals(t *testing.T) {
+	for _, tc := range []struct{ name, function, src string }{
+		{"an unrelated variable operand", "Joined",
+			decl(`func Joined(s, t string) string { if s == "" { return "a" + t }; return s }`)},
+		{"a named constant operand", "Joined",
+			decl(`const suffix = "!"`,
+				`func Joined(s string) string { if s == "" { return "a" + suffix }; return s }`)},
+		{"a call operand", "Joined",
+			decl("func trim(s string) string { return s }",
+				`func Joined(s string) string { if s == "" { return "a" + trim(s) }; return s }`)},
+		{"a built-in call operand", "Joined",
+			decl(`func Joined(s string) string { if s == "" { return "a" + min("b", "c") }; return s }`)},
+		{"a conversion operand", "Joined",
+			decl(`func Joined(s string) string { if s == "" { return string("a") + "b" }; return s }`)},
+		{"a dereference operand", "Joined",
+			decl(`func Joined(p *string) string { if p == nil { return "a" + *p }; return "x" }`)},
+		{"an unresolved call on another path", "Joined",
+			decl("func trim(s string) string { return s }",
+				`func Joined(s string) string { if s == "" { return "a" + "b" }; return trim(s) }`)},
+		{"an uncosted result beside the join", "Joined",
+			decl("var work func() int",
+				`func Joined(s string) (string, int) { if s == "" { return "a" + "b", work() }; return "", 0 }`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkGuardRefusal(t, tc.src, tc.function)
+		})
+	}
+}
+
+// TestGuardedLiteralStringJoinsRejectsBrokenTypeNames holds the line the fold
+// must not cross: the proof rests on the types the checker recovers, and a
+// redeclared name still leaves one usable, so a proved join beside a type name
+// the checker rejected keeps the declaration unknown. The rejected name reaches
+// a result, a declaration derived from it, a receiver and a parameter alike,
+// and a sibling file of the same package carries it too, while a declaration
+// that reads no faulty name keeps its bound.
+func TestGuardedLiteralStringJoinsRejectsBrokenTypeNames(t *testing.T) {
+	t.Run("a result and a derived result", func(t *testing.T) {
+		src := decl(
+			"type Broken string",
+			"type Broken int",
+			"type Derived Broken",
+			`func Bad(b bool) Broken { if b { return "a" + "b" }; return "y" }`,
+			`func Indirect(b bool) Derived { if b { return "a" + "b" }; return "y" }`,
+			`func Good(b bool) string { if b { return "a" + "b" }; return "y" }`,
+		)
+		report, _ := analyzeSource(t, src)
+		if !report.IllTyped || len(report.TypeErrors) == 0 {
+			t.Fatalf("the fixture should be ill typed, but is not: %v", report.TypeErrors)
+		}
+		wantUnknownDecl(t, report, "Bad")
+		wantUnknownDecl(t, report, "Indirect")
+		kept := declarationOf(t, report, "Good")
+		if got := describeBound(kept); got != establishedBound {
+			t.Errorf("Good reports %s beside a faulty declaration, want %s\n  reason: %s",
+				got, establishedBound, kept.Reason)
+		}
+	})
+	t.Run("a receiver and a parameter", func(t *testing.T) {
+		src := decl(
+			"type R struct{ mode bool }",
+			"type R int",
+			`func (r *R) Bad() string { if r.mode { return "a" + "b" }; return "y" }`,
+			"type Row struct{ mode bool }",
+			`func (r *Row) Fine() string { if r.mode { return "a" + "b" }; return "y" }`,
+			"type Flag bool",
+			"type Flag int",
+			`func Flagged(f Flag) string { if f { return "a" + "b" }; return "y" }`,
+			`func Sound(f bool) string { if f { return "a" + "b" }; return "y" }`,
+		)
+		report, _ := analyzeSource(t, src)
+		if !report.IllTyped || len(report.TypeErrors) == 0 {
+			t.Fatalf("the fixture should be ill typed, but is not: %v", report.TypeErrors)
+		}
+		wantUnknownDecl(t, report, "Bad")
+		wantUnknownDecl(t, report, "Flagged")
+		for _, name := range []string{"Fine", "Sound"} {
+			kept := declarationOf(t, report, name)
+			if got := describeBound(kept); got != establishedBound {
+				t.Errorf("%s reports %s beside a faulty declaration, want %s\n  reason: %s",
+					name, got, establishedBound, kept.Reason)
+			}
+		}
+	})
+	t.Run("a sibling file of the same package", func(t *testing.T) {
+		broken := "type Broken string\n\ntype Broken int"
+		use := `func Bad(b bool) Broken { if b { return "a" + "b" }; return "y" }`
+		sound := `func Fine(b bool) string { if b { return "a" + "b" }; return "y" }`
+		for _, paths := range [][2]string{{"a.go", "z.go"}, {"z.go", "a.go"}} {
+			files, set := syntax.DiscoverTogether([]source.Snapshot{
+				packageInput(paths[0], broken),
+				packageInput(paths[1], use),
+				packageInput("m.go", sound),
+			})
+			reports := packageReports(t, files, set)
+			wantUnknownDecl(t, reports[1], "Bad")
+			kept := declarationOf(t, reports[2], "Fine")
+			if got := describeBound(kept); got != establishedBound {
+				t.Errorf("%s-%s: Fine reports %s beside a faulty sibling, want %s\n  reason: %s",
+					paths[0], paths[1], got, establishedBound, kept.Reason)
+			}
+		}
+	})
+}
+
+// TestGuardedLiteralStringJoinsEvidence checks what the proof says: the fold is
+// a compile-time value, the return still copies one fixed-size descriptor, and
+// neither the literal text nor a claim about the joined contents appears.
+func TestGuardedLiteralStringJoinsEvidence(t *testing.T) {
+	checkGuardProof(t,
+		decl(`func Joined(s string) string { if s == "" { return "zebra" + "!" }; return s }`),
+		"Joined",
+		[]string{"compile-time", "fixed-size string descriptor", "Θ(1)"},
+		[]string{"zebra", "scalar"})
+}
+
+// TestGuardedLiteralStringJoinsKeepScope holds the line the declaration proof
+// must not move: the guard and both of its returns keep the standalone results
+// the ordinary rules give them, so only the declaration gains the bound.
+func TestGuardedLiteralStringJoinsKeepScope(t *testing.T) {
+	src := decl(`func Joined(s string) string { if s == "" { return "zebra" + "!" }; return s }`)
+	checkGuardScope(t, src, "Joined", establishedBound, "if s ==", `return "zebra" + "!"`, "return s")
+}
+
+// TestGuardedLiteralStringJoinsStayOutOfDirectReturns holds the shared-rule
+// boundary: the direct result rule runs the same result checks through
+// guardReturnResults, and a join there keeps its declaration unknown exactly as
+// it was before the guard rule gained the fold.
+func TestGuardedLiteralStringJoinsStayOutOfDirectReturns(t *testing.T) {
+	for _, tc := range []struct{ name, function, src string }{
+		{"a pair beside a Boolean", "Pair",
+			decl(`func Pair() (string, bool) { return "zebra" + "!", false }`)},
+		{"two strings", "Pair",
+			decl(`func Pair() (string, string) { return "zebra" + "!", "!" }`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkGuardRefusal(t, tc.src, tc.function)
+		})
+	}
+}
+
 // TestGuardedStringReturnsIllTyped covers inputs the checker refuses inside
 // the declaration: every function result must report unknown.
 func TestGuardedStringReturnsIllTyped(t *testing.T) {
@@ -150,6 +353,8 @@ func TestGuardedStringReturnsIllTyped(t *testing.T) {
 			decl(`func Bad(s string) string { if s == 0 { return "none" }; return s }`)},
 		{"arm returns an int",
 			decl(`func Bad2(s string) string { if s == "" { return 0 }; return s }`)},
+		{"arm joins a literal to an int",
+			decl(`func Bad3(s string) string { if s == "" { return "a" + 1 }; return s }`)},
 		{"field is not a string",
 			decl("type Row struct{ count int }",
 				`func (r *Row) Name() string { if r.count == 0 { return "x" }; return r.name }`)},

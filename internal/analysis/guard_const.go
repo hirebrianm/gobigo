@@ -15,7 +15,9 @@ import (
 // A string result is the built-in string or one locally defined type whose
 // underlying type it is.
 // Every pointer, map, channel or interface parameter must be compared
-// directly with nil in one validated condition of the chain.
+// directly with nil in one validated condition of the chain. A string result
+// may also be a concatenation whose every operand is a string literal, which
+// the compiler settles into one constant before the call runs.
 func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool) {
 	if declaration == nil || declaration.Body == nil {
 		return classification{}, false
@@ -25,7 +27,11 @@ func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool
 	if first == nil || a.declarationHasProblems(declaration) {
 		return classification{}, false
 	}
+	// Only this rule admits a compile-time concatenation of string literals in
+	// a returned expression; the direct result rule shares the result checks
+	// and keeps the shapes it states for itself.
 	var proof guardProof
+	proof.literalJoins = true
 	slots := a.guardSlots(declaration, &proof)
 	if len(slots) == 0 {
 		return classification{}, false
@@ -90,7 +96,35 @@ func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool
 	if len(proof.required) != 0 {
 		return classification{}, false
 	}
+	// The fold rests on the types the checker recovers, and a redeclared name
+	// still leaves a usable one, so a proved join beside a name the checker
+	// rejected keeps the declaration unknown. Only a proved join consults the
+	// index; the other shapes keep the proofs they already carry.
+	if proof.foldedJoins && len(a.evidence.brokenTypeNames) != 0 && a.usesBrokenTypeName(declaration) {
+		return classification{}, false
+	}
 	return proof.classify(declaration.Name.Name, guards, declared, slots), true
+}
+
+// usesBrokenTypeName reports whether the declaration spells a type name the
+// broken-name index reaches, receiver, parameter, result and body included.
+// The checker's own resolution keys the index, so a rejected name reads as the
+// same object whatever role the declaration gives it.
+func (a *analyzer) usesBrokenTypeName(declaration *ast.FuncDecl) bool {
+	broken := false
+	ast.Inspect(declaration, func(node ast.Node) bool {
+		ident, ok := node.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		typeName, ok := a.evidence.uses[ident].(*types.TypeName)
+		if !ok || !a.evidence.brokenTypeNames[typeName] {
+			return true
+		}
+		broken = true
+		return false
+	})
+	return broken
 }
 
 // Find the first guard before classifying any leading short declarations.
