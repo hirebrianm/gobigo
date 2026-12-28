@@ -1350,23 +1350,20 @@ func Unknown() Bound {
 }
 ```
 
-GoBigO establishes **Θ(1)** for `Unknown` and its return statement. Each
-empty slice literal writes one descriptor over zero elements: it performs
-no element work, depends on no input and carries no assumption. The
-[by-value restrictions](#returning-a-struct-by-value) still apply, and the
-proof records no space measure, so it says nothing about the memory the
-literal occupies.
+GoBigO establishes **Θ(1)** for `Unknown` and its return statement. An
+explicit empty slice literal initializes a non-nil descriptor with no
+elements, so it performs no element work, depends on no input and carries no
+assumption. The [by-value restrictions](#returning-a-struct-by-value) still
+apply, and the proof records no space measure, so it says nothing about the
+memory the literal occupies.
 
 Copying a descriptor is not building what it describes. A string or slice
 field holds a fixed-size descriptor, so passing, storing or zeroing one
-copies a fixed number of words whatever the contents cost, and an empty
-literal writes that descriptor over no element. What a field's fixed size
-cannot establish is the cost of computing its value. A `make` call sized by
-an input and a runtime string join can do work whose size grows with that
-input; a populated literal such as `[]int{1}` is fixed. The rule charges no
-element work but a literal's own emptiness, so it admits no populated
-literal whatever its size, and the input-sized shapes stay outside it as
-well.
+copies a fixed number of words whatever the contents cost. What a field's
+fixed size cannot establish is the cost of computing its value. A runtime
+string join and a `make` call sized by an input can do work whose size grows
+with that input, and even a fixed populated literal such as `[]int{1}`
+charges element work, so the rule admits only the empty literal.
 
 Each literal must carry the field's exact slice type by identity. A true
 alias qualifies on either side, because an alias is the same type, while a

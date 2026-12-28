@@ -343,18 +343,17 @@ func TestStructProjectionEmptySlicesRejectFaultyTypeNames(t *testing.T) {
 			"type List[T any] = []string",
 			"type Row struct{ Tags []string }",
 			"func AliasedArgumentLiteral() Row { return Row{Tags: List[Item]{}} }"), "return Row{"},
-		{"F", decl(
+		{"DuplicatedArgumentAlias", decl(
 			"type E = string",
 			"type E = int",
 			"type S[T any] = []string",
 			"type R struct{ A S[[]E] }",
-			"func F() R { return R{[]string{}} }"), "return R{"},
-		{"F", decl(
-			"type E = Missing",
+			"func DuplicatedArgumentAlias() R { return R{[]string{}} }"), "return R{"},
+		{"UnresolvedArgumentType", decl(
 			"type E = Missing",
 			"type S[T any] = []string",
 			"type R struct{ A S[[]E] }",
-			"func F() R { return R{[]string{}} }"), "return R{"},
+			"func UnresolvedArgumentType() R { return R{[]string{}} }"), "return R{"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			report, _ := analyzeSource(t, tc.src)
@@ -389,7 +388,7 @@ func TestStructProjectionEmptySlicesRejectFaultyTypeNames(t *testing.T) {
 			"type E = string",
 			"type Bad = Missing",
 			"type S[T any] = []string",
-			"type R struct{ A S[E] }",
+			"type R struct{ A S[[]E] }",
 			"func Sound() R { return R{[]string{}} }")
 		report, _ := analyzeSource(t, src)
 		if !report.IllTyped {

@@ -346,7 +346,7 @@ goal was met, so M11 is complete.
 - [x] Extend [value construction](analysis/functions.md#constructing-one-struct-value)
   where field types and initializer costs are known. Compare copying a string or
   slice descriptor with constructing new contents whose size depends on the input.
-- [ ] Measure time bounds gained for declarations and statements separately.
+- [x] Measure time bounds gained for declarations and statements separately.
   Check aliases, invalid types and an opaque initializer. Fixed-size fields alone
   cannot establish the cost of computing their values.
 
@@ -370,10 +370,32 @@ unknown, as must arrays, implicit conversions, boxing, calls and the pointer and
 guarded shapes this rule does not read. A destination, a literal or any type
 name the declaration spells that reads a name the checker rejected also stays
 unknown, because go/types keeps a usable type for such a name and the identity
-test alone cannot tell the two recoveries apart. Item 2 keeps the measurement
-open: the declarations and statements that gained bounds, and any lost
-evidence, are recorded when the revised tool is compared with `8d96ca5` on the
-same pinned inputs.
+test alone cannot tell the two recoveries apart.
+
+**Item 2, recorded results at `4ffdc94`.** `4ffdc94` was compared with `8d96ca5`,
+the previous accepted tool, and with the audited `e004d9b` baseline. All runs used
+the same pinned M10 inputs including `28de361`, with Go 1.27.4 on Darwin arm64,
+`check --package --json --max-time=constant` and `explain --package`. Group 1
+reports 62 established, 91 conditional and 1,541 unknown of 1,694 declarations,
+1,704 bounded statement headers of 14,370 and no space evidence. Group 2 holds 53
+established, 4 conditional and 419 unknown of 476, 841 bounded headers of 3,268
+and 5 declarations with space evidence. Group 3 holds 114 established, 18
+conditional and 1,213 unknown of 1,345, 1,055 bounded headers of 8,096 and 10
+with space evidence. The three groups together report 229 established, 113
+conditional and 3,173 unknown of 3,515 declarations, 3,600 bounded statement
+headers of 25,734 and 15 declarations with space evidence.
+
+Against `8d96ca5` the only change is the group 1 gain, `unknownTime` now
+established Θ(1) within the constant budget and its return at line 278:2
+established Θ(1) too. Against `e004d9b` the tool reports two more established
+declarations, the M11 `(*analyzer).evidenceScope` and `unknownTime`, and one more
+bounded statement. No declaration or statement lost a bound and no storage
+evidence changed in any group.
+
+The checks behind these numbers covered invalid and sound aliases across files, an
+opaque call, a runtime join, an input-sized `make`, the constant budgets, and
+`annotate` refresh on CRLF sources and `strip`, which stayed byte-exact. The goal
+was met, so M12 is complete.
 
 #### M13 — Calls across functions and methods
 
