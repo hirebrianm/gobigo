@@ -293,7 +293,7 @@ same analyzer evidence. Follow the [development checks](development.md#local-qua
 
 #### M11 — Branches and early returns
 
-- [ ] Reproduce a gap beyond the [existing guards](analysis/branches.md). Start with
+- [x] Reproduce a gap beyond the [existing guards](analysis/branches.md). Start with
   `(*analyzer).evidenceScope` in `internal/analysis/analyzer.go` at `28de361`. It tests
   a Boolean field and returns fixed text on either path. The audited tool reports
   the method as unknown. Determine which evidence prevents a whole-method bound
@@ -302,6 +302,22 @@ same analyzer evidence. Follow the [development checks](development.md#local-qua
   fallback and a variant with an unresolved call on one path. Preserve independent
   statement costs. Report how many declarations gained bounds and how many still
   lack evidence beyond the branch.
+
+**Item 1, recorded before any rule change.** At `e004d9b` on the pinned `28de361` sources
+the audited tool reports `(*analyzer).evidenceScope` as unknown. Its negated Boolean field
+test has fixed cost and is not the obstacle. The guard accepts the same text as one literal
+or a named constant, but `fixedStringOperand` rejects the three-literal `+` expression even
+though the checker folds it into one constant string value. The first return is unknown and
+the fallback literal carries an independent local Θ(1).
+
+Before changing a rule, set the goal to establish at least that one additional
+whole-declaration Θ(1) in group 1, from 60 to at least 61 established, with no loss in any
+group. Track the 701 M10 unknowns whose listing does not recognize the branch context first,
+440, 106 and 155 by group, independently verified by Codex on all exact pinned sources.
+Limit new support to checked literal-only string concatenations on existing guarded return
+paths. Runtime joins and unresolved calls on either path must keep the declaration unknown.
+Built-in calls may be folded but are shadowable, so they need the same care, and the existing
+direct variable support stays.
 
 #### M12 — Structs, composite literals and strings
 
