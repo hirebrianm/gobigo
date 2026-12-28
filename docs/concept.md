@@ -210,7 +210,7 @@ hashing assumptions the expected time requires. It leaves the implementation unc
 
 ## 7. Milestones
 
-**M10 is awaiting acceptance of the engineering baseline.** The audit is complete.
+**M10 is accepted. The engineering baseline is `e004d9b`.**
 The first release candidate and the first public release have no assigned milestone,
 date or version.
 
@@ -236,11 +236,9 @@ as a comparison point and leave the release decision open.
   regression with `compare --protect-proven`.
 - [x] **Rehearse installation.** Verify versioned builds and installation on the
   [tested platforms](#build-and-installation-rehearsal). Record limitations.
-- [ ] **Accept the engineering baseline.** Review the [audit results](#audit-results)
-  for `e004d9b`. On acceptance, check this item and record the revision here in a
-  separate documentation commit. Otherwise record any blocker and recheck the
-  corrected revision. Keep new features out of M10. Acceptance lets M11 use the
-  baseline without designating a release candidate.
+- [x] **Accept the engineering baseline.** The [audit results](#audit-results) for
+  `e004d9b` were accepted. M10 is a comparison point for later milestones. Acceptance
+  does not designate a release candidate.
 
 #### Audit results
 
