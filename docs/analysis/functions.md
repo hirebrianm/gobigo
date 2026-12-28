@@ -1296,7 +1296,7 @@ copies a fixed-size `Label`. GoBigO establishes **Θ(1)** per call and per
 execution of the return statement.
 
 The [constructor rules](#constructing-one-struct-value) cover both keyed
-and positional literals returned by value, with two differences.
+and positional literals returned by value, with three differences.
 
 - The result is `T`. The time bound needs no assumption about obtaining
   storage for a pointer result.
@@ -1304,6 +1304,8 @@ and positional literals returned by value, with two differences.
   fixed-size fields. A literal entry can copy one direct field of this
   parameter when its type matches the destination exactly. Promoted fields,
   nested selectors and reads through pointers stay outside the rule.
+- A field can take an explicit empty slice literal, which the constructors
+  do not admit. See [struct values with empty slice fields](#struct-values-with-empty-slice-fields).
 
 For a parameterless constructor, an empty literal initializes each field
 to its zero value. The type fixes the amount of work, even when the struct
@@ -1327,3 +1329,55 @@ An existing struct value follows the
 and field paths.
 
 The proof makes no claim about allocation or escape behavior.
+
+### Struct values with empty slice fields
+
+A field of a by-value literal can also take an explicit empty slice literal,
+in a keyed or a positional literal alike. Save this as `bound.go` and run
+`gobigo check --max-time=constant bound.go`.
+
+```go
+package demo
+
+type Bound struct {
+    Kind       string
+    Dimensions []string
+    Evidence   []string
+}
+
+func Unknown() Bound {
+    return Bound{Kind: "unknown", Dimensions: []string{}, Evidence: []string{}}
+}
+```
+
+GoBigO establishes **Θ(1)** for `Unknown` and its return statement. Each
+empty slice literal writes one descriptor over zero elements: it performs
+no element work, depends on no input and carries no assumption. The
+[by-value restrictions](#returning-a-struct-by-value) still apply, and the
+proof records no space measure, so it says nothing about the memory the
+literal occupies.
+
+Copying a descriptor is not building what it describes. A string or slice
+field holds a fixed-size descriptor, so passing, storing or zeroing one
+copies a fixed number of words whatever the contents cost, and an empty
+literal writes that descriptor over no element. What a field's fixed size
+cannot establish is the cost of computing its value. A `make` call sized by
+an input and a runtime string join can do work whose size grows with that
+input; a populated literal such as `[]int{1}` is fixed. The rule charges no
+element work but a literal's own emptiness, so it admits no populated
+literal whatever its size, and the input-sized shapes stay outside it as
+well.
+
+Each literal must carry the field's exact slice type by identity. A true
+alias qualifies on either side, because an alias is the same type, while a
+defined named slice type does not. Conversions, boxing values, calls and
+values the rule cannot charge stay outside it, and an array field stays
+outside the rule as it always has.
+
+A proof that admits an empty slice also stays unknown when the destination,
+the literal or any type name the declaration spells — a rejected result
+alias above all — reads a name the checker rejected. go/types keeps a usable
+type for such a name, so the identity test alone cannot tell two recoveries
+of one faulty declaration apart. The [address](#constructing-one-struct-value)
+and [guarded](#nil-guarded-constructors) constructors admit no empty slice
+literal, so they keep their own boundaries.

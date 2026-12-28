@@ -343,12 +343,37 @@ goal was met, so M11 is complete.
 
 #### M12 — Structs, composite literals and strings
 
-- [ ] Extend [value construction](analysis/functions.md#constructing-one-struct-value)
+- [x] Extend [value construction](analysis/functions.md#constructing-one-struct-value)
   where field types and initializer costs are known. Compare copying a string or
   slice descriptor with constructing new contents whose size depends on the input.
 - [ ] Measure time bounds gained for declarations and statements separately.
   Check aliases, invalid types and an opaque initializer. Fixed-size fields alone
   cannot establish the cost of computing their values.
+
+**Item 1, recorded before any rule change.** The audited `e004d9b` and the M11
+revision `8d96ca5`, both run on the exact pinned sources with Go 1.27.4 on
+Darwin arm64, report `unknownTime` in `internal/checkreport/checkreport.go`
+at line 277 and its return at line 278 as unknown. That one literal sets
+`Dimensions`, `Assumptions` and `Evidence` to the explicit zero-element slice
+literals `[]Dimension{}`, `[]string{}` and `[]string{}`, and the by-value rule
+admits no value it does not already charge. A reduced copy that omits those three
+fields, or that passes existing slice and string descriptors instead, is
+established constant, so the literals alone block the proof.
+
+The goal, set before changing a rule, is one more established whole-declaration
+Θ(1) in group 1, from 61 to at least 62, and one more bounded statement, from
+1,703 to at least 1,704, with no lost evidence in any group. Admit an explicit
+empty slice literal only where the literal's slice type is the field's own
+checked slice type by identity. Slice construction sized by an input, a runtime
+string join and an opaque or unresolved initializer must keep the declaration
+unknown, as must arrays, implicit conversions, boxing, calls and the pointer and
+guarded shapes this rule does not read. A destination, a literal or any type
+name the declaration spells that reads a name the checker rejected also stays
+unknown, because go/types keeps a usable type for such a name and the identity
+test alone cannot tell the two recoveries apart. Item 2 keeps the measurement
+open: the declarations and statements that gained bounds, and any lost
+evidence, are recorded when the revised tool is compared with `8d96ca5` on the
+same pinned inputs.
 
 #### M13 — Calls across functions and methods
 

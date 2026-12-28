@@ -58,11 +58,12 @@ func (a *analyzer) composeValueReturn(declaration *ast.FuncDecl) (classification
 	// value of fixed cost without taking its address. valueReturnInputs refuses
 	// struct results for the other rules, so this proof runs before it: the
 	// literal initializes one value in place and the return copies it, so the
-	// proof is unconditional.
-	if positional, ok := a.structProjectionProof(declaration, function, closing); ok {
+	// proof is unconditional. An explicit empty slice literal among its values
+	// keeps that bound and adds the clause that words the descriptor it writes.
+	if positional, emptySlices, ok := a.structProjectionProof(declaration, function, closing); ok {
 		declarationReason, returnReason := structProjectionReasons(positional)
-		a.statements[closing] = structProjectionCost(positional, returnReason)
-		return structProjectionCost(positional, declarationReason), true
+		a.statements[closing] = structProjectionCost(positional, emptySlices, returnReason)
+		return structProjectionCost(positional, emptySlices, declarationReason), true
 	}
 	// A fixed-cost struct result is not a descriptor, so the element proof
 	// runs before the descriptor gate below.
@@ -604,7 +605,7 @@ func validDescriptorType(typ types.Type) bool {
 		// one type. A named interface stops at its own identity even when a
 		// method references an unloaded import.
 		if _, named := types.Unalias(typ).(*types.Named); !named {
-			if !validDescriptorMethods(stored, map[types.Type]struct{}{}) {
+			if !newDescriptorWalk().methods(stored) {
 				return false
 			}
 		}
@@ -631,26 +632,64 @@ func validDescriptorValue(typ types.Type) bool {
 // underlying fields and methods of a named object are never descended into.
 // A type already walked is not re-entered, so no shape can loop.
 func validDescriptorComponent(typ types.Type) bool {
-	return validDescriptorIdentity(typ, map[types.Type]struct{}{})
+	return newDescriptorWalk().valid(typ)
 }
 
-func validDescriptorIdentity(typ types.Type, walked map[types.Type]struct{}) bool {
+// descriptorWalk is one walk over a component's structural identity. seen keeps
+// every type it enters from being entered twice, and broken, when the caller
+// supplies it, is the index of type names a checker diagnostic reached: the walk
+// then refuses a type that reads such a name, because the checker still holds a
+// usable type for it. A nil index leaves the walk answering identity alone, so
+// the callers that carry no such index keep exactly the answer they carried.
+type descriptorWalk struct {
+	seen   map[types.Type]struct{}
+	broken map[*types.TypeName]bool
+}
+
+func newDescriptorWalk() *descriptorWalk {
+	return &descriptorWalk{seen: map[types.Type]struct{}{}}
+}
+
+func (w *descriptorWalk) valid(typ types.Type) bool {
 	if typ == nil {
 		return false
+	}
+	if w.broken != nil {
+		switch stored := typ.(type) {
+		case *types.Alias:
+			if w.broken[stored.Obj()] {
+				return false
+			}
+			if _, done := w.seen[stored]; done {
+				return true
+			}
+			w.seen[stored] = struct{}{}
+			args := stored.TypeArgs()
+			for index := 0; index < args.Len(); index++ {
+				if !w.valid(args.At(index)) {
+					return false
+				}
+			}
+			return w.valid(stored.Rhs())
+		case *types.Named:
+			if w.broken[stored.Obj()] {
+				return false
+			}
+		}
 	}
 	typ = types.Unalias(typ)
 	if underlyingOf(typ) == types.Typ[types.Invalid] {
 		return false
 	}
-	if _, done := walked[typ]; done {
+	if _, done := w.seen[typ]; done {
 		return true
 	}
-	walked[typ] = struct{}{}
+	w.seen[typ] = struct{}{}
 	switch stored := typ.(type) {
 	case *types.Named:
 		args := stored.TypeArgs()
 		for index := 0; index < args.Len(); index++ {
-			if !validDescriptorIdentity(args.At(index), walked) {
+			if !w.valid(args.At(index)) {
 				return false
 			}
 		}
@@ -660,42 +699,41 @@ func validDescriptorIdentity(typ types.Type, walked map[types.Type]struct{}) boo
 		// walk covers the parameters and results alone.
 		params := stored.Params()
 		for index := 0; index < params.Len(); index++ {
-			if !validDescriptorIdentity(params.At(index).Type(), walked) {
+			if !w.valid(params.At(index).Type()) {
 				return false
 			}
 		}
 		results := stored.Results()
 		for index := 0; index < results.Len(); index++ {
-			if !validDescriptorIdentity(results.At(index).Type(), walked) {
+			if !w.valid(results.At(index).Type()) {
 				return false
 			}
 		}
 		return true
 	case *types.Interface:
 		for index := 0; index < stored.NumEmbeddeds(); index++ {
-			if !validDescriptorIdentity(stored.EmbeddedType(index), walked) {
+			if !w.valid(stored.EmbeddedType(index)) {
 				return false
 			}
 		}
-		return validDescriptorMethods(stored, walked)
+		return w.methods(stored)
 	case *types.Struct:
 		for index := 0; index < stored.NumFields(); index++ {
-			if !validDescriptorIdentity(stored.Field(index).Type(), walked) {
+			if !w.valid(stored.Field(index).Type()) {
 				return false
 			}
 		}
 		return true
 	case *types.Slice:
-		return validDescriptorIdentity(stored.Elem(), walked)
+		return w.valid(stored.Elem())
 	case *types.Pointer:
-		return validDescriptorIdentity(stored.Elem(), walked)
+		return w.valid(stored.Elem())
 	case *types.Chan:
-		return validDescriptorIdentity(stored.Elem(), walked)
+		return w.valid(stored.Elem())
 	case *types.Array:
-		return validDescriptorIdentity(stored.Elem(), walked)
+		return w.valid(stored.Elem())
 	case *types.Map:
-		return validDescriptorIdentity(stored.Key(), walked) &&
-			validDescriptorIdentity(stored.Elem(), walked)
+		return w.valid(stored.Key()) && w.valid(stored.Elem())
 	default:
 		// A basic type other than Invalid — rejected above — and any other
 		// shape the rules never walk owe no further structure.
@@ -703,13 +741,13 @@ func validDescriptorIdentity(typ types.Type, walked map[types.Type]struct{}) boo
 	}
 }
 
-// validDescriptorMethods walks one interface's method set: every method
-// signature owes its parameters and results the same structural walk.
-func validDescriptorMethods(stored *types.Interface, walked map[types.Type]struct{}) bool {
+// methods walks one interface's method set: every method signature owes its
+// parameters and results the same structural walk.
+func (w *descriptorWalk) methods(stored *types.Interface) bool {
 	methods := types.NewMethodSet(stored)
 	for index := 0; index < methods.Len(); index++ {
 		method := methods.At(index).Obj()
-		if method == nil || !validDescriptorIdentity(method.Type(), walked) {
+		if method == nil || !w.valid(method.Type()) {
 			return false
 		}
 	}

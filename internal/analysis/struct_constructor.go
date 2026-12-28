@@ -203,41 +203,97 @@ func (a *analyzer) emptyMapLiteral(value ast.Expr, field *types.Var) bool {
 
 // structProjectionProof handles a single keyed or positional struct returned
 // by value. The input and output structs must both have fixed-size fields. It
-// reports the shape the literal took, so the dispatch can word the proof for it.
-func (a *analyzer) structProjectionProof(declaration *ast.FuncDecl, function *types.Func, closing *ast.ReturnStmt) (positional, ok bool) {
+// reports the shape the literal took and whether the literal holds an explicit
+// empty slice literal, so the dispatch can word the proof for it.
+func (a *analyzer) structProjectionProof(declaration *ast.FuncDecl, function *types.Func,
+	closing *ast.ReturnStmt) (positional, emptySlices, ok bool) {
 	literal, ok := closing.Results[0].(*ast.CompositeLit)
 	if !ok {
-		return false, false
+		return false, false, false
 	}
 	signature := function.Signature()
 	if signature.Recv() != nil || signature.Variadic() || signature.TypeParams().Len() != 0 ||
 		signature.Results().Len() != 1 {
-		return false, false
+		return false, false, false
 	}
 	results := declaration.Type.Results
 	if results == nil || len(results.List) != 1 || len(results.List[0].Names) != 0 {
-		return false, false
+		return false, false, false
 	}
 	named, ok := types.Unalias(signature.Results().At(0).Type()).(*types.Named)
 	if !ok || !a.isLocalNamedStruct(named, function) {
-		return false, false
+		return false, false, false
 	}
 	structure, ok := underlyingOf(named).(*types.Struct)
 	if !ok {
-		return false, false
+		return false, false, false
 	}
 	// The literal must construct the declared result itself; the identical test
 	// refuses any implicit conversion between the literal's type and the result.
 	if !a.evidence.resolved(literal) || !types.Identical(types.Unalias(a.evidence.typeOf(literal)), named) {
-		return false, false
+		return false, false, false
 	}
 	parameters, ok := a.projectionParameters(signature, function)
 	if !ok {
-		return false, false
+		return false, false, false
 	}
-	return a.literalElements(literal, structure, func(field *types.Var, value ast.Expr) bool {
-		return a.projectionValue(value, field, parameters)
+	// The charge callback admits one value beside the projection's own: an
+	// explicit empty slice literal of the field's checked type. The named return
+	// starts at false and records whether one was admitted, and the shape the
+	// literal took is the shared check's to report.
+	positional, ok = a.literalElements(literal, structure, func(field *types.Var, value ast.Expr) bool {
+		if a.projectionValue(value, field, parameters) {
+			return true
+		}
+		if a.emptySliceLiteral(value, field) {
+			emptySlices = true
+			return true
+		}
+		return false
 	})
+	if !ok {
+		return false, false, false
+	}
+	// An admitted empty slice rests on types the checker recovered, and a
+	// redeclared name still leaves a usable one, so a projection that admits one
+	// beside a name the checker rejected anywhere the declaration spells it —
+	// the result type above all — keeps its declaration unknown. Only this
+	// admission consults the index; the shapes the rule already charged keep the
+	// proof they carry.
+	if emptySlices && len(a.evidence.brokenTypeNames) != 0 && a.usesBrokenTypeName(declaration) {
+		return false, false, false
+	}
+	return positional, emptySlices, true
+}
+
+// emptySliceLiteral admits one element value that is an explicit empty slice
+// literal: no elements, and the field's exact slice type by identity. The zero
+// length is what fixes the cost. The literal writes one descriptor over no
+// element, so it performs no element work, reads no input and claims no storage
+// of its own.
+//
+// The identity and descriptor checks above refuse unsupported shapes and Invalid
+// components. One broken-name walk then reads both original types before either
+// is unaliased, including every alias type argument, because go/types keeps a
+// usable type for a rejected name. A clean check supplies an empty index and
+// changes no proof.
+func (a *analyzer) emptySliceLiteral(value ast.Expr, field *types.Var) bool {
+	literal, ok := value.(*ast.CompositeLit)
+	if !ok || len(literal.Elts) != 0 {
+		return false
+	}
+	if !a.evidence.resolved(literal) {
+		return false
+	}
+	stored, ok := types.Unalias(a.evidence.typeOf(literal)).(*types.Slice)
+	if !ok || !types.Identical(stored, types.Unalias(field.Type())) {
+		return false
+	}
+	if !validDescriptorType(stored) {
+		return false
+	}
+	walk := &descriptorWalk{seen: map[types.Type]struct{}{}, broken: a.evidence.brokenTypeNames}
+	return walk.valid(field.Type()) && walk.valid(a.evidence.typeOf(literal))
 }
 
 // zeroValueProof recognizes the zero-value construction: a parameterless,
@@ -528,18 +584,30 @@ func structConstructorCost(positional, method bool, emptyMaps int, reason string
 
 // The time bound covers the by-value result and all its inputs. The positional
 // literal claims no omitted field, so the zero-value clause is the keyed
-// proof's alone.
-func structProjectionCost(positional bool, reason string) classification {
-	elements := "each explicit key selects one direct field initialized from a parameter, a direct field of a struct parameter, a basic literal, a signed integer literal or a boolean constant"
+// proof's alone. An admitted empty slice literal adds the clause that words its
+// fixed cost and extends the enumeration of value sources, and a proof whose
+// literal holds none keeps the evidence it already carried.
+func structProjectionCost(positional, emptySlices bool, reason string) classification {
+	sources := "a parameter, a direct field of a struct parameter, a basic literal, a signed integer literal or a boolean constant"
+	if emptySlices {
+		sources = "a parameter, a direct field of a struct parameter, a basic literal, a signed integer " +
+			"literal, a boolean constant or one explicit empty slice literal of the field's own type"
+	}
+	elements := "each explicit key selects one direct field initialized from " + sources
 	shape := "keyed"
 	if positional {
-		elements = "each element supplies one direct field in declaration order, initialized from a parameter, a direct field of a struct parameter, a basic literal, a signed integer literal or a boolean constant"
+		elements = "each element supplies one direct field in declaration order, initialized from " + sources
 		shape = "positional"
 	}
 	evidence := []string{
 		"the function returns a single " + shape + " literal and performs no other work",
 		"passing the parameters by value copies a fixed number of scalars and descriptors",
 		elements,
+	}
+	if emptySlices {
+		evidence = append(evidence, "each explicit empty slice literal initializes zero elements, writes "+
+			"one fixed-size descriptor and performs no element work, so its cost is fixed and independent "+
+			"of every input")
 	}
 	if !positional {
 		evidence = append(evidence, "each omitted field takes its zero value")
