@@ -44,11 +44,11 @@ when the cost of `fetch` is unknown. This rule covers numeric and boolean scalar
 types, including named types and aliases. It excludes strings, slices, interfaces,
 pointers and type parameters. It gives no storage bound.
 
-### Initializing a scalar through a pointer
+### Initializing a value through a pointer
 
-A free function can initialize one scalar through a pointer parameter and return
-the same pointer converted to point at a package-local defined scalar type. Save
-this as `init.go` and run `gobigo explain init.go`.
+A free function can initialize one value through a pointer parameter and return
+the same pointer converted to point at a package-local defined type of the
+identical underlying type. Save this as `init.go` and run `gobigo explain init.go`.
 
 ```go
 package demo
@@ -59,49 +59,68 @@ func initCount(x int, out *int) *Count {
     *out = x
     return (*Count)(out)
 }
+
+type Bytes []byte
+
+func initBytes(x []byte, out *[]byte) *Bytes {
+    *out = x
+    return (*Bytes)(out)
+}
 ```
 
-`initCount` takes **Θ(1)** time per invocation. The store writes one fixed-width
-scalar into the pointee, and the conversion and the return copy one fixed-size
-pointer regardless of any other data the package holds. The assignment takes
-**Θ(1)** each time it executes, and so does the return. The proof claims no
-storage bound and no safety guarantee. As with the direct field setter it covers
-valid executions, and nothing proves the pointer is nonnil.
+Both declarations take **Θ(1)** time per invocation. The store writes one value
+into the pointee, and the conversion and the return copy one fixed-size pointer
+regardless of any other data the package holds. The assignment takes **Θ(1)** each
+time it executes, and so does the return. A fixed-width scalar states its own
+width, and a string or a slice copies one fixed-size descriptor however long the
+value that descriptor names, so neither bound depends on a length or a capacity.
+The proof claims no storage bound and no safety guarantee. As with the direct
+field setter it covers valid executions, and nothing proves the pointer is nonnil.
 
 The function must be a named free function with exactly two named nonblank
-parameters in order, a scalar with a predeclared fixed-width numeric or boolean
-type first and a pointer to exactly that scalar second, plus one unnamed result.
-The body must be exactly the store of the first parameter through the second and
-the return of the second parameter converted to the result type. The conversion
+parameters in order, a value first and a pointer to exactly that value second,
+plus one unnamed result. The value is a predeclared fixed-width numeric or
+boolean type, the predeclared `string`, or an unnamed slice of either. The body
+must be exactly the store of the first parameter through the second and the
+return of the second parameter converted to the result type. The conversion
 must be genuine, converting that same pointer to a pointer to a non-generic
-package-local defined scalar with the identical underlying type, and never a call
+package-local defined type with the identical underlying type, and never a call
 through a function or a function pointer.
 
 No alias belongs to the shape. The conversion target, the declared result and the
 pointer parameter must each be spelled by the type itself, so an alias of the
-defined scalar and an alias of the pointer type are both outside the rule. Each
+defined type and an alias of the pointer type are both outside the rule. Each
 pointer element is read the same way, so a result whose element is an alias of the
-target and a pointer over an alias of the scalar are outside the rule too. The
+target and a pointer over an alias of the value are outside the rule too. The
 predeclared `byte` and `rune` names are the exception, because the checker
-resolves each to the basic type it names. The target declaration must be sound
-too. A duplicate or otherwise faulty type
-declaration still leaves the checker holding a usable type for the name, so the
-rule refuses a target the checker reported a problem in, and it refuses a target
-declared over such a name too: a derived declaration inherits the fault of the
-name the source reads, however many names sit between them, through an alias, a
-parenthesized name or a type argument of a generic base — a nested argument
-included — and whether it is declared before or after its base. One faulty
-declaration does not veto the package, and a sound target beside it keeps its
-proof. The target may be declared in an active sibling file under
+resolves each to the basic type it names. A slice is read one layer deep and
+unnamed: its element has to be a predeclared name too, so a named slice, a slice
+of a named element and a nested slice are all outside the rule, and a package that
+declares its own `byte`, `int` or `string` leaves the shape for the whole value or
+for the element alone. The target's own element is read the same way, so a defined
+slice whose element is spelled through an alias is outside the rule too. For
+`type Byte = byte`, `types.Identical` does read `[]Byte` as identical to `[]byte`
+and the conversion stays genuine, but the alias object is what the element holds
+rather than the basic type, so the deeper reading of the target refuses it. A
+scalar target states a width and has no element to read. The target declaration
+must be sound too. A duplicate or otherwise faulty type declaration still leaves
+the checker holding a usable type for the name, so the rule refuses a target the
+checker reported a problem in, and it refuses a target declared over such a name
+too: a derived declaration inherits the fault of the name the source reads,
+however many names sit between them, through an alias, a parenthesized name or a
+type argument of a generic base — a nested argument included — and whether it is
+declared before or after its base.
+One faulty declaration does not veto the package, and a sound target beside it
+keeps its proof. The target may be declared in an active sibling file under
 [`--package`](../cli.md#package-analysis). Single-file analysis cannot resolve a
 sibling declaration and keeps the declaration unknown.
 
-Also outside the rule are a named scalar input, a string or aggregate target, a
-generic target, a target from another package, an expression as the stored value,
-another pointer in the conversion, a named result and any further statement.
-Every name is read through the checker's own resolution, so a local declaration
-that shadows the type name or either parameter resolves to a different object and
-leaves the shape.
+Also outside the rule are a named input type, a map, channel, interface, array or
+struct input, a generic target, a target from another package, an expression as
+the stored value, another pointer in the conversion, a named result and any
+further statement. Every name is read through the checker's own resolution, so a
+local declaration that shadows the type name or either parameter resolves to a
+different object and leaves the shape.
 
 ### Numeric min and max
 

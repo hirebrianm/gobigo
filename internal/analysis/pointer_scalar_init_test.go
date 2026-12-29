@@ -9,25 +9,47 @@ import (
 	"github.com/hirebrianm/gobigo/internal/syntax"
 )
 
-// The pointer-initialized scalar form initializes one scalar through a pointer
-// parameter and returns the same pointer converted to point at a package-local
-// defined scalar type.
+// The pointer-initialized form initializes one value through a pointer parameter
+// and returns the same pointer converted to point at a package-local defined type
+// of the identical underlying type. The value is a predeclared fixed-width
+// scalar, the predeclared string or an unnamed slice of either.
 const pointerScalarInitCount = "type Count int"
+
+// pointerDescriptorInitTarget is the descriptor family's sibling target: an
+// unnamed slice of a predeclared scalar, spelled by the defined type itself.
+const pointerDescriptorInitTarget = "type Bytes []byte"
 
 func pointerScalarInitFunc(name string) string {
 	return "func " + name + "(x int, out *int) *Count { *out = x; return (*Count)(out) }"
 }
 
-// pointerScalarInitProof is what the declaration states, and
+// pointerScalarInitProof is what every supported shape states, and
 // pointerScalarInitForbidden is what it never claims: no nil guarantee, no storage
-// and no safety wording.
+// and no safety wording. The family the first parameter spells is named by
+// pointerScalarInitScalarProof and pointerDescriptorInitProof.
 var pointerScalarInitProof = []string{
 	"one store through the pointer parameter and one return of the converted pointer",
+	"copying one fixed-size pointer",
+}
+
+var pointerScalarInitScalarProof = []string{
 	"predeclared fixed-width numeric or boolean type",
 	"points to exactly that scalar",
 	"package-local defined scalar type with the identical underlying type",
-	"copying one fixed-size pointer",
+	"store of one fixed-width scalar through the pointer parameter",
 }
+
+var pointerDescriptorInitProof = []string{
+	"the predeclared string or an unnamed slice of predeclared fixed-width scalar or string elements",
+	"points to exactly that descriptor",
+	"package-local defined type with the identical underlying type",
+	"store of one fixed-size descriptor through the pointer parameter",
+}
+
+// pointerDescriptorInitCopied is the store's own statement of the boundary that
+// makes a descriptor copy constant: it belongs to the statement that copies, so the
+// declaration's evidence does not repeat it.
+const pointerDescriptorInitCopied = "whatever length or capacity the value it names holds"
 
 var pointerScalarInitForbidden = append([]string{"nil", "storage", "allocat", "valid execution"}, setterForbidden...)
 
@@ -35,7 +57,7 @@ var pointerScalarInitForbidden = append([]string{"nil", "storage", "allocat", "v
 // declaration and both statements take the established bound with no assumption and
 // no foreign fact, and the proof carries the required phrases and none of the
 // forbidden ones.
-func checkPointerScalarInit(t *testing.T, src, function, store, closing string) {
+func checkPointerScalarInit(t *testing.T, src, function, store, closing string, family []string) {
 	t.Helper()
 	report, _ := analyzeSource(t, src)
 	if report.IllTyped {
@@ -49,8 +71,9 @@ func checkPointerScalarInit(t *testing.T, src, function, store, closing string) 
 	if carriesAForeignFact(declaration) {
 		t.Errorf("%s carried foreign facts: %+v", function, declaration)
 	}
+	phrases := append(append([]string{}, pointerScalarInitProof...), family...)
 	proof := declaration.Reason + " " + strings.Join(declaration.Time.Evidence, " ")
-	for _, phrase := range pointerScalarInitProof {
+	for _, phrase := range phrases {
 		if !strings.Contains(proof, phrase) {
 			t.Errorf("the proof of %s lacks %q:\n%s", function, phrase, proof)
 		}
@@ -95,7 +118,8 @@ func TestPointerScalarInitCoversTheBoundaryScalars(t *testing.T) {
 			src := decl("type "+tc.target+" "+tc.scalar,
 				"func "+tc.function+"(x "+tc.scalar+", out *"+tc.scalar+") *"+tc.target+
 					" { *out = x; return (*"+tc.target+")(out) }")
-			checkPointerScalarInit(t, src, tc.function, "*out = x", "return (*"+tc.target+")(out)")
+			checkPointerScalarInit(t, src, tc.function, "*out = x", "return (*"+tc.target+")(out)",
+				pointerScalarInitScalarProof)
 		})
 	}
 }
@@ -112,7 +136,254 @@ func initCount(x int, out *int) *Count {
 	return (*Count)(out)
 }
 `
-	checkPointerScalarInit(t, src, "initCount", "*out = x", "return (*Count)(out)")
+	checkPointerScalarInit(t, src, "initCount", "*out = x", "return (*Count)(out)",
+		pointerScalarInitScalarProof)
+}
+
+// TestPointerDescriptorInitCoversTheDescriptorTypes covers the descriptor family
+// the rule reads: the predeclared string and unnamed slices of predeclared
+// fixed-width scalar and string elements. Each defined target has the identical
+// underlying type, so the conversion is genuine and the whole shape is established.
+// Nothing here says anything about the length or the capacity of the value a
+// descriptor names.
+func TestPointerDescriptorInitCoversTheDescriptorTypes(t *testing.T) {
+	for _, tc := range []struct{ name, value, target, function string }{
+		{"string", "string", "Text", "InitText"},
+		{"[]byte", "[]byte", "Bytes", "InitBytes"},
+		{"[]uint8", "[]uint8", "Octets", "InitOctets"},
+		{"[]rune", "[]rune", "Glyphs", "InitGlyphs"},
+		{"[]int", "[]int", "Counters", "InitCounters"},
+		{"[]float32", "[]float32", "Rates", "InitRates"},
+		{"[]bool", "[]bool", "Flags", "InitFlags"},
+		{"[]complex64", "[]complex64", "Pairs", "InitPairs"},
+		{"[]string", "[]string", "Names", "InitNames"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := decl("type "+tc.target+" "+tc.value,
+				"func "+tc.function+"(x "+tc.value+", out *"+tc.value+") *"+tc.target+
+					" { *out = x; return (*"+tc.target+")(out) }")
+			checkPointerScalarInit(t, src, tc.function, "*out = x", "return (*"+tc.target+")(out)",
+				pointerDescriptorInitProof)
+		})
+	}
+}
+
+// TestPointerDescriptorInitMotivator checks the shape the pinned sample holds,
+// with the pointer parameter named `p` rather than `out`: the rule matches the
+// parameter objects, not their spelling.
+func TestPointerDescriptorInitMotivator(t *testing.T) {
+	const src = `package demo
+
+type Bytes []byte
+
+func Init(x []byte, p *[]byte) *Bytes {
+	*p = x
+	return (*Bytes)(p)
+}
+`
+	checkPointerScalarInit(t, src, "Init", "*p = x", "return (*Bytes)(p)", pointerDescriptorInitProof)
+}
+
+// TestPointerDescriptorInitClaimsNoLengthOrCapacity pins the boundary that makes
+// the descriptor bound constant and the scope it keeps. A time proof alone
+// establishes nothing about space, neither statement leaks a bound the declaration
+// did not earn, and a caller stays unknown whatever it passes.
+func TestPointerDescriptorInitClaimsNoLengthOrCapacity(t *testing.T) {
+	src := decl("type Bytes []byte",
+		"func InitBytes(x []byte, out *[]byte) *Bytes { *out = x; return (*Bytes)(out) }",
+		"func CallInitBytes(x []byte, out *[]byte) *Bytes { return InitBytes(x, out) }")
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("unexpected type errors: %v\n  source: %s", report.TypeErrors, src)
+	}
+	declaration := declarationOf(t, report, "InitBytes")
+	if got := describeBound(declaration); got != establishedBound {
+		t.Fatalf("InitBytes reports %s, want %s\n  reason: %s", got, establishedBound, declaration.Reason)
+	}
+	wantNoCarriedFacts(t, declaration)
+	if carriesAForeignFact(declaration) {
+		t.Errorf("InitBytes carried foreign facts: %+v", declaration)
+	}
+	for _, anchor := range []string{"*out = x", "return (*Bytes)(out)"} {
+		wantNoCarriedFacts(t, wantAt(t, report, src, analysis.TargetStatement, anchor, establishedBound))
+	}
+	store := wantAt(t, report, src, analysis.TargetStatement, "*out = x", establishedBound)
+	if !strings.Contains(strings.Join(store.Time.Evidence, " "), pointerDescriptorInitCopied) {
+		t.Errorf("the store does not name the descriptor boundary:\n%s",
+			strings.Join(store.Time.Evidence, "\n"))
+	}
+	wantUnknownDecl(t, report, "CallInitBytes")
+}
+
+// pointerDescriptorInitRefusals holds the well-typed near misses of the descriptor
+// family. Every one stays unknown and records no statement proof of its own.
+const pointerDescriptorInitRefusals = `package demo
+
+type Bytes []byte
+
+type Text string
+
+type Num int
+
+type BytesAlias = []byte
+
+type Named Bytes
+
+type Numbers []Num
+
+type Words []Text
+
+// AliasedElements spells its element through the alias below. types.Identical
+// erases that alias, so the underlying type alone would read the target as a
+// plain []byte, but the element object is the alias and not the basic type.
+type AliasedElements []Byte
+
+type Grid [][]byte
+
+type Mapping map[string]int
+
+type Byte = byte
+
+type TextAlias = string
+
+var cast func(*[]byte) *Bytes
+
+// The input is a defined slice, not an unnamed one.
+func NamedInput(x Named, out *Named) *Bytes { *out = x; return (*Bytes)(out) }
+
+// The input is an alias of the slice.
+func AliasedInput(x BytesAlias, out *BytesAlias) *Bytes { *out = x; return (*Bytes)(out) }
+
+// The pointer parameter points through an alias of the slice.
+func AliasedPointee(x []byte, out *BytesAlias) *Bytes { *out = x; return (*Bytes)(out) }
+
+// The input's element is an alias the checker erases, and the pointee is plain.
+func InputAliasedElem(x []Byte, out *[]byte) *Bytes { *out = x; return (*Bytes)(out) }
+
+// The pointee's element is an alias the checker erases, and the input is plain.
+func PointeeAliasedElem(x []byte, out *[]Byte) *Bytes { *out = x; return (*Bytes)(out) }
+
+// The target's own element is an alias the checker erases, under a plain input
+// and a plain pointee, so the deeper reading of the target is the only refusal.
+func AliasedTargetElem(x []byte, out *[]byte) *AliasedElements { *out = x; return (*AliasedElements)(out) }
+
+// The element is a named scalar.
+func NamedElem(x []Num, out *[]Num) *Numbers { *out = x; return (*Numbers)(out) }
+
+// The element is a named string.
+func NamedStringElem(x []Text, out *[]Text) *Words { *out = x; return (*Words)(out) }
+
+// The element is itself a slice.
+func Nested(x [][]byte, out *[][]byte) *Grid { *out = x; return (*Grid)(out) }
+
+// The value is a map, which this rule does not read as a descriptor.
+func Mapped(x map[string]int, out *map[string]int) *Mapping { *out = x; return (*Mapping)(out) }
+
+// The stored value is a slice expression, not the parameter itself.
+func Sliced(x []byte, out *[]byte) *Bytes { *out = x[:1]; return (*Bytes)(out) }
+
+// The stored value is an empty slice literal, not the parameter.
+func Empty(x []byte, out *[]byte) *Bytes { *out = []byte{}; return (*Bytes)(out) }
+
+// The stored value is nil, not the parameter.
+func Cleared(x []byte, out *[]byte) *Bytes { *out = nil; return (*Bytes)(out) }
+
+// The conversion converts another pointer, not the parameter.
+func WrongPointer(x []byte, out *[]byte) *Bytes { *out = x; return (*Bytes)(&x) }
+
+// The return calls a function instead of converting.
+func Cast(x []byte, out *[]byte) *Bytes { *out = x; return cast(out) }
+
+// A guard adds work the two-statement body refuses.
+func Guarded(x []byte, out *[]byte) *Bytes { if out == nil { return nil }; *out = x; return (*Bytes)(out) }
+
+// The target is an alias, not a defined type.
+func AliasTarget(x string, out *string) *TextAlias { *out = x; return (*TextAlias)(out) }
+`
+
+// TestPointerDescriptorInitRefusals asserts every well-typed near miss stays
+// unknown, and that no statement in the fixture earns a bound of its own.
+func TestPointerDescriptorInitRefusals(t *testing.T) {
+	report, _ := analyzeSource(t, pointerDescriptorInitRefusals)
+	if report.IllTyped {
+		t.Fatalf("the refusals fixture must be well typed: %v\n  source: %s",
+			report.TypeErrors, pointerDescriptorInitRefusals)
+	}
+	for _, function := range []string{"NamedInput", "AliasedInput", "AliasedPointee", "InputAliasedElem",
+		"PointeeAliasedElem", "AliasedTargetElem", "NamedElem", "NamedStringElem", "Nested", "Mapped",
+		"Sliced", "Empty", "Cleared", "WrongPointer", "Cast", "Guarded", "AliasTarget"} {
+		wantUnknownDecl(t, report, function)
+	}
+	for _, result := range report.Results {
+		if result.Kind == analysis.TargetStatement && result.Time.Supported() {
+			t.Errorf("a refusal earned a statement bound: %s", result.Reason)
+		}
+	}
+}
+
+// TestPointerInitRefusesAShadowedPredeclaredName covers the guard the Universe
+// reading provides. A package that declares one of the predeclared names gives that
+// name a different type, so every family the rule reads leaves the shape, whether
+// the declaration shadows the whole value or only a slice's element.
+func TestPointerInitRefusesAShadowedPredeclaredName(t *testing.T) {
+	const src = `package demo
+
+type Count float64
+
+type Bytes []int
+
+type int = float64
+
+type byte = int
+
+type string = Count
+
+// The input is the package's own int, not the predeclared one.
+func ShadowedScalar(x int, out *int) *Count { *out = x; return (*Count)(out) }
+
+// The input is the package's own string alias.
+func ShadowedString(x string, out *string) *Count { *out = x; return (*Count)(out) }
+
+// The element is the package's own byte, so the slice is not one the rule reads.
+func ShadowedElem(x []byte, out *[]byte) *Bytes { *out = x; return (*Bytes)(out) }
+`
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("the fixture must be well typed: %v\n  source: %s", report.TypeErrors, src)
+	}
+	for _, function := range []string{"ShadowedScalar", "ShadowedString", "ShadowedElem"} {
+		wantUnknownDecl(t, report, function)
+	}
+}
+
+// TestPointerDescriptorInitRefusesABrokenTarget covers the false proof the scalar
+// family already refuses, on a descriptor target the checker still holds a usable
+// type for. The duplicate declaration is the whole fault: the recovered underlying
+// type is the plain `[]byte`, the conversion is genuine and the body carries no
+// type error, so only the broken-name index turns the proof away. Neither statement
+// of the refused declaration keeps a record, and a sound initializer beside it
+// keeps its own rather than inheriting a package-wide veto.
+func TestPointerDescriptorInitRefusesABrokenTarget(t *testing.T) {
+	src := decl("type Bytes []byte", "type Bytes []byte",
+		"func Work(x []byte, out *[]byte) *Bytes { *out = x; return (*Bytes)(out) }",
+		pointerScalarInitCount,
+		"func Keep(n int, p *int) *Count { *p = n; return (*Count)(p) }")
+	report, _ := analyzeSource(t, src)
+	if !report.IllTyped {
+		t.Fatalf("the checker must reject the duplicate declaration: %s", src)
+	}
+	wantUnknownDecl(t, report, "Work")
+	for _, anchor := range []string{"*out = x", "return (*Bytes)(out)"} {
+		wantAt(t, report, src, analysis.TargetStatement, anchor, boundUnknown)
+	}
+	kept := declarationOf(t, report, "Keep")
+	if got := describeBound(kept); got != establishedBound {
+		t.Errorf("Keep reports %s beside the duplicate target, want %s\n  reason: %s",
+			got, establishedBound, kept.Reason)
+	}
+	for _, anchor := range []string{"*p = n", "return (*Count)(p)"} {
+		wantAt(t, report, src, analysis.TargetStatement, anchor, establishedBound)
+	}
 }
 
 // TestPointerScalarInitClaimsNoStorageOrCaller pins the boundaries: the proof
@@ -133,9 +404,10 @@ func TestPointerScalarInitClaimsNoStorageOrCaller(t *testing.T) {
 }
 
 // pointerScalarInitRefusals holds the well-typed near misses. Every one stays
-// unknown: the rule reads the input's predeclared width, the pointee and the result
-// element as the types the source spells, the exact parameter as the stored value
-// and converted pointer, a genuine conversion, and exactly these two statements.
+// unknown: the rule reads the input's predeclared width or fixed-size descriptor,
+// the pointee and the result element as the types the source spells, the exact
+// parameter as the stored value and converted pointer, a genuine conversion, and
+// exactly these two statements.
 const pointerScalarInitRefusals = `package demo
 
 ` + pointerScalarInitCount + `
@@ -150,7 +422,7 @@ type CountPtr = *Count
 
 type IntPtr = *int
 
-type Text string
+type Numbers []Num
 
 var conv *func(*int) *Count
 
@@ -187,8 +459,8 @@ func Direct(x int, out *int) *int { *out = x; return out }
 // The result is named.
 func NamedResult(x int, out *int) (result *Count) { *out = x; return (*Count)(out) }
 
-// The input is a string, which has no fixed width.
-func Words(s string, out *string) *Text { *out = s; return (*Text)(out) }
+// The input is a slice of a named element, not a predeclared one.
+func NamedElements(x []Num, out *[]Num) *Numbers { *out = x; return (*Numbers)(out) }
 
 // A third parameter is extra work the two-parameter shape refuses.
 func Tailed(x int, out *int, tail int) *Count { *out = x; return (*Count)(out) }
@@ -215,7 +487,7 @@ func TestPointerScalarInitRefusals(t *testing.T) {
 	}
 	for _, function := range []string{"NamedInput", "AliasTarget", "AliasedTarget", "AliasedResult",
 		"AliasedPointer", "AliasedElem", "AliasedPointee", "Bumped", "Guarded", "Direct", "NamedResult",
-		"Words", "Tailed", "WrongPointer", "Called", "castCount", "Cast"} {
+		"NamedElements", "Tailed", "WrongPointer", "Called", "castCount", "Cast"} {
 		wantUnknownDecl(t, report, function)
 	}
 	wantAt(t, report, pointerScalarInitRefusals, analysis.TargetStatement, "*out = x + 1", boundUnknown)
@@ -380,34 +652,64 @@ func TestPointerScalarInitSiblingBrokenDerivation(t *testing.T) {
 // sibling files: under a package selection the checker resolves the target in the
 // sibling and the proof holds, while single-file analysis cannot resolve it and
 // keeps the declaration unknown. A faulty target is read the same way from either
-// file, so the proof never depends on which file holds the target.
+// file, so the proof never depends on which file holds the target. Both families
+// the rule reads reach the target through a sibling the same way, and the
+// descriptor's proof keeps its two statements beside its declaration.
 func TestPointerScalarInitSiblingType(t *testing.T) {
-	init := pointerScalarInitFunc("InitCount")
-	files, set := syntax.DiscoverTogether([]source.Snapshot{
-		packageInput("types.go", pointerScalarInitCount),
-		packageInput("init.go", init),
-	})
-	isolated, err := analysis.Analyze(files[1])
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !isolated.IllTyped {
-		t.Fatal("the isolated fixture should not resolve the sibling type")
-	}
-	wantUnknownDecl(t, isolated, "InitCount")
-	declaration := declarationOf(t, packageReports(t, files, set)[1], "InitCount")
-	if got := describeBound(declaration); got != establishedBound || len(declaration.Time.Assumptions) != 0 {
-		t.Errorf("package InitCount: %s with %v assumptions\n  reason: %s",
-			got, declaration.Time.Assumptions, declaration.Reason)
-	}
-	for _, target := range []string{
-		"type Count int\n\ntype Count string",
-		"type Count string\n\ntype Count int",
+	for _, testCase := range []struct {
+		name, target, function, init string
+		store, closing               string
+		faulty                       []string
+	}{
+		{
+			name: "a scalar target", target: pointerScalarInitCount, function: "InitCount",
+			init: pointerScalarInitFunc("InitCount"), store: "*out = x", closing: "return (*Count)(out)",
+			faulty: []string{
+				"type Count int\n\ntype Count string",
+				"type Count string\n\ntype Count int",
+			},
+		},
+		{
+			name: "a descriptor target", target: pointerDescriptorInitTarget, function: "InitBytes",
+			init:  "func InitBytes(x []byte, out *[]byte) *Bytes { *out = x; return (*Bytes)(out) }",
+			store: "*out = x", closing: "return (*Bytes)(out)",
+			// The duplicate declaration is the whole fault here: the recovered
+			// underlying type is still the plain `[]byte`, the conversion is genuine
+			// and the body carries no type error, so only the broken name refuses.
+			faulty: []string{"type Bytes []byte\n\ntype Bytes []byte"},
+		},
 	} {
-		broken, brokenSet := syntax.DiscoverTogether([]source.Snapshot{
-			packageInput("types.go", target),
-			packageInput("init.go", init),
+		t.Run(testCase.name, func(t *testing.T) {
+			files, set := syntax.DiscoverTogether([]source.Snapshot{
+				packageInput("types.go", testCase.target),
+				packageInput("init.go", testCase.init),
+			})
+			isolated, err := analysis.Analyze(files[1])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !isolated.IllTyped {
+				t.Fatalf("the isolated fixture should not resolve the sibling type: %s", testCase.target)
+			}
+			wantUnknownDecl(t, isolated, testCase.function)
+			report := packageReports(t, files, set)[1]
+			declaration := declarationOf(t, report, testCase.function)
+			if got := describeBound(declaration); got != establishedBound || len(declaration.Time.Assumptions) != 0 {
+				t.Errorf("package %s: %s with %v assumptions\n  reason: %s",
+					testCase.function, got, declaration.Time.Assumptions, declaration.Reason)
+			}
+			src := "package p\n" + testCase.init + "\n"
+			for _, anchor := range []string{testCase.store, testCase.closing} {
+				wantNoCarriedFacts(t,
+					wantAt(t, report, src, analysis.TargetStatement, anchor, establishedBound))
+			}
+			for _, target := range testCase.faulty {
+				broken, brokenSet := syntax.DiscoverTogether([]source.Snapshot{
+					packageInput("types.go", target),
+					packageInput("init.go", testCase.init),
+				})
+				wantUnknownDecl(t, packageReports(t, broken, brokenSet)[1], testCase.function)
+			}
 		})
-		wantUnknownDecl(t, packageReports(t, broken, brokenSet)[1], "InitCount")
 	}
 }

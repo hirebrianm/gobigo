@@ -823,6 +823,37 @@ next scope on the pinned development inputs of groups 1 to 3, which can be re-me
 the reports recorded above, and keep group 4 as the held-out sample for independent evaluation.
 The item 1 obstacle categories overlap in cause, and no count promises a proof.
 
+#### M17 — Descriptor initializers
+
+- [x] Extend the pointer initializer proof to the two descriptor shapes it can
+  read: the predeclared string and an unnamed slice of predeclared fixed-width
+  scalar or string elements. Record the scope, the measured goal and the
+  exclusions here first.
+- [ ] Repeat the pinned measurements, confirm the goal below and check the closing
+  numbers off here.
+
+**Before changing the rule.** The gap is measured on the pinned group 3 reports M16
+recorded at `d9c0955`, and no measurement was repeated here. Every commit since
+`d9c0955` before this one touched documentation only, so the Go sources are the
+ones that produced those reports, and group 3's reports are byte-identical to
+`e004d9b` as that milestone recorded. Three `pflag` v1.0.10 initializers copy
+a descriptor through a pointer parameter and return the same pointer converted to a
+defined type of the identical underlying type, and all three are unknown and carry
+that unknown down to both statements: `newStringValue` at `string.go:6`,
+`newBytesHexValue` at `bytes.go:36` and `newBytesBase64Value` at `bytes.go:137`.
+
+The goal, set before any rule change, is group 3 gaining three established
+declarations, 114 to 117, and six bounded statement headers, 1,055 to 1,061 of
+8,096, with no lost evidence in any of groups 1 to 3. The closing measurement and
+its check-off are a follow-up, and the held-out group 4 is not used.
+
+The extension adds no new claim: no per-expression, caller, storage or nonnil
+claim, no relaxation of the shared scalar classifiers and no change to the ordinary
+assignment rule. Only the predeclared string and unnamed slices of predeclared
+fixed-width scalar or string elements qualify, so a named slice, an alias of either,
+a slice of named elements, a nested slice and a map, channel, interface, array or
+struct all stay outside the rule.
+
 ### Release decision
 
 The owner can request a candidate review when the evidence supports a useful first
@@ -1059,7 +1090,7 @@ complexity annotations, constant budget checks with cross-revision comparison an
 protection, and read-only package analysis. M10 adds three improvements. Per-execution
 statement bounds now cover the [local cost of a string literal return](analysis/functions.md#local-cost-of-a-literal-return).
 Whole-declaration time bounds now cover
-[initializing a scalar through a pointer](analysis/values.md#initializing-a-scalar-through-a-pointer).
+[initializing a scalar through a pointer](analysis/values.md#initializing-a-value-through-a-pointer).
 Whole-declaration storage evidence now covers
 [declaration storage for a pointer-receiver field getter](analysis/storage.md#declaration-storage-for-a-pointer-receiver-field-getter).
 Unsupported work stays unknown and imports are never loaded. The
