@@ -31,17 +31,7 @@ import (
 // object identity: a reference resolved to the predeclared identifier, and never
 // to a binding inside the checked set.
 func AnalyzeDirectory(loaded packageinput.Package) ([]Report, error) {
-	complete := loaded.Intact(loaded.Files)
-	reports, selected, shared, err := checkPackage(loaded.Files, loaded.FileSet)
-	if err != nil {
-		return nil, err
-	}
-	bound := boundNames(selected, shared)
-	if complete && directorySettled(selected, bound) {
-		settleActiveSetAssumptions(reports, bound)
-	}
-	scopeBuiltInAssumptions(reports)
-	return reports, nil
+	return checkPackage(loaded.Files, loaded.FileSet, loaded.Intact(loaded.Files))
 }
 
 // directorySettled reports whether the checker's view of the checked set is
@@ -127,20 +117,9 @@ func shadowSettledEvidence(name string) string {
 		"so no unchecked file can shadow the predeclared " + name + " in this build context"
 }
 
-// settleActiveSetAssumptions replaces the settled shadow assumptions with the
-// active-set evidence for every supported conditional constant bound that
-// states one. The nil key settles under the directory gate alone, because the
-// per-reference test behind it is the checker's own object identity: a binding
-// inside the checked set resolves its reference away from the predeclared nil,
-// so it never states the assumption to settle. Every other key — one per
-// predeclared fixed-width scalar type name, a pair for len, and one each for
-// cap, min and max — settles only while its own name stays free of an explicit
-// import alias and of any declaration binding it, so a binding of one name
-// refuses its own key's settlement alone and never another's. A bound
-// that keeps other assumptions, including a conversion to a non-scalar such as
-// string, stays conditional; a bound whose settled keys were its only assumptions
-// becomes established.
-func settleActiveSetAssumptions(reports []Report, bound map[string]bool) {
+// activeSetEvidence maps each settled shadow assumption to its replacement
+// evidence. Use the same keys during traversal proofs and final reporting.
+func activeSetEvidence(bound map[string]bool) map[string]string {
 	settled := map[string]string{nilShadowAssumption: shadowSettledEvidence("nil")}
 	for _, name := range predeclaredScalarTypeNames() {
 		if bound[name] {
@@ -160,11 +139,7 @@ func settleActiveSetAssumptions(reports []Report, bound map[string]bool) {
 			settled[minMaxShadow(name)] = shadowSettledEvidence(name)
 		}
 	}
-	for index := range reports {
-		for position := range reports[index].Results {
-			settleActiveSetAssumption(&reports[index].Results[position].Time, settled)
-		}
-	}
+	return settled
 }
 
 // settleActiveSetAssumption settles one bound: a supported conditional Θ(1)

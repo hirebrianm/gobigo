@@ -220,6 +220,10 @@ non-scalar such as `string` keeps its assumption, and one key each for `min` and
 which the checker resolves to the same predeclared built-in objects. A bound that keeps
 other assumptions, such as the map entry count, stays conditional, and a shadowed name
 may leave the proof absent rather than conditional.
+After all files contribute their diagnostics, the
+[straight-line range proof](analysis/loops.md#converting-scalar-elements)
+uses the same shadow evidence as the final reports. It checks copies of the
+conversion and statement bounds, leaving cached assumptions intact for other rules.
 The claim covers the active non-test files the loader selected, not compiler-generated
 files. `AnalyzePackage` keeps the unchecked-sibling wording, because its caller may
 supply an arbitrary subset.

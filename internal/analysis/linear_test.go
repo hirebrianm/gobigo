@@ -633,3 +633,95 @@ func onlyFunction(t *testing.T, report analysis.Report) *analysis.Result {
 	}
 	return found
 }
+
+func TestRangeScalarConversion(t *testing.T) {
+	input := packageInput("fold.go", `const scale = 1099511628211
+func Fold(h uint64, line []byte) uint64 {
+	for _, c := range line {
+		h = (h ^ uint64(c)) * scale
+	}
+	return h
+}`)
+	src := string(input.Data)
+	loaded := directoryLoad(t, input)
+	report := directoryReport(t, loaded, "fold.go")
+	loop := resultAt(t, report, src, "for _, c")
+	for _, result := range []analysis.Result{declarationOf(t, report, "Fold"), loop} {
+		b := result.Time
+		if b.Growth != analysis.GrowthLinear || b.Expression != "1 + n" || b.Dimension.Definition != "n = len(line)" ||
+			b.Certainty != analysis.CertaintyEstablished || len(b.Assumptions) != 0 || len(b.Evidence) == 0 {
+			t.Errorf("want established linear traversal, got %+v", b)
+		}
+	}
+	if loop.Trips == nil || loop.Trips.Dimension != loop.Time.Dimension || loop.Trips.Certainty != analysis.CertaintyEstablished {
+		t.Errorf("want exactly len(line) body entries, got %+v", loop.Trips)
+	}
+	update := resultAt(t, report, src, "h = (h")
+	if update.Time.Growth != analysis.GrowthConstant || update.Time.Certainty != analysis.CertaintyEstablished ||
+		update.Cumulative == nil || update.Cumulative.Count != "n" || update.Cumulative.Expression != "n" ||
+		update.Cumulative.Dimension != loop.Time.Dimension || update.Cumulative.Kind != analysis.Theta {
+		t.Errorf("want constant per update and linear cumulative work, got %+v", update)
+	}
+
+	// Even the same files presented as an arbitrary selection cannot settle uint64.
+	isolated, _ := analyzeSource(t, src)
+	for _, partial := range []analysis.Report{isolated, packageReports(t, loaded.Files, loaded.FileSet)[0]} {
+		unproved := resultAt(t, partial, src, "for _, c")
+		if unproved.Time.Supported() || unproved.Trips != nil || declarationOf(t, partial, "Fold").Time.Supported() ||
+			resultAt(t, partial, src, "h = (h").Cumulative != nil {
+			t.Error("unchecked siblings could turn the conversion into a call")
+		}
+	}
+}
+
+func TestRangeConversionDimensions(t *testing.T) {
+	const src = `package p
+type Word = uint8
+func Sum(n, other []uint64, total Word) Word {
+	for i := range n { total += Word(n[i]) }
+	for _, v := range other { total += Word(v) }
+	return total
+}`
+	report, _ := analyzeSource(t, src)
+	sum := declarationOf(t, report, "Sum")
+	if sum.Time.Growth != analysis.GrowthSequentialRanges || sum.Time.Dimension.Name != "n" ||
+		sum.Time.InnerDimension.Name != "other" || sum.Time.Dimension.Symbol == sum.Time.InnerDimension.Symbol ||
+		sum.Time.Certainty != analysis.CertaintyEstablished {
+		t.Fatalf("expected two independent lengths, got %+v", sum.Time)
+	}
+}
+
+func TestRangeConversionRefusals(t *testing.T) {
+	for _, tc := range []struct{ name, sibling, body string }{
+		{"shadowing leaf", "func uint32(c byte) int { return 1 }", "h += uint32(c)"},
+		{"unrelated binding", "func Other(uint32 int) {}", "h += int(uint32(c))"},
+		{"duplicate import", "import x \"a\"\nimport x \"b\"", "h += int(uint32(c))"},
+		{"broken alias", "type Word = int\ntype Word = byte", "h += Word(c)"},
+		{"early exit", "", "h += int(uint32(c)); break"},
+		{"range value mutation", "", "c++; h += int(uint32(c))"},
+		{"slice mutation", "", "xs = xs[:0]; h += int(uint32(c))"},
+		{"division", "", "h += int(1 / c)"},
+		{"offset", "", "h += int(xs[i+1]) + int(c)"},
+		{"other length", "", "h += int(ys[i]) + int(c)"},
+		{"callback", "", "h += int(f(c))"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := packageInput("fold.go", `func Fold(xs, ys []byte, f func(byte) byte) int {
+	h := 0
+	for i, c := range xs {
+		h += i
+		`+tc.body+`
+	}
+	return h
+}`)
+			report := directoryReport(t, directoryLoad(t, input, packageInput("other.go", tc.sibling)), "fold.go")
+			if report.IllTyped {
+				t.Fatal(report.TypeErrors)
+			}
+			loop := resultAt(t, report, string(input.Data), "for i, c")
+			if loop.Time.Supported() || loop.Trips != nil || declarationOf(t, report, "Fold").Time.Supported() {
+				t.Errorf("unexpected traversal proof: %+v", loop)
+			}
+		})
+	}
+}

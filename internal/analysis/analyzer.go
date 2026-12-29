@@ -125,6 +125,8 @@ type analyzer struct {
 	// selection of files of one package. It is false for Analyze, which checks one
 	// file as an isolated package, and the report states whichever boundary applies.
 	packageMode bool
+	// Only an intact active directory can rule out unchecked shadows.
+	settled map[string]string
 }
 
 // Analyze classifies the time complexity of the operations one discovered file

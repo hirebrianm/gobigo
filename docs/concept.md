@@ -490,7 +490,7 @@ behavior was found in this scope. The goal was met, so M13 is complete.
 
 #### M14 — Loops, collections and library operations
 
-- [ ] Select a common unsupported traversal or collection operation. Derive the
+- [x] Select a common unsupported traversal or collection operation. Derive the
   iteration count and per-step work separately, including setup and a final test
   where applicable. Model a library operation only with evidence for its identity
   and cost under the [existing import limits](#source-targeting).
@@ -498,6 +498,15 @@ behavior was found in this scope. The goal was met, so M13 is complete.
   empty inputs, early exit, mutation and integer boundaries. Distinguish independent
   sizes and best and worst cases. Check that a newly proved traversal over a
   constant budget triggers a violation even alongside an unknown result.
+
+**Before changing the rule.** On the pinned group 1 input at `28de361`, both
+`e004d9b` and `b01ba6d` leave `internal/preview/diff.go:524` (`foldHash`) and
+its range at line 525 unknown. In package mode both already establish Θ(1)
+for the update at line 526, including the conversion of each byte to `uint64`.
+The goal is one new established nonconstant declaration and one newly bounded
+loop over M13, with no lost evidence in any group. Cover fixed-width conversions
+in straight-line slice traversals. Keep an unresolved conversion, a function
+in place of the type, an unsafe index and an early exit outside the proof.
 
 #### M15 — Space and allocation lifetimes
 

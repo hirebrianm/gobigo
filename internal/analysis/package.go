@@ -25,26 +25,14 @@ import (
 // keep the unchecked-sibling wording for the built-ins. AnalyzeDirectory is
 // the entry point for the complete active set of one directory.
 func AnalyzePackage(files []syntax.File, fset *token.FileSet) ([]Report, error) {
-	reports, _, _, err := checkPackage(files, fset)
-	if err != nil {
-		return nil, err
-	}
-	scopeBuiltInAssumptions(reports)
-	return reports, nil
+	return checkPackage(files, fset, false)
 }
 
-// checkPackage runs the check both package entry points share: the one
-// go/types pass over the selection, the helper indexes and the per-file
-// classification. It returns the reports before the built-in wording is
-// scoped, together with the checked selection and the shared checker
-// evidence the run produced. A caller that knows the selection is the
-// complete active set of one directory can settle what the checker already
-// resolved before scopeBuiltInAssumptions restates the unchecked-sibling
-// wording. Nothing is read or checked a second time.
-func checkPackage(files []syntax.File, fset *token.FileSet) ([]Report, []packageFile, evidence, error) {
+// Only the directory loader can attest that the selection is complete.
+func checkPackage(files []syntax.File, fset *token.FileSet, complete bool) ([]Report, error) {
 	selected, order, err := selectPackage(files, fset)
 	if err != nil {
-		return nil, nil, evidence{}, err
+		return nil, err
 	}
 	shared := newEvidence()
 	// One owner per token file, built once, so a diagnostic is attributed by a map
@@ -79,15 +67,31 @@ func checkPackage(files []syntax.File, fset *token.FileSet) ([]Report, []package
 	// once every file of the selection is indexed, so the closure never depends on
 	// declaration or file order.
 	propagateBrokenTypes(shared, trees)
+	// File preparation can add import diagnostics. Wait for every file
+	// before settling shadows, including for scans indexed below.
+	var settled map[string]string
+	if complete {
+		bound := boundNames(selected, shared)
+		if directorySettled(selected, bound) {
+			settled = activeSetEvidence(bound)
+		}
+	}
 	for _, index := range order {
+		prepared[index].settled = settled
 		prepared[index].indexScanHelpers(selected[index].parsed)
 	}
 	reports := make([]Report, len(files))
 	for index := range selected {
 		prepared[index].classify(selected[index].parsed)
 		reports[index] = prepared[index].report(selected[index].file)
+		if settled != nil {
+			for position := range reports[index].Results {
+				settleActiveSetAssumption(&reports[index].Results[position].Time, settled)
+			}
+		}
 	}
-	return reports, selected, shared, nil
+	scopeBuiltInAssumptions(reports)
+	return reports, nil
 }
 
 // The caller may supply a subset of the package. A proof can only

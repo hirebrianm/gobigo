@@ -119,6 +119,8 @@ type traversal struct {
 	// keyUsed records that the checked body indexed the parameter through key, so
 	// the count and the time can explain the access. It is a record, not a permission.
 	keyUsed bool
+	// Only the direct body may use scalar conversions in this allowlist.
+	inRangeBody bool
 }
 
 // rangeFacts establishes what one range loop can state: the exact number of times
@@ -183,6 +185,14 @@ func (t traversal) dimension() Dimension {
 	return Dimension{Name: name, Symbol: symbol, Definition: symbol + " = len(" + name + ")"}
 }
 
+// rangeConstant checks a copy so other rules still see the original assumptions.
+func (a *analyzer) rangeConstant(class classification) bool {
+	if a.settled != nil {
+		settleActiveSetAssumption(&class.bound, a.settled)
+	}
+	return constantPerExecution(class)
+}
+
 // rangeTime establishes the inclusive time of one eligible range loop: one fixed
 // setup, then one range control step and one body entry per element of the slice the
 // loop ranges over, each body entry costing a fixed number of machine steps.
@@ -201,7 +211,7 @@ func (t traversal) dimension() Dimension {
 // loop's.
 func (a *analyzer) rangeTime(state traversal) (classification, bool) {
 	for _, statement := range state.loop.Body.List {
-		if !constantPerExecution(a.classifyStatement(statement)) {
+		if !a.rangeConstant(a.classifyStatement(statement)) {
 			return classification{}, false
 		}
 	}
@@ -311,6 +321,7 @@ func (a *analyzer) traversalOf(loop *ast.RangeStmt) (traversal, bool) {
 		return traversal{}, false
 	}
 	state.key = a.freshRangeKey(loop)
+	state.inRangeBody = true
 	if !a.bodyCompletes(state.loop.Body, &state) {
 		return traversal{}, false
 	}
@@ -318,6 +329,7 @@ func (a *analyzer) traversalOf(loop *ast.RangeStmt) (traversal, bool) {
 		return traversal{}, false
 	}
 	state.key = nil
+	state.inRangeBody = false
 	return state, true
 }
 
@@ -725,7 +737,7 @@ func (a *analyzer) declarationHasProblems(declaration *ast.FuncDecl) bool {
 //
 // Division, remainder, and every shift are refused: an operation the rules classify as
 // constant per execution can still panic, so it may not complete the iteration. A call,
-// a conversion, a dereference, a selector, a composite literal, and a function value
+// a dereference, a selector, a composite literal, and a function value
 // are refused by the same test — none of them is on the allowlist. An index is refused
 // too, with the single exception the activated range key carries: one element of the
 // ranged parameter read at the loop's own key, which only a state carrying that key
@@ -737,6 +749,15 @@ func (a *analyzer) operandIsScalar(expr ast.Expr, state *traversal) bool {
 		return a.isKnownVariable(node, state) || a.knownScalarConstant(node)
 	case *ast.BasicLit:
 		return isNumericLiteral(node)
+	case *ast.CallExpr:
+		// A constant cost alone cannot exclude a panic in the argument.
+		name, ok := node.Fun.(*ast.Ident)
+		if !state.inRangeBody || !ok || len(node.Args) != 1 {
+			return false
+		}
+		target, ok := a.evidence.object(name).(*types.TypeName)
+		return ok && !a.evidence.brokenTypeNames[target] && a.operandIsScalar(node.Args[0], state) &&
+			a.rangeConstant(a.classifyExpr(node))
 	case *ast.IndexExpr:
 		return a.rangeKeyAccess(node, state)
 	case *ast.BinaryExpr:

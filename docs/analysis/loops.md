@@ -92,7 +92,7 @@ needs its own proof. Other rules cover [nested ranges](#nested-slice-ranges),
 - **Completion.** The body must finish with straight-line scalar operations.
   This excludes early exits, branches, calls, blocking operations, `defer`,
   `go`, indexing, dereferencing, division, remainder and shifts. The one
-  exception is an access at the loop's own range key. See
+  exception for indexing is access at the loop's own range key. See
   [indexing with the range key](#indexing-with-the-range-key).
   On fixed-width scalars, `+=`, `-=`, `*=`, `&=`, `|=`, `^=` and `&^=` qualify.
   A zero divisor or a negative shift count can panic, so the proof excludes
@@ -104,6 +104,36 @@ needs its own proof. Other rules cover [nested ranges](#nested-slice-ranges),
 The size is the length at range entry, zero for nil or empty slices. This
 uses the range semantics even when the source contains no call to `len`.
 If the parameter is named `n`, the count and evidence use `m = len(n)`.
+
+### Converting scalar elements
+
+A direct range body can convert a fixed-width scalar to another fixed-width
+scalar. For example, run `gobigo explain --package` on a directory containing
+this file.
+
+```go
+package demo
+
+func SumBytes(data []byte, total uint64) uint64 {
+    for _, b := range data {
+        total += uint64(b)
+    }
+    return total
+}
+```
+
+For `n = len(data)`, range reads the slice once and runs the body exactly
+`n` times. Each conversion and addition costs Θ(1), giving Θ(n) cumulative
+work for the update. Setup and the final end check cost Θ(1) even on a nil or
+empty slice. The best and worst cases both take Θ(1 + n). The sum can wrap
+without affecting the count.
+
+The checker must resolve the conversion name to a type. A local type or
+alias can qualify in file mode. A predeclared name such as `uint64` requires
+[package evidence](../architecture.md#package-type-evidence) ruling out a
+shadow in another file. File-mode annotations keep the traversal unknown
+in that case. The operand must itself pass the straight-line checks, so
+`uint64(data[i+1])`, `uint64(1/b)` and `uint64(f(b))` do not qualify.
 
 ### Indexing with the range key
 
