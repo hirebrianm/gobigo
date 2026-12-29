@@ -52,10 +52,12 @@ func normalizeNoLinear(t *testing.T, report analysis.Report) {
 //
 // Reasoning: the declaration and the first assignment inclusive of its
 // right-hand side each carry the conditional Θ(1 + n) bound and nothing else.
-// The import keeps its own unknown record, the three calls and the other
-// statements keep the ordinary rules' unknown outcomes, and the nested calls
-// earn no linear bound of their own. The bound is conditional because the
-// import was never loaded, so the assumptions name the standard signatures,
+// The import keeps its own unknown record, the three calls and the assignments
+// keep the ordinary rules' unknown outcomes, and the nested calls earn no linear
+// bound of their own. The tail return is the variable return rule's own
+// established Θ(1): it copies one string descriptor and claims nothing about the
+// scan the assignments performed. The declaration's bound is conditional because
+// the import was never loaded, so the assumptions name the standard signatures,
 // the successful representable results and the scan cost model.
 func TestStringNormalizeReport(t *testing.T) {
 	report, _ := analyzeSource(t, normalizeSource)
@@ -80,7 +82,8 @@ func TestStringNormalizeReport(t *testing.T) {
 		{kind: analysis.TargetExpression, anchor: `strings.TrimSuffix(s, ".")`,
 			bound: boundUnknown, reason: "the body of clean is not the one direct return of this call"},
 		{kind: analysis.TargetStatement, anchor: "return s",
-			bound: boundUnknown},
+			bound: establishedBound, certainty: analysis.CertaintyEstablished,
+			reason: "return of an existing variable copies one fixed-size value"},
 	})
 	if !report.ModeledOperation {
 		t.Error("the report does not say a modeled operation was classified")

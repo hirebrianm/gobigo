@@ -997,6 +997,53 @@ statement, a repeated refresh reported `unchanged` with an empty diff, and
 `strip` restored the original bytes exactly. The goal was met, so M18 is
 complete.
 
+#### M19 — Returns of existing variables
+
+- [x] Extend the failed statement fallback beside the bare nil error return to one
+  `return` of a plain identifier naming an existing variable, handed to the single
+  unnamed result of the innermost function, method or closure whose declared type is
+  identical to that variable's own. Record the scope, the measured goal and the
+  exclusions here first.
+- [ ] Repeat the pinned measurements, confirm the goal below and check the closing
+  numbers off here.
+
+**Before changing the rule.** The gap is a text screen of the pinned group 1 to 3
+reports at M18 `098fcde`: 1,718, 857 and 1,186 bounded statement headers, against 250,
+89 and 394 unknown four-space statement headers whose source line reads `return
+IDENT`, the identifier spelled in letters and underscores and not `nil`. The heuristic
+resolved no names, no signatures and no result types, and it counted headers rather
+than statements. Named examples from the screen, each verified against its own pinned
+source, are `(*runner).space` at `cmd/gobigo/analyze.go:404` in group 1, read at
+`28de361`, `Fields` at `bytes/bytes.go:494` in group 2 under Go 1.27.4 and
+`Unmarshal` at `decode.go:29` of `BurntSushi/toml@v1.6.0` in group 3. Each returns a
+variable from a declaration the rules do not bound as a whole, so the return keeps an
+unknown of its own.
+
+The goal, set before any rule change, is at least 200 newly bounded statements across
+pinned groups 1 to 3, over the recorded M18 counts of 1,718, 857 and 1,186 bounded
+statement headers, with no statement, declaration or storage record lost in any group
+and no whole declaration changing verdict. The held-out group 4 is not used.
+
+**Compatibility limits.** The extension adds no new claim: no per-expression, caller,
+storage, allocation, safety or frequency claim, and no change to the whole-declaration
+direct return rule, the memo, the composition of an enclosing bound or the budget
+policy. Only one plain identifier naming an existing variable the checker resolved, and
+not a field, a method, a type parameter or `nil`, qualifies, handed to the one unnamed
+result the checker resolved to a type identical to that variable's own type and of
+supported descriptor shape. The bound copies the variable's own fixed-size descriptor,
+pointer or interface value per execution: it reads the variable itself, scans none of
+the contents a descriptor refers to, re-evaluates no initializer, and claims nothing
+about the dynamic value inside an interface. The bound rests only on the identity and
+descriptor shape the checker resolved, so it carries no assumption and is established
+rather than conditional, whether the type is local or predeclared. A named or multiple
+result, a conversion, a boxed or widened value, a channel direction change, a constant,
+a selector, a call, an unresolved import, a type parameter, a component the descriptor
+walk rejects and a diagnostic the checker places inside the statement stay unknown; the
+whole-body direct return rule already proves some of those shapes. A genuine transparent
+alias of an identical sound type qualifies, and an alias or named type a checker
+diagnostic reached does not. A statement bound never promotes the declaration it sits
+in.
+
 ### Release decision
 
 The owner can request a candidate review when the evidence supports a useful first

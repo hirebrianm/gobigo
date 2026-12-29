@@ -132,9 +132,14 @@ func TestGuardedDefinedStringEvidence(t *testing.T) {
 }
 
 // TestGuardedDefinedStringKeepsScope holds the line the declaration proof must
-// not move: only the declaration covers the defined string return, while the
-// guard and the returns keep their standalone results.
+// not move: only the declaration covers the defined string return as a whole,
+// while the guard keeps its standalone unknown and each return carries the local
+// bound of its own rule. The literal return stays unknown because the result is
+// not the predeclared string, and the variable return earns the variable return
+// rule's bound.
 func TestGuardedDefinedStringKeepsScope(t *testing.T) {
 	src := decl(definedLevel, `func OrDefault(l Level) Level { if l == "" { return "none" }; return l }`)
-	checkGuardScope(t, src, "OrDefault", establishedBound, "if l ==", `return "none"`, "return l")
+	checkGuardScope(t, src, "OrDefault", establishedBound, "if l ==", `return "none"`)
+	report, _ := analyzeSource(t, src)
+	wantVariableReturn(t, report, src, "return l")
 }

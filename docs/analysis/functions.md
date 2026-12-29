@@ -794,6 +794,54 @@ declaration whose only statement is `return nil`, and it accepts a parenthesized
 and a defined or aliased error result, so those shapes earn a bound there. This
 statement bound changes nothing in that rule.
 
+#### Local cost of a variable return
+
+A `return` of one plain identifier naming an existing variable reports **Θ(1)** per
+execution on the statement itself when the innermost enclosing function, method or
+closure declares one unnamed result of that variable's own type, even when no rule
+bounds the enclosing declaration:
+
+```go
+package demo
+
+func Copy(xs []int) []int {
+    ys := xs
+    return ys
+}
+```
+
+No rule bounds `Copy` as a whole. `gobigo explain` on this file reports `func Copy`
+unknown and the `ys := xs` statement unknown, while `return ys` reports **Θ(1)** of
+its own: the return reads the variable and copies its one fixed-size descriptor,
+pointer or interface value, and performs nothing else. That is this statement's own
+per-execution cost. The copy reads the variable itself; it scans none of the contents
+a descriptor refers to, re-evaluates no initializer, and claims nothing about the
+dynamic value inside an interface, how often the statement is reached, the cost of the
+enclosing declaration, any deferred work, storage or allocation.
+
+The bound rests only on the identity and descriptor shape the checker resolved, so it
+carries no assumption and stays established whether the type is local, the predeclared
+`string` or the predeclared `error` interface.
+
+The rule requires the variable written as one plain identifier and the checker's own
+object deciding what it names, handed to the one unnamed result the checker resolved
+to a type identical to that variable's own type and of supported descriptor shape. A
+named result, several results, a field, a method, a constant, a type parameter, a
+conversion, a boxing into another interface, a widening, a channel direction change,
+an unresolved import, a component the descriptor walk rejects, a type name a checker
+diagnostic reached, and a type error the checker reports inside the statement keep the
+statement unknown. A genuine transparent alias of an identical sound type keeps that
+type's identity and qualifies, and the predeclared `nil` stays with the
+[bare nil error return](#local-cost-of-a-bare-nil-error-return) rule above. A type
+error the checker places on a different statement leaves this statement's own bound
+intact.
+
+These are limits of this fallback, not claims that the shape stays unknown. The
+whole-body [direct return rule](#direct-returns-of-existing-values) already proves a
+declaration whose only statement is `return v`, and it accepts a parenthesized
+identifier, a chain of resolved fields and a legal channel narrowing, so those shapes
+earn a bound there. This statement bound changes nothing in that rule.
+
 ### Converting a string-backed value
 
 A Go error type can store its message directly as a string.

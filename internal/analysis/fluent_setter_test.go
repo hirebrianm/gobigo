@@ -184,8 +184,11 @@ func (c *Config) Cast(s string) *Config { c.Name = s; return (*Config)(c) }
 func (c *Config) AsNode(s string) *Node { c.Name = s; return &Node{Name: s} }
 `
 
-// TestFluentSetterRefusals asserts every well-typed near miss stays unknown,
-// and that a body handing back another object records no proof on its return.
+// TestFluentSetterRefusals asserts every well-typed near miss stays unknown, and
+// that a body handing back another object earns no setter proof. That return does
+// carry the variable return rule's own Θ(1), because handing a parameter of the
+// declared pointer type to an identical result copies one pointer; the setter rule
+// proves nothing there and the declaration stays unknown.
 func TestFluentSetterRefusals(t *testing.T) {
 	report, _ := analyzeSource(t, fluentRefusals)
 	if report.IllTyped {
@@ -196,11 +199,7 @@ func TestFluentSetterRefusals(t *testing.T) {
 		"Guarded", "Stamped", "Cast", "AsNode"} {
 		checkGuardRefusal(t, fluentRefusals, function)
 	}
-	returned := wantResult(t, report, fluentRefusals, analysis.TargetStatement, "return p")
-	if got := describeBound(returned); got != boundUnknown {
-		t.Errorf("the return of another object reports %s, want it to stay unknown\n  reason: %s",
-			got, returned.Reason)
-	}
+	wantVariableReturn(t, report, fluentRefusals, "return p")
 }
 
 // TestFluentSetterMalformed separates the malformed fixtures: the type error,
@@ -331,8 +330,9 @@ func (s *S) SetFlag(b bool) *S { s.B = b; return s }
 
 // TestFluentSetterScalarRefusals holds well-typed near misses of the scalar
 // fluent shape: the stored value must be the parameter itself, and the
-// returned object must be the receiver. Both declarations stay unknown, and
-// the return of another object records no proof of its own.
+// returned object must be the receiver. Both declarations stay unknown, and the
+// return of another variable carries the variable return rule's bound instead of
+// any setter proof.
 func TestFluentSetterScalarRefusals(t *testing.T) {
 	const src = `package demo
 
@@ -353,9 +353,5 @@ func (s *S) Bumped(i int) *S { s.I = i + 1; return s }
 	if report.IllTyped {
 		t.Fatalf("the refusals fixture must be well typed: %v\n  source: %s", report.TypeErrors, src)
 	}
-	returned := wantResult(t, report, src, analysis.TargetStatement, "return elsewhere")
-	if got := describeBound(returned); got != boundUnknown {
-		t.Errorf("the return of another object reports %s, want it to stay unknown\n  reason: %s",
-			got, returned.Reason)
-	}
+	wantVariableReturn(t, report, src, "return elsewhere")
 }

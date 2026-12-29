@@ -321,11 +321,15 @@ func TestGuardedLiteralStringJoinsEvidence(t *testing.T) {
 }
 
 // TestGuardedLiteralStringJoinsKeepScope holds the line the declaration proof
-// must not move: the guard and both of its returns keep the standalone results
-// the ordinary rules give them, so only the declaration gains the bound.
+// must not move: the guard and the join keep the standalone results the ordinary
+// rules give them, so only the declaration gains the bound. The variable return is
+// no longer standalone-unknown: the variable return rule gives it a bound of its
+// own, which is not the guard's and not the join's.
 func TestGuardedLiteralStringJoinsKeepScope(t *testing.T) {
 	src := decl(`func Joined(s string) string { if s == "" { return "zebra" + "!" }; return s }`)
-	checkGuardScope(t, src, "Joined", establishedBound, "if s ==", `return "zebra" + "!"`, "return s")
+	checkGuardScope(t, src, "Joined", establishedBound, "if s ==", `return "zebra" + "!"`)
+	report, _ := analyzeSource(t, src)
+	wantVariableReturn(t, report, src, "return s")
 }
 
 // TestGuardedLiteralStringJoinsStayOutOfDirectReturns holds the shared-rule
@@ -415,13 +419,15 @@ func TestGuardedStringEvidence(t *testing.T) {
 }
 
 // TestGuardedStringStatementScope covers the facts the declaration proof must
-// not disturb: the if statement stays unknown in isolation, the variable return
-// keeps the standalone cost the rules give it, and the literal return carries
-// the local bound of the literal-return rule instead of the guard's.
+// not disturb: the if statement stays unknown in isolation, and both returns
+// carry the local bound of their own rule instead of the guard's — the literal
+// return the literal-return rule's, and the variable return the variable return
+// rule's.
 func TestGuardedStringStatementScope(t *testing.T) {
 	src := decl(`func OrDefault(s string) string { if s == "" { return "none" }; return s }`)
 	report, _ := analyzeSource(t, src)
-	checkGuardScope(t, src, "OrDefault", establishedBound, "if s ==", "return s")
+	checkGuardScope(t, src, "OrDefault", establishedBound, "if s ==")
+	wantVariableReturn(t, report, src, "return s")
 	stmt := wantResult(t, report, src, analysis.TargetStatement, `return "none"`)
 	if got := describeBound(stmt); got != establishedBound {
 		t.Errorf("the guarded return %q reports %s, want %s\n  reason: %s",

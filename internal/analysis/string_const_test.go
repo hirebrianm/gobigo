@@ -280,8 +280,10 @@ func Wrap(n int) string {
 // Every shape near the rule keeps its statement unknown: the proof admits one
 // string literal handed to one unnamed result of the predeclared string type,
 // and nothing beside it. A fixture may carry a declaration the ordinary rules
-// do prove — the constant-string pick helper and the guard-shaped Var — which
-// is not what this test is about.
+// do prove — the constant-string pick helper — which is not what this test is
+// about. A returned variable is the one near miss the report no longer leaves
+// unknown: this rule still refuses it, and the check below names the rule that
+// owns the bound instead.
 func TestLiteralStringReturnNearMisses(t *testing.T) {
 	for _, tc := range []struct{ name, anchor, src string }{
 		{"parenthesized", `return ("x")`,
@@ -293,8 +295,6 @@ func TestLiteralStringReturnNearMisses(t *testing.T) {
 		{"call", `return pick()`,
 			decl(`func pick() string { return "" }`,
 				`func Called(n int) string { if n == 1 { return pick() }; return "" }`)},
-		{"variable", `return s`,
-			decl(`func Var(s string) string { if s == "" { return "x" }; return s }`)},
 		{"named result", `return "x"`,
 			decl(`func Named(n int) (out string) { if n == 1 { return "x" }; return "" }`)},
 		{"defined type", `return "x"`,
@@ -319,6 +319,12 @@ func TestLiteralStringReturnNearMisses(t *testing.T) {
 			}
 		})
 	}
+	variable := decl(`func Var(s string) string { if s == "" { return "x" }; return s }`)
+	report, _ := analyzeSource(t, variable)
+	if report.IllTyped {
+		t.Fatalf("unexpected type errors: %v", report.TypeErrors)
+	}
+	wantVariableReturn(t, report, variable, "return s")
 }
 
 // A type error the checker places on another statement leaves the declaration

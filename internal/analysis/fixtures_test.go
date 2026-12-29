@@ -218,9 +218,13 @@ func Join(s, t string) string {
 // TestShortDeclarationCopyingAnAggregate covers a slice assignment.
 //
 // Reasoning: assigning a slice copies its descriptor and, for a literal, builds
-// the elements. Neither is fixed by the type's width, so the declaration is not
-// constant. The result must not fall back to constant just because a slice is
-// often described as a cheap header.
+// the elements. No rule supports that assignment, so it and the declaration
+// holding it stay unknown: nothing proves them constant, and the unknown is not a
+// claim that they cost more. The result must not fall back to constant just
+// because a slice is often described as a cheap header. The return is a separate
+// claim: handing one existing variable to an identical descriptor result copies
+// one fixed-size value, which is the variable return rule's own Θ(1) and the same
+// claim the whole-body direct return rule already makes for `return xs`.
 func TestShortDeclarationCopyingAnAggregate(t *testing.T) {
 	const src = `package demo
 
@@ -236,7 +240,8 @@ func Copy(xs []int) []int {
 		{kind: analysis.TargetStatement, anchor: "ys := xs",
 			bound: boundUnknown, reason: "not fixed-width"},
 		{kind: analysis.TargetStatement, anchor: "return ys",
-			bound: boundUnknown, reason: "ys is not a resolved fixed-width scalar"},
+			bound: establishedBound, certainty: analysis.CertaintyEstablished,
+			reason: "return of an existing variable copies one fixed-size value"},
 	})
 }
 
