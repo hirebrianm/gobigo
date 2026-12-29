@@ -1004,7 +1004,7 @@ complete.
   unnamed result of the innermost function, method or closure whose declared type is
   identical to that variable's own. Record the scope, the measured goal and the
   exclusions here first.
-- [ ] Repeat the pinned measurements, confirm the goal below and check the closing
+- [x] Repeat the pinned measurements, confirm the goal below and check the closing
   numbers off here.
 
 **Before changing the rule.** The gap is a text screen of the pinned group 1 to 3
@@ -1043,6 +1043,53 @@ whole-body direct return rule already proves some of those shapes. A genuine tra
 alias of an identical sound type qualifies, and an alias or named type a checker
 diagnostic reached does not. A statement bound never promotes the declaration it sits
 in.
+
+**Closing results at `15f3916`.** The runs repeat the pinned groups 1 to 3 with
+the [M16 method](#m16--usability-on-real-projects) from a fresh binary built
+offline from this revision; no timing was rerun and the held-out group 4 is not
+used. Every pair repeated its stdout, stderr and exit status byte for byte. The
+comparison point is M18, the milestone tip `098fcde`: every `check` JSON report
+is byte-identical to the M18 report for the same group, so every declaration
+verdict, inconclusive count and diagnostic is unchanged, and pairing each
+`explain` statement entry by file, declaration and position shows no entry lost,
+no bound regressed and no declaration header or space record altered. The tables
+below count declarations from the `check` JSON report and statement headers and
+space rows in the `explain` output, as the baseline convention prescribes.
+
+| Group | Established | Conditional | Unknown | Bounded statements | Space: additional / output / cumulative | Gains over M10 `e004d9b` | Gains over M18 `098fcde` |
+| --- | ---: | ---: | ---: | --- | ---: | --- | --- |
+| 1 | 63 | 91 | 1,540 | 1,817 of 14,370 | 1 / 1 / 1 | 3 and 114 | 0 and 99 |
+| 2 | 55 | 4 | 417 | 910 of 3,268 | 6 / 6 / 1 | 2 and 69 | 0 and 53 |
+| 3 | 117 | 18 | 1,210 | 1,357 of 8,096 | 10 / 10 / 0 | 3 and 302 | 0 and 171 |
+
+The gains over M10 are cumulative across the intervening milestones, not gains
+produced solely by M19. Every newly bounded header is an established Θ(1)
+carrying no assumption, no declaration changed verdict and no evidence was lost.
+The goal of at least 200 newly bounded statements is met with 323 at the
+recorded four-space convention and 330 across every statement indent.
+
+The CLI verification gave each boundary its own directory of temporary sources.
+A supported package bounds the scalar, slice-descriptor, interface-value and
+pointer returns of plain identifiers at an established Θ(1) with no assumption;
+the descriptor, interface and pointer declarations stay unknown whole because
+their other statements are unsupported, so a statement bound never promotes the
+declaration it sits in, while the scalar case is already proven whole by the
+existing scalar rule. A named result, two unnamed results, an explicit
+conversion to a distinct defined type, a concrete value widened into an `error`
+result, a channel direction change, a field selector and a call all stay
+unknown; a genuine transparent alias of an identical sound type keeps its
+established Θ(1). A type error the checker places inside the return statement
+leaves that statement unknown and `explain` names it under the run limitations
+and exits `0`. A type error in an unrelated sibling file leaves the new bound in
+place and `check` still exits `3` for that sibling. As a control on the existing
+scalar rule, exempting a statement before a supported return leaves the return
+assessed: the `check` report lists the declaration under `partial`, counts one
+excluded and unassessed statement and exits `0`, so that partial pass covers
+assessed work only. On temporary LF and CRLF copies
+`annotate --detail=statements` placed the bound as a single `// gobigo Time: Θ(1)`
+line with no assumption line, a repeated refresh reported `unchanged` with an
+empty diff, and `strip` restored the original bytes exactly on both copies. The
+goal was met, so M19 is complete.
 
 ### Release decision
 
