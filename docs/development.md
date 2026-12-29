@@ -116,6 +116,78 @@ Each revision builds its own analyzer, so a difference can reflect changes to th
 tool itself. To isolate changes in the code under review, use the
 [same binary for both checks](check.md#compare-two-revisions).
 
+### Reconcile two revisions
+
+For a milestone-scale comparison, `tools/measure/measure.sh` measures two revisions of
+the analyzer over one frozen corpus and writes a reconciled Markdown report. The step
+is opt-in and never part of `make qa`. Run it from the repository root and redirect the
+report, which is the only thing it writes to stdout.
+
+```bash
+bash tools/measure/measure.sh d9c0955 39c4bcd > /tmp/gobigo-measure.md
+```
+
+Both revisions must be trusted local commits and `BASE` must be a strict ancestor of
+`CANDIDATE`, because the order carries the direction of every figure. The script
+exports the corpus and each analyzer with `git archive` into a private temporary
+directory, builds a `gobigo` from each of the two commits offline with
+`GOTOOLCHAIN=local`, `GOWORK=off`, `GOFLAGS=-mod=readonly` and `GOPROXY=off`, runs
+both over the same corpus and removes the directory on exit. Nothing is written
+inside the checkout, no analyzed project is compiled or run, and nothing is
+downloaded. Keep only the report a run generated successfully.
+
+Use the previous accepted tip as `BASE` for an incremental comparison. Record a
+cumulative comparison separately against `e004d9b`, the audited M10 revision the
+milestone records compare from.
+
+Each corpus group receives one `gobigo check --package --json --max-time=constant` and
+one `gobigo explain --package` invocation, twice per revision, and a capture stops when
+the second run differs in stdout, stderr or exit status. Only group 1 is the exported
+corpus, which selects `cmd/...` and `internal/...` at the pin `28de361`. Groups 2 and
+3 name absolute directories in the local `GOROOT` and module cache that the
+[baseline](concept.md#measurement-baseline) lists, assumed to stay present and
+unchanged. The script warns when the toolchain or platform is not Go 1.27.4 on
+Darwin arm64, and the report states the same in its provenance. The held-out group 4
+stays independent of this driver.
+
+### Read the generated report
+
+Keep the generated provenance and tables together. Record interpretation separately.
+Driver success means it produced a report. Each captured command has its own status.
+
+- `check` counts established, conditional and unknown time bounds over **all
+  evaluated declarations**. Only established bounds can certify compliance. Under
+  the constant budget a proven violation exits `2` even with inconclusive results.
+  Without a violation, unresolved work exits `3`.
+- Match declarations by file, name and line. Compare their verdicts separately
+  from their time bounds. Even if a supported bound renders identically, the
+  report flags changes to the underlying time record, including assumptions.
+- `explain` supplies statement headers with exactly four leading spaces. Bounded
+  includes conditional results. A local statement bound alone cannot establish
+  a whole declaration. Statements match by file, line and column. Storage rows
+  match by declaration and measure. Both comparisons use rendered bounds only.
+
+Review gains, losses and transitions even when net change is zero. The same totals
+can hide a lost proof and a new one elsewhere. Check specific claims against the
+source at the reported positions, especially after changes to the `explain` format.
+Measure elapsed time, runtime memory and report size separately.
+
+### Support a new proof rule
+
+Test the rule against the cases that would invalidate its own premise, in proportion
+to what it claims. Which of these apply follows from the rule's stated scope.
+
+- Object identity, not spelling. Cover an alias and a shadowed predeclared name.
+- Trace an inferred constant back to its declaration, and check a broken or unresolved
+  dependency even where `go/types` recovers a value or type.
+- Check a nested type or expression inside the initializer.
+- Compare package analysis against isolated analysis when siblings matter, and keep an
+  unaffected valid neighbour in the fixture.
+- Check that local evidence cannot promote a whole declaration, and that violation
+  precedence still holds beside inconclusive work.
+- If a fixture now qualifies, keep its original refusal case alive with a near miss
+  that still invalidates the proof.
+
 ## Branch management
 
 `main` is the integration branch. Give each development branch a descriptive

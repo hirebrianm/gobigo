@@ -45,6 +45,8 @@ GoBigO explains the time and space costs of Go code. Prefer an honest
   examples and documentation accurately describe implemented behavior.
 - Run focused tests while iterating. Format only changed Go files with
   `gofmt -s -w`. Avoid unnecessary validation outside the assignment.
+- A two-revision corpus comparison is opt-in and outside `make qa`. See
+  [reconciling two revisions](docs/development.md#reconcile-two-revisions).
 - Review the complete diff before handoff. Remove unnecessary changes
   and temporary artifacts.
 - Run `make qa` after the last edit of each implementation, correction
