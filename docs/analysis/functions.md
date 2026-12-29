@@ -842,6 +842,77 @@ declaration whose only statement is `return v`, and it accepts a parenthesized
 identifier, a chain of resolved fields and a legal channel narrowing, so those shapes
 earn a bound there. This statement bound changes nothing in that rule.
 
+#### Local cost of an empty struct return
+
+A `return` of one empty struct literal and the predeclared `false` reports
+**Θ(1)** per execution on the statement itself when the innermost enclosing
+function, method or closure declares two unnamed results, the first of that
+literal's own type and the second the predeclared `bool`, even when no rule bounds
+the enclosing declaration:
+
+```go
+package demo
+
+type Facts struct {
+    Name   string
+    Items  []string
+    Detail *Facts
+}
+
+func collect(parameter string) Facts { return Facts{} }
+
+func Refine(parameter string) (Facts, bool) {
+    if parameter == "" {
+        return Facts{}, false
+    }
+    return collect(parameter), true
+}
+```
+
+No rule bounds `Refine` as a whole. `gobigo explain` on this file reports
+`func Refine` and the branch that holds the return unknown, while `return Facts{},
+false` reports **Θ(1)** of its own, conditional on the two predeclared names the
+source spells: writing the zero value of one fixed struct type and copying one
+boolean is a fixed number of fixed-size words for as long as the program is the
+program this analysis reads. The literal holds no element, so no element is charged
+and no field is evaluated: a reference a field holds is zeroed and never followed.
+That is this statement's own per-execution cost. The bound claims nothing about how
+often the statement is reached, the cost of the enclosing declaration, any deferred
+work, storage, allocation or the caller.
+
+The rule requires the empty literal and `false` each written directly, with the
+checker's own object deciding the type on both sides: the literal's type and the
+first result must be one and the same plain package-level, non-generic defined
+struct, and the second result must be the predeclared `bool` spelled as a plain
+identifier. It reads the zero value's layout as well. Every field the zero value
+writes is a resolved fixed-width scalar, string or descriptor; a nested by-value
+struct is read into its own fields; and a pointer, slice, map, channel or interface
+field stops at its fixed-size descriptor or pointer. Zeroing writes that descriptor
+or pointer and never follows the value the field references, and the analyzer never
+follows that value either, but it reads a descriptor's component types and refuses
+a component the checker could not resolve.
+
+A populated literal, a called element, a named result, a first result written as an
+alias or another defined type instead of that same struct, a second result that is
+an alias or a defined bool rather than the plain predeclared `bool`, a `false` a
+declaration rebound, a type declared inside a function — one declared inside a
+generic function included — a struct spec the checker reported a problem inside, a
+declaration the checker derives from such a name, a field the checker could not
+resolve — an invalid component an unloaded import leaves behind — a field of a
+shape the rules never size, a nested field naming a broken type or a generic
+instantiation and a type error the checker reports inside the statement keep the
+statement unknown. A type error the checker places on a different statement leaves
+this statement's own bound intact.
+
+These are limits of this fallback, not claims that the shape stays unknown. The
+whole-body [fixed list rule](#returning-a-fixed-list-of-values) already proves a
+declaration whose only statement is `return T{}, false` when T is one of the flat
+struct shapes that rule supports — every declared field a fixed-width scalar, string
+or descriptor — and it charges a zero-initialized struct over those fields, so that
+shape earns a bound there. A struct carrying a nested by-value field is outside
+those supported shapes, so the fixed list rule leaves it unknown and this statement
+bound is what it earns. This statement bound changes nothing in that rule.
+
 ### Converting a string-backed value
 
 A Go error type can store its message directly as a string.

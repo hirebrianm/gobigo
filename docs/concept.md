@@ -1183,6 +1183,66 @@ CRLF annotation round-trip confirmed each supported and near-miss shape, the acc
 import alias, the ambiguous double import and byte-exact strip. The goal of at least
 10 newly conditional declarations is met at 12, so M20 is complete.
 
+#### M21 — Empty struct returns beside the predeclared false
+
+- [x] Extend the failed statement fallback beside the variable return to one
+  `return T{}, false`, where the empty literal names one plain package-level defined
+  struct and the innermost function, method or closure declares two unnamed results,
+  the first of that type and the second the predeclared `bool`. Record the scope,
+  the measured goal and the exclusions here first.
+- [ ] Repeat the pinned measurements, confirm the goal below and check the closing
+  numbers off here.
+
+**Before changing the rule.** The gap is a text screen of the pinned group 1 to 3
+reports at M20 `932ccf8`: 1,817, 910 and 1,369 bounded four-space statement headers,
+against unknown four-space statement headers whose source line reads `return
+IDENT{}, false`, the identifier spelled in letters and underscores and the literal
+empty. The heuristic resolved no names, no signatures and no result types, and it
+counted headers rather than statements: 661, 0 and 2 such headers. Named examples
+from the screen, each read against the pinned GoBigO tree at `28de361`, are
+`composeHexFormat` at `internal/analysis/hex_format.go:142`, one of 426 `return
+classification{}, false` headers, `binarySearchFacts` at
+`internal/analysis/binary_search.go:25`, one of 38 `return SearchCases{}, false`
+headers, and `amortizedFacts` at `internal/analysis/amortized.go:155`, one of 11
+`return Amortized{}, false` headers. Each is one refusal arm of a declaration the
+rules do not bound as a whole, so the return keeps an unknown of its own. No
+measurement was repeated here.
+
+The goal, set before any rule change, is at least 400 newly bounded headers across
+pinned groups 1 to 3, over the recorded M20 counts of 1,817, 910 and 1,369 bounded
+statement headers, with no statement, declaration or storage record lost in any
+group and no whole declaration changing verdict. The held-out group 4 is not used.
+
+**Compatibility limits.** The extension adds conditional time claims and no storage,
+allocation, safety, defer, frequency, caller or per-expression claim, and no change
+to the fallbacks before it, the whole-declaration rules, the memo, the composition
+of an enclosing bound or the budget policy. Only one empty, unkeyed literal and the
+predeclared `false`, each written directly, qualify, handed to the two unnamed
+results of the innermost function, method or closure whose first result is one and
+the same plain package-level, non-generic defined struct the checker resolved for
+the literal and whose second is the predeclared `bool` spelled as a plain identifier
+the checker resolved to the universe object. The bound writes the zero value of one
+fixed type and copies one boolean, a fixed number of fixed-size words at the size
+this program has: it evaluates no field, follows no reference a field holds and
+charges no element. It reads the zero value's layout too, so every field the zero
+writes is a resolved fixed-width scalar, string or descriptor, a nested by-value
+struct is read into its own fields and a pointer, slice, map, channel or interface
+field stops at its fixed-size descriptor or pointer. The runtime writes that
+descriptor or pointer and never follows the value the field references, and the
+analyzer never follows that value either, but it reads a descriptor's component
+types and refuses a component the checker could not resolve. It stays conditional
+on no unchecked file shadowing the predeclared `false` or the predeclared type
+`bool`, and only that `bool` half has an active-set settlement, so the statement
+never becomes established. A populated literal, a called element, a named result, a first result
+written as an alias or another defined type, a second result that is an alias or a
+defined bool, a rebound `false`, a type declared inside a function — one declared
+inside a generic function included — a struct spec the checker reported a problem
+inside, a declaration derived from such a name, an unresolved import, a field the
+checker could not resolve — an invalid component an unloaded import leaves behind —
+a field of a shape the rules never size, a nested field naming a broken type or a
+generic instantiation and a diagnostic the checker places inside the statement stay
+unknown. A statement bound never promotes the declaration it sits in.
+
 ### Release decision
 
 The owner can request a candidate review when the evidence supports a useful first
