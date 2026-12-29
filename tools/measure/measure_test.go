@@ -490,6 +490,8 @@ func TestRenderStatesSimultaneousSwaps(t *testing.T) {
 			"    Unknown is not a supported constant-time function\n"+
 			"    additional space: Θ(1) per invocation\n"+
 			"    output space: Θ(1) per invocation\n"+
+			"    space evidence:\n"+
+			"        a fixed logical call frame\n"+
 			"    statement, line 9:2: Θ(1)\n", 1)
 	if candidateExplain == realisticExplain {
 		t.Fatal("the fixture did not swap the statement bound or the storage pair")

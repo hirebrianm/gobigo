@@ -52,6 +52,81 @@ Package files in /root/pkg:
     imports were not loaded: fmt
 `
 
+// caseProse is the line a search states beside its two cases, at the depth of a
+// statement of the declaration and exactly as a historical run states it: it opens
+// the way a storage row does and carries no scope. renamedRow is the same shape under
+// a label no proof states, which is a measure the analysis does not state.
+const (
+	caseProse = "    best: Θ(1), a match at the front ends the scan after one comparison, and an empty\n" +
+		"    slice performs no comparison at all\n" +
+		"    worst: Θ(1 + n) (conditional), a last-position match or a miss requires a full scan\n"
+	renamedRow = "    Allocated-bytes: Θ(n) (conditional) per invocation\n"
+)
+
+// TestParseExplainTellsCaseProseFromAStorageRow holds the two rows that open alike to
+// the one fact that tells them apart: a storage measure states the scope its figure
+// is over, and the prose a result explains itself with does not. The prose is read as
+// prose, and the row of the measure's shape under a label no proof names is refused
+// where it stands, in the block it interrupts.
+func TestParseExplainTellsCaseProseFromAStorageRow(t *testing.T) {
+	text := strings.Replace(realisticExplain, "  func Unknown, line 8: unknown\n",
+		"  func Unknown, line 8: two conditional cases\n"+caseProse, 1)
+	run, err := parseExplain([]byte(text), decoded())
+	if err != nil {
+		t.Fatalf("parseExplain: %v", err)
+	}
+	if len(run.decls) != 2 {
+		t.Errorf("declarations = %d, want 2: %v", len(run.decls), sortedStrings(run.decls))
+	}
+	renamed := strings.Replace(text, "    output space: Θ(1) per invocation\n",
+		"    output space: Θ(1) per invocation\n"+renamedRow, 1)
+	if renamed == text {
+		t.Fatal("the fixture did not state a row of the measure's shape")
+	}
+	if _, err := parseExplain([]byte(renamed), decoded()); err == nil {
+		t.Fatal("parseExplain accepted a measure the analysis does not state")
+	} else if !strings.Contains(err.Error(), "the analysis states no such measure") {
+		t.Errorf("parseExplain = %v, want a mention of %q", err, "the analysis states no such measure")
+	}
+}
+
+// TestParseExplainReadsMeasureShapedProseAsProse holds the two shapes that open
+// the way a storage row does but are no measure's: a row deeper than the depth
+// measures render at, which is the text of a nested target, and a row at the
+// measures' depth that carries no scope, which states a figure over no stated
+// scope. Both are read as the prose they are, while a scoped row at the depth
+// measures render at under a label no proof names is still refused.
+func TestParseExplainReadsMeasureShapedProseAsProse(t *testing.T) {
+	// A row deeper than the measures is nested text, not a row of any block.
+	deeper := strings.Replace(realisticExplain, "      return of supported scalar values\n",
+		"      return of supported scalar values\n        cost: Θ(1) per invocation\n", 1)
+	if deeper == realisticExplain {
+		t.Fatal("the fixture did not state a row deeper than the measures")
+	}
+	if _, err := parseExplain([]byte(deeper), decoded()); err != nil {
+		t.Errorf("parseExplain refused a nested row of the measure's shape: %v", err)
+	}
+	// A row at the measures' depth with no scope states a figure over no scope,
+	// which is how prose states a figure too, so it is read as prose.
+	unscoped := strings.Replace(realisticExplain,
+		"    the body performs only supported constant-time operations\n", "    cost: Θ(1)\n", 1)
+	if unscoped == realisticExplain {
+		t.Fatal("the fixture did not state an unscoped row")
+	}
+	if _, err := parseExplain([]byte(unscoped), decoded()); err != nil {
+		t.Errorf("parseExplain refused an unscoped row of the measure's shape: %v", err)
+	}
+	// The scoped row at the measures' depth is still the measure no proof names.
+	scoped := strings.Replace(realisticExplain,
+		"    the body performs only supported constant-time operations\n",
+		"    cost: Θ(1) per invocation\n", 1)
+	if _, err := parseExplain([]byte(scoped), decoded()); err == nil {
+		t.Fatal("parseExplain accepted a measure the analysis does not state")
+	} else if !strings.Contains(err.Error(), "the analysis states no such measure") {
+		t.Errorf("parseExplain = %v, want a mention of %q", err, "the analysis states no such measure")
+	}
+}
+
 func listed() []checkreport.File {
 	return []checkreport.File{
 		{Path: fileA, Selected: true, Imports: 0},
@@ -98,6 +173,16 @@ func TestParseExplainReadsRealisticRun(t *testing.T) {
 	}
 	if known.Space["additional space"] != "Θ(1)" || known.Space["output space"] != "Θ(1)" {
 		t.Errorf("Known space measures = %v", known.Space)
+	}
+	// A blank line among the clauses states no clause of its own, and the block
+	// still holds the clause it rests on.
+	spaced := strings.Replace(realisticExplain, "        a fixed logical call frame\n",
+		"        a fixed logical call frame\n        \n", 1)
+	if spaced == realisticExplain {
+		t.Fatal("the fixture did not state a blank clause line")
+	}
+	if _, err := parseExplain([]byte(spaced), decoded()); err != nil {
+		t.Errorf("parseExplain refused a block whose blank clause line follows a real one: %v", err)
 	}
 	// The statement one depth deeper belongs to a nested target this measurement
 	// does not count.
@@ -361,6 +446,131 @@ func TestParseExplainRefusesUnreadableEvidence(t *testing.T) {
 			want: "together, which no proof states",
 		},
 		{
+			name: "evidence clauses that are only whitespace",
+			// The block closed on lines of the detail's shape that state no clause,
+			// so the evidence the block rests on could be replaced by blank space.
+			files: listed(),
+			text:  strings.Replace(realisticExplain, "        a fixed logical call frame\n", "        \n", 1),
+			want:  "no clause beneath it",
+		},
+		{
+			name: "a storage block one depth deeper than its rows render at",
+			// Every measure of the block stands and the evidence detail stays where the
+			// renderer puts it, so a run that matched the rows at their own depth alone
+			// would read the whole block as prose and let the measures vanish.
+			files: listed(),
+			text: strings.NewReplacer(
+				"    additional space:", "      additional space:",
+				"    output space:", "      output space:",
+				"    space evidence:", "      space evidence:",
+			).Replace(realisticExplain),
+			want: "at a depth no storage row renders",
+		},
+		{
+			name: "a storage row among the clauses of the evidence",
+			// The row stands at the depth the clauses render at, so a loop that took
+			// every line there for a clause would swallow it and seal the block.
+			files: listed(),
+			text: strings.Replace(realisticExplain, "        a fixed logical call frame\n",
+				"        a fixed logical call frame\n        output space: Θ(1) per invocation\n", 1),
+			want: "at a depth no storage row renders",
+		},
+		{
+			name: "an evidence clause shallower than the depth a clause renders at",
+			// Five spaces is deeper than a storage row and shallower than a clause, so a
+			// block that read any line past the row would close on text the renderer
+			// never put beneath it.
+			files: listed(),
+			text: strings.Replace(realisticExplain, "        a fixed logical call frame\n",
+				"     a fixed logical call frame\n", 1),
+			want: "no clause beneath it",
+		},
+		{
+			name: "a storage measure the analysis does not state",
+			// The pair is gone and a row of the very shape a storage row has stands
+			// where one of them was, under a label no proof names, so the figures of
+			// both would read as no change while the evidence moved.
+			files: listed(),
+			text: strings.Replace(realisticExplain, "additional space: Θ(1) per invocation",
+				"working memory: Θ(1) per invocation", 1),
+			want: "the analysis states no such measure",
+		},
+		{
+			name:  "storage rows with no evidence to close them",
+			files: []checkreport.File{{Path: fileA, Selected: true}},
+			text: "Package files in /root/pkg:\n  " + fileA + "\n" + fileA + "\n" +
+				"  func Known, line 3: Θ(1)\n" +
+				"    additional space: Θ(1) per invocation\n" +
+				"    output space: Θ(1) per invocation\n",
+			want: `no "space evidence"`,
+		},
+		{
+			name: "storage rows after the results of the body",
+			// The renderer states the block before the results of the body, so rows
+			// that follow them are a block the run moved out of place.
+			files: listed(),
+			text: strings.Replace(realisticExplain, "    statement, line 9:2: unknown\n",
+				"    statement, line 9:2: unknown\n"+
+					"    additional space: Θ(1) per invocation\n"+
+					"    output space: Θ(1) per invocation\n", 1),
+			want: "after the results of the body",
+		},
+		{
+			name:  "a storage evidence header with no colon",
+			files: listed(),
+			text:  strings.Replace(realisticExplain, "    space evidence:\n", "    space evidence\n", 1),
+			want:  "malformed",
+		},
+		{
+			name:  "evidence with no storage row beside it",
+			files: listed(),
+			text: strings.Replace(realisticExplain,
+				"    additional space: Θ(1) per invocation\n    output space: Θ(1) per invocation\n", "", 1),
+			want: "beside no storage row",
+		},
+		{
+			name:  "a storage row after the evidence that closes the block",
+			files: listed(),
+			text: strings.Replace(realisticExplain, "        a fixed logical call frame\n",
+				"        a fixed logical call frame\n    total space: Θ(1) per invocation\n", 1),
+			want: "closed the storage block",
+		},
+		{
+			name:  "the working pair stated the other way round",
+			files: listed(),
+			text: strings.Replace(realisticExplain,
+				"    additional space: Θ(1) per invocation\n    output space: Θ(1) per invocation\n",
+				"    output space: Θ(1) per invocation\n    additional space: Θ(1) per invocation\n", 1),
+			want: "out of the order",
+		},
+		{
+			name:  "a statement inside the storage block",
+			files: listed(),
+			text: strings.Replace(realisticExplain, "    output space: Θ(1) per invocation\n",
+				"    output space: Θ(1) per invocation\n    statement, line 4:9: Θ(1)\n", 1),
+			want: "left open",
+		},
+		{
+			name:  "a statement stating the cases of a search",
+			files: listed(),
+			text: strings.Replace(realisticExplain, "statement, line 9:2: unknown",
+				"statement, line 9:2: two established cases", 1),
+			want: "which no result renders",
+		},
+		{
+			name:  "a declaration bound whose relation does not close",
+			files: listed(),
+			text:  strings.Replace(realisticExplain, "func Known, line 3: Θ(1)", "func Known, line 3: Θ(1))", 1),
+			want:  "which no result renders",
+		},
+		{
+			name:  "a declaration bound marked conditional twice",
+			files: listed(),
+			text: strings.Replace(realisticExplain, "func Known, line 3: Θ(1)",
+				"func Known, line 3: Θ(1) (conditional) (conditional)", 1),
+			want: "which no result renders",
+		},
+		{
 			name:  "a measured row outside every selected section",
 			files: listed(),
 			text:  realisticExplain + "    statement, line 1:1: Θ(1)\n",
@@ -549,6 +759,10 @@ func TestParseExplainRefusesAHeaderOutsideItsPackage(t *testing.T) {
 	}
 }
 
+// TestValidBound holds the bound grammar to its shape and nothing else: one
+// relation over one expression, carrying at most the one conditional marking. The
+// word for a bound no evidence reached and the two case headings a search names
+// are not bounds, so no relation carries them and a target states them instead.
 func TestValidBound(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -558,11 +772,18 @@ func TestValidBound(t *testing.T) {
 		{"established", "Θ(1)", true},
 		{"conditional", "Θ(1 + n) (conditional)", true},
 		{"upper bound", "O(n)", true},
-		{"unknown", "unknown", true},
-		{"two cases", "two established cases", true},
+		{"nested relation", "Θ(1 + Θ(n))", true},
+		{"nested and conditional", "O(Θ(n)) (conditional)", true},
+		{"unknown", "unknown", false},
+		{"two cases", "two established cases", false},
 		{"no relation", "(1)", false},
 		{"bare expression", "1", false},
+		{"unbalanced close", "Θ(1))", false},
+		{"unbalanced open", "Θ((1)", false},
+		{"text after the relation", "Θ(1) log n", false},
 		{"dangling conditional", "Θ(1) (conditional", false},
+		{"conditional twice", "Θ(1) (conditional) (conditional)", false},
+		{"unspaced conditional", "Θ(1)(conditional)", false},
 		{"empty expression", "Θ()", false},
 		{"blank expression", "Θ(   )", false},
 		{"empty", "", false},

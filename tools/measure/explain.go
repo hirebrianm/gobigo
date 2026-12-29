@@ -43,6 +43,24 @@ const (
 	limitationsLabel = "analyzed with limitations:"
 	// invocationSuffix is what a storage row appends to its measure.
 	invocationSuffix = " per invocation"
+	// conditionalSuffix marks a bound the analysis proved under stated assumptions,
+	// and is the whole of the marking one bound carries.
+	conditionalSuffix = " (conditional)"
+	// unknownLabel is what a declaration or a statement states when no evidence
+	// reached a bound. A storage measure states no such word, because a measure the
+	// analysis did not prove is not reported at all.
+	unknownLabel = "unknown"
+	// spaceEvidenceLabel is the row that closes one declaration's storage block.
+	spaceEvidenceLabel = "space evidence"
+	// additionalLabel and outputLabel are the working pair every storage block opens
+	// with, in that order.
+	additionalLabel = "additional space"
+	outputLabel     = "output space"
+	// storageDepth is how many spaces one row of a declaration's own results carries.
+	storageDepth = 4
+	// evidenceDetailDepth is how many spaces one clause of a storage block's evidence
+	// carries: the renderer puts a clause four spaces under the row it belongs to.
+	evidenceDetailDepth = 8
 )
 
 // spaceMeasures are the storage measures a declaration's rows are labelled
@@ -67,6 +85,20 @@ var (
 	statementHeader = regexp.MustCompile(`^    statement, line ([0-9]+):([0-9]+): (.*)$`)
 	// spaceHeader is one storage measure row at exactly four leading spaces.
 	spaceHeader = regexp.MustCompile(`^    (` + strings.Join(spaceMeasures, "|") + `): (.*)$`)
+	// spaceEvidenceHeader closes one storage block at exactly four leading spaces.
+	// The renderer puts a single evidence clause on the label's own line and each
+	// further clause on the line beneath it, so both forms are the one header.
+	spaceEvidenceHeader = regexp.MustCompile(`^    ` + spaceEvidenceLabel + `:( .*)?$`)
+	// storageLabel is a row of the shape every storage measure has: four spaces, a
+	// label of any spelling, a colon and the text after it. The label is not restricted
+	// to the measures the analysis states, because a row under a label no proof names
+	// is exactly what has to be caught; what tells such a row from prose is read
+	// beside this shape, in isUnknownStorage.
+	storageLabel = regexp.MustCompile(`^    ([^:]+): (.*)$`)
+	// resultRow is one result of a target nested in a declaration: the kinds that sit
+	// at the depth of a statement of its body. A declaration's own header sits at two
+	// spaces, so a header of this shape opens no storage block of the declaration.
+	resultRow = regexp.MustCompile(`^    (?:statement|expression|closure|function), line [0-9]+:[0-9]+:`)
 )
 
 // caseHeadings are the two results that name cases instead of one bound.
@@ -119,6 +151,15 @@ func parseExplain(stdout []byte, decoded checkreport.Report) (explainRun, error)
 			continue
 		}
 		if leading(line) > 0 {
+			// Storage stands only under a named declaration and only at the depth its
+			// own rows carry, so a row of that shape at any other depth is a block the
+			// run moved rather than prose. It is refused here, before any line is
+			// skipped, because reading it as prose would let the measures it states
+			// vanish without a word.
+			if misplacedStorage(line) {
+				return explainRun{}, fmt.Errorf("the run states %q at a depth no storage row renders, "+
+					"and storage stands only under a named declaration", strings.TrimSpace(line))
+			}
 			// A measured row means something only inside the section of the file it
 			// was reported under, so one outside any section is a row whose evidence
 			// is nobody's. The run opens with its note, before any file, so the
@@ -131,7 +172,7 @@ func parseExplain(stdout []byte, decoded checkreport.Report) (explainRun, error)
 				}
 				continue
 			}
-			if err := parse.readRow(parse.file, line); err != nil {
+			if err := parse.readRow(parse.file, line, lines, &index); err != nil {
 				return explainRun{}, err
 			}
 			continue
@@ -143,9 +184,6 @@ func parseExplain(stdout []byte, decoded checkreport.Report) (explainRun, error)
 	if err := parse.coverage(); err != nil {
 		return explainRun{}, err
 	}
-	if err := pairSpace(parse.run); err != nil {
-		return explainRun{}, err
-	}
 	return parse.run, nil
 }
 
@@ -154,36 +192,6 @@ func parseExplain(stdout []byte, decoded checkreport.Report) (explainRun, error)
 // the clone and buffer proofs state a cumulative allocation, so two of them under
 // one declaration is a shape no proof renders.
 var solitaryMeasures = []string{"total space", "stack space", "cumulative allocation"}
-
-// pairSpace holds the storage rows to the pairing the analysis validates: a
-// declaration's additional and output space are reported together or not at all,
-// so one alone means a row was lost, and a solitary or doubled measure among the
-// three that exclude one another means a row was invented.
-func pairSpace(run explainRun) error {
-	for _, key := range sortedStrings(run.decls) {
-		declaration := run.decls[key]
-		space := declaration.Space
-		_, additional := space["additional space"]
-		_, output := space["output space"]
-		if additional != output {
-			return fmt.Errorf("%s states additional space without output space, or the reverse", declaration.Identity)
-		}
-		stated := make([]string, 0, len(solitaryMeasures))
-		for _, measure := range solitaryMeasures {
-			if _, ok := space[measure]; ok {
-				stated = append(stated, measure)
-			}
-		}
-		switch {
-		case len(stated) > 1:
-			return fmt.Errorf("%s states %s together, which no proof states", declaration.Identity,
-				strings.Join(stated, " and "))
-		case len(stated) == 1 && !additional:
-			return fmt.Errorf("%s states %s with no additional or output space", declaration.Identity, stated[0])
-		}
-	}
-	return nil
-}
 
 // sortedStrings returns a slice's values in a stable order, so a refusal never
 // depends on the order a map happened to be walked in.
@@ -219,6 +227,13 @@ type parser struct {
 	file string
 	// owner is the declaration a storage row belongs to.
 	owner string
+	// sealed says the owner's storage block reached the evidence that closes it, so
+	// no further row under that declaration is one of its storage rows.
+	sealed bool
+	// nested says the run read a result of a target inside the owner's body. The
+	// renderer states the storage block before those results, so one after them
+	// belongs to no block of the declaration.
+	nested bool
 }
 
 // readHeader reads one column-zero line, which opens a section, states one
@@ -227,6 +242,8 @@ type parser struct {
 func (parse *parser) readHeader(line string, lines []string, index *int) error {
 	parse.file = ""
 	parse.owner = ""
+	parse.sealed = false
+	parse.nested = false
 	switch {
 	case strings.HasPrefix(line, notePrefix):
 		return nil
@@ -394,8 +411,15 @@ func (parse *parser) coverage() error {
 	return nil
 }
 
-// readRow places one indented result row under its file.
-func (parse *parser) readRow(file, line string) error {
+// readRow places one indented result row under its file. The index is the position
+// of that row, and a method may leave it further on when the row opens a block of
+// its own, which the loop then steps past.
+func (parse *parser) readRow(file, line string, lines []string, index *int) error {
+	// A result of a target inside the body has begun, whatever kind it is, and the
+	// renderer states every storage block of the declaration before those.
+	if resultRow.MatchString(line) {
+		parse.nested = true
+	}
 	if found := declarationHeader.FindStringSubmatch(line); found != nil {
 		return parse.declaration(file, found)
 	}
@@ -403,12 +427,172 @@ func (parse *parser) readRow(file, line string) error {
 		return parse.statement(file, found)
 	}
 	if found := spaceHeader.FindStringSubmatch(line); found != nil {
-		return parse.space(file, found)
+		return parse.block(file, found, lines, index)
+	}
+	if spaceEvidenceHeader.MatchString(line) {
+		if parse.owner == "" {
+			return fmt.Errorf("the %s row under %s has no declaration above it", spaceEvidenceLabel, file)
+		}
+		return fmt.Errorf("%s states %q beside no storage row, so the rows it rests on were dropped",
+			parse.run.decls[parse.owner].Identity, spaceEvidenceLabel)
 	}
 	if isMalformed(line) {
 		return fmt.Errorf("the measured header under %s is malformed: %q", file, strings.TrimSpace(line))
 	}
+	if isUnknownStorage(line) {
+		return fmt.Errorf("the run states %q under %s, and the analysis states no such measure",
+			strings.TrimSpace(line), file)
+	}
 	return nil
+}
+
+// block reads one declaration's storage rows, which the renderer states as one
+// block: the working pair, then at most one measure that excludes the others, then
+// the evidence every measure of the block rests on, which closes it. The rows are
+// read here and now and adjacent to one another, so a pair that never arrived, a
+// measure two proofs exclude stated twice, and a block that reached another result
+// or its end without that evidence are each refused where the run states them. The
+// index is left on the last line the block consumed.
+func (parse *parser) block(file string, found []string, lines []string, index *int) error {
+	if err := parse.space(file, found); err != nil {
+		return err
+	}
+	identity := parse.run.decls[parse.owner].Identity
+	if found[1] != additionalLabel {
+		if slices.Contains(solitaryMeasures, found[1]) {
+			return fmt.Errorf("%s states %s with no additional or output space, "+
+				"which every storage block opens with", identity, found[1])
+		}
+		return fmt.Errorf("%s states %s out of the order a storage block holds its measures in",
+			identity, found[1])
+	}
+	label, row := parse.next(lines, index)
+	if label != outputLabel {
+		return parse.cut(file, lines, index,
+			fmt.Errorf("%s states additional space without output space, or the reverse", identity))
+	}
+	if err := parse.space(file, row); err != nil {
+		return err
+	}
+	*index++
+	if label, row := parse.next(lines, index); slices.Contains(solitaryMeasures, label) {
+		if err := parse.space(file, row); err != nil {
+			return err
+		}
+		*index++
+		if second, _ := parse.next(lines, index); slices.Contains(solitaryMeasures, second) {
+			return fmt.Errorf("%s states %s and %s together, which no proof states", identity, label, second)
+		}
+	}
+	return parse.evidence(file, lines, index)
+}
+
+// evidence reads the row that closes the storage block the caller has read. The
+// renderer puts a single clause on the label's own line and each further clause on
+// the line beneath it, at the depth a clause carries, so one of the two forms is
+// the whole of what the block may hold. The index is left on the last line consumed.
+func (parse *parser) evidence(file string, lines []string, index *int) error {
+	identity := parse.run.decls[parse.owner].Identity
+	if *index+1 >= len(lines) || !spaceEvidenceHeader.MatchString(lines[*index+1]) {
+		return parse.cut(file, lines, index, fmt.Errorf(
+			"%s states its storage rows and no %q, which closes every storage block", identity, spaceEvidenceLabel))
+	}
+	*index++
+	header := spaceEvidenceHeader.FindStringSubmatch(lines[*index])
+	if strings.TrimSpace(header[1]) != "" {
+		parse.sealed = true
+		return nil
+	}
+	// A detail line of nothing but whitespace states no clause, so the block needs
+	// one line beneath the label that actually holds text.
+	clause := false
+	for *index+1 < len(lines) && evidenceDetail(lines[*index+1]) {
+		*index++
+		clause = clause || strings.TrimSpace(lines[*index]) != ""
+	}
+	if !clause {
+		return fmt.Errorf("%s states %q with no clause beneath it, and the block it closes always holds one",
+			identity, spaceEvidenceLabel)
+	}
+	parse.sealed = true
+	return nil
+}
+
+// next states the label of the storage row the line after the one the index holds
+// carries, together with that row, and steps no further.
+func (parse *parser) next(lines []string, index *int) (string, []string) {
+	if *index+1 >= len(lines) {
+		return "", nil
+	}
+	if found := spaceHeader.FindStringSubmatch(lines[*index+1]); found != nil {
+		return found[1], found
+	}
+	return "", nil
+}
+
+// cut refuses a storage block another result cut short, and states the block's own
+// shortfall when no result did. The renderer states the block whole, so a result
+// between its rows or after them is a run this tool refuses rather than a record it
+// reads, and a malformed header the block ends at is refused where it stands.
+func (parse *parser) cut(file string, lines []string, index *int, shortfall error) error {
+	if *index+1 < len(lines) {
+		next := strings.TrimSpace(lines[*index+1])
+		if resultRow.MatchString(lines[*index+1]) {
+			return fmt.Errorf("the storage block of %s is left open and the run states %q beside it",
+				parse.run.decls[parse.owner].Identity, next)
+		}
+		if isMalformed(lines[*index+1]) {
+			return fmt.Errorf("the measured header under %s is malformed: %q", file, next)
+		}
+		if isUnknownStorage(lines[*index+1]) {
+			return fmt.Errorf("the run states %q inside the storage block of %s, and the analysis states "+
+				"no such measure", next, parse.run.decls[parse.owner].Identity)
+		}
+	}
+	return shortfall
+}
+
+// misplacedStorage reports whether one line opens a storage measure, or the evidence
+// that closes a storage block, at a depth no storage row renders at. Storage stands
+// only under a named declaration and only beside its own rows, so a row of that shape
+// anywhere else is a block the run moved and not prose, whatever it goes on to state.
+func misplacedStorage(line string) bool {
+	if leading(line) == storageDepth {
+		return false
+	}
+	trimmed := strings.TrimLeft(line, " ")
+	if strings.HasPrefix(trimmed, spaceEvidenceLabel+":") {
+		return true
+	}
+	return slices.ContainsFunc(spaceMeasures, func(measure string) bool {
+		return strings.HasPrefix(trimmed, measure+":")
+	})
+}
+
+// evidenceDetail reports whether one line is a clause of the evidence a storage block
+// rests on: a line at the depth the renderer puts those clauses at, and not a row of a
+// storage measure's shape, which no clause of a block swallows.
+func evidenceDetail(line string) bool {
+	return leading(line) == evidenceDetailDepth && !misplacedStorage(line)
+}
+
+// isUnknownStorage reports whether a row no header accepted has the shape of a
+// storage measure: a row at the depth measures render at, a label of any spelling,
+// one rendered relation, and the scope every measure states. The scope is the whole
+// of the difference from prose, which a search states as "best: Θ(1), a match at
+// the front ends the scan ..." and which never closes on that scope. A row deeper
+// than the measures is the text of a nested target, and a row carrying no scope
+// states a figure over no stated scope, so neither is a measure this tool reads.
+func isUnknownStorage(line string) bool {
+	if leading(line) != storageDepth {
+		return false
+	}
+	found := storageLabel.FindStringSubmatch(line)
+	if found == nil {
+		return false
+	}
+	scoped, perInvocation := strings.CutSuffix(found[2], invocationSuffix)
+	return perInvocation && validBound(scoped)
 }
 
 // declaration reads one function or method result and holds it to the finding the
@@ -421,7 +605,11 @@ func (parse *parser) declaration(file string, found []string) error {
 	if err != nil || number <= 0 {
 		return fmt.Errorf("the declaration %q at %s states no line number", found[1], file)
 	}
-	if !validBound(found[3]) {
+	// A declaration states a relation, the word for a bound no evidence reached, or
+	// the two cases a search names in place of one bound. The last belongs to a
+	// named declaration and to no other target: analysis.Result.Cases returns a pair
+	// only for a named declaration whose single time bound is unknown.
+	if !validBound(found[3]) && found[3] != unknownLabel && !caseHeadings[found[3]] {
 		return fmt.Errorf("the declaration %q at %s line %d states the bound %q, which no result renders",
 			found[1], file, number, found[3])
 	}
@@ -442,7 +630,7 @@ func (parse *parser) declaration(file string, found []string) error {
 		// own time must state the same thing in its own words. A supported time
 		// beside a case heading would be two answers to one question, and one of
 		// them would be wrong.
-		if want != "unknown" {
+		if want != unknownLabel {
 			return fmt.Errorf("%q at %s line %d is bound %s in the check report and a case heading in explain",
 				finding.Name, finding.File, finding.Line, want)
 		}
@@ -458,6 +646,8 @@ func (parse *parser) declaration(file string, found []string) error {
 		Space:    map[string]string{},
 	}
 	parse.owner = key
+	parse.sealed = false
+	parse.nested = false
 	return nil
 }
 
@@ -468,7 +658,10 @@ func (parse *parser) statement(file string, found []string) error {
 	if lineErr != nil || columnErr != nil || line <= 0 || column <= 0 {
 		return fmt.Errorf("the statement under %s states no position", file)
 	}
-	if !validBound(found[3]) {
+	// A statement states a relation or the word for a bound no evidence reached.
+	// The two case headings are no statement's: a search names its cases at its own
+	// declaration, and a statement of its body carries the bound of that statement.
+	if !validBound(found[3]) && found[3] != unknownLabel {
 		return fmt.Errorf("the statement under %s line %d column %d states the bound %q, which no result renders",
 			file, line, column, found[3])
 	}
@@ -489,6 +682,19 @@ func (parse *parser) space(file string, found []string) error {
 	if parse.owner == "" {
 		return fmt.Errorf("the %s row under %s has no declaration above it", found[1], file)
 	}
+	declaration := parse.run.decls[parse.owner]
+	if parse.sealed {
+		// The block ended at the evidence that closes it, so a further row under the
+		// same declaration belongs to no block of that declaration.
+		return fmt.Errorf("the run states the %s row after the %q row that closed the storage block of %s",
+			found[1], spaceEvidenceLabel, declaration.Identity)
+	}
+	if parse.nested {
+		// The renderer states the block before the results of the body, so a row after
+		// them is a block the run moved out of place.
+		return fmt.Errorf("the run states the %s row of %s after the results of the body it belongs to",
+			found[1], declaration.Identity)
+	}
 	value, perInvocation := strings.CutSuffix(found[2], invocationSuffix)
 	if !perInvocation {
 		// The suffix is what says the figure is one invocation's, so a row without
@@ -496,17 +702,16 @@ func (parse *parser) space(file string, found []string) error {
 		return fmt.Errorf("the %s row under %s states %q, which no measure states per invocation",
 			found[1], file, found[2])
 	}
-	if !validBound(value) {
-		return fmt.Errorf("the %s row under %s states the bound %q, which no measure renders",
-			found[1], file, value)
-	}
 	if class := classOf(value); class != classEstablished && class != classConditional {
 		// A storage proof states a bound it proved, so an unknown or a pair of cases
 		// here would be a measure the analysis never supported.
 		return fmt.Errorf("the %s row under %s states %q, and no supported storage measure states that",
 			found[1], file, value)
 	}
-	declaration := parse.run.decls[parse.owner]
+	if !validBound(value) {
+		return fmt.Errorf("the %s row under %s states the bound %q, which no measure renders",
+			found[1], file, value)
+	}
 	if _, twice := declaration.Space[found[1]]; twice {
 		return fmt.Errorf("the %s row of %s is reported twice", found[1], declaration.Identity)
 	}
@@ -534,6 +739,7 @@ func measured(line string) bool {
 				return true
 			}
 		}
+		return strings.HasPrefix(trimmed, spaceEvidenceLabel)
 	}
 	return false
 }
@@ -545,28 +751,52 @@ func isMalformed(line string) bool {
 		return false
 	}
 	return !declarationHeader.MatchString(line) && !statementHeader.MatchString(line) &&
-		!spaceHeader.MatchString(line)
+		!spaceHeader.MatchString(line) && !spaceEvidenceHeader.MatchString(line)
 }
 
-// validBound reports whether text is a bound a result renders: the relation the
-// analysis states over its expression, optionally marked conditional, or the two
-// case headings a search states instead of one bound.
+// validBound reports whether text is one bound a result renders: a single Θ(...)
+// or O(...) over one expression, carrying at most the one conditional marking.
+// Nothing inside the relation is read, so the check is the shape of the whole text
+// and not the mathematics of the expression: the outer parentheses balance, they
+// close at the end of the text, and what they hold is not blank. Nested relations
+// are expressions of their own and pass on that shape alone.
 func validBound(text string) bool {
-	if text == "unknown" || caseHeadings[text] {
-		return true
-	}
-	expression := strings.TrimSuffix(text, " (conditional)")
-	if !strings.HasPrefix(expression, "Θ(") && !strings.HasPrefix(expression, "O(") {
+	// The one marking is cut once, so a bound carrying it twice leaves text behind
+	// the relation and balanced reports it.
+	expression, _ := strings.CutSuffix(text, conditionalSuffix)
+	// The relation is a multi-byte rune, so the expression is cut at the parenthesis
+	// rather than at a fixed offset.
+	open := strings.IndexByte(expression, '(')
+	if open < 1 || (expression[:open] != "Θ" && expression[:open] != "O") {
 		return false
 	}
-	if !strings.HasSuffix(expression, ")") {
+	if !balanced(expression) {
 		return false
 	}
 	// An empty relation states a bound over nothing, so it is not a bound at all.
-	// The relation is a multi-byte rune, so the expression is cut at the parenthesis
-	// rather than at a fixed offset.
-	inner := expression[strings.Index(expression, "(")+1 : len(expression)-1]
-	return strings.TrimSpace(inner) != ""
+	return strings.TrimSpace(expression[open+1:len(expression)-1]) != ""
+}
+
+// balanced reports whether text is one relation whose parentheses close at the end
+// of the text. A parenthesis is one byte in UTF-8 and never part of a multi-byte
+// rune, so the text is walked by byte and needs no accounting for the relation.
+func balanced(text string) bool {
+	depth := 0
+	for index := 0; index < len(text); index++ {
+		switch text[index] {
+		case '(':
+			depth++
+		case ')':
+			if depth == 0 {
+				return false
+			}
+			depth--
+			if depth == 0 {
+				return index == len(text)-1
+			}
+		}
+	}
+	return false
 }
 
 // splitLines splits one captured stream into its lines, dropping the final empty
@@ -668,7 +898,7 @@ func renderBound(time checkreport.Time) string {
 	}
 	rendered := relation + "(" + time.Expression + ")"
 	if time.Certainty == "conditional" {
-		rendered += " (conditional)"
+		rendered += conditionalSuffix
 	}
 	return rendered
 }
