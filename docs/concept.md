@@ -1383,7 +1383,7 @@ strip round-tripped on the multiline fixture. The goal is met, so M22 is complet
   or a range the checker resolved to a built-in type, so the transfer states **Θ(1)**
   per execution on its own. Record the scope, the measured goal and the exclusions
   here first.
-- [ ] Repeat the pinned measurements, confirm the goal below and check the closing
+- [x] Repeat the pinned measurements, confirm the goal below and check the closing
   numbers off here.
 
 **Before changing the rule.** The gap is a text screen of the pinned group 1 to 3
@@ -1392,8 +1392,9 @@ against unknown four-space statement headers whose source line reads `break` or
 `continue` and nothing else. Joining those headers to the source at their own line and
 column, 132, 32 and 59 headers read `continue` and 13, 30 and 33 read `break`: 299
 candidates in all. These are text matches only. The screen excludes trailing comments
-and does not resolve targets. For example, Go 1.27.4 `src/bytes/bytes.go` has an
-unbounded `break` at line 45 in `explode` and a `continue` at line 259 in `IndexAny`.
+and does not resolve targets. For example, Go 1.27.4 `src/bytes/bytes.go` had an
+unbounded `break` at line 45 in `explode` and a `continue` at line 259 in `IndexAny`;
+both carry the transfer's bound at `3094e3f`.
 
 The goal, set before any rule change, is at least 130 newly bounded statement headers
 across pinned groups 1 to 3, with gains in at least two of the three groups, over the
@@ -1429,6 +1430,33 @@ work the loop skips, and says nothing about what the loop runs after the transfe
 also claims nothing about how often the statement is reached, the cost of the enclosing
 declaration, loop termination, bounds or safety, deferred work, storage, allocation or
 the caller. A statement bound never promotes the loop or the declaration it sits in.
+
+**Closing results at `3094e3f`.** The runs repeat the pinned groups 1 to 3 with the
+[M16 method](#m16--usability-on-real-projects) from a fresh binary built offline from
+this revision; no timing was rerun and the held-out group 4 is not used. Every pair
+repeated its stdout, stderr and exit status byte for byte. All three `check` reports and
+every stderr stream are byte-identical to M22, so no declaration changed verdict and
+group 1 still exits 2 with `hashLine` and `foldHash` over the constant budget; all three
+`explain` reports changed.
+
+| Group | Established | Conditional | Unknown | Bounded statements | Space: additional / output | Gains over M10 `e004d9b` | Newly bounded over M22 `230e581` |
+| --- | ---: | ---: | ---: | --- | ---: | --- | ---: |
+| 1 | 64 | 91 | 1,539 | 2,426 of 14,370 | 1 / 1 | 4 and 723 | 75 |
+| 2 | 55 | 4 | 417 | 971 of 3,268 | 6 / 6 | 2 and 130 | 61 |
+| 3 | 117 | 30 | 1,198 | 1,455 of 8,096 | 10 / 10 | 3 and 400 | 86 |
+
+The 222 newly bounded headers are the whole change. Each `explain` diff alters only
+statement headers that already existed at identical file, line and column, from
+unknown to established **Θ(1)**; read back at their own line and column, 154 read
+`continue` and 68 read `break`. Of the screen's 299 single-token candidates 219 now
+carry the bound, and three further headers whose lines carry trailing source text
+complete the 222. No previously supported bound was lost, and storage records and
+budget verdicts are unchanged in every group. The goal of at least 130 newly bounded
+headers with gains in at least two of the three groups is exceeded at 222 with gains
+across all three, so M23 is complete. The CLI verification confirmed that an ordinary
+loop's direct `break` or `continue` is locally bounded, while a `break` at a `switch`
+or `select` and a transfer out of a range over a function stay unknown; a repeated
+annotation refresh changed nothing and strip restored the original bytes.
 
 ### Release decision
 
