@@ -829,7 +829,7 @@ The item 1 obstacle categories overlap in cause, and no count promises a proof.
   read: the predeclared string and an unnamed slice of predeclared fixed-width
   scalar or string elements. Record the scope, the measured goal and the
   exclusions here first.
-- [ ] Repeat the pinned measurements, confirm the goal below and check the closing
+- [x] Repeat the pinned measurements, confirm the goal below and check the closing
   numbers off here.
 
 **Before changing the rule.** The gap is measured on the pinned group 3 reports M16
@@ -844,8 +844,8 @@ that unknown down to both statements: `newStringValue` at `string.go:6`,
 
 The goal, set before any rule change, is group 3 gaining three established
 declarations, 114 to 117, and six bounded statement headers, 1,055 to 1,061 of
-8,096, with no lost evidence in any of groups 1 to 3. The closing measurement and
-its check-off are a follow-up, and the held-out group 4 is not used.
+8,096, with no lost evidence in any of groups 1 to 3. The held-out group 4 is
+not used.
 
 The extension adds no new claim: no per-expression, caller, storage or nonnil
 claim, no relaxation of the shared scalar classifiers and no change to the ordinary
@@ -853,6 +853,55 @@ assignment rule. Only the predeclared string and unnamed slices of predeclared
 fixed-width scalar or string elements qualify, so a named slice, an alias of either,
 a slice of named elements, a nested slice and a map, channel, interface, array or
 struct all stay outside the rule.
+
+**Closing results at `d6d55af`.** A fresh binary was built offline from this
+revision with `go build -trimpath` and `GOPROXY=off` under Go 1.27.4 on Darwin
+arm64; only GoBigO was built, no analyzed project was compiled or executed and no
+import was loaded. The runs repeat the pinned M16 targets of groups 1 to 3 only —
+group 1 from the retained `28de361` corpus root with its relative `cmd/...` and
+`internal/...` patterns, groups 2 and 3 with the recorded absolute directory
+paths from a working directory outside every target — running
+`check --package --json --max-time=constant` and `explain --package` twice each.
+No timing was rerun. Every pair repeated its stdout, stderr and exit status byte
+for byte. Groups 1 and 2 are byte-identical to the `d9c0955` reports M16
+retained. Those reports came from the Go sources at `7922c41`, which the two
+documentation-only commits after `d9c0955` left unchanged and this revision did
+not, so those two groups agree across the rule change rather than from an
+unchanged build. `check` exits `2` for group 1 with the one violation and 1,631
+inconclusive findings and `3` for groups 2 and 3; every `explain` run exits `0`.
+The tables below count declarations from the `check` JSON report and statement
+headers and space rows in the `explain` output, as the baseline convention
+prescribes. Gains count newly bounded declarations and statements against
+`e004d9b` and against the M16 entry `d9c0955`.
+
+| Group | Established | Conditional | Unknown | Bounded statements | Space: additional / output / cumulative | Gains over M10 `e004d9b` | Gains over `d9c0955` |
+| --- | ---: | ---: | ---: | --- | ---: | --- | --- |
+| 1 | 63 | 91 | 1,540 | 1,705 of 14,370 | 1 / 1 / 1 | 3 and 2 | 0 and 0 |
+| 2 | 55 | 4 | 417 | 843 of 3,268 | 6 / 6 / 1 | 2 and 2 | 0 and 0 |
+| 3 | 117 | 18 | 1,210 | 1,061 of 8,096 | 10 / 10 / 0 | 3 and 6 | 3 and 6 |
+
+The whole change from `d9c0955` is the three named initializers. Group 3's reports
+differ only in those three declarations: each gains an established Θ(1) at the
+declaration header and at both of its statements, the six bounded headers the goal
+set. Every previously conclusive declaration in all three groups — 63, 55 and 114 —
+keeps its verdict and identical time evidence, no declaration, statement or storage
+record was lost, and the type gaps and skipped files are unchanged. The budget
+policy constant is the same `--max-time=constant` the M16 runs used: group 3 keeps
+its established declarations within the goal's 114 to 117, its inconclusive
+declaration findings fall from 1,231 to 1,228 as those three become established,
+and no group reports a violation the `d9c0955` runs did not.
+
+The CLI verification exercised the rule's boundaries on temporary fixtures. A
+supported package proves the predeclared string, an unnamed `[]byte` and the scalar
+family at Θ(1) while a defined slice input and a named element stay unknown. In
+package mode an initializer whose input is spelled through a sibling's alias of
+`string` stays unknown and the constant budget withholds it, and a package whose
+sibling shadows the predeclared `string` withholds the same initializer there. The
+default multi-file run names the shadow and withholds the bound, while the same
+file checked alone keeps its established Θ(1) and passes. On temporary copies,
+`annotate --detail=summary` inserted the descriptor bound, a repeated refresh
+reported `unchanged`, and `strip` restored the original bytes exactly on both LF
+and CRLF copies. The goal was met, so M17 is complete.
 
 ### Release decision
 
