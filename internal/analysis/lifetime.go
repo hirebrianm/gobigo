@@ -263,10 +263,10 @@ func (a *analyzer) scratchBufferBody(body *ast.BlockStmt, accumulator *types.Var
 }
 
 // scratchBufferEvidence names the facts the reused buffer record rests on: the one
-// allocation ahead of the loop, the reason no pass adds storage, and the two ways
-// the loop can hold no passes at all, which the statement order tells apart. The
-// make runs before the range, so an empty ranged parameter still costs the whole
-// buffer while an empty buffer allocates nothing.
+// allocation ahead of the loop, the reason no pass adds storage, and the two empty
+// inputs. The make runs before the range, so an empty ranged parameter still costs
+// the whole buffer, while an empty buffer allocates no logical elements however
+// many passes run over it.
 func scratchBufferEvidence(dimension Dimension) []string {
 	return []string{
 		"make allocates one buffer of " + dimension.Symbol + " elements before the loop, and every entry into " +

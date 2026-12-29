@@ -537,30 +537,61 @@ and byte-exact removal. The goal was met and M14 is complete.
 
 #### M15 — Space and allocation lifetimes
 
-- [ ] Expand [logical storage](analysis/storage.md) for a measured family of
+- [x] Expand [logical storage](analysis/storage.md) for a measured family of
   allocations. Contrast a temporary buffer reused across iterations with retained
   results. Account separately for peak working storage, output and cumulative allocation.
-- [ ] Count declarations gaining each measure. Check empty inputs, shared backing
+- [x] Count declarations gaining each measure. Check empty inputs, shared backing
   arrays and uncertain lifetimes. Preserve a time proof when storage remains unknown.
 
 **Before changing the rule.** The gap was measured twice on the pinned [inputs](#measurement-baseline)
-with a binary built from each of the audited `e004d9b` and the current `fce7f61`,
+with a binary built from each of the audited `e004d9b` and the then-current `fce7f61`,
 against the group 1 tree at `28de361` and the Go 1.27.4 `GOROOT/src` of group 2.
-Every run was deterministic and `check` exited `3` for group 2 and `3` or `2` for
-group 1 exactly as the M13 and M14 records report.
+Every run was deterministic, and `check` exited `3` for group 2 and `3` or `2` for
+group 1 as the M13 and M14 records report.
 
-Neither revision states any storage for either of the two append-clone declarations.
-Group 1 holds `internal/annotate/annotate.go:310` (`snapshotCopy`), which reports
-conditional Θ(1 + n) time over `n = len(data)` in bytes and no storage row at all —
-group 1 states no storage anywhere. Group 2 holds `bytes/bytes.go:1391` (`Clone`),
-the guarded spelling that returns the predeclared nil for a nil argument, which
-reports unknown time and no storage row either.
+Neither revision states any storage for either append-clone declaration. Group 1
+holds `internal/annotate/annotate.go:310` (`snapshotCopy`), conditional Θ(1 + n)
+time over `n = len(data)` in bytes and no storage row; group 1 states no storage
+anywhere. Group 2 holds `bytes/bytes.go:1391` (`Clone`), the guarded spelling that
+returns the predeclared nil for a nil argument, with unknown time and no storage
+row either.
 
 The goal, set before any rule change, is two declarations gaining each of the
 additional, output and cumulative allocation measures over M14 — one per group —
 with no lost evidence, no changed time bound and no changed budget verdict. A
 preexisting destination, a guard the rules cannot validate, an aliased or defined
 spelling and an uncertain lifetime stay unsupported.
+
+**Results at `9d10c94`.** Two runs of each [baseline command](#measurement-baseline)
+per revision and per pinned group, with Go 1.27.4 on Darwin arm64, gave identical
+stdout, stderr and exit status within each revision. `check --package --json
+--max-time=constant` is byte-identical to M14 and exits `2`, `3` and `3` by group,
+and every `explain` run exited `0`. That report carries no storage row, so identical
+JSON also confirms unchanged time bounds and budget verdicts. The space columns
+count declarations stating each measure.
+
+| Group | Established | Conditional | Unknown | Bounded statements | Space records: additional / output / cumulative | Time gains over M10 `e004d9b` | Time gains over M14 `fce7f61` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 63 | 91 | 1,540 | 1,705 of 14,370 | 1 / 1 / 1 | 3 and 2 | 0 and 0 |
+| 2 | 55 | 4 | 417 | 843 of 3,268 | 6 / 6 / 1 | 2 and 2 | 0 and 0 |
+| 3 | 114 | 18 | 1,213 | 1,055 of 8,096 | 10 / 10 / 0 | 0 and 0 | 0 and 0 |
+
+Both baselines report `0 / 0 / 0`, `5 / 5 / 0` and `10 / 10 / 0` in the space
+columns. The whole change is one new conditional record on `snapshotCopy` and one
+on `bytes.Clone`, each Θ(1) additional, Θ(n) output and Θ(n) cumulative allocation
+over the copied bytes, so the [append-clone record](analysis/storage.md#conditional-storage-for-the-append-clone)
+accounts for every new row and the [reused scratch buffer](analysis/storage.md#working-space-for-a-reused-scratch-buffer)
+rule gains nothing on the pinned sample. Neither record states total or stack
+space. No declaration bound, statement bound or storage record was lost against
+either revision, no time bound changed against M14, and the time gains over M10
+are the M11 through M14 ones.
+
+The file and package budgets are unchanged from M14. Annotation refresh at the
+summary and educational detail levels, and byte-exact removal on CRLF sources,
+were repeated over a seven-declaration fixture covering the reused buffer, the
+per-entry buffer, a borrowed backing, an escaping reference and an identity return
+that keeps its established constant time with no storage. The goal was met and
+M15 is complete.
 
 #### M16 — Usability on real projects
 

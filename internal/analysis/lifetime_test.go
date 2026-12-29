@@ -836,14 +836,14 @@ func TestScratchBufferProvesReuse(t *testing.T) {
 }
 
 // TestScratchBufferEvidenceSeparatesTheTwoEmptyCases checks the two clauses this
-// record states about a loop that runs no passes, which the statement order tells
-// apart.
+// record states about its two empty inputs, which are not the same case: an empty
+// buffer does not mean no passes.
 //
 // Reasoning: the make runs before the range, so a zero iteration count still costs
-// the whole buffer and only an empty buffer leaves the constant frame with no
-// logical elements allocated. One clause covering both cases would grant the
-// constant frame to a call that ran no passes but still allocated the full buffer,
-// so each case is asserted on its own.
+// the whole buffer, while an empty buffer leaves the constant frame with no logical
+// elements allocated however many passes run over it. One clause covering both
+// would grant the constant frame to a call that ran no passes but still allocated
+// the full buffer, so each case is asserted on its own.
 func TestScratchBufferEvidenceSeparatesTheTwoEmptyCases(t *testing.T) {
 	const source = `package demo
 

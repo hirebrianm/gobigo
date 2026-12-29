@@ -633,8 +633,9 @@ func measureValue(bound analysis.Bound) string {
 // states this very size and rests on these very conditions: the two claims then
 // agree, so the annotation states each of them once, from the bound, and the
 // storage fields add no duplicate. A bound that states anything else conflicts
-// with the record, and neither is rendered, which is what a supported time
-// bound beside a conditional measure meant before one rule proved both.
+// with the record, so only the storage fields are withheld and the bound still
+// renders, which is what a supported time bound beside a conditional measure
+// meant before one rule proved both.
 //
 // Stack space shares the size stated by the declaration's time bound.
 func declarationSpace(result analysis.Result) (*analysis.Space, *analysis.Bound) {

@@ -372,7 +372,8 @@ func (r *runner) reason(res analysis.Result) string {
 // slice clone or the frequency map, has an unknown time, so the size its
 // measures are stated in and the condition they share come from the proof
 // itself rather than from a bound. The analysis names the one measure carrying
-// that size, and the cumulative allocation label belongs to the clone alone.
+// that size, and the cumulative allocation label belongs to the rules that count
+// allocation over a whole invocation.
 //
 // Where the declaration also carries a supported time bound, that bound states
 // its own size above and, when it is conditional, the conditions it rests on.
