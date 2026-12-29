@@ -873,6 +873,13 @@ package demo
 func Snapshot(data []byte) []byte { return append([]byte(nil), data...) }
 func Seed(data []byte) []byte     { return append([]byte{}, data...) }
 func Copy(s string) []byte        { return append([]byte(nil), s...) }
+
+func Clone(b []byte) []byte {
+    if b == nil {
+        return nil
+    }
+    return append([]byte{}, b...)
+}
 ```
 
 The idiom copies the whole parameter into a fresh slice. Both destination
@@ -886,19 +893,36 @@ GoBigO reports **conditional Θ(1 + n)** for the function, the return and the
 parameter. The model assumes `append` resolves to the built-in, that no
 unchecked file shadows `byte`, that the append completes successfully with a
 representable result, and that the byte-copy model charges the allocation and
-copy work linear in the bytes copied. The nil form also assumes no unchecked
-file shadows `nil`, and the string form also assumes no unchecked file shadows
-`string`. An empty string or a nil or empty slice still incurs the fixed setup
-cost. The bound makes no claim about the result's capacity or nilness,
-allocation count or space usage.
+copy work linear in the bytes copied. The spelling also assumes no unchecked file
+shadows `nil` whenever the source reads the predeclared nil — the `[]byte(nil)`
+destination, and the guard, which reads it in its own condition — and the string
+parameter adds the assumption that no unchecked file shadows `string`. An empty
+string or a nil or empty slice still incurs the fixed setup cost. The time bound
+makes no claim about the result's capacity or nilness.
 
-This rule covers a non-generic free function whose one statement returns one
-`append` with exactly two arguments: the spread of its one named plain `[]byte`
-or plain predeclared `string` parameter, matched by the checker's own object,
-and either the conversion `[]byte(nil)` of the predeclared nil or the empty
-literal `[]byte{}`. A preexisting destination, a parameter type the source does
-not spell as the plain `[]byte` or the predeclared `string`, a conversion of the
-parameter, extra work and a shadowed `append` stay outside this rule.
+The guarded spelling `Clone` adds a `nil` guard ahead of the copy, which is the
+[bytes.Clone](https://pkg.go.dev/bytes#Clone) shape. No rule composes its
+branches, so its **time** stays unknown and carries the reason that names the
+unsupported `append` call. The three direct spellings above carry no such reason,
+because their time is proved. Its **storage** is proved all the same, because the
+guard returns the predeclared nil before any byte is copied and changes no
+measure: additional space `Θ(1)`, output space `Θ(n)` and cumulative allocation
+`Θ(n)`, all conditional on the same preconditions and stated over the same `n`.
+The [logical storage guide](storage.md#conditional-storage-for-the-append-clone)
+covers the three measures, what they count once and what they claim about none
+of the other quantities.
+
+This rule covers a non-generic free function whose body is either the single
+return of the direct form, or one `nil` guard that returns the predeclared nil
+ahead of that same return. The return is one `append` with exactly two
+arguments: the spread of its one named plain `[]byte` or plain predeclared
+`string` parameter, matched by the checker's own object, and either the
+conversion `[]byte(nil)` of the predeclared nil or the empty literal `[]byte{}`.
+A preexisting destination, a literal that already holds elements, a parameter
+type the source does not spell as the plain `[]byte` or the predeclared
+`string`, a conversion of the parameter, extra work, a guard that tests another
+variable or leaves by something other than the predeclared nil, and a shadowed
+`append` stay outside this rule.
 
 ### Returning a fixed list literal
 

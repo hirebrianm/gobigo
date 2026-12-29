@@ -173,6 +173,100 @@ func Copied(n, m []int) int {
 	})
 }
 
+// appendCloneDecl is the direct append-clone spelling, the one declaration the
+// analysis proves twice over: a conditional time bound and a conditional storage
+// record of the same shape, stating one size and one set of conditions.
+const appendCloneDecl = `package demo
+
+func Snapshot(data []byte) []byte { return append([]byte(nil), data...) }
+`
+
+// TestDeclarationSpaceKeepsAnAppendCloneRecordBesideItsOwnTime checks the one case
+// the collision rule was widened for. The append-clone declaration states a
+// supported conditional time bound and a conditional storage record that rests on
+// the very same size and the very same conditions, so the two claims agree and the
+// record is kept beside the bound. Edit either side so it says something the other
+// does not, and the agreement is gone: the record is then refused whole, which is
+// the refusal the rule always made.
+//
+// Reasoning: the annotation states the size and the conditions once, from whichever
+// of the two claims carries them. Two claims that disagree would each render their
+// own, and a reader would see two sizes or two conditions for one declaration.
+func TestDeclarationSpaceKeepsAnAppendCloneRecordBesideItsOwnTime(t *testing.T) {
+	result := analyzeFunctionWithSpace(t, appendCloneDecl)
+	if result.Name != "Snapshot" {
+		t.Fatalf("the analyzed declaration is %q, want Snapshot", result.Name)
+	}
+	if !result.Time.Supported() {
+		t.Fatal("the append clone states no time bound, so the agreement under test is not this one")
+	}
+	space := result.Space
+	if space == nil || !space.Supported() {
+		t.Fatal("the append clone states no supported storage record")
+	}
+	if measure := space.ConditionalMeasure(); measure == nil {
+		t.Fatal("the record states no conditional measure, so the agreement is not the one under test")
+	}
+	if space.Output.Dimension != result.Time.Dimension {
+		t.Errorf("record size = %+v, want the time bound's %+v", space.Output.Dimension, result.Time.Dimension)
+	}
+	if !slices.Equal(space.Output.Assumptions, result.Time.Assumptions) {
+		t.Errorf("record conditions = %q, want the time bound's %q",
+			space.Output.Assumptions, result.Time.Assumptions)
+	}
+
+	kept, measure := declarationSpace(result)
+	if kept != space {
+		t.Fatalf("space = %p, want the analyzed record itself at %p", kept, space)
+	}
+	if measure != &space.Output {
+		t.Errorf("measure = %p, want the record's output measure at %p", measure, &space.Output)
+	}
+	var labels []string
+	for _, field := range spaceFields(space) {
+		labels = append(labels, field.Label)
+	}
+	if want := []string{"Additional space", "Output space", "Cumulative allocation"}; !slices.Equal(labels, want) {
+		t.Errorf("fields = %v, want %v", labels, want)
+	}
+
+	t.Run("a time of another condition refuses the record", func(t *testing.T) {
+		edited := result
+		edited.Time = result.Time
+		edited.Time.Assumptions = append(slices.Clone(result.Time.Assumptions), "the result is retained")
+		if kept, measure := declarationSpace(edited); kept != nil || measure != nil {
+			t.Errorf("declarationSpace = (%v, %v), want neither a record nor a measure", kept, measure)
+		}
+	})
+	t.Run("a time of another size refuses the record", func(t *testing.T) {
+		edited := result
+		edited.Time = result.Time
+		edited.Time.Dimension = analysis.Dimension{
+			Name: "other", Symbol: "m", Definition: "m = len(other) in bytes",
+		}
+		if kept, measure := declarationSpace(edited); kept != nil || measure != nil {
+			t.Errorf("declarationSpace = (%v, %v), want neither a record nor a measure", kept, measure)
+		}
+	})
+	t.Run("a time carrying a second size refuses the record", func(t *testing.T) {
+		edited := result
+		edited.Time = result.Time
+		edited.Time.InnerDimension = analysis.Dimension{
+			Name: "extra", Symbol: "m", Definition: "m = len(extra) in bytes",
+		}
+		if kept, measure := declarationSpace(edited); kept != nil || measure != nil {
+			t.Errorf("declarationSpace = (%v, %v), want neither a record nor a measure", kept, measure)
+		}
+	})
+	t.Run("an unconditional time refuses the record", func(t *testing.T) {
+		edited := result
+		edited.Time = supportedTime
+		if kept, measure := declarationSpace(edited); kept != nil || measure != nil {
+			t.Errorf("declarationSpace = (%v, %v), want neither a record nor a measure", kept, measure)
+		}
+	})
+}
+
 // recursionDecl is the direct halving recursion, the one proof that states a stack measure
 // beside a proved time bound.
 const recursionDecl = `package demo

@@ -17,10 +17,12 @@ const appendCloneBuiltIn = "append resolves to the built-in"
 // byte length, with the dimension the QA byte-length check admits. Both
 // destination forms and both input spellings are covered, including the
 // parameter named n that reserves the first symbol of the closed byte-length
-// set. Every fixture is type-checked before its bound is asserted, no result
-// claims space or any other foreign fact, the report claims no modeled
-// operation, and no reason, evidence slice or assumption slice is shared
-// between the three targets. The nil form's destination conversion is its own
+// set. Every fixture is type-checked before its bound is asserted, no target
+// claims a foreign fact — the declaration's own storage record is proved apart
+// from this bound and is asserted in its own test, and no statement or
+// expression inside it carries one — the report claims no modeled operation,
+// and no reason, evidence slice or assumption slice is shared between the
+// three targets. The nil form's destination conversion is its own
 // expression target and keeps its unknown cost, while the literal form has no
 // extra expression target at all.
 func TestAppendCloneIsConditionalLinear(t *testing.T) {
@@ -79,8 +81,16 @@ func TestAppendCloneIsConditionalLinear(t *testing.T) {
 			for _, anchor := range []string{"func " + tc.function, "return append", tc.call} {
 				result := resultAt(t, report, src, anchor)
 				b := result.Time
+				// The declaration carries the storage record this family proves beside
+				// its time bound. It is a second proof of the same declaration and not a
+				// foreign fact of this bound, so it is set aside here and asserted in
+				// TestAppendCloneSpaceIsConditional.
+				timeOnly := result
+				if anchor == "func "+tc.function {
+					timeOnly.Space = nil
+				}
 				if describeBound(result) != want || b.Growth != analysis.GrowthLinear ||
-					b.Dimension != dim || carriesAForeignFact(result) || result.Reason == "" {
+					b.Dimension != dim || carriesAForeignFact(timeOnly) || result.Reason == "" {
 					t.Fatalf("unexpected bound for %q:\n%s", anchor, dumpResults(report))
 				}
 				phrases := []string{"zero length and zero capacity", "byte-copy model",
@@ -153,9 +163,10 @@ func TestAppendCloneIsConditionalLinear(t *testing.T) {
 
 // checkAppendCloneRefusal asserts the well-typed refusal: the fixture type-checks
 // cleanly, the named declaration reports an unknown cost, and no result anywhere
-// carries the append proof. The clean fixture is what pins each refusal to the
-// rule's own check and not to a type error, and the report-wide scan shows the
-// bound never appears for a shape the rule refuses.
+// carries the append proof or the storage record of the same family. The clean
+// fixture is what pins each refusal to the rule's own check and not to a type
+// error, and the report-wide scan shows neither claim appears for a shape the
+// rule refuses.
 func checkAppendCloneRefusal(t *testing.T, src, function string) {
 	t.Helper()
 	checkFixtureClean(t, src)
@@ -170,6 +181,10 @@ func checkAppendCloneRefusal(t *testing.T, src, function string) {
 	for _, r := range report.Results {
 		if strings.Contains(strings.Join(r.Time.Assumptions, " | "), appendCloneBuiltIn) {
 			t.Errorf("the %s result %q carries the append proof:\n%s", r.Kind, r.Name, dumpResults(report))
+		}
+		if r.Space != nil {
+			t.Errorf("the %s result %q states a storage record the shape did not earn:\n%s",
+				r.Kind, r.Name, dumpResults(report))
 		}
 	}
 }
@@ -246,6 +261,129 @@ var nil []byte
 func F(data []byte) []byte { return append([]byte(nil), data...) }
 `
 	checkAppendCloneRefusal(t, src, "F")
+}
+
+// TestAppendCloneGuardRefusals covers the guarded spelling's own boundary. Each
+// fixture is the supported two-statement shape except for the one edit named, the
+// checker reports no problem, and neither the time bound nor the storage record of
+// the same family is proved for it.
+//
+// The guard is what lets the copy be skipped, so the rule reads it for exactly two
+// things: that the tested operand is the parameter itself, by the checker's own
+// object, and that the branch leaves with the predeclared nil. Anything else leaves
+// the copy's precondition unproved, including the reversed comparison, which is the
+// one edit that would make the guard skip the copy for every non-nil argument.
+func TestAppendCloneGuardRefusals(t *testing.T) {
+	const copy = "return append([]byte{}, data...)"
+	for _, tc := range []struct{ name, src string }{
+		{
+			"guard tests another variable",
+			decl("var other []byte", "func F(data []byte) []byte { if other == nil { return nil }; "+copy+" }"),
+		},
+		{
+			"guard returns the parameter",
+			decl("func F(data []byte) []byte { if data == nil { return data }; " + copy + " }"),
+		},
+		{
+			"guard returns a fresh literal",
+			decl("func F(data []byte) []byte { if data == nil { return []byte{} }; " + copy + " }"),
+		},
+		{
+			"guard compares with an inequality",
+			decl("func F(data []byte) []byte { if data != nil { return nil }; " + copy + " }"),
+		},
+		{
+			"guard body assigns instead of returning",
+			decl("func F(data []byte) []byte { if data == nil { _ = data }; " + copy + " }"),
+		},
+		{
+			"guard body holds two statements",
+			decl("func F(data []byte) []byte { if data == nil { _ = data; return nil }; " + copy + " }"),
+		},
+		{
+			"guard carries an init",
+			decl("func F(data []byte) []byte { if x := data; x == nil { return nil }; " + copy + " }"),
+		},
+		{
+			"guard carries an else",
+			decl("func F(data []byte) []byte { if data == nil { return nil } else { _ = data }; " + copy + " }"),
+		},
+		{
+			"extra work ahead of the guard",
+			decl("func F(data []byte) []byte { _ = data; if data == nil { return nil }; " + copy + " }"),
+		},
+		{
+			"prefilled destination under a guard",
+			decl("func F(data []byte) []byte { if data == nil { return nil }; return append([]byte{0xff}, data...) }"),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkAppendCloneRefusal(t, tc.src, "F")
+		})
+	}
+}
+
+// TestAppendCloneGuardedNilShadow keeps the guard's nil on the predeclared object.
+// A package-level var named nil shadows it, and Go itself refuses the comparison a
+// slice can only make against the untyped nil, so the checker reports the problem
+// and neither proof reaches the shape.
+func TestAppendCloneGuardedNilShadow(t *testing.T) {
+	const src = `package demo
+
+var nil []byte
+
+func F(data []byte) []byte {
+	if data == nil {
+		return nil
+	}
+	return append([]byte{}, data...)
+}
+`
+	checkGuardIllTyped(t, src, "F")
+	report, _ := analyzeSource(t, src)
+	for _, result := range report.Results {
+		if result.Space != nil {
+			t.Errorf("the %s result %q states a storage record for an ill-typed guard:\n%s",
+				result.Kind, result.Name, dumpResults(report))
+		}
+	}
+}
+
+// TestAppendCloneGuardedIsSupported keeps the two-statement spelling on the same
+// conditions as the direct one: the guard proves nothing about time, so the
+// declaration stays unknown, while the storage rule of the same shape still proves
+// what one invocation sets aside.
+func TestAppendCloneGuardedIsSupported(t *testing.T) {
+	const src = `package demo
+
+func Clone(data []byte) []byte {
+	if data == nil {
+		return nil
+	}
+	return append([]byte{}, data...)
+}
+`
+	checkFixtureClean(t, src)
+	report, _ := analyzeSource(t, src)
+	declaration := declarationOf(t, report, "Clone")
+	if got := describeBound(declaration); got != boundUnknown {
+		t.Errorf("Clone reports %s, want the guard to leave time unknown\n  reason: %s", got, declaration.Reason)
+	}
+	if declaration.Space == nil || !declaration.Space.Supported() {
+		t.Fatalf("Clone states no supported storage record:\n%s", dumpResults(report))
+	}
+	if declaration.Space.Total != nil || declaration.Space.Stack != nil {
+		t.Error("the guarded record states a total or a stack measure")
+	}
+	// The guard reads the predeclared nil, so the record states that precondition
+	// even though the destination is the empty literal.
+	joined := strings.Join(declaration.Space.Output.Assumptions, " | ")
+	if !strings.Contains(joined, "predeclared nil") {
+		t.Errorf("the guarded record does not carry the nil shadow:\n%s", joined)
+	}
+	if declaration.Space.Output.Expression != "n" {
+		t.Errorf("the guarded record's output = %q, want the byte length", declaration.Space.Output.Expression)
+	}
 }
 
 // TestAppendCloneSameBodyControl keeps the claims on the declaration: the file

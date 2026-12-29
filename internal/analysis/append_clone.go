@@ -2,7 +2,9 @@ package analysis
 
 import (
 	"go/ast"
+	"go/token"
 	"go/types"
+	"slices"
 )
 
 // appendBuiltinAssumption states that the call the shape spells is the
@@ -25,6 +27,11 @@ const appendCopyAssumption = "the append completes successfully and its result i
 // shadow qualifies only the []byte(nil) form, which reads the predeclared nil,
 // and the string shadow only the string input, whose spelling the source names
 // as the parameter's own type.
+//
+// The guarded spelling reads the predeclared nil in its own guard, so nilForm is
+// true there as well. The storage record states these same preconditions, one
+// fresh copy per measure, and a consumer may therefore read the two records as
+// resting on one set of conditions.
 func appendCloneAssumptions(nilForm, stringForm bool) []string {
 	assumptions := []string{appendBuiltinAssumption, byteConversionShadow}
 	if stringForm {
@@ -36,11 +43,22 @@ func appendCloneAssumptions(nilForm, stringForm bool) []string {
 	return append(assumptions, appendCopyAssumption)
 }
 
+// appendCloneShape is what the family's two rules read off one declaration: the
+// byte length of the input, which of the two fresh destinations the copy builds
+// into, whether the input is spelled as a string, and whether a nil guard runs
+// before the copy.
+type appendCloneShape struct {
+	dimension  Dimension
+	nilForm    bool
+	stringForm bool
+	guarded    bool
+}
+
 // composeAppendClone classifies the snapshot-copy shape of one plain []byte or
-// one plain predeclared string parameter: a non-generic free function whose
-// single statement returns one append that spreads the parameter into a fresh
-// destination spelled either as the conversion []byte(nil) of the predeclared
-// nil or as the empty literal []byte{}.
+// one plain predeclared string parameter: a non-generic free function whose body
+// returns one append that spreads the parameter into a fresh destination spelled
+// either as the conversion []byte(nil) of the predeclared nil or as the empty
+// literal []byte{}.
 //
 //	func Snapshot(data []byte) []byte { return append([]byte(nil), data...) }
 //	func Seed(data []byte) []byte     { return append([]byte{}, data...) }
@@ -61,61 +79,16 @@ func appendCloneAssumptions(nilForm, stringForm bool) []string {
 // parameter, extra work, a shadowed built-in and any declaration the checker
 // reported a problem in. It claims no exact capacity, no allocation count, no
 // space, no promise about whether either form's result is nil and nothing
-// about any modeled import.
+// about any modeled import. The guarded spelling states no time bound here: no
+// rule composes its branch, so its declaration stays unknown while the storage
+// rule of the same shape still proves what one invocation sets aside.
 func (a *analyzer) composeAppendClone(declaration *ast.FuncDecl) (classification, bool) {
-	if declaration.Body == nil || len(declaration.Body.List) != 1 {
+	shape, closing, call, ok := a.appendCloneFamily(declaration)
+	if !ok || shape.guarded {
 		return classification{}, false
 	}
-	closing, ok := declaration.Body.List[0].(*ast.ReturnStmt)
-	if !ok || len(closing.Results) != 1 {
-		return classification{}, false
-	}
-	function, ok := a.evidence.defs[declaration.Name].(*types.Func)
-	if !ok || a.declarationHasProblems(declaration) {
-		return classification{}, false
-	}
-	call, ok := closing.Results[0].(*ast.CallExpr)
-	if !ok || !a.builtinCall(call, "append") {
-		return classification{}, false
-	}
-	if declaration.Recv != nil || declaration.Name.Name == "_" {
-		return classification{}, false
-	}
-	signature := function.Signature()
-	results := declaration.Type.Results
-	params := declaration.Type.Params
-	if signature.TypeParams().Len() != 0 || signature.Variadic() || signature.Recv() != nil ||
-		signature.Params().Len() != 1 || signature.Results().Len() != 1 ||
-		results == nil || len(results.List) != 1 || len(results.List[0].Names) != 0 ||
-		!a.isPlainByteSlice(results.List[0].Type) {
-		return classification{}, false
-	}
-	if params == nil || len(params.List) != 1 {
-		return classification{}, false
-	}
-	field := params.List[0]
-	if len(field.Names) != 1 || field.Names[0].Name == "_" {
-		return classification{}, false
-	}
-	plain := a.isPlainByteSlice(field.Type)
-	// Go also permits append(dst, s...) for a byte slice dst and a string s.
-	stringForm := !plain && a.isPredeclared(field.Type, types.Typ[types.String])
-	if !plain && !stringForm {
-		return classification{}, false
-	}
-	// The second argument is the parameter itself by the checker's own object,
-	// spread into the destination, and never a name another object answers to.
-	parameter := signature.Params().At(0)
-	if !call.Ellipsis.IsValid() || len(call.Args) != 2 || a.objectOf(call.Args[1]) != parameter {
-		return classification{}, false
-	}
-	// The first argument is one of the two fresh destinations, so no preexisting
-	// storage can pass for them.
-	nilForm, ok := a.appendCloneDestination(call.Args[0])
-	if !ok {
-		return classification{}, false
-	}
-	dimension := bytesToStringDimension(parameter)
+	nilForm, stringForm := shape.nilForm, shape.stringForm
+	dimension := shape.dimension
 	input := "byte slice parameter"
 	if stringForm {
 		input = "string parameter"
@@ -132,6 +105,113 @@ func (a *analyzer) composeAppendClone(declaration *ast.FuncDecl) (classification
 	a.expressions[call] = classify("building the result copies all " + dimension.Symbol +
 		" input bytes into the fresh destination, Θ(1 + " + dimension.Symbol + ") under the byte-copy model")
 	return class, true
+}
+
+// appendCloneFamily matches the whole of one declaration of the family and reports
+// its shape together with the closing return and the append call, which is what the
+// time rule records its own bounds on.
+//
+// The body is either the single return of the direct form, or the two statements the
+// guarded spelling holds: one nil guard that returns the predeclared nil, and that
+// same return. Everything after the guard is the direct form, checked by the very
+// same conditions, so the two spellings cannot drift apart.
+func (a *analyzer) appendCloneFamily(declaration *ast.FuncDecl) (
+	shape appendCloneShape, closing *ast.ReturnStmt, call *ast.CallExpr, ok bool,
+) {
+	body := declaration.Body
+	if body == nil || len(body.List) == 0 || len(body.List) > 2 {
+		return shape, nil, nil, false
+	}
+	shape.guarded = len(body.List) == 2
+	var guard *ast.IfStmt
+	if shape.guarded {
+		branch, ok := body.List[0].(*ast.IfStmt)
+		if !ok || !appendCloneGuardShape(branch) {
+			return shape, nil, nil, false
+		}
+		guard = branch
+	}
+	closing, ok = body.List[len(body.List)-1].(*ast.ReturnStmt)
+	if !ok || len(closing.Results) != 1 {
+		return shape, nil, nil, false
+	}
+	function, ok := a.evidence.defs[declaration.Name].(*types.Func)
+	if !ok || a.declarationHasProblems(declaration) {
+		return shape, nil, nil, false
+	}
+	call, ok = closing.Results[0].(*ast.CallExpr)
+	if !ok || !a.builtinCall(call, "append") {
+		return shape, nil, nil, false
+	}
+	if declaration.Recv != nil || declaration.Name.Name == "_" {
+		return shape, nil, nil, false
+	}
+	signature := function.Signature()
+	results := declaration.Type.Results
+	params := declaration.Type.Params
+	if signature.TypeParams().Len() != 0 || signature.Variadic() || signature.Recv() != nil ||
+		signature.Params().Len() != 1 || signature.Results().Len() != 1 ||
+		results == nil || len(results.List) != 1 || len(results.List[0].Names) != 0 ||
+		!a.isPlainByteSlice(results.List[0].Type) {
+		return shape, nil, nil, false
+	}
+	if params == nil || len(params.List) != 1 {
+		return shape, nil, nil, false
+	}
+	field := params.List[0]
+	if len(field.Names) != 1 || field.Names[0].Name == "_" {
+		return shape, nil, nil, false
+	}
+	plain := a.isPlainByteSlice(field.Type)
+	// Go also permits append(dst, s...) for a byte slice dst and a string s.
+	shape.stringForm = !plain && a.isPredeclared(field.Type, types.Typ[types.String])
+	if !plain && !shape.stringForm {
+		return shape, nil, nil, false
+	}
+	// The second argument is the parameter itself by the checker's own object,
+	// spread into the destination, and never a name another object answers to.
+	parameter := signature.Params().At(0)
+	if !call.Ellipsis.IsValid() || len(call.Args) != 2 || a.objectOf(call.Args[1]) != parameter {
+		return shape, nil, nil, false
+	}
+	// The guard has to test that very parameter and exit with the predeclared nil,
+	// which is the only way it can leave the copy without running.
+	if shape.guarded && !a.appendCloneGuardExits(guard, parameter) {
+		return shape, nil, nil, false
+	}
+	// The first argument is one of the two fresh destinations, so no preexisting
+	// storage can pass for them.
+	shape.nilForm, ok = a.appendCloneDestination(call.Args[0])
+	if !ok {
+		return shape, nil, nil, false
+	}
+	shape.dimension = bytesToStringDimension(parameter)
+	return shape, closing, call, true
+}
+
+// appendCloneGuardShape requires the statement ahead of the copy to be one guard: an
+// if with no init and no else whose body is a single statement.
+func appendCloneGuardShape(branch *ast.IfStmt) bool {
+	return branch.Init == nil && branch.Else == nil &&
+		branch.Body != nil && len(branch.Body.List) == 1
+}
+
+// appendCloneGuardExits requires the guard to test the parameter itself against the
+// predeclared nil, on either side of the comparison, and to return that nil. A
+// shadowed nil, another operand, the comparison reversed into an inequality, an
+// assignment instead of a return and any other condition leave the copy's
+// precondition unproved, so they state nothing here.
+func (a *analyzer) appendCloneGuardExits(branch *ast.IfStmt, parameter *types.Var) bool {
+	binary, ok := ast.Unparen(branch.Cond).(*ast.BinaryExpr)
+	if !ok || binary.Op != token.EQL {
+		return false
+	}
+	tested, ok := a.nilTestOperand(binary)
+	if !ok || a.objectOf(ast.Unparen(tested)) != parameter {
+		return false
+	}
+	exit, ok := branch.Body.List[0].(*ast.ReturnStmt)
+	return ok && len(exit.Results) == 1 && a.isNilLiteral(exit.Results[0])
 }
 
 // appendCloneDestination reports whether the first argument is one of the two
@@ -188,4 +268,180 @@ func appendCloneEvidence(dimension Dimension, stringForm bool) []string {
 		"the byte-copy model charges work linear in the bytes copied only when the append completes successfully, "+
 			"so one invocation costs Θ(1 + "+dimension.Symbol+") where "+dimension.Definition,
 		empty+" still pays the constant setup of the call and of the fresh destination")
+}
+
+// appendCloneSpace proves the conditional logical storage of one declaration of
+// the family, both spellings of it:
+//
+//	func Snapshot(data []byte) []byte { return append([]byte(nil), data...) }
+//	func Clone(b []byte) []byte {
+//	    if b == nil {
+//	        return nil
+//	    }
+//	    return append([]byte{}, b...)
+//	}
+//
+// Both destination forms start at zero length and zero capacity, so the copy
+// writes exactly the parameter's logical bytes and nothing else, and the
+// invocation sets aside one logical call frame beyond them. The guard changes no
+// measure: it returns the predeclared nil before any copy runs, so a nil argument
+// writes none and the same three measures still hold.
+//
+// Every measure is conditional on the preconditions the time rule states for the
+// same shape, and each carries a fresh copy of them, so the two records rest on
+// one set of conditions and a consumer states that set once. Time is proved apart
+// from storage, and the guarded spelling keeps its unknown time, so this record
+// states storage exactly where the time rule states none for it.
+//
+// No measure names spare capacity, a physical heap byte, a number of allocations
+// or how long the result lives.
+func (a *analyzer) appendCloneSpace(declaration *ast.FuncDecl) (*Space, bool) {
+	shape, _, _, ok := a.appendCloneFamily(declaration)
+	if !ok {
+		return nil, false
+	}
+	return appendCloneRecord(shape), true
+}
+
+// appendCloneElementFact names the one logical count both linear measures state,
+// in the symbol the declaration's own byte length takes: the bytes the copy
+// writes into the fresh destination the caller receives. It names no allocation
+// and promises no physical storage, and the guarded spelling states the one input
+// the copy never sees. A string parameter is never nil, so only a byte slice can
+// take that clause.
+func appendCloneElementFact(dimension Dimension, guarded bool) string {
+	fact := "the copy writes exactly " + dimension.Symbol +
+		" logical bytes into the fresh destination the caller receives"
+	if guarded {
+		return fact + ", and a nil argument writes none because the guard exits before the copy"
+	}
+	return fact
+}
+
+// appendCloneRecord builds the record of one matched shape: the constant working
+// measure beside the two linear byte measures over the declaration's own size.
+// Every measure carries its own evidence and its own fresh copy of the shared
+// preconditions, so no two measures can drift apart and no consumer mutation of
+// one reaches another.
+func appendCloneRecord(shape appendCloneShape) *Space {
+	dimension := shape.dimension
+	fact := appendCloneElementFact(dimension, shape.guarded)
+	output, allocation := appendCloneBytes(dimension, fact, shape), appendCloneBytes(dimension, fact, shape)
+	return &Space{
+		Additional:           appendCloneFrame(shape),
+		Output:               output,
+		CumulativeAllocation: &allocation,
+		Total:                nil,
+		Scope:                SpaceScope,
+		Evidence:             appendCloneEvidenceFacts(dimension, shape),
+	}
+}
+
+// appendCloneEvidenceFacts names what every measure of the record rests on, and
+// what no measure is: the two linear figures count the same logical bytes seen
+// from either side, an input holding no byte copies none, and no figure claims
+// spare capacity, a physical byte, a number of allocations or a lifetime. The
+// shape adds the one fact only it has: the string input copies bytes with no rune
+// decoding, and the guard exits before the copy runs.
+func appendCloneEvidenceFacts(dimension Dimension, shape appendCloneShape) []string {
+	empty := "a nil or empty parameter"
+	if shape.stringForm {
+		empty = "an empty parameter"
+	}
+	facts := []string{spaceAdditionalFact, appendCloneElementFact(dimension, shape.guarded),
+		"the two linear measures name those same bytes from either side, so they are never added together",
+		empty + " copies no byte, so both linear measures are zero and only the constant frame remains"}
+	if shape.stringForm {
+		facts = append(facts, "append spreads a string operand one byte at a time with no rune decoding, so the "+
+			"counted bytes are the parameter's byte length and not its rune count")
+	}
+	if shape.guarded {
+		facts = append(facts, "the guard returns the predeclared nil before the copy runs, so a nil argument "+
+			"copies no byte and no measure of this record changes")
+	}
+	return append(facts, "the record counts logical bytes only, claiming no spare capacity, no physical heap "+
+		"byte, no number of allocations and no statement about when the runtime reclaims the result")
+}
+
+// appendCloneFrame builds the working measure: the fixed frame and the fixed-width
+// locals of the call, with neither the input's bytes nor the result's counted here.
+func appendCloneFrame(shape appendCloneShape) Bound {
+	return appendCloneConditionalBound("1", GrowthConstant, Dimension{},
+		[]string{spaceAdditionalFact}, shape)
+}
+
+// appendCloneBytes builds one of the two linear measures: Θ(symbol) logical bytes
+// over the declaration's own size. Both state the one element count the record
+// names, seen from either side.
+func appendCloneBytes(dimension Dimension, fact string, shape appendCloneShape) Bound {
+	return appendCloneConditionalBound(dimension.Symbol, GrowthLinearElements, dimension,
+		[]string{fact}, shape)
+}
+
+// appendCloneConditionalBound builds one conditional measure of the record. The
+// family's precondition list is freshly allocated per call, so every measure gets
+// its own.
+func appendCloneConditionalBound(expression string, growth Growth, dimension Dimension,
+	evidence []string, shape appendCloneShape) Bound {
+	return Bound{
+		Kind:        Theta,
+		Expression:  expression,
+		Growth:      growth,
+		Dimension:   dimension,
+		Certainty:   CertaintyConditional,
+		Evidence:    evidence,
+		Assumptions: appendCloneAssumptions(shape.nilForm || shape.guarded, shape.stringForm),
+	}
+}
+
+// appendCloneSupported validates the append-clone storage record as one complete
+// proof: the constant working measure and the pair of linear byte measures over
+// one proved byte-length size, every one of them conditional on one shared list
+// this family states, with no total and no stack. The two measure shapes are the
+// ones every conditional storage proof states, so only the size, the assumptions
+// and the byte-length dimension are this family's own. A record that forges any
+// half of that agreement is refused, so a partial or mixed record never renders.
+func (s Space) appendCloneSupported() bool {
+	if s.Total != nil || s.Stack != nil {
+		return false
+	}
+	assumptions := s.Output.Assumptions
+	if !appendCloneAssumptionsListed(assumptions) ||
+		!slices.Equal(s.Additional.Assumptions, assumptions) ||
+		!slices.Equal(s.CumulativeAllocation.Assumptions, assumptions) {
+		return false
+	}
+	dimension := s.Output.Dimension
+	if !appendCloneSize(dimension) {
+		return false
+	}
+	return conditionalStorageConstant(s.Additional, assumptions) &&
+		conditionalElements(s.Output, dimension, assumptions) &&
+		conditionalElements(*s.CumulativeAllocation, dimension, assumptions)
+}
+
+// appendCloneSize reports whether one dimension is the byte length this family
+// states: a real parameter name, the first symbol the closed byte-length set
+// offers for that name, and the definition tying the two together in bytes.
+func appendCloneSize(dimension Dimension) bool {
+	if !validByteLengthDimension(dimension) {
+		return false
+	}
+	first, _ := StringByteSymbols(dimension.Name)
+	return dimension.Symbol == first
+}
+
+// appendCloneAssumptionsListed reports whether one list is exactly the
+// preconditions the family states for one of its shapes, in their stated order.
+// The comparison reads both sides in the wording of a checked set, because a
+// package selection restates a shadow precondition into its own words and the
+// record is the same record either way.
+func appendCloneAssumptionsListed(assumptions []string) bool {
+	scoped := scopeAssumptions(assumptions)
+	return slices.ContainsFunc([][]string{
+		appendCloneAssumptions(false, false),
+		appendCloneAssumptions(false, true),
+		appendCloneAssumptions(true, false),
+		appendCloneAssumptions(true, true),
+	}, func(list []string) bool { return slices.Equal(scoped, scopeAssumptions(list)) })
 }

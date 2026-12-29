@@ -543,6 +543,25 @@ and byte-exact removal. The goal was met and M14 is complete.
 - [ ] Count declarations gaining each measure. Check empty inputs, shared backing
   arrays and uncertain lifetimes. Preserve a time proof when storage remains unknown.
 
+**Before changing the rule.** The gap was measured twice on the pinned [inputs](#measurement-baseline)
+with a binary built from each of the audited `e004d9b` and the current `fce7f61`,
+against the group 1 tree at `28de361` and the Go 1.27.4 `GOROOT/src` of group 2.
+Every run was deterministic and `check` exited `3` for group 2 and `3` or `2` for
+group 1 exactly as the M13 and M14 records report.
+
+Neither revision states any storage for either of the two append-clone declarations.
+Group 1 holds `internal/annotate/annotate.go:310` (`snapshotCopy`), which reports
+conditional Θ(1 + n) time over `n = len(data)` in bytes and no storage row at all —
+group 1 states no storage anywhere. Group 2 holds `bytes/bytes.go:1391` (`Clone`),
+the guarded spelling that returns the predeclared nil for a nil argument, which
+reports unknown time and no storage row either.
+
+The goal, set before any rule change, is two declarations gaining each of the
+additional, output and cumulative allocation measures over M14 — one per group —
+with no lost evidence, no changed time bound and no changed budget verdict. A
+preexisting destination, a guard the rules cannot validate, an aliased or defined
+spelling and an uncertain lifetime stay unsupported.
+
 #### M16 — Usability on real projects
 
 - [ ] Repeat the pinned measurements. Also evaluate a separately pinned set of Go

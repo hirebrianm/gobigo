@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"slices"
 	"strings"
 
 	"github.com/hirebrianm/gobigo/internal/analysis"
@@ -625,8 +626,15 @@ func measureValue(bound analysis.Bound) string {
 }
 
 // declarationSpace selects validated storage and any shared conditions.
-// Today's conditional storage rules require unknown time. A supported
-// time bound could have its own size and assumptions, so decline conflicts.
+//
+// A conditional storage measure supplies the annotation's size and assumptions
+// when the declaration's own time bound asserts nothing. Where the declaration
+// also carries a supported time bound, the record is kept only when that bound
+// states this very size and rests on these very conditions: the two claims then
+// agree, so the annotation states each of them once, from the bound, and the
+// storage fields add no duplicate. A bound that states anything else conflicts
+// with the record, and neither is rendered, which is what a supported time
+// bound beside a conditional measure meant before one rule proved both.
 //
 // Stack space shares the size stated by the declaration's time bound.
 func declarationSpace(result analysis.Result) (*analysis.Space, *analysis.Bound) {
@@ -641,10 +649,25 @@ func declarationSpace(result analysis.Result) (*analysis.Space, *analysis.Bound)
 		return nil, nil
 	}
 	measure := space.ConditionalMeasure()
-	if measure != nil && result.Time.Supported() {
+	if measure != nil && result.Time.Supported() && !sharesClaim(*measure, result.Time) {
 		return nil, nil
 	}
 	return space, measure
+}
+
+// sharesClaim reports whether a supported time bound states exactly one size —
+// the very size one conditional storage measure is stated in, and no second size
+// of its own — and rests on the very conditions it lists, so the annotation can
+// render either of them once. A bound carrying a second size states a size the
+// storage fields would have to render too, which is a conflict and not a
+// duplicate.
+func sharesClaim(measure analysis.Bound, bound analysis.Bound) bool {
+	empty := analysis.Dimension{}
+	if bound.Certainty != analysis.CertaintyConditional || bound.InnerDimension != empty ||
+		measure.InnerDimension != empty || measure.Dimension != bound.Dimension {
+		return false
+	}
+	return slices.Equal(measure.Assumptions, bound.Assumptions)
 }
 
 // spaceFields renders the validated record in the canonical field order.

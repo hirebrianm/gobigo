@@ -367,3 +367,92 @@ parameters are already named `n` and `m` states its sizes in `p` and `q` instead
 The [generated summary](../annotations/examples.md#76-slice-allocation-and-copying)
 includes both size definitions, all three conditional measures and both assumptions. It leaves time unknown and
 omits total space.
+
+## Conditional storage for the append clone
+
+Save this example as `snapshot.go`.
+
+```go
+package demo
+
+// Snapshot copies a byte slice into a fresh slice.
+func Snapshot(data []byte) []byte { return append([]byte(nil), data...) }
+
+// Clone copies the same slice, returning nil for a nil argument.
+func Clone(b []byte) []byte {
+    if b == nil {
+        return nil
+    }
+    return append([]byte{}, b...)
+}
+```
+
+The [append copy rule](functions.md#copying-bytes-from-a-slice-or-string-with-append) proves `Snapshot`'s time.
+`Clone`'s time stays unknown, because no rule composes the branches of a guard, but its storage is proved by a
+second rule of the same shape, which states one size and one set of conditions for both.
+
+Let `n = len(data)` in bytes, and `n = len(b)` for `Clone`. Both destination spellings start at zero length and
+zero capacity, so the `append` writes exactly the parameter's bytes and nothing else.
+
+- **Additional space** is `Θ(1)`: the fixed logical call frame and the fixed-width locals of the call, with
+  neither the input's bytes nor the result's counted here.
+- **Output space** is `Θ(n)`: the bytes the returned slice holds.
+- **Cumulative allocation** is `Θ(n)`: the same bytes counted for the storage the `append` builds.
+
+The two linear figures name those same bytes seen from either side, so they are never added together. A nil or
+empty input copies no byte, so both are zero and only the constant frame remains. The record counts logical bytes
+only: it claims no spare capacity, no physical heap byte, no number of allocations and no statement about when
+the runtime reclaims the result. A caller that keeps the result keeps whatever the record names.
+
+For the string input the counted bytes are the parameter's byte length and not its rune count, because Go's
+`append` spreads a string operand one byte at a time with no rune decoding. A string can hold no nil, so the
+string record states an empty input and no nil one. The nil precondition below appears only where the source
+really reads the predeclared nil: the `[]byte(nil)` destination, and the guarded spelling, whose guard reads it
+in its own condition. The direct `[]byte{}` spelling of a byte slice parameter reads no nil and states no such
+condition.
+
+The following excerpt comes from `gobigo analyze snapshot.go`.
+
+```text
+snapshot.go
+  func Snapshot, line 4: Θ(1 + n) (conditional)
+    size: n = len(data) in bytes, measured over one invocation of the declaration
+    conditional on:
+        append resolves to the built-in
+        no unchecked source shadows the predeclared type byte
+        the predeclared nil is not shadowed by a declaration in another file of the same
+        package, which this analysis cannot read
+        the append completes successfully and its result is representable, and the
+        byte-copy cost model charges the allocation and copy work linear in the bytes
+        copied, claiming no guarantee about Go allocation or run-time behavior
+    additional space: Θ(1) (conditional) per invocation
+    output space: Θ(n) (conditional) per invocation
+    cumulative allocation: Θ(n) (conditional) per invocation
+  func Clone, line 7: unknown
+    Clone is not a supported constant-time function: GoBigO combines branch costs only
+    when it recognizes the surrounding function or loop; call to append is not a
+    supported operation; the cost of a call belongs to its callee, which this analysis
+    does not read
+    size: n = len(b) in bytes, measured over one invocation of the declaration
+    additional space: Θ(1) (conditional) per invocation
+    output space: Θ(n) (conditional) per invocation
+    cumulative allocation: Θ(n) (conditional) per invocation
+    conditional on:
+        append resolves to the built-in
+        no unchecked source shadows the predeclared type byte
+        the predeclared nil is not shadowed by a declaration in another file of the same
+        package, which this analysis cannot read
+        the append completes successfully and its result is representable, and the
+        byte-copy cost model charges the allocation and copy work linear in the bytes
+        copied, claiming no guarantee about Go allocation or run-time behavior
+```
+
+`explain` adds the evidence behind the three measures. It names the logical bytes both linear figures count from
+either side, states that an input holding no byte copies none, and repeats the disclaimer that no figure claims
+spare capacity, a physical byte, a number of allocations or a lifetime. For the guarded spelling it adds that
+the guard exits before the copy, so a nil argument writes none.
+
+A preexisting destination, a literal that already holds elements, a parameter type the source does not spell as
+the plain `[]byte` or the predeclared `string`, a conversion of the parameter, extra work, a shadowed `append`,
+a guard that tests another variable, a guard that leaves by something other than the predeclared nil, and every
+other near miss of the family state no storage figure.

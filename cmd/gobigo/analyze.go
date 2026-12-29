@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/token"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -372,6 +373,12 @@ func (r *runner) reason(res analysis.Result) string {
 // measures are stated in and the condition they share come from the proof
 // itself rather than from a bound. The analysis names the one measure carrying
 // that size, and the cumulative allocation label belongs to the clone alone.
+//
+// Where the declaration also carries a supported time bound, that bound states
+// its own size above and, when it is conditional, the conditions it rests on.
+// A measure stating this very size and these very conditions is the same claim
+// twice over, so neither is restated here; a measure that states anything else
+// says something the bound does not, and is printed.
 func (r *runner) space(res analysis.Result, body string) string {
 	space := res.Space
 	// The time bound supplies the summary's only size for stack space.
@@ -379,9 +386,10 @@ func (r *runner) space(res analysis.Result, body string) string {
 		return ""
 	}
 	measure := space.ConditionalMeasure()
+	stated := sizeOf(res.Time, sizeScope(res.Kind))
 	var text string
 	if measure != nil {
-		if size := sizeOf(*measure, sizeScope(res.Kind)); size != "" {
+		if size := sizeOf(*measure, sizeScope(res.Kind)); size != "" && size != stated {
 			text += block(body, "size", []string{size})
 		}
 	}
@@ -399,10 +407,18 @@ func (r *runner) space(res analysis.Result, body string) string {
 	if r.detail {
 		text += block(body, "space evidence", space.Evidence)
 	}
-	if measure != nil {
+	if measure != nil && !sharesConditions(res.Time, *measure) {
 		text += block(body, "conditional on", measure.Assumptions)
 	}
 	return text
+}
+
+// sharesConditions reports whether a supported conditional time bound rests on
+// the very conditions one storage measure does, so the block states that list
+// once instead of twice for one declaration.
+func sharesConditions(bound analysis.Bound, measure analysis.Bound) bool {
+	return bound.Supported() && bound.Certainty == analysis.CertaintyConditional &&
+		slices.Equal(bound.Assumptions, measure.Assumptions)
 }
 
 func spaceLine(measure analysis.Bound) string {

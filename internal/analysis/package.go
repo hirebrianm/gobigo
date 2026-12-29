@@ -112,6 +112,9 @@ func scopeBuiltInAssumptions(reports []Report) {
 		for position := range reports[index].Results {
 			report := &reports[index].Results[position]
 			report.Time.Assumptions = scopeAssumptions(report.Time.Assumptions)
+			if report.Space != nil {
+				scopeSpaceAssumptions(report.Space)
+			}
 			if report.Indexed != nil {
 				report.Indexed.Assumptions = scopeAssumptions(report.Indexed.Assumptions)
 			}
@@ -125,6 +128,25 @@ func scopeBuiltInAssumptions(reports []Report) {
 				report.Optimization.Assumptions = scopeAssumptions(report.Optimization.Assumptions)
 			}
 		}
+	}
+}
+
+// Restate the built-in preconditions of every measure of one storage record, so
+// the conditions a conditional storage record rests on read the same as the
+// conditions the declaration's own time bound states. A record whose measures
+// name no built-in shadow comes back untouched, and each measure is given its
+// own list because the translation clones before it rewrites one.
+func scopeSpaceAssumptions(space *Space) {
+	space.Additional.Assumptions = scopeAssumptions(space.Additional.Assumptions)
+	space.Output.Assumptions = scopeAssumptions(space.Output.Assumptions)
+	if space.Total != nil {
+		space.Total.Assumptions = scopeAssumptions(space.Total.Assumptions)
+	}
+	if space.Stack != nil {
+		space.Stack.Assumptions = scopeAssumptions(space.Stack.Assumptions)
+	}
+	if space.CumulativeAllocation != nil {
+		space.CumulativeAllocation.Assumptions = scopeAssumptions(space.CumulativeAllocation.Assumptions)
 	}
 }
 

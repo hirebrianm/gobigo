@@ -78,7 +78,7 @@ func (s Space) Supported() bool {
 		return s.recursionSupported()
 	}
 	if s.CumulativeAllocation != nil {
-		return s.lifetimeSupported() || s.cloneSupported()
+		return s.lifetimeSupported() || s.cloneSupported() || s.appendCloneSupported()
 	}
 	return s.scalarOrSumSupported() || s.mapSupported()
 }
@@ -148,7 +148,9 @@ func (s Space) cloneSupported() bool {
 	if !provedSize(dimension) {
 		return false
 	}
-	return cloneElements(s.Output, dimension) && cloneElements(*s.CumulativeAllocation, dimension)
+	shared := sliceAssumptions()
+	return conditionalElements(s.Output, dimension, shared) &&
+		conditionalElements(*s.CumulativeAllocation, dimension, shared)
 }
 
 // scalarOrSumSupported admits the two records that carry no cumulative
@@ -209,13 +211,14 @@ func conditionalStorageConstant(measure Bound, assumptions []string) bool {
 	return hasEvidence(measure.Evidence) && measure.Supported()
 }
 
-// cloneElements reports whether one measure is the slice clone's linear
-// element-storage bound over one size: a tight Θ(symbol) in the pure element
-// class with no setup, in the very size the proof names, conditional on the two
-// shared assumptions, and carrying evidence of its own. want is the dimension
-// both linear measures must state, so a measure that names a different size, or
-// one that is not a proved size, is refused.
-func cloneElements(measure Bound, want Dimension) bool {
+// conditionalElements reports whether one measure is a conditional storage
+// proof's linear element bound over one size: a tight Θ(symbol) in the pure
+// element class with no setup, in the very size the proof names and no second
+// size, conditional on exactly the shared assumptions in their stated order, and
+// carrying evidence of its own. Every conditional storage proof states such a
+// measure, so the shape is checked once here and the size and the assumptions are
+// named by the caller.
+func conditionalElements(measure Bound, want Dimension, assumptions []string) bool {
 	if measure.Kind != Theta || measure.Growth != GrowthLinearElements {
 		return false
 	}
@@ -225,7 +228,7 @@ func cloneElements(measure Bound, want Dimension) bool {
 	if !noSize(measure.InnerDimension) {
 		return false
 	}
-	if measure.Certainty != CertaintyConditional || !slices.Equal(measure.Assumptions, sliceAssumptions()) {
+	if measure.Certainty != CertaintyConditional || !slices.Equal(measure.Assumptions, assumptions) {
 		return false
 	}
 	return hasEvidence(measure.Evidence) && measure.Supported()
@@ -282,6 +285,9 @@ func (a *analyzer) spaceFacts(declaration *ast.FuncDecl) *Space {
 		return space
 	}
 	if space, ok := a.fieldGetterSpace(declaration); ok {
+		return space
+	}
+	if space, ok := a.appendCloneSpace(declaration); ok {
 		return space
 	}
 	space, _ := a.cloneSpace(declaration)
