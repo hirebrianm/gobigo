@@ -1097,7 +1097,7 @@ goal was met, so M19 is complete.
   `strconv` scalar formatting wrappers `FormatInt`, `FormatUint`, `Itoa` and
   `FormatBool`, in the free-function and the pointer-receiver method form. Record
   the scope, the measured goal and the exclusions here first.
-- [ ] Repeat the pinned measurements, confirm the goal below and check the closing
+- [x] Repeat the pinned measurements, confirm the goal below and check the closing
   numbers off here.
 
 **Before changing the rule.** The gap is a text screen of the pinned group 1 to 3
@@ -1153,6 +1153,35 @@ declaration it derives, stay outside. The bound is conditional on the standard
 signature and cost of the package this analysis does not load, on the call
 completing and materializing its result, on a non-nil receiver in the method form,
 and on no unchecked file shadowing the predeclared names the source spells.
+
+**Closing results at `9d1b9e6`.** The runs repeat the pinned groups 1 to 3 with the
+[M16 method](#m16--usability-on-real-projects) from a fresh binary built offline from
+this revision; no timing was rerun and the held-out group 4 is not used.
+
+| Group | Established | Conditional | Unknown | Bounded statements | Space: additional / output | Gains over M10 `e004d9b` | New conditional over M19 `a4232f9` |
+| --- | ---: | ---: | ---: | --- | ---: | --- | ---: |
+| 1 | 63 | 91 | 1,540 | 1,817 of 14,370 | 1 / 1 | 3 and 114 | 0 |
+| 2 | 55 | 4 | 417 | 910 of 3,268 | 6 / 6 | 2 and 69 | 0 |
+| 3 | 117 | 30 | 1,198 | 1,369 of 8,096 | 10 / 10 | 3 and 314 | 12 |
+
+Every pair repeated its stdout, stderr and exit status byte for byte, and groups 1
+and 2 are byte-identical to the M19 report, so every verdict, diagnostic, statement
+header and space record there is unchanged. Pairing each group 3 `check` finding by
+file, declaration and line and each `explain` entry by position confines the whole
+diff to twelve declarations, with nothing lost and nothing regressed. All twelve are
+`pflag` `String` methods — the nine that hand `FormatInt` or `FormatUint` the plain
+radix `10` and the three that take no base, `Itoa` at `count.go:28` and `int.go:23`
+and `FormatBool` at `bool.go:30` — each a whole-declaration conditional Θ(1) over its
+documented assumptions, measured separately from the unchanged established counts;
+the gains over M10 are cumulative across the intervening milestones, not produced
+solely by M20. No statement bound was lost, group 1's single over-budget declaration
+is unchanged, and the constant budget passes no group — the outcomes match M19, group
+1 `needs_improvement` and groups 2 and 3 `inconclusive` — so there is no false budget
+pass; group 2 gained nothing because the screened `strconv` candidates bind
+`internal/strconv` or hand a computed base. The CLI boundary runs and the LF and
+CRLF annotation round-trip confirmed each supported and near-miss shape, the accepted
+import alias, the ambiguous double import and byte-exact strip. The goal of at least
+10 newly conditional declarations is met at 12, so M20 is complete.
 
 ### Release decision
 
