@@ -402,7 +402,7 @@ was met, so M12 is complete.
 - [x] Extend [direct call analysis](analysis/functions.md#calls-with-a-known-cost)
   for a measured gap in a local helper chain. Resolve the callee by Go object
   identity, map its input sizes to arguments and count repeated calls.
-- [ ] Compare isolated files with read-only package analysis. Change a callee and
+- [x] Compare isolated files with read-only package analysis. Change a callee and
   check the unchanged caller's verdict. Test shadowing, ambiguous dispatch and
   cycles without a termination proof. Report caller gains separately from callees.
 
@@ -431,6 +431,62 @@ rejected, held by the declaration or passed by one of its calls; and an argument
 without an established constant cost. No name, package or standard-library
 identity takes part, no declaration keeps a different bound than its own rules
 give it, and no storage measure is stated.
+
+**Item 1, recorded results at `fa7ea3a`.** `fa7ea3a` was measured against the
+audited `e004d9b` and the M12 revision `2fd2b30` on the same pinned M10 inputs
+including `28de361`, with Go 1.27.4 on Darwin arm64 and two deterministic runs per
+group. `check` exited 3 and `explain` exited 0 on every row. Group 1 reports 62
+established, 91 conditional and 1,541 unknown of 1,694 declarations, 1,704 bounded
+statement headers of 14,370 and no space evidence. Group 2 reports 55 established,
+4 conditional and 417 unknown of 476, 843 bounded headers of 3,268 and 5
+declarations with space evidence. Group 3 is unchanged at 114 established, 18
+conditional and 1,213 unknown of 1,345, 1,055 bounded headers of 8,096 and 10 with
+space evidence. Together the three groups hold 231 established, 113 conditional
+and 3,171 unknown of 3,515 declarations, 3,602 bounded statement headers of 25,734
+and 15 declarations with space evidence.
+
+Against `2fd2b30` the whole change is the two callers named above. `Reverse32` and
+`Reverse64` are now within the constant budget and their returns at lines 249 and
+258 are established Θ(1) as well, which moves group 2 from 53 to 55 established and
+its bounded headers from 841 to 843. No callee gained anything: `ReverseBytes32`
+and `ReverseBytes64` hold the bound they already held, and `Reverse` and
+`ReverseBytes` stay unknown with changed reasons. Against `e004d9b` the tool
+reports four more established declarations and three more bounded statements, the
+M11 and M12 gains plus these two. No declaration, statement or storage measure was
+lost in any group, so the goal was met.
+
+**Item 2, recorded results with tests only.** The goal, set before the comparison,
+was that the unchanged caller's verdict follow the callee's proof across files in
+both directions, and that a same-spelled name, a shadowing parameter, an interface
+dispatch and a cycle cannot lend a proof. No analyzer file changed to reach it.
+`cmd/gobigo/word_transform_package_test.go` holds the observations:
+
+- `func Use(x uint32) uint32 { return Mid(x) }` alone is one unknown declaration
+  with a type gap and exit 3. The same unchanged file with `Mid` and `Fold` in
+  siblings is within the constant budget, established Θ(1), exit 0, with no type
+  gap and only the selected file assessed. `explain --package` names the object
+  the package resolved the call to.
+- Rewriting only the deepest helper, once with a branch and once with a store into
+  package storage, leaves the caller's line identical and drops it back to unknown
+  with exit 3. The reason then names the callee the package declares and does not
+  prove, where the isolated run could only say it reads no callee. The two files
+  the check never touches keep their bytes.
+- A cycle across files proves nothing: with all three files selected the run
+  reports three unknown declarations, the caller among them.
+- A function-typed parameter named like the transform shadows the package object.
+  The call resolves to the parameter, stays unknown with exit 3, and the package
+  transform keeps its own established bound.
+- An interface call through a method named like the transform stays unknown with
+  exit 3, because the rule does not resolve dynamic dispatch to a supported
+  operation. The same-spelled free function keeps its established bound.
+- A selector call to a method that shares the transform's name stays unknown,
+  even though both the method and the same-spelled free function are themselves
+  established constant Θ(1). The caller gains nothing through the selector.
+
+The isolated run is the only arm that reports a type gap: alone, the caller has
+no callee for the analysis to read. Every well-typed package-mode arm reports no
+gap, so each refusal there is the rule's and not the checker's, and no failing
+behavior was found in this scope. The goal was met, so M13 is complete.
 
 #### M14 — Loops, collections and library operations
 
