@@ -909,7 +909,7 @@ and CRLF copies. The goal was met, so M17 is complete.
   bare `return nil` handed to the single unnamed predeclared `error` result of the
   innermost function, method or closure. Record the scope, the measured goal and
   the exclusions here first.
-- [ ] Repeat the pinned measurements, confirm the goal below and check the closing
+- [x] Repeat the pinned measurements, confirm the goal below and check the closing
   numbers off here.
 
 **Before changing the rule.** The gap comes from a preliminary text screen of the
@@ -943,6 +943,59 @@ the loader returned and the set carries no type gap, no `import "C"`, no dot imp
 no import aliased `nil` and no declaration binding the name `nil`; an actual `nil`
 shadow inside the set leaves the statement with no bound rather than a conditional
 one. A statement bound never promotes the declaration it sits in.
+
+**Closing results at `96f8f10`.** A fresh binary was built offline from this
+revision with `go build -trimpath` and `GOPROXY=off` under Go 1.27.4 on Darwin
+arm64; only GoBigO was built, no analyzed project was compiled or executed and no
+import was loaded. The runs repeat the pinned groups 1 to 3 with the [M16
+method](#m16--usability-on-real-projects), running
+`check --package --json --max-time=constant` and `explain --package` twice each.
+No timing was rerun. Every pair repeated its stdout, stderr and exit status byte
+for byte. The comparison point is M17, the milestone tip `b05e6c5` and its rule
+revision `d6d55af`: every `check` JSON report is byte-identical to the M17 report
+for the same group, establishing every declaration verdict, inconclusive count
+and diagnostic as unchanged. The separate M17 comparison of `explain` outputs
+establishes that no statement or storage record was lost.
+`check` exits `2` for group 1 and `3` for groups 2 and 3; every `explain` run
+exits `0`. The tables below count declarations from the `check` JSON report and
+statement headers and space rows in the `explain` output, as the baseline
+convention prescribes.
+
+| Group | Established | Conditional | Unknown | Bounded statements | Space: additional / output / cumulative | Gains over M10 `e004d9b` | Gains over M17 `b05e6c5` |
+| --- | ---: | ---: | ---: | --- | ---: | --- | --- |
+| 1 | 63 | 91 | 1,540 | 1,718 of 14,370 | 1 / 1 / 1 | 3 and 15 | 0 and 13 |
+| 2 | 55 | 4 | 417 | 857 of 3,268 | 6 / 6 / 1 | 2 and 16 | 0 and 14 |
+| 3 | 117 | 18 | 1,210 | 1,186 of 8,096 | 10 / 10 / 0 | 3 and 131 | 0 and 125 |
+
+Against M10 the gains are three, two and three established declarations and
+fifteen, sixteen and 131 bounded statement headers. These are cumulative gains
+since the `e004d9b` record M16 kept — 60, 53 and 114 declarations, 1,703, 841
+and 1,055 statements — across the intervening milestones, not gains produced
+solely by M18. Against M17 the whole change is 152 newly bounded statement
+headers, 13 in group 1, 14 in group 2 and 125 in group 3, of which 80 are
+established and 72 conditional. No declaration changed verdict and no evidence
+was lost. The goal of at least 100 newly bounded statements is met with 152.
+
+The CLI verification gave each boundary its own directory of temporary sources,
+because a fixture that mixes a diagnostic into one file cannot separate the nil
+return from that diagnostic. A recursive `Read(n int) error` keeps its whole body
+unknown while its `return nil` is Θ(1) conditional in a single-file run and an
+established Θ(1) in a clean package run, and the declaration itself stays
+unknown, so a statement bound never promotes the declaration it sits in. A
+sibling `type Err error` and a sibling `type Err = error` each leave the same nil
+return unknown, and a sibling `var nil error` leaves it with no bound at all
+rather than a conditional one while the file checked alone keeps its conditional
+bound. A type error in an unrelated sibling file refuses the improvement: the nil
+return stays conditional and `check` exits `3` naming that type error. Exempting
+the statement before a `return nil` leaves the nil return assessed: the `check`
+report lists it under `partial` as `within` at an established Θ(1), counts one
+excluded statement and exits `0`. That partial pass covers assessed work only:
+the excluded work remains unassessed and the whole `Write` cost remains unproved.
+On a temporary copy `annotate
+--detail=statements` placed a Θ(1) conditional block on each nil return
+statement, a repeated refresh reported `unchanged` with an empty diff, and
+`strip` restored the original bytes exactly. The goal was met, so M18 is
+complete.
 
 ### Release decision
 
