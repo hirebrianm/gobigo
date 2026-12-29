@@ -190,6 +190,15 @@ indexes. Both use the function object the checker resolved, and each helper is c
 its own file. A caller can use a sibling definition, but a local variable with the same
 name cannot inherit its proof. Neither index follows a chain of calls.
 
+The same pass also records free functions on a chain of [unsigned word
+transforms](analysis/functions.md#one-call-one-word-transform), a third index keyed the
+same way. Unlike the leaf and scan indexes, this chain follows a chain of calls: one
+chain is shared by the selection, every file registers its candidates before any proof
+starts, each declaration settles lazily and at most once, and a chain that reaches a
+declaration whose proof is already running stays unknown, so a cycle never proves
+itself. A declaration keeps the bound its own rules give it, and no storage measure is
+stated.
+
 Imports remain unloaded. The caller chooses which snapshots belong together.
 Single-file analysis and annotation continue to use the original file alone.
 

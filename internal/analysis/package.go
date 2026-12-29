@@ -63,11 +63,15 @@ func checkPackage(files []syntax.File, fset *token.FileSet) ([]Report, []package
 	// Build the leaf index and then the scan helper index before classifying any
 	// file, so resolution never depends on declaration or file order. Each
 	// analyzer checks its own declarations with its own syntax and diagnostics.
+	// The leaf pass also registers each candidate on the one transform chain the
+	// whole selection shares, before any of them is proved, so a chain crosses a
+	// file boundary in either direction.
 	prepared := make([]*analyzer, len(selected))
 	leaves := map[*types.Func]bool{}
 	helpers := map[*types.Func]int{}
+	transforms := newWordChain()
 	for _, index := range order {
-		a := preparePackageFile(fset, &selected[index], shared, leaves, helpers)
+		a := preparePackageFile(fset, &selected[index], shared, leaves, helpers, transforms)
 		a.indexScalarLeaves(selected[index].parsed)
 		prepared[index] = a
 	}
@@ -275,10 +279,10 @@ func mark(evidence *evidence, position syntax.Position) {
 }
 
 // Each file has its own classification state, discovery nodes and import
-// modeling, backed by the shared checker maps and the one leaf and scan helper
-// index of the selection.
+// modeling, backed by the shared checker maps and the one leaf, scan helper and
+// transform chain index of the selection.
 func preparePackageFile(fset *token.FileSet, selected *packageFile, shared evidence,
-	scalarLeaves map[*types.Func]bool, scanHelpers map[*types.Func]int,
+	scalarLeaves map[*types.Func]bool, scanHelpers map[*types.Func]int, transforms *wordChain,
 ) *analyzer {
 	selected.evidence.types = shared.types
 	selected.evidence.defs = shared.defs
@@ -288,7 +292,7 @@ func preparePackageFile(fset *token.FileSet, selected *packageFile, shared evide
 	selected.evidence.brokenTypeNames = shared.brokenTypeNames
 	selected.evidence.brokenConstants = shared.brokenConstants
 	selected.evidence.collectImports(selected.parsed, fset)
-	a := newAnalyzer(selected.file, selected.evidence, scalarLeaves, scanHelpers)
+	a := newAnalyzer(selected.file, selected.evidence, scalarLeaves, scanHelpers, transforms)
 	a.packageMode = true
 	a.modelsMathBits = modelsMathBitsImport(selected.parsed)
 	// Index this file's spec diagnostics into the shared maps before any method is

@@ -10,7 +10,10 @@ import (
 // indexScalarLeaves records eligibility by checker object before the
 // ordinary traversal so file order cannot affect resolution. Free functions are
 // checked by the leaf rule and methods by the value-receiver method leaf rule.
-// The body check excludes calls before any expression classification.
+// The body check excludes calls before any expression classification. A free
+// function the signature gate admits is recorded on the transform chain on the
+// same pass, so every file of a selection registers its candidates before any
+// proof runs and a chain crosses a file boundary in either direction.
 func (a *analyzer) indexScalarLeaves(parsed *ast.File) {
 	for _, declaration := range parsed.Decls {
 		funcDecl, ok := declaration.(*ast.FuncDecl)
@@ -26,6 +29,7 @@ func (a *analyzer) indexScalarLeaves(parsed *ast.File) {
 			continue
 		}
 		a.scalarLeaves[function] = a.scalarLeaf(function, funcDecl)
+		a.transforms.register(function, a, funcDecl)
 	}
 }
 
@@ -126,8 +130,11 @@ func scalarSignature(signature *types.Signature) bool {
 
 // classifyLeafCall handles calls to functions declared with a body in the
 // analyzed scope: this file for Analyze, the selection for AnalyzePackage.
-// Each argument must have an independently established constant cost.
-// Other callees in the index get an explicit reason.
+// Each argument must have an independently established constant cost, and a
+// transform call additionally refuses actuals that rest on a name the checker
+// rejected. A callee the index holds is either a scalar leaf or, when its whole
+// declaration is a proved unsigned word transform, that; every other callee in the
+// index gets an explicit reason.
 func (a *analyzer) classifyLeafCall(ident *ast.Ident, call *ast.CallExpr) (classification, bool) {
 	callee, _ := a.evidence.object(ident).(*types.Func)
 	leaf, declared := a.scalarLeaves[callee]
@@ -135,13 +142,19 @@ func (a *analyzer) classifyLeafCall(ident *ast.Ident, call *ast.CallExpr) (class
 		return classification{}, false
 	}
 	name := callee.Name()
-	if !leaf {
+	if !leaf && !a.transforms.proved(callee) {
 		return a.notAScalarLeafCallee(name), true
 	}
 	if refused, ok := a.leafCallRefusals(name, callee.Signature().Params().Len(), call); ok {
 		return refused, true
 	}
-	return constant(a.leafCallEvidence(name, call.Args), leafCallReason(name)), true
+	if leaf {
+		return constant(a.callEvidence(name, leafDeclarationClause, call.Args), leafCallReason(name)), true
+	}
+	if refused, ok := a.wordActualRefusal(name, call.Args); ok {
+		return refused, true
+	}
+	return constant(a.callEvidence(name, wordDeclarationClause, call.Args), wordCallReason(name)), true
 }
 
 // notAScalarLeafCallee states the refusal of a call of a callee the index holds
@@ -221,15 +234,17 @@ func leafArgumentCause(child classification) string {
 	return "the argument is not an established unconditional constant-time operation"
 }
 
-// Identify the resolved callee and the scope used to check its definition.
-func (a *analyzer) leafCallEvidence(name string, arguments []ast.Expr) []string {
+// callEvidence identifies the resolved callee, the declaration clause the rule holds
+// the callee to, and what the argument list contributes. Free-leaf and transform
+// calls share it; only the clause differs.
+func (a *analyzer) callEvidence(name, clause string, arguments []ast.Expr) []string {
 	resolved := "a function object the package declares as "
 	if !a.packageMode {
 		resolved = "the function object this file declares as "
 	}
 	return []string{
 		"the checker resolved the callee to " + resolved + name,
-		leafDeclarationClause,
+		clause,
 		leafArgumentCost(arguments),
 	}
 }

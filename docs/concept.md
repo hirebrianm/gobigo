@@ -399,12 +399,38 @@ was met, so M12 is complete.
 
 #### M13 — Calls across functions and methods
 
-- [ ] Extend [direct call analysis](analysis/functions.md#calls-with-a-known-cost)
+- [x] Extend [direct call analysis](analysis/functions.md#calls-with-a-known-cost)
   for a measured gap in a local helper chain. Resolve the callee by Go object
   identity, map its input sizes to arguments and count repeated calls.
 - [ ] Compare isolated files with read-only package analysis. Change a callee and
   check the unchanged caller's verdict. Test shadowing, ambiguous dispatch and
   cycles without a termination proof. Report caller gains separately from callees.
+
+**Item 1, recorded before any rule change.** The gap was reproduced on the pinned
+Go 1.27.4 Darwin arm64 sample with `check --package --json --max-time=constant`
+and `explain --package`, at both the audited `e004d9b` and the current `2fd2b30`.
+Group 2 holds 476 declarations, 53 established, 4 conditional and 419 unknown. In
+`math/bits/bits.go`, `Reverse32` at line 244 and `Reverse64` at line 253 each
+report unknown for one reason: the statement the rules cannot cost is the call
+that returns `ReverseBytes32` at line 283 and `ReverseBytes64` at line 292, and
+neither callee is a scalar leaf because each holds a local constant declaration
+and a store into its by-value parameter before the return. Both callees are
+themselves established constant Θ(1), so the obstacle is the missing call and not
+the helper. Every other statement of both callers is already cost.
+
+The goal, set before changing a rule, is those two callers established and group
+2 from 53 to at least 55 established, with no declaration, statement or storage
+evidence lost in any of the three groups.
+
+**The rule that landed** admits a direct call only to a free
+[unsigned word transform](analysis/functions.md#one-call-one-word-transform),
+whose full shape, gate and evidence are there. Key negatives: a cycle; a callee
+whose own declaration is unproved; a variable shift count; a conversion; a read of
+storage the declaration does not hold; a constant or a type name the checker
+rejected, held by the declaration or passed by one of its calls; and an argument
+without an established constant cost. No name, package or standard-library
+identity takes part, no declaration keeps a different bound than its own rules
+give it, and no storage measure is stated.
 
 #### M14 — Loops, collections and library operations
 

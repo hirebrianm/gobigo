@@ -34,6 +34,14 @@ type analyzer struct {
 	// Analyze holds one index of the file it was given; AnalyzePackage shares one
 	// index of the whole selection, filled before any traversal begins.
 	scalarLeaves map[*types.Func]bool
+	// transforms settles, by checker object, which free functions of the analyzed
+	// scope are unsigned word transforms: declarations that rearrange one unsigned
+	// integer they hold by value using nothing but operations the rules already cost,
+	// whose calls resolve to other such declarations. One chain is shared by the whole
+	// selection, and each candidate keeps the analyzer of the file that declares it,
+	// so a proof reads its own declaration's syntax and diagnostics whichever file
+	// asks for it.
+	transforms *wordChain
 	// scanHelpers maps the functions declared with a body whose complete scalar slice
 	// traversals the rules proved to the number of them, which is one for a single
 	// range and two for a proved pair over the same parameter. It is kept separate
@@ -147,7 +155,8 @@ func analyze(file syntax.File, usage *FileUsage) (Report, error) {
 			"cannot be gathered", file.Path)
 	}
 
-	a := newAnalyzer(file, collectEvidence(parsed, fset), map[*types.Func]bool{}, map[*types.Func]int{})
+	a := newAnalyzer(file, collectEvidence(parsed, fset), map[*types.Func]bool{}, map[*types.Func]int{},
+		newWordChain())
 	indexBrokenTypes(fset, parsed, a.evidence, a.problems)
 	propagateBrokenTypes(a.evidence, []*ast.File{parsed})
 	a.modelsMathBits = modelsMathBitsImport(parsed)
@@ -177,7 +186,7 @@ func validatedTree(file syntax.File) (*ast.File, error) {
 // Only the helper indexes and checker bindings can be shared between files.
 // Keep syntax nodes, diagnostics and classifications local to each analyzer.
 func newAnalyzer(file syntax.File, ev evidence, scalarLeaves map[*types.Func]bool,
-	scanHelpers map[*types.Func]int,
+	scanHelpers map[*types.Func]int, transforms *wordChain,
 ) *analyzer {
 	a := &analyzer{
 		evidence:     ev,
@@ -186,6 +195,7 @@ func newAnalyzer(file syntax.File, ev evidence, scalarLeaves map[*types.Func]boo
 		expressions:  map[ast.Expr]classification{},
 		scalarLeaves: scalarLeaves,
 		scanHelpers:  scanHelpers,
+		transforms:   transforms,
 		cumulative:   map[ast.Node]*Cumulative{},
 	}
 	a.problems = indexProblems(ev)

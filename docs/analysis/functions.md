@@ -113,6 +113,73 @@ call.go
   func Ready, line 19: Θ(1)
 ```
 
+### One call, one word transform
+
+**A direct call to an unsigned word transform carries its cost.** Save this example as
+`transform.go`.
+
+```go
+package demo
+
+// Fold swaps the two half-words of x.
+func Fold(x uint32) uint32 {
+    x = x>>16&0xffff | x&0xffff<<16
+    return x
+}
+
+// Rotate turns x one bit to the right and folds the result.
+func Rotate(x uint32) uint32 {
+    x = x>>1 | x<<31
+    return Fold(x)
+}
+```
+
+`Fold` takes one unsigned integer by value and hands one back of that same type. Its
+body holds no branch, no loop and no other storage: one store into its own parameter and
+one return, over the parameter, constants whose values the type checker resolved, and
+shifts by a constant count. Every one of those operations is already cost, so one
+invocation of `Fold` is an established Θ(1) and the call inside `Rotate` carries it.
+`Rotate` stores the rotated word into its own parameter and returns that one call, so
+its own invocation is a constant too, and a third function calling either inherits the
+bound. A caller may make as many calls as it likes; each one is cost separately.
+
+An unsigned word transform is a free function with no receiver, no type parameters and
+no variadic parameter, exactly one named parameter of unsigned integer type, and one
+unnamed result of that same type, so each invocation passes one unsigned integer
+argument and returns one of the same type. Its body is local constant declarations, at
+least one plain store into that one parameter, and one final return. The type checker's
+own object names the parameter, so a store to a package variable, a field or an element
+that happens to share the spelling does not qualify. Every argument of a nested
+transform call is word work too, measured by the same gate.
+
+The chain resolves by object identity, lazily and once per declaration, and one chain
+covers the whole [package selection](../cli.md#package-analysis), so neither declaration
+order nor file order decides a verdict. A chain that reaches a declaration whose proof is
+already running stays unknown, so a chain always terminates and a cycle never proves
+itself.
+
+This rule leaves the following unknown: a second parameter, an unnamed or blank
+parameter, a signed or non-scalar parameter, a generic, variadic or method declaration,
+a named result or a result of another type; a short declaration, a local type declaration,
+a compound assignment, an increment, a branch, a loop or any other statement; arithmetic on
+the parameter, which is not a bit rearrangement; a conversion, a selector, a method call,
+a division, a comparison, a unary operation, an index, a dereference, a read of storage the
+declaration does not hold, and a shift whose count is not a constant the checker
+resolved to a non-negative value; a constant or a type name the checker rejected, held
+by the declaration or passed by one of its calls; a callee whose own declaration is
+unproved; and a cycle. The one gate every supported call shares still applies: each
+argument needs an established constant cost, a matching arity, no ellipsis and no
+multi-value result. Only time is proved. No storage measure is stated, and no
+declaration keeps a different bound than its own rules give it. Run
+`gobigo explain transform.go` for the evidence. This excerpt comes from
+`gobigo analyze transform.go`.
+
+```text
+transform.go
+  func Fold, line 4: Θ(1)
+  func Rotate, line 10: Θ(1)
+```
+
 ### Returning the result of a slice scan
 
 Save both functions in `total.go` and run `gobigo explain total.go`.
