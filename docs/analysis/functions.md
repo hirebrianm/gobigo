@@ -941,6 +941,60 @@ shadowing of `byte`, `string` or `error` in unchecked files. An empty or
 one-byte string still pays the fixed setup, and the bound makes no allocation,
 latency or space guarantee.
 
+### Formatting one scalar value
+
+Save this example as `scalar.go` and run `gobigo explain scalar.go`.
+
+```go
+package demo
+
+import "strconv"
+
+type int8Value int8
+type boolValue bool
+
+func itoa(i int) string             { return strconv.Itoa(i) }
+func formatInt(i int64) string      { return strconv.FormatInt(i, 10) }
+func (i *int8Value) String() string { return strconv.FormatInt(int64(*i), 10) }
+func (b *boolValue) String() string { return strconv.FormatBool(bool(*b)) }
+```
+
+GoBigO reports **conditional Θ(1)** for the declaration, the return and the call
+of each wrapper over the four scalar members `strconv.Itoa`, `strconv.FormatInt`,
+`strconv.FormatUint` and `strconv.FormatBool`. Two declaration shapes qualify. A
+free function states one named parameter of the member's own exact predeclared type
+and hands that parameter to the call. A method states no parameters and one pointer
+receiver to a locally defined fixed-width integer or bool, and passes the
+dereferenced receiver behind one explicit conversion to that type; a defined type
+is not assignable to a distinct predeclared numeric or `bool` target here, so that
+conversion is what makes the call well formed, and an alias of the type does not
+stand in for its spelling.
+
+Both state one unnamed predeclared `string` result and a body of exactly one return
+of the one direct call, with no ellipsis. `FormatInt` and `FormatUint` must also be
+handed the plain decimal literal `10`. The qualifier must refer to `strconv`
+through one unambiguous import of the file, so an import alias is accepted and
+another package that happens to be spelled `strconv` is not.
+
+The bound is constant because the source names the width of the value: an `int64`
+holds at most 20 characters even at its most negative value, a `uint64` holds at
+most 20, the predeclared `int` holds at most its own fixed width's characters and a
+sign, and a `bool` holds one of two fixed literals. The model charges bounded work
+per character of that text and one fixed setup, and claims no loop in the caller.
+
+The analyzer assumes the standard signature and fixed cost of this unloaded
+package, that the call completes and materializes its result, that a method's
+receiver is not nil, and that no unchecked file shadows the predeclared `string` or
+the value type the parameter or the conversion spells. These bounds make no
+allocation, space or safety guarantee.
+
+A value receiver, a receiver over an alias or over a type the checker reported a
+problem in, a float, a complex or a non-scalar type, a generic declaration, a named
+or multiple result, a base written as a named constant or in another radix, a base
+handed in as a parameter, a foreign or shadowed operand, a qualifier bound to
+another path, a redundant conversion of a parameter and any extra work stay outside
+this rule.
+
 ### Converting a byte slice to a string
 
 Save this example as `text.go` and run `gobigo explain text.go`.

@@ -1091,6 +1091,69 @@ line with no assumption line, a repeated refresh reported `unchanged` with an
 empty diff, and `strip` restored the original bytes exactly on both copies. The
 goal was met, so M19 is complete.
 
+#### M20 — Scalar formatting wrappers
+
+- [x] Add one whole-declaration conditional Θ(1) model for the four standard
+  `strconv` scalar formatting wrappers `FormatInt`, `FormatUint`, `Itoa` and
+  `FormatBool`, in the free-function and the pointer-receiver method form. Record
+  the scope, the measured goal and the exclusions here first.
+- [ ] Repeat the pinned measurements, confirm the goal below and check the closing
+  numbers off here.
+
+**Before changing the rule.** The gap is a text screen of the pinned group 1 to 3
+reports at M19 `a4232f9`, over whole declarations those reports leave unknown: 13
+direct returns of those four `strconv` members in `pflag` v1.0.10 and 4 in the Go
+1.27.4 `strconv` package. Named examples, each read against its own pinned source,
+are `(*int8Value).String` at `int8.go:23`, `(*countValue).String` at `count.go:28`
+and `(*boolValue).String` at `bool.go:30` of `pflag` v1.0.10, and `FormatBool` at
+`number.go:28` and `Itoa` at `number.go:214` of Go 1.27.4 `src/strconv`. Some of
+the screened declarations are unlike this target. Twelve `pflag` `String` methods
+do match it: each is one return of one direct call over its own dereferenced
+receiver, but only nine of them hand `FormatInt` or `FormatUint` the plain radix
+`10`, at `int8.go:23`, `int16.go:23`, `int32.go:23`, `int64.go:23`, `uint.go:23`,
+`uint8.go:23`, `uint16.go:23`, `uint32.go:23` and `uint64.go:23`. The other three
+pass no base at all: `Itoa` at `count.go:28` and `int.go:23`, and `FormatBool` at
+`bool.go:30`, take none in their standard signature.
+`(*boolSliceValue).toString`, declared at `bool_slice.go:78` over the call at line
+79, is a method that states a parameter of its own; the free-function form allows
+one parameter and the method form allows none, so no admitted signature covers a
+method with a parameter. Of the `strconv` package ones, `FormatUint` at
+`number.go:202` and `FormatInt` at `number.go:209` hand the caller's own `base`
+parameter to the call instead of a fixed radix, and the `strconv` qualifier of
+those four screened calls binds `internal/strconv`, not the `strconv` this model
+admits; `number.go` imports `errors` and `internal/stringslite` alongside it. No
+measurement was repeated here.
+
+The goal, set before any rule change, is at least 10 newly conditional declarations
+across pinned groups 1 to 3, over the recorded M19 counts of 63, 55 and 117
+established and 91, 4 and 18 conditional declarations, with no lost bound, no lost
+violation and no false budget pass in any group. The held-out group 4 is not used.
+
+**Compatibility limits.** The model adds conditional time claims and no storage,
+allocation, latency, caller or safety claim, and no change to the statement
+fallbacks, the memo, the composition of an enclosing bound or the budget policy.
+Only a non-generic free function over one named predeclared parameter of the exact
+standard type, or a zero-parameter method over a named pointer receiver to a
+locally defined, non-generic, non-alias fixed-width integer or bool, qualifies,
+with one unnamed predeclared `string` result, a body of exactly one return of the
+one direct call, no ellipsis, the parameter itself or the dereferenced receiver
+behind one explicit conversion to that type by the checker's own object and, for
+the two members whose standard signature takes a base, the plain decimal literal
+`10` as it. A defined type is not assignable to a distinct predeclared numeric or
+`bool` target here, so that conversion is what makes the method's call well formed,
+and an alias of the type does not stand in for its spelling. The width the source
+names bounds the text one value of that type can hold, so the bound holds even at
+the most negative signed value and for the two fixed bool literals, and it claims
+no loop in the caller. A named or multiple result, a generic declaration, a value
+receiver, a receiver over an alias, a float, a complex or a non-scalar type, a
+wrong, computed or non-literal base, a foreign, indexed or shadowed operand, an
+arbitrary method or call, a qualifier bound to another path or shadowed by a local
+declaration, and a name a checker diagnostic reaches, directly or through the
+declaration it derives, stay outside. The bound is conditional on the standard
+signature and cost of the package this analysis does not load, on the call
+completing and materializing its result, on a non-nil receiver in the method form,
+and on no unchecked file shadowing the predeclared names the source spells.
+
 ### Release decision
 
 The owner can request a candidate review when the evidence supports a useful first
