@@ -1190,7 +1190,7 @@ import alias, the ambiguous double import and byte-exact strip. The goal of at l
   struct and the innermost function, method or closure declares two unnamed results,
   the first of that type and the second the predeclared `bool`. Record the scope,
   the measured goal and the exclusions here first.
-- [ ] Repeat the pinned measurements, confirm the goal below and check the closing
+- [x] Repeat the pinned measurements, confirm the goal below and check the closing
   numbers off here.
 
 **Before changing the rule.** The gap is a text screen of the pinned group 1 to 3
@@ -1242,6 +1242,40 @@ checker could not resolve — an invalid component an unloaded import leaves beh
 a field of a shape the rules never size, a nested field naming a broken type or a
 generic instantiation and a diagnostic the checker places inside the statement stay
 unknown. A statement bound never promotes the declaration it sits in.
+
+**Closing results at `607bebe`.** The runs repeat the pinned groups 1 to 3 with the
+[M16 method](#m16--usability-on-real-projects) from a fresh binary built offline from
+this revision; no timing was rerun and the held-out group 4 is not used.
+
+| Group | Established | Conditional | Unknown | Bounded statements | Space: additional / output | Gains over M10 `e004d9b` | New bounded over M20 `932ccf8` |
+| --- | ---: | ---: | ---: | --- | ---: | --- | ---: |
+| 1 | 63 | 91 | 1,540 | 2,350 of 14,370 | 1 / 1 | 3 and 647 | 533 |
+| 2 | 55 | 4 | 417 | 910 of 3,268 | 6 / 6 | 2 and 69 | 0 |
+| 3 | 117 | 30 | 1,198 | 1,369 of 8,096 | 10 / 10 | 3 and 314 | 0 |
+
+Every pair repeated its stdout, stderr and exit status byte for byte, and every
+`check` report with the group 2 and 3 `explain` reports is byte-identical to M20.
+Pairing the group 1 statement records by file, line and column confines the whole
+diff to 533 records over 54 files, every one `unknown` to a conditional Θ(1). Each
+of the 533 carries the reasons above and one conditional assumption, that no other
+file of the package shadows the predeclared `false`; its `bool` half is settled in
+all 533 by the active-set reason, so only the file mode of the supported fixture,
+not these records, states both shadow assumptions as conditional. No previously
+supported bound was lost or changed: no bound value or storage record changed and
+no declaration changed verdict, as the byte-identical `check` JSON confirms for a
+statement bound that never promotes its declaration. The goal of at least 400 newly
+bounded headers is met at 533, all in group 1, where 128 of
+the 661 screened headers stay unknown — the spot-checked ones hold a pointer field
+over the `go/types` import this analysis does not load. Groups 2 and 3 gained nothing.
+Group 1's single over-budget declaration is unchanged, the constant budget passes no
+group and the outcomes match M20, so there is no false budget pass. The CLI runs
+confirmed the supported shape in its free function, method and closure forms, the
+rebound `false`, local type, defined bool, aliased result, populated literal and
+unresolved-field near misses, and the package-level shadow of `false` that file mode
+leaves conditional and package mode refuses; file mode states both shadow assumptions
+as conditional, package mode settles the `bool` half against the checked active set.
+Insert, repeated refresh and byte-exact strip round-tripped in LF and CRLF. The goal
+is met, so M21 is complete.
 
 ### Release decision
 
