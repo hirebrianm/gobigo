@@ -735,6 +735,65 @@ variable return are also outside this rule, but
 those shapes when the whole body is that one return, so the exclusion is a limit of
 this proof, not a claim that the statement stays unknown.
 
+#### Local cost of a bare nil error return
+
+A `return nil` handed to the single unnamed predeclared `error` result reports
+**Θ(1)** per execution on the statement itself, conditional on the predeclared nil
+not being shadowed by another file of the same package, even when no rule bounds the
+enclosing declaration:
+
+```go
+func Read(path string) error {
+    if path == "" {
+        return nil
+    }
+    return load(path)
+}
+
+func load(path string) error { return nil }
+```
+
+The rules do not combine the branch with the call, so `Read` stays unknown, but the
+`return nil` in its guard arm reports Θ(1) on its own: storing nil in an interface
+writes one nil interface value, a fixed number of fixed-size words. The bound is that
+one return's own per-execution cost, not the guard arm's and not the declaration's. It
+claims nothing about how often the statement is reached, the cost of the enclosing
+declaration, the storage the result may name later, any deferred work, or allocation.
+
+Isolated analysis and an arbitrary package subset cannot confirm that nil, so the
+bound keeps the assumption there. Under [`--package`](../cli.md#package-analysis) the
+loader checks the active non-test files of the directory together, and the analysis
+settles a bound only when the checked selection is exactly the ordered set the loader
+returned. When that set resolves `nil` to the predeclared identifier, the active-set
+evidence replaces this bound's only assumption and the statement becomes an
+established `Θ(1)` that a constant-time budget recognizes.
+
+A type error in a checked file, an active `import "C"`, a dot import, an import
+aliased `nil`, or a declaration binding the name `nil` refuses that settlement for
+the whole directory, so this bound keeps its assumption. When `nil` is actually
+shadowed inside the checked set, the checker resolves the returned identifier to the
+shadowing declaration and the statement earns no bound at all rather than a
+conditional one. The claim covers the active non-test files the loader selected from
+the directory; it says nothing about compiler-generated files.
+
+The rule requires the nil written as one direct identifier — not parenthesized and
+not converted — handed to the single unnamed result of the innermost enclosing
+function, method or closure, spelled `error` and resolved by the checker to the
+predeclared `error` interface. A named result, several results, a defined error type,
+a shadowed `error`, a shadowed `nil`, an unresolved result type, and a type error the
+checker reports inside the statement keep the statement unknown. A type error the
+checker places on a different statement leaves this statement's own bound intact,
+although a type error anywhere in the checked set still refuses the settlement above.
+A result spelled through an alias of `error` keeps the identity of that type but
+carries the alias's own type name object, and a defined error type is a different
+type; neither is the predeclared `error` object, so this fallback earns no bound.
+
+These are limits of this fallback, not claims that the shape stays unknown. The
+whole-body [direct return rule](#direct-returns-of-existing-values) already proves a
+declaration whose only statement is `return nil`, and it accepts a parenthesized nil
+and a defined or aliased error result, so those shapes earn a bound there. This
+statement bound changes nothing in that rule.
+
 ### Converting a string-backed value
 
 A Go error type can store its message directly as a string.

@@ -903,6 +903,47 @@ file checked alone keeps its established Θ(1) and passes. On temporary copies,
 reported `unchanged`, and `strip` restored the original bytes exactly on both LF
 and CRLF copies. The goal was met, so M17 is complete.
 
+#### M18 — Bare nil error returns
+
+- [x] Extend the failed statement fallback beside the literal-string return to one
+  bare `return nil` handed to the single unnamed predeclared `error` result of the
+  innermost function, method or closure. Record the scope, the measured goal and
+  the exclusions here first.
+- [ ] Repeat the pinned measurements, confirm the goal below and check the closing
+  numbers off here.
+
+**Before changing the rule.** The gap comes from a preliminary text screen of the
+pinned group 1 to 3 sources at M17 `b05e6c5`: about 150 statement headers the
+recorded reports leave unknown matched source text that returns a bare `nil` under
+an apparent error signature. The heuristic resolved no names and no signatures. No
+measurement was repeated here. Named examples from the screen are `checkPayload` at
+`internal/annotate/serialize.go:282` in group 1, `WriteByte` at `bytes/buffer.go:310`
+in group 2 and `unify` at `decode.go:236` of `BurntSushi/toml@v1.6.0` in group 3.
+Each sits in a declaration the rules do not bound as a whole, so the nil return
+keeps an unknown of its own.
+
+The goal, set before any rule change, is at least 100 newly bounded statements
+across pinned groups 1 to 3, over the recorded M17 counts of 1,705, 843 and 1,061
+bounded statement headers, with no statement, declaration or storage record lost in
+any of the three groups. The held-out group 4 is not used.
+
+**Compatibility limits.** The extension adds no new claim: no per-expression,
+caller, storage, allocation or non-nil claim, and no change to the whole-declaration
+direct return rule, the memo, the composition of an enclosing bound or the budget
+policy. Only a bare `return nil` written as one direct identifier qualifies, handed
+to the one unnamed result the checker resolved to the predeclared `error` interface,
+and it states one fixed-size nil interface per execution. From this fallback alone, a
+named or multiple result, a defined or aliased error type, a shadowed `error` or
+`nil`, a parenthesized or converted nil, an unresolved result type and a diagnostic
+the checker places inside the statement stay unknown; the whole-body direct return
+rule already proves some of those shapes. The bound stays conditional on the
+predeclared nil not being shadowed elsewhere in the package. A whole-directory check
+settles that assumption only when the checked selection is exactly the ordered set
+the loader returned and the set carries no type gap, no `import "C"`, no dot import,
+no import aliased `nil` and no declaration binding the name `nil`; an actual `nil`
+shadow inside the set leaves the statement with no bound rather than a conditional
+one. A statement bound never promotes the declaration it sits in.
+
 ### Release decision
 
 The owner can request a candidate review when the evidence supports a useful first

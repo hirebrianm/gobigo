@@ -74,10 +74,14 @@ func (a *analyzer) recordStatement(stmt ast.Stmt) {
 	if discovered := a.nodes[stmt]; discovered != nil {
 		classified := a.classifyStatement(stmt)
 		if classified.failed() {
-			// One return of a string literal is Θ(1) per execution on its own,
-			// even when no rule bounds the enclosing function. The memo stays
-			// untouched: only this record changes, never the composition.
+			// One return of a string literal, and one bare return of the
+			// predeclared nil into an error result, are Θ(1) per execution on
+			// their own, even when no rule bounds the enclosing function. The
+			// memo stays untouched: only this record changes, never the
+			// composition.
 			if proved, ok := a.literalStringReturnProof(discovered, stmt); ok {
+				classified = proved
+			} else if proved, ok := a.nilErrorReturnProof(discovered, stmt); ok {
 				classified = proved
 			}
 		}
