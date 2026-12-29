@@ -494,7 +494,7 @@ behavior was found in this scope. The goal was met, so M13 is complete.
   iteration count and per-step work separately, including setup and a final test
   where applicable. Model a library operation only with evidence for its identity
   and cost under the [existing import limits](#source-targeting).
-- [ ] Measure gains in nonconstant bounds as well as local statement costs. Check
+- [x] Measure gains in nonconstant bounds as well as local statement costs. Check
   empty inputs, early exit, mutation and integer boundaries. Distinguish independent
   sizes and best and worst cases. Check that a newly proved traversal over a
   constant budget triggers a violation even alongside an unknown result.
@@ -507,6 +507,33 @@ The goal is one new established nonconstant declaration and one newly bounded
 loop over M13, with no lost evidence in any group. Cover fixed-width conversions
 in straight-line slice traversals. Keep an unresolved conversion, a function
 in place of the type, an unsafe index and an early exit outside the proof.
+
+**Results at `e615d67`.** Two runs of each [baseline command](#measurement-baseline)
+on the same inputs with Go 1.27.4 on Darwin arm64 gave identical output,
+diagnostics and exit status for each revision. Gains count newly bounded
+declarations and statements, respectively.
+
+| Group | Established | Conditional | Unknown | Bounded statements | With space | Gains over M10 `e004d9b` | Gains over M13 `b01ba6d` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 63 | 91 | 1,540 | 1,705 of 14,370 | 0 | 3 and 2 | 1 and 1 |
+| 2 | 55 | 4 | 417 | 843 of 3,268 | 5 | 2 and 2 | 0 and 0 |
+| 3 | 114 | 18 | 1,213 | 1,055 of 8,096 | 10 | 0 and 0 | 0 and 0 |
+
+No group lost a declaration bound, statement bound or storage record against
+either revision. The only change from M13 is `foldHash` and its range. Both
+take Θ(1 + n) for `n = len(line)`. The update keeps Θ(1) per execution and
+now reports Θ(n) over exactly n executions. The constant budget now exits 2
+for group 1 with one violation alongside 1,631 inconclusive findings. Groups
+2 and 3 still exit 3. All `explain` runs exited 0.
+
+The [conversion rule](analysis/loops.md#converting-scalar-elements) requires
+a complete traversal. Nil and empty inputs skip the update, and even a
+wrapping accumulator cannot affect termination. Two sequential passes over
+different slices keep separate sizes. A shadowing function, unsafe operand,
+early exit or reassignment of the slice or iteration variable prevents the
+proof. File-mode annotations keep the predeclared conversion conditional.
+A checked alias also exercised the established case through repeated refresh
+and byte-exact removal. The goal was met and M14 is complete.
 
 #### M15 — Space and allocation lifetimes
 

@@ -42,3 +42,37 @@ func TestGuideRangeKeyExample(t *testing.T) {
 		t.Errorf("the finding does not name the budget it exceeds:\n%s", stdout)
 	}
 }
+
+func TestGuideRangeConversionBudget(t *testing.T) {
+	source := analysisGuideBlock(t, "### Converting scalar elements", "go")
+	workspace(t, map[string]string{"sum.go": source + `
+func UntilZero(data []byte, total uint64) uint64 {
+	for _, b := range data {
+		if b == 0 { break }
+		total += uint64(b)
+	}
+	return total
+}
+`})
+
+	stdout, stderr, code := execute(t, "check", "--json", "--max-time=constant", "sum.go")
+	if code != checkInconclusive || decodeCheckJSON(t, stdout).Counts.Unknown != 2 {
+		t.Fatalf("file mode must leave both traversals unknown: %d %s %s", code, stdout, stderr)
+	}
+
+	stdout, stderr, code = execute(t, "check", "--package", "--json", "--max-time=constant", "sum.go")
+	if code != checkNeedsImprovement {
+		t.Fatalf("expected a constant-budget violation, got %d: %s %s", code, stdout, stderr)
+	}
+	doc := decodeCheckJSON(t, stdout)
+	if doc.TypeGaps != 0 || doc.Outcome != "needs_improvement" || doc.Counts.Over != 1 || doc.Counts.Unknown != 1 {
+		t.Fatalf("expected one violation alongside one unknown: %+v", doc)
+	}
+	results := findingsByName(t, doc, []string{"func SumBytes", "func UntilZero"})
+	sum := results["func SumBytes"]
+	if sum.Verdict != "over" || sum.Time.Certainty != "established" || sum.Time.Growth != "linear" ||
+		sum.Time.Expression != "1 + n" || len(sum.Time.Dimensions) != 1 || sum.Time.Dimensions[0].Definition != "n = len(data)" ||
+		results["func UntilZero"].Verdict != "inconclusive" {
+		t.Errorf("unexpected traversal findings: %+v", results)
+	}
+}
