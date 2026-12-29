@@ -600,11 +600,11 @@ M15 is complete.
   revisions, build context, commands, exclusions and type gaps. Report each corpus
   separately. If the independent sample guides subsequent rules, retain it for
   comparisons and choose a fresh sample for independent evaluation.
-- [ ] From a clean checkout, locate and explain an unfamiliar function, identify
+- [x] From a clean checkout, locate and explain an unfamiliar function, identify
   an assumption or missing proof, refresh and remove annotations, then review a
   known regression and a change that stays inconclusive. Record where a developer
   could draw a wrong conclusion and address the most consequential problems.
-- [ ] Compare runtime, peak memory, report size and repeatability. Summarize useful
+- [x] Compare runtime, peak memory, report size and repeatability. Summarize useful
   workflows, gaps and blockers. Recommend a candidate review or further scoped
   improvements with evidence for the choice.
 
@@ -719,6 +719,109 @@ Its byte sizes carry the same path-length effect as the other groups. Independen
 only that these projects did not guide rule development; the rules still decide what counts
 as proved, so a rule motivated by this corpus would end its independent use and a fresh
 sample would be needed.
+
+**Item 2, rehearsed from a clean checkout at `8b5ece8`.** One binary was built offline with
+`go build -trimpath` and `GOPROXY=off` under Go 1.27.4 on Darwin arm64, and every run below
+used that one binary in the mode named. No analyzed project was compiled or executed and no
+import was loaded. Disposable copies, reports and byte comparisons were kept outside the
+checkout, and no tracked source changed.
+
+*Navigation.* The [report navigation query](cli.md#finding-a-declaration-in-a-large-report)
+with `snapshotCopy` in place of the guide's `compareStatus` locates that one-line declaration
+at `internal/annotate/annotate.go:310` in a 128,990-line
+`explain --package cmd/... internal/...` report, and the follow-up command reads that one
+file with its siblings as context. The declaration takes conditional `Θ(1 + n)` time over
+`n = len(data)` in bytes and states `Θ(1)` additional, `Θ(n)` output and `Θ(n)` cumulative
+allocation, every one conditional. Its assumptions are that `append` resolves to the
+built-in, that no unchecked source shadows `byte`, that `nil` is not shadowed, and that the
+append completes with a representable result under a byte-copy model that claims no Go
+runtime behavior. Nothing is missing for that bound. What is absent is every physical claim:
+no heap byte count, no allocation count, no reclamation time and no spare capacity, and the
+two linear measures name the same copied bytes from either side, so they are never added.
+Time and storage stay separate here, as the
+[storage record](analysis/storage.md#conditional-storage-for-the-append-clone) states them.
+Default file mode reaches the same bound and keeps every assumption, wording the `nil` one as
+a declaration in another file of the same package, which this analysis cannot read, where
+the package run words it as a file outside the checked set. Neither mode discharges it, so
+the mode changes the stated scope of that assumption and not whether one stands.
+
+*Annotations.* On a copy of that file, `annotate --dry-run --detail=educational` planned
+856 diff lines and reported one placement skip at line 310. A skip names one request whose
+anchor shares its physical line with other content, not one declaration: the annotated copy
+carries `snapshotCopy`'s summary block, time and storage rows included, immediately above
+its doc comment, and the skipped request is an inner one on that shared line. A skip count is
+therefore not a count of uncommented declarations, and the file is the evidence. Applying the
+level changed the file by 620 lines. Two further refreshes reported `unchanged` and left the
+bytes identical, and `strip` restored the original byte for byte. A CRLF copy of the same
+file, annotated at `summary` and refreshed once before removal, also came back byte-identical
+to its original. The CLI guide now states the reading rule once, under
+[reading a preview](cli.md#reading-a-preview).
+
+*Regression.* Two fixtures each held one file at one path, checked with
+`check --package --json --max-time=constant`. In the first, an established `Θ(1)` guard
+return became a full range sum. That fixture still holds one declaration, the check moved
+from exit `0` and `pass` to exit `2` and `needs_improvement`, the declaration from `within`
+and `constant` to `over` and `linear`, and plain `compare` and `compare --protect-proven`
+both exited `2` on one new violation for the matched key, the protected run adding
+`1 of 1 baseline proofs retained, 0 lost`. In the second, the same declaration gained a call
+to a helper whose loop over a map is unproved, and the fixture grew from one declaration to
+two. The check moved from exit `0` to exit `3` with both declarations unknown. Plain
+`compare` exited `3` and showed the change explicitly, as `changed, within/constant →
+inconclusive/unknown` on the matched key plus the added declaration, with `2 incomplete` and
+a caution. `--protect-proven` exited `3` on those same changes and added
+`[lost baseline proof]` to the matched line, `0 of 1 baseline proofs retained, 1 lost` and
+the gate that follows from them. Retention states that a conclusive verdict survived, not
+that cost or compliance continued. Each fixture is one file and one or two declarations, so
+neither says anything about the rest of a package.
+
+*Where a developer could draw a wrong conclusion.* The consequential one is the mode. Over
+`internal/preview`, the default run selects all seven `.go` files including the five tests,
+evaluates 100 declarations, reports a type gap in all seven files and finds no violation;
+the `--package` run selects the two active files, evaluates 33 declarations, reports no type
+gap and proves `foldHash` over the constant budget, so that run reports a violation the
+default run does not. The same declaration read on its own tells the same story: `foldHash`
+at `internal/preview/diff.go:524` is unknown without the flag and `Θ(1 + n)` with it. A
+developer who runs the default mode can miss a proved violation, and a type gap in that mode
+is a limit of a single-file check, not a claim that the package is broken. The second is that
+`annotate` takes no `--package`, so its counts and comments carry single-file evidence and
+can differ from a package-mode report on the same file; that difference is the two runs'
+evidence, not a disagreement. The third is that plain `compare` reports the change that costs
+a baseline proof and counts the declaration as incomplete without saying that a proof was
+lost, so only `--protect-proven` separates that case. The guides now state each of these
+once: [package analysis](cli.md#package-analysis) and
+[annotate and strip](cli.md#annotate-and-strip-commands) in the CLI guide, and
+[read a comparison](check.md#read-a-comparison) in the check guide. No functional defect
+surfaced. The placement skip and the file-mode selection of test files are documented
+behavior, not faults, and no behavior changed.
+
+**Item 3, recorded results.** Item 1 carries the timing, peak RSS, report-size and exit-status
+tables. Across the two binaries, median elapsed time changes by at most 9.2 ms and child peak RSS
+by at most 7.61 MiB. At `d9c0955`, the M15 completion and M16 entry, `explain` medians are 1.6 to
+1.8 times `check` and peak RSS reaches 134.23 MiB on group 1. Fixed target spellings repeat the
+stdout byte counts; path spelling alone can change report size, as group 2's recorded 22,059 and
+3,268 byte changes show.
+
+Counting the same reports, pinned groups 1 to 3 hold 3,515 declarations: 232 established and 113
+conditional, for 345 established or conditional, with 3,170 unknown. Holdout group 4 holds 304:
+25 established and 1 conditional, for 26, with 278 unknown. These fall short of all three
+[proposed reference points](#release-decision); that comparison is not an adoption.
+
+Useful workflows remain: navigate a large report with the CLI guide query and re-run on the
+single file; state the mode with every result; prove a round trip on a copy before touching
+tracked source; and gate on `--protect-proven`, using plain compare for a quick look at changes.
+Gaps and limits: about 90 per cent of declarations stay unknown, and missing evidence prevents a
+pass for assessed work. A proven over-budget unit outranks inconclusive findings and exits `2`,
+as group 1 does with one violation and 1,631 inconclusive findings; otherwise uncertainty exits
+`3`. Plain compare identifies changes; `--protect-proven` labels lost baseline proofs and
+protects existing proofs, but it can succeed while other declarations remain unproved. Only one
+budget exists; an inner request inside a one-line declaration can be skipped because its anchor
+shares that line; and the mode decision belongs to the reader rather than the tool. Nothing
+blocked this milestone.
+
+The recommendation is further scoped improvements rather than a candidate review. Choose the
+next scope on the pinned development inputs of groups 1 to 3, which can be re-measured against
+the reports recorded above, and keep group 4 as the held-out sample for independent evaluation.
+The item 1 obstacle categories overlap in cause, and no count promises a proof.
 
 ### Release decision
 

@@ -104,6 +104,13 @@ The last two commands report declarations from `diff.go` only. All three list th
 files used as evidence. See [how siblings affect a budget](check.md#when-selected-files-disagree-about-a-type).
 The budget command can exit 2 or 3 even when the analysis ran successfully.
 
+Record the mode with every result, because it changes what a run sees. Without `--package` a
+directory target selects the directory's `.go` files, test files included, and each file is
+judged alone. With `--package` the run selects that directory's active non-test files and
+checks them together. The same declaration can be unknown in one mode and proved in the
+other: in this repository `internal/preview/diff.go` reports `foldHash` unknown without the
+flag and `Θ(1 + n)`, over the constant budget, with it.
+
 - **Inputs.** GoBigO checks each directory separately using the default Go build context,
   including platform suffixes, build constraints and whether cgo is enabled. It skips
   test files, hidden files and names starting with an underscore. It reads active
@@ -184,6 +191,11 @@ An unannotated file produces no strip diff. Remove `--dry-run` to apply changes.
 Only `annotate` accepts `--detail=LEVEL` or `--detail LEVEL`. Each level includes the
 previous one. A statement may need a block to hold all its fields.
 
+Neither editing command takes `--package`. `annotate` plans every file from
+single-file evidence, so its analysis counts and its comments can differ from a
+[package analysis](#package-analysis) report on the same file. That difference is
+the two runs' evidence, not a disagreement between them.
+
 | Level | What it adds |
 | --- | --- |
 | `summary` | Summary blocks for functions, methods and other top-level declarations. |
@@ -203,6 +215,11 @@ placement skips, omitted expressions and physical parse errors. The analysis sum
 counts results by certainty, lists distinct assumptions and import limits, and gives
 the number of type errors with the first diagnostic. It shows up to two distinct
 reasons for unknown costs and counts the rest. Use `gobigo explain` for full detail. Unknown costs have no stated bound.
+
+A placement skip names one request, not one declaration. A request whose anchor is not a
+standalone line boundary is skipped while the requests around it are placed, so a
+one-line declaration can still carry its summary block above its doc comment. Read the
+file before concluding that a declaration carries no annotation.
 
 ### Writing safely
 

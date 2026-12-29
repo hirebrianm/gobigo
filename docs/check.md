@@ -125,6 +125,10 @@ The `incomplete` count includes each removed declaration once. It also includes
 declarations with skipped, partial or inconclusive results in either report.
 For example, `0 removed` and `1 incomplete` can mean that the same function
 had a conditional bound in both reports. Type-checking gaps appear separately.
+A plain comparison shows the change that costs a proof on its own change line and counts
+the declaration once as `incomplete`, but it does not say that a baseline proof was lost.
+Only [protect the proofs a baseline already holds](#protect-the-proofs-a-baseline-already-holds)
+names the loss, tallies retention and gates on it.
 
 The report shows changes to
 whole-declaration verdicts and growth classes. It does not rank growth formulas, match individual statements, or
