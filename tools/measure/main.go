@@ -1,12 +1,18 @@
 // Command measure reconciles the measurement evidence of two revisions of
 // GoBigO and states the difference as one Markdown report.
 //
-// It runs nothing, builds nothing and reads no source. It reads only the capture
-// directory the driver made from two completed runs, validates that evidence
-// against the v1 report contract and against the explain output the same run
-// produced, and derives every figure from it. Nothing is printed until every
-// check succeeds: a partial table would state figures whose evidence was never
-// verified.
+// Its default mode runs nothing, builds nothing and reads no source. It reads
+// only the capture directory the driver made from two completed runs, validates
+// that evidence against the v1 report contract and against the explain output
+// the same run produced, and derives every figure from it. Nothing is printed
+// until every check succeeds: a partial table would state figures whose evidence
+// was never verified.
+//
+// The "fingerprint" mode is the helper the driver invokes around the runs: it
+// states one corpus group's actual input sources as a single SHA-256 over the
+// files the runs could read, so a capture names the bytes it measured. It reads
+// the sources and nothing else, prints the digest alone, and is not part of the
+// report's public surface.
 package main
 
 import (
@@ -46,7 +52,14 @@ var outcomeExits = map[string]int{
 }
 
 func main() {
-	if err := run(os.Args[1:], os.Stdout); err != nil {
+	args := os.Args[1:]
+	var err error
+	if len(args) > 0 && args[0] == "fingerprint" {
+		err = fingerprintRun(args[1:], os.Stdout)
+	} else {
+		err = run(args, os.Stdout)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "measure: "+err.Error())
 		os.Exit(1)
 	}
@@ -101,7 +114,11 @@ func run(args []string, stdout io.Writer) error {
 	if err := sameCorpus(base, candidate); err != nil {
 		return err
 	}
-	text, err := render(document{settings: settings, base: base, candidate: candidate})
+	fingerprints, err := loadFingerprints(settings.capture)
+	if err != nil {
+		return err
+	}
+	text, err := render(document{settings: settings, base: base, candidate: candidate, fingerprints: fingerprints})
 	if err != nil {
 		return err
 	}
@@ -172,9 +189,11 @@ func sameCorpus(base, candidate []evidence) error {
 // isHash reports whether text is a full commit hash: 40 hexadecimal digits for
 // SHA-1 and 64 for SHA-256, and nothing else.
 func isHash(text string) bool {
-	if len(text) != 40 && len(text) != 64 {
-		return false
-	}
+	return (len(text) == 40 || len(text) == 64) && isHex(text)
+}
+
+// isHex reports whether text holds lowercase hexadecimal digits only.
+func isHex(text string) bool {
 	for _, digit := range text {
 		if (digit < '0' || digit > '9') && (digit < 'a' || digit > 'f') {
 			return false

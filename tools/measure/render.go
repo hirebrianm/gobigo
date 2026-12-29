@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -46,12 +47,19 @@ type document struct {
 	settings  settings
 	base      []evidence
 	candidate []evidence
+	// fingerprints are the input digests the driver states for each group, in
+	// the order corpusGroups lists them. They name the bytes the runs read; the
+	// report states them apart from the figures they were measured over.
+	fingerprints []string
 }
 
 // render states the whole report. Every group's movements are counted first, so a
 // group whose two revisions did not measure the same records refuses the report
 // rather than leaving a table of figures nobody verified.
 func render(doc document) (string, error) {
+	if len(doc.fingerprints) != len(corpusGroups) {
+		return "", errors.New("the capture states no input fingerprint for every group")
+	}
 	perGroup := make([]map[movementKey]int, len(corpusGroups))
 	totals := make([]map[string]gross, len(corpusGroups))
 	for index, group := range corpusGroups {
@@ -75,7 +83,10 @@ func render(doc document) (string, error) {
 // writeProvenance states what was measured and with what, and qualifies a run
 // whose toolchain or platform is not the one the baseline was recorded on. The
 // toolchain's own paths stay out: they are this machine's private directories and
-// no figure depends on them.
+// no figure depends on them. The input fingerprints state the bytes each group's
+// runs read: group1's cover the archived corpus the pin exports, while groups 2
+// and 3 carry no historical digest, so their figures state the current sources
+// and nothing older than this capture.
 func writeProvenance(out *strings.Builder, doc document) {
 	environment := "matches the pinned baseline"
 	if doc.settings.goVersion != baselineGo || doc.settings.platform != baselinePlatform {
@@ -86,7 +97,8 @@ func writeProvenance(out *strings.Builder, doc document) {
 		{"Base revision", "`" + doc.settings.base + "`"},
 		{"Candidate revision", "`" + doc.settings.candidate + "`"},
 		{"Corpus pin", "`" + doc.settings.corpus + "`; it fixes group1's targets only"},
-		{"Groups 2 and 3", "the local directories " + baselineReference + " lists, assumed unchanged"},
+		{"Groups 2 and 3", "the local directories " + baselineReference + " lists; no digest pins their history"},
+		{"Input fingerprints", inputFingerprints(doc)},
 		{"Toolchain", "`" + doc.settings.goVersion + "` on `" + doc.settings.platform + "`"},
 		{"Baseline environment", environment},
 		{"Repeats", "every command ran twice per group and revision, and the capture stops when " +
@@ -94,6 +106,19 @@ func writeProvenance(out *strings.Builder, doc document) {
 	}
 	out.WriteString("## Provenance\n\n")
 	out.WriteString(table([]string{"Item", "Value"}, rows))
+	out.WriteString("Group1's fingerprint covers the archive of the pin's cmd/ and internal/ trees, which\n" +
+		"the export isolates and only these runs read. Groups 2 and 3 carry no historical digest: the\n" +
+		"baseline lists those directories but recorded no content hash, so their fingerprints state the\n" +
+		"sources as these runs read them, equivalence with the baseline is assumed, and the checks\n" +
+		"around each run cannot exclude a transient change.\n\n")
+}
+
+// inputFingerprints states each group's input digest, grouped by what it covers:
+// the archived corpus for group1 and the current external sources for the other
+// two, whose fingerprints have nothing historical to be compared against.
+func inputFingerprints(doc document) string {
+	return "group1 `" + doc.fingerprints[0] + "` over the archived corpus; groups 2 and 3 `" +
+		doc.fingerprints[1] + "` and `" + doc.fingerprints[2] + "` over the current sources"
 }
 
 // writeCorpus names the three groups and what each one measures.

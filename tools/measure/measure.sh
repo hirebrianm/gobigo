@@ -5,10 +5,15 @@
 #
 # Usage: bash tools/measure/measure.sh BASE CANDIDATE
 #
-# BASE must be a strict ancestor of CANDIDATE. Both binaries analyze the very
-# same sources: the corpus is exported once from the pinned baseline revision
-# and both sides run against it, so a difference in the report is a difference
-# in the analyzer and never a difference in the input.
+# BASE must be a strict ancestor of CANDIDATE. Group 1's sources are exported
+# once from the pinned baseline revision and both analyzers run against that
+# one export; groups 2 and 3 name directories on this machine, which the pin
+# cannot fix. A fingerprint of every group's actual sources is taken before the
+# first run and re-checked around every run after it. These are sampled checks:
+# they cannot exclude a transient change inside one run, but a difference in
+# the report is then a difference in the analyzer rather than in the input the
+# runs read. Groups 2 and 3 carry no historical digest: equivalence with
+# the baseline is assumed, and the report states that.
 #
 # Nothing is written inside the checkout, no analyzed project is compiled or
 # executed, and nothing is downloaded. The Markdown report goes to stdout alone;
@@ -110,19 +115,24 @@ capture="$work/capture"
 outside="$work/outside"
 mkdir -p "$capture" "$outside"
 
-# group_targets names one group's targets. Group 1 selects this repository's own
-# packages by pattern from the frozen corpus root. Groups 2 and 3 name absolute
-# directories outside every target tree, because their paths are part of the
-# evidence and a working directory inside them would change what is reported.
-# Every local name is declared LOCAL: a shared name clobbers the caller's.
+# group_targets names one group's targets as logical-ID<TAB>target pairs, one
+# pair per line. Group 1 selects this repository's own packages by pattern from
+# the frozen corpus root, and its logical ID is the pattern itself. Groups 2
+# and 3 name absolute directories outside every target tree, because their
+# paths are part of the evidence and a working directory inside them would
+# change what is reported; their logical IDs are the stable names the baseline
+# records, so a fingerprint never carries a machine path. The same list feeds
+# the analyzer's targets and the fingerprint helper's target list, so the two
+# can never disagree about what a group is. Every local name is declared LOCAL:
+# a shared name clobbers the caller's.
 group_targets() {
 	local group=$1
 	local dir
 	case "$group" in
-	group1) printf '%s\n' 'cmd/...' 'internal/...' ;;
+	group1) printf 'cmd/...\tcmd/...\ninternal/...\tinternal/...\n' ;;
 	group2)
 		for dir in slices strings bytes sort strconv encoding/json math/bits; do
-			printf '%s\n' "$goroot/src/$dir"
+			printf '%s\t%s\n' "$dir" "$goroot/src/$dir"
 		done
 		;;
 	group3)
@@ -133,7 +143,7 @@ group_targets() {
 			'github.com/!burnt!sushi/toml@v1.6.0' \
 			'github.com/buger/jsonparser@v1.6.1'
 		do
-			printf '%s\n' "$modcache/$dir"
+			printf '%s\t%s\n' "$dir" "$modcache/$dir"
 		done
 		;;
 	*) return 1 ;;
@@ -144,7 +154,7 @@ group_targets() {
 # describe a smaller corpus than the pin names.
 missing=0
 for group in group2 group3; do
-	while IFS= read -r dir; do
+	while IFS=$'\t' read -r _ dir; do
 		[ -d "$dir" ] || {
 			echo "measure: the pinned corpus directory $dir does not exist" >&2
 			missing=1
@@ -155,6 +165,53 @@ if [ "$missing" -ne 0 ]; then
 	echo "measure: the pinned corpora are not all present; nothing was measured" >&2
 	exit 1
 fi
+
+# The target lists are written once, before the first run: the same file feeds
+# the analyzer's targets and the fingerprint helper, so the two can never
+# disagree about what a group is.
+for group in group1 group2 group3; do
+	group_targets "$group" >"$work/$group.targets"
+done
+
+# fingerprint_group prints the group's current fingerprint: a SHA-256 over every
+# .go file the group's targets name, framed by logical ID and path so the figure
+# is the same wherever the sources sit. Group 1's targets are patterns under the
+# corpus export and name the root; groups 2 and 3 are read in place, because
+# their absolute paths are part of the evidence and the baseline measured these
+# very directories, and moving them would alter what the runs report.
+fingerprint_group() {
+	local group=$1
+	if [ "$group" = group1 ]; then
+		"$work/bin-reconcile" fingerprint --group "$group" --root "$work/corpus" \
+			--targets "$work/$group.targets"
+	else
+		"$work/bin-reconcile" fingerprint --group "$group" --targets "$work/$group.targets"
+	fi
+}
+
+# Every group is fingerprinted once, before the first run: the fingerprint the
+# capture states and the figure every later check compares against.
+for group in group1 group2 group3; do
+	fingerprint_group "$group" >"$work/$group.fingerprint" || {
+		echo "measure: the $group input sources cannot be fingerprinted" >&2
+		exit 1
+	}
+done
+
+# verify_group refuses the run when a group's sources differ from the fingerprint
+# taken before the first run, and names the phase it guards so the notice says
+# where the drift sits.
+verify_group() {
+	local group=$1 phase=$2 current
+	current=$(fingerprint_group "$group") || {
+		echo "measure: the $group sources cannot be re-fingerprinted $phase" >&2
+		exit 1
+	}
+	if [ "$current" != "$(<"$work/$group.fingerprint")" ]; then
+		echo "measure: the $group sources changed $phase; nothing was measured" >&2
+		exit 1
+	fi
+}
 
 # capture_group runs one command twice against fixed files and compares the two
 # runs, once per stream. A run that does not repeat has no measurement, so any
@@ -167,12 +224,14 @@ capture_group() {
 	local run status stream
 	mkdir -p "$destination"
 	for run in 1 2; do
+		verify_group "$group" "before run $run of $name"
 		if (cd "$cwd" && "$binary" "$@") >"$destination/$name.$run.stdout" 2>"$destination/$name.$run.stderr"; then
 			status=0
 		else
 			status=$?
 		fi
 		printf '%s\n' "$status" >"$destination/$name.$run.exit"
+		verify_group "$group" "after run $run of $name"
 	done
 	for stream in stdout stderr exit; do
 		cmp -s "$destination/$name.1.$stream" "$destination/$name.2.$stream" || {
@@ -202,9 +261,8 @@ for side in base candidate; do
 	destination="$capture/$hash"
 	mkdir -p "$destination"
 	for group in group1 group2 group3; do
-		group_targets "$group" >"$work/$group.targets"
 		targets=()
-		while IFS= read -r target; do
+		while IFS=$'\t' read -r _ target; do
 			targets+=("$target")
 		done <"$work/$group.targets"
 		if [ "$group" = group1 ]; then
@@ -218,6 +276,15 @@ for side in base candidate; do
 		capture_group "$work/bin-$side" "$cwd" "$destination/$group" "$group" explain "0" \
 			explain --package "${targets[@]}"
 	done
+done
+
+# Every group is fingerprinted once more after the last run, so no group is
+# carried into the report on the strength of its earlier checks alone. The
+# digests then travel with the capture: the reconciler reads one file per group
+# and states them in the report's provenance.
+for group in group1 group2 group3; do
+	verify_group "$group" "after the last run"
+	cp "$work/$group.fingerprint" "$capture/$group.sha256"
 done
 
 echo "measure: reconciling" >&2

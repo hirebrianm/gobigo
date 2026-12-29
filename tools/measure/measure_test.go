@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -93,7 +95,9 @@ func fixtureFiles() []checkreport.File {
 }
 
 // writeCapture lays one revision's evidence out for every group, so a test can
-// mutate one stream and leave the rest of the capture intact.
+// mutate one stream and leave the rest of the capture intact. The input
+// fingerprints are run-level, not per revision: one capture states one digest
+// per group no matter how many revisions it holds.
 func writeCapture(t *testing.T, root string, hashes []string, check, explain string, checkExit, explainExit string) {
 	t.Helper()
 	for _, hash := range hashes {
@@ -116,6 +120,19 @@ func writeCapture(t *testing.T, root string, hashes []string, check, explain str
 			}
 		}
 	}
+	for _, group := range corpusGroups {
+		if err := os.WriteFile(filepath.Join(root, group+".sha256"), []byte(fixtureDigest(group)+"\n"), 0o600); err != nil {
+			t.Fatalf("write %s.sha256: %v", group, err)
+		}
+	}
+}
+
+// fixtureDigest states a synthetic capture fingerprint the way the driver
+// states a real one: a lowercase SHA-256 hex digest keyed by the group it
+// names, so two groups never share a fixture digest.
+func fixtureDigest(group string) string {
+	sum := sha256.Sum256([]byte("fixture " + group))
+	return hex.EncodeToString(sum[:])
 }
 
 func captureRoot(t *testing.T) string {
@@ -373,8 +390,16 @@ func TestRenderIsDeterministicAndStatesEveryFigure(t *testing.T) {
 		"including those inside loops or branches at that depth",
 		"Bounded includes conditional results",
 		"A local bound proves no whole declaration",
-		"assumed unchanged",
+		"no digest pins their history",
 		"it fixes group1's targets only",
+		// The provenance names the bytes each group's runs read, and states
+		// group1's archived corpus apart from the current external sources.
+		fixtureDigest("group1"),
+		fixtureDigest("group2"),
+		fixtureDigest("group3"),
+		"over the archived corpus",
+		"over the current sources",
+		"cannot exclude a transient change",
 		"| all groups | net |",
 	} {
 		if !strings.Contains(first, want) {
@@ -672,11 +697,15 @@ func reconciled(root string) (document, error) {
 	if err := sameCorpus(base, candidate); err != nil {
 		return document{}, err
 	}
+	fingerprints, err := loadFingerprints(root)
+	if err != nil {
+		return document{}, err
+	}
 	return document{
 		settings: settings{
 			capture: root, base: baseHash, candidate: candidateHash, corpus: corpusHash,
 			goVersion: baselineGo, platform: baselinePlatform,
 		},
-		base: base, candidate: candidate,
+		base: base, candidate: candidate, fingerprints: fingerprints,
 	}, nil
 }
