@@ -474,12 +474,12 @@ func TestRenderStatesSimultaneousSwaps(t *testing.T) {
 	candidateExplain := strings.Replace(realisticExplain,
 		"  func Known, line 3: Θ(1)\n"+
 			"    the body performs only supported constant-time operations\n"+
-			"    statement, line 4:2: Θ(1)\n"+
-			"      return of supported scalar values\n"+
 			"    additional space: Θ(1) per invocation\n"+
 			"    output space: Θ(1) per invocation\n"+
 			"    space evidence:\n"+
 			"        a fixed logical call frame\n"+
+			"    statement, line 4:2: Θ(1)\n"+
+			"      return of supported scalar values\n"+
 			"  func Unknown, line 8: unknown\n"+
 			"    Unknown is not a supported constant-time function\n"+
 			"    statement, line 9:2: unknown\n",
@@ -596,7 +596,9 @@ func TestSameCorpusRefusesUnequalFileLists(t *testing.T) {
 				{Path: fileB, Selected: false, Imports: 1},
 				{Path: "/root/pkg/c.go", Selected: false, Imports: 0},
 			},
-			explain: realisticExplain,
+			// The third file supplied context and had nothing to state, so it is
+			// listed and silent: the run still names every file the report loaded.
+			explain: strings.Replace(realisticExplain, "  "+fileB+"\n", "  "+fileB+"\n  /root/pkg/c.go\n", 1),
 			want:    "list 2 and 3 file(s)",
 		},
 		{

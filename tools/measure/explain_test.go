@@ -2,26 +2,34 @@ package main
 
 import (
 	"maps"
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/hirebrianm/gobigo/internal/checkreport"
+	"github.com/hirebrianm/gobigo/internal/complexityqa"
+	"github.com/hirebrianm/gobigo/internal/report"
 )
 
 // The fixtures restate the shape the report actually prints: a model note, one
 // directory header per target, one section per selected file, storage rows and
 // statements at exactly four spaces, and a context file whose header wrapped.
+// The storage rows stand before the statements of the declaration they belong to,
+// which is the order the renderer prints them in.
 
 const (
 	fileA = "/root/pkg/a.go"
 	fileB = "/root/pkg/b.go"
 )
 
+// fileBLimitations is the limitations header of the context file, rendered the way
+// the report renders it. Its path is short, so the header fits the report's column
+// and stays on the one line it starts on.
+var fileBLimitations = report.WrapUnder("", report.Escape(fileB)+": "+limitationsLabel)
+
 // realisticExplain is one selected file with a proved declaration, an unsupported
 // one, a statement nested deeper than the depth this measurement counts, and a
-// context file whose limitations header wrapped onto its own line.
-const realisticExplain = `Note: Bounds are inclusive per call or execution. Active non-test files are type-checked
+// context file that names the limitation its evidence carries.
+var realisticExplain = `Note: Bounds are inclusive per call or execution. Active non-test files are type-checked
       together in each directory. Imports are not loaded.
 Package files in /root/pkg:
   /root/pkg/a.go
@@ -29,19 +37,18 @@ Package files in /root/pkg:
 ` + fileA + `
   func Known, line 3: Θ(1)
     the body performs only supported constant-time operations
-    statement, line 4:2: Θ(1)
-      return of supported scalar values
     additional space: Θ(1) per invocation
     output space: Θ(1) per invocation
     space evidence:
         a fixed logical call frame
+    statement, line 4:2: Θ(1)
+      return of supported scalar values
   func Unknown, line 8: unknown
     Unknown is not a supported constant-time function
     statement, line 9:2: unknown
       statement, line 9:9: unknown
         expression, line 9:12: Θ(1)
-` + fileB + `: analyzed with
-limitations:
+` + fileBLimitations + `
     imports were not loaded: fmt
 `
 
@@ -52,13 +59,21 @@ func listed() []checkreport.File {
 	}
 }
 
+// decoded is the check report the explain fixtures are read against. It carries
+// the same files and the same two evaluated declarations the fixture's section
+// states, so the report and the run describe one invocation and neither side is
+// hand-written where the tool itself could say it.
+func decoded(files ...checkreport.File) checkreport.Report {
+	if len(files) == 0 {
+		files = listed()
+	}
+	return checkreport.New(summarize([]complexityqa.Declaration{known(), unknown()}), true, files)
+}
+
 func TestParseExplainReadsRealisticRun(t *testing.T) {
-	run, err := parseExplain([]byte(realisticExplain), listed())
+	run, err := parseExplain([]byte(realisticExplain), decoded())
 	if err != nil {
 		t.Fatalf("parseExplain: %v", err)
-	}
-	if want := []string{fileA}; !slices.Equal(run.sections, want) {
-		t.Errorf("sections = %v, want %v", run.sections, want)
 	}
 	if len(run.decls) != 2 {
 		t.Errorf("declarations = %d, want 2", len(run.decls))
@@ -69,6 +84,14 @@ func TestParseExplainReadsRealisticRun(t *testing.T) {
 	}
 	if known.Identity != fileA+":3 func Known" {
 		t.Errorf("Known identity = %q", known.Identity)
+	}
+	// The verdict and the whole reported time are the check report's own, not the
+	// run's rendering of them.
+	if known.Verdict != "within" {
+		t.Errorf("Known verdict = %q, want the check report's own", known.Verdict)
+	}
+	if known.Time.Expression != "1" || known.Time.Certainty != "established" {
+		t.Errorf("Known time = %+v, want the check report's own", known.Time)
 	}
 	if len(known.Space) != 2 {
 		t.Errorf("Known space = %v, want two measures", known.Space)
@@ -89,6 +112,110 @@ func TestParseExplainReadsRealisticRun(t *testing.T) {
 	}
 }
 
+// wrapDir is a directory whose display path is long enough that the renderer's own
+// Wrap puts its "Package files in" header on more than one line, and spaced is a
+// file whose name is long enough and carries a space, so the line under it wraps
+// too. A path with no space never wraps, because the renderer never breaks a word.
+const (
+	wrapDir = "/root/packages/a-directory-whose-display-path-is-long-enough-to-wrap-the-header"
+	quiet   = wrapDir + "/quiet.go"
+	spaced  = wrapDir + "/a file whose name wraps.go"
+)
+
+// inventoryFiles is the package inventory the wrapped run describes: two packages,
+// each holding one selected file and one context file with imports. The first
+// selected file declares nothing and the second carries the fixture's two
+// declarations, and neither context file states a statement, because a context
+// file opens no section.
+func inventoryFiles() []checkreport.File {
+	return []checkreport.File{
+		{Path: quiet, Selected: true},
+		{Path: spaced, Selected: false, Imports: 1},
+		{Path: fileA, Selected: true},
+		{Path: fileB, Selected: false, Imports: 1},
+	}
+}
+
+// wrappedInventory states that run in the layout the renderer produces. report's
+// own Wrap decides where each header and each path breaks, so the fixture is the
+// shape the tool has to read and not a guess at it.
+func wrappedInventory() string {
+	var out strings.Builder
+	out.WriteString(notePrefix + " Bounds are inclusive per call or execution.\n")
+	out.WriteString(report.WrapUnder("", groupPrefix+wrapDir+":") + "\n")
+	out.WriteString(report.Wrap("  ", quiet) + "\n")
+	out.WriteString(report.Wrap("  ", spaced) + "\n")
+	out.WriteString(quiet + "\n")
+	out.WriteString("  no functions or methods declared\n")
+	out.WriteString(report.WrapUnder("", report.Escape(spaced)+": "+limitationsLabel) + "\n")
+	out.WriteString("    imports were not loaded: fmt\n")
+	out.WriteString(report.WrapUnder("", groupPrefix+"/root/pkg:") + "\n")
+	out.WriteString(report.Wrap("  ", fileA) + "\n")
+	out.WriteString(report.Wrap("  ", fileB) + "\n")
+	out.WriteString(fileA + "\n")
+	out.WriteString("  func Known, line 3: Θ(1)\n")
+	out.WriteString("  func Unknown, line 8: unknown\n")
+	out.WriteString(report.WrapUnder("", report.Escape(fileB)+": "+limitationsLabel) + "\n")
+	out.WriteString("    imports were not loaded: fmt\n")
+	return out.String()
+}
+
+// TestParseExplainReadsTheWholePackageInventory holds the run to the inventory it
+// has to read when a directory and a file name are long enough to wrap, and to a
+// limitations header of each package under that package's own section. The
+// declarations are read from the second package, so a section stays attached to the
+// file it was printed under and not to the package before it.
+func TestParseExplainReadsTheWholePackageInventory(t *testing.T) {
+	text := wrappedInventory()
+	// Both wraps really happened, or the fixture would prove nothing about them.
+	for _, want := range []string{"\n" + groupBreak + "\n", "\n  whose name wraps.go\n"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("the fixture does not wrap %q:\n%s", want, text)
+		}
+	}
+	run, err := parseExplain([]byte(text), decoded(inventoryFiles()...))
+	if err != nil {
+		t.Fatalf("parseExplain: %v", err)
+	}
+	if len(run.decls) != 2 {
+		t.Errorf("declarations = %d, want 2: %v", len(run.decls), sortedStrings(run.decls))
+	}
+	if _, ok := run.decls[declarationKey(fileA, "func Known", 3)]; !ok {
+		t.Error("the declaration of the second package is missing")
+	}
+	if len(run.stmts) != 0 {
+		t.Errorf("statements = %d, want none: %v", len(run.stmts), sortedStrings(run.stmts))
+	}
+}
+
+// TestParseExplainMatchesARawPathCarryingAControlCharacter holds a selected file
+// whose raw path carries a tab to the finding and statement its section states:
+// the run prints the escaped display path, and the rows must still be matched
+// against the report's own raw paths, or the section matches nothing it states.
+func TestParseExplainMatchesARawPathCarryingAControlCharacter(t *testing.T) {
+	tabbed := "/root/pkg/a\tb.go"
+	display := report.Escape(tabbed)
+	if display == tabbed {
+		t.Fatalf("the fixture path carries no control character: %q", display)
+	}
+	declaration := complexityqa.Declaration{File: tabbed, Name: "func Known", Line: 3, Bound: constantBound()}
+	text := "Package files in /root/pkg:\n  " + display + "\n" + display + "\n" +
+		"  func Known, line 3: Θ(1)\n" +
+		"    statement, line 4:2: Θ(1)\n"
+	run, err := parseExplain([]byte(text),
+		checkreport.New(summarize([]complexityqa.Declaration{declaration}), true,
+			[]checkreport.File{{Path: tabbed, Selected: true}}))
+	if err != nil {
+		t.Fatalf("parseExplain: %v", err)
+	}
+	if _, ok := run.decls[declarationKey(tabbed, "func Known", 3)]; !ok {
+		t.Errorf("declarations = %v, want one under the raw path", sortedStrings(run.decls))
+	}
+	if _, ok := run.stmts[statementKey(tabbed, 4, 2)]; !ok {
+		t.Errorf("statements = %v, want one under the raw path", sortedStrings(run.stmts))
+	}
+}
+
 func TestParseExplainRefusesUnreadableEvidence(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -97,9 +224,12 @@ func TestParseExplainRefusesUnreadableEvidence(t *testing.T) {
 		want  string
 	}{
 		{
-			name:  "a file the check run does not list",
+			name: "a file the check report does not list",
+			// Only the section's own line is replaced, so the package list still
+			// names the file the check report loaded and the section is the only
+			// thing the run cannot place.
 			files: listed(),
-			text:  strings.ReplaceAll(realisticExplain, fileA, "/root/pkg/other.go"),
+			text:  strings.Replace(realisticExplain, "\n"+fileA+"\n", "\n/root/pkg/other.go\n", 1),
 			want:  "neither a listed file nor a limitations header",
 		},
 		{
@@ -108,14 +238,14 @@ func TestParseExplainRefusesUnreadableEvidence(t *testing.T) {
 				{Path: fileA, Selected: true},
 				{Path: fileB, Selected: true},
 			},
-			text: realisticExplain,
+			text: strings.Replace(realisticExplain, fileBLimitations+"\n", "", 1),
 			want: "no section for 1 selected file",
 		},
 		{
 			name:  "a context file stated as a section",
 			files: listed(),
-			text:  strings.Replace(realisticExplain, fileB+": analyzed with\nlimitations:\n", fileB+"\n", 1),
-			want:  "which the check run lists as context only",
+			text:  strings.Replace(realisticExplain, fileBLimitations+"\n", fileB+"\n", 1),
+			want:  "which the check report lists as context only",
 		},
 		{
 			name:  "a repeated section",
@@ -181,7 +311,7 @@ func TestParseExplainRefusesUnreadableEvidence(t *testing.T) {
 		},
 		{
 			name:  "a storage row with no declaration above it",
-			files: listed(),
+			files: []checkreport.File{{Path: fileA, Selected: true}},
 			text:  "Package files in /root/pkg:\n  " + fileA + "\n" + fileA + "\n    additional space: Θ(1) per invocation\n",
 			want:  "no declaration above it",
 		},
@@ -237,15 +367,178 @@ func TestParseExplainRefusesUnreadableEvidence(t *testing.T) {
 			want:  "sits outside every selected section",
 		},
 		{
-			name:  "a limitations header for a file the check run does not list",
+			name: "a limitations header for a file the check report does not list",
+			// The package list still agrees with the report, and the file the file it
+			// belongs to is silent instead, so the header is the only thing that
+			// cannot be placed.
 			files: listed(),
-			text:  strings.Replace(realisticExplain, fileB+": analyzed with", "/root/pkg/other.go: analyzed with", 1),
-			want:  "states limitations for",
+			text:  strings.Replace(realisticExplain, fileBLimitations, "/root/pkg/other.go: "+limitationsLabel, 1),
+			want:  "neither a listed file nor a limitations header",
 		},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
-			_, err := parseExplain([]byte(testCase.text), testCase.files)
+			_, err := parseExplain([]byte(testCase.text), decoded(testCase.files...))
+			if err == nil {
+				t.Fatalf("parseExplain accepted input it should refuse, want a mention of %q", testCase.want)
+			}
+			if !strings.Contains(err.Error(), testCase.want) {
+				t.Errorf("parseExplain = %v, want a mention of %q", err, testCase.want)
+			}
+		})
+	}
+}
+
+// TestParseExplainRefusesAPackageInventoryTheReportDoesNotCarry holds the run's
+// package inventory to the file list the check report states. Every case here
+// leaves every selected section intact and every bound in agreement, so a run
+// that read only the sections would accept all of them.
+func TestParseExplainRefusesAPackageInventoryTheReportDoesNotCarry(t *testing.T) {
+	cases := []struct {
+		name  string
+		files []checkreport.File
+		text  string
+		want  string
+	}{
+		{
+			name: "a context file dropped from the package list",
+			// The context file contributes no section and no result, so dropping it
+			// from the list is invisible to a run that reads sections alone.
+			files: listed(),
+			text:  strings.Replace(realisticExplain, "  "+fileB+"\n", "", 1),
+			want:  "ends before the 2 file(s)",
+		},
+		{
+			name:  "a package stated under the wrong directory",
+			files: listed(),
+			text:  strings.Replace(realisticExplain, "Package files in /root/pkg:", "Package files in /root/other:", 1),
+			want:  "which is not the directory",
+		},
+		{
+			name:  "a file stated under the wrong member of its package",
+			files: listed(),
+			text:  strings.Replace(realisticExplain, "  "+fileB+"\n", "  /root/pkg/c.go\n", 1),
+			want:  "at position 2 of",
+		},
+		{
+			name:  "a path stated twice in one package",
+			files: listed(),
+			text:  strings.Replace(realisticExplain, "  "+fileB+"\n", "  "+fileB+"\n  "+fileB+"\n", 1),
+			want:  "beyond the files the check report lists there",
+		},
+		{
+			name:  "a member no package carries",
+			files: listed(),
+			text:  strings.Replace(realisticExplain, "  "+fileB+"\n", "  "+fileB+"\n  /root/pkg/c.go\n", 1),
+			want:  "beyond the files the check report lists there",
+		},
+		{
+			name:  "a package the check report lists no file for",
+			files: listed(),
+			text:  realisticExplain + "Package files in /root/other:\n  /root/other/c.go\n",
+			want:  "a package beyond the 2 file(s)",
+		},
+		{
+			name:  "a directory header flattened onto the line it wrapped from",
+			files: inventoryFiles(),
+			text: strings.Replace(wrappedInventory(),
+				report.WrapUnder("", groupPrefix+wrapDir+":")+"\n", groupPrefix+wrapDir+":\n", 1),
+			want: "which is not the directory",
+		},
+		{
+			name:  "a wrapped file path flattened onto one line",
+			files: inventoryFiles(),
+			text: strings.Replace(wrappedInventory(),
+				report.Wrap("  ", spaced)+"\n", "  "+spaced+"\n", 1),
+			want: "ends before the 2 file(s)",
+		},
+		{
+			name: "a file no package states",
+			// The two files live in different directories, so dropping the second
+			// package leaves the report stating a file the run never listed.
+			files: []checkreport.File{
+				{Path: fileA, Selected: true},
+				{Path: "/root/other/b.go", Selected: false, Imports: 1},
+			},
+			text: "Package files in /root/pkg:\n  " + fileA + "\n" + fileA + `
+  func Known, line 3: Θ(1)
+  func Unknown, line 8: unknown
+`,
+			want: "the check report does not state in any package",
+		},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			_, err := parseExplain([]byte(testCase.text), decoded(testCase.files...))
+			if err == nil {
+				t.Fatalf("parseExplain accepted input it should refuse, want a mention of %q", testCase.want)
+			}
+			if !strings.Contains(err.Error(), testCase.want) {
+				t.Errorf("parseExplain = %v, want a mention of %q", err, testCase.want)
+			}
+		})
+	}
+}
+
+// TestParseExplainRefusesAHeaderOutsideItsPackage holds a section and a
+// limitations header to the package that loaded their file. A header the report
+// lists and that agrees in every other respect is still refused when it sits under
+// another directory, before any package header, or twice.
+func TestParseExplainRefusesAHeaderOutsideItsPackage(t *testing.T) {
+	spacedHeader := report.WrapUnder("", report.Escape(spaced)+": "+limitationsLabel) + "\n" +
+		"    imports were not loaded: fmt\n"
+	fileBHeader := report.WrapUnder("", report.Escape(fileB)+": "+limitationsLabel) + "\n" +
+		"    imports were not loaded: fmt\n"
+	firstGroup := report.WrapUnder("", groupPrefix+wrapDir+":") + "\n"
+	cases := []struct {
+		name  string
+		files []checkreport.File
+		text  string
+		want  string
+	}{
+		{
+			name:  "a section under a package that does not load it",
+			files: inventoryFiles(),
+			// The file is one the report lists and the run opens its section for,
+			// but the package then active loaded no such file.
+			text: strings.Replace(wrappedInventory(),
+				"\n"+quiet+"\n  no functions or methods declared\n",
+				"\n"+quiet+"\n  no functions or methods declared\n"+fileA+"\n", 1),
+			want: "does not load",
+		},
+		{
+			name:  "a section before any package header",
+			files: listed(),
+			text: strings.Replace(realisticExplain,
+				"Package files in /root/pkg:\n  "+fileA+"\n  "+fileB+"\n", "", 1),
+			want: "before it states any package",
+		},
+		{
+			name:  "a limitations header before any package header",
+			files: inventoryFiles(),
+			text:  strings.Replace(wrappedInventory(), firstGroup, spacedHeader+firstGroup, 1),
+			want:  "before it states any package",
+		},
+		{
+			name:  "a limitations header under a package that does not load it",
+			files: inventoryFiles(),
+			// The header states a file of the second package while the first is
+			// active, so no context file of that package renders it.
+			text: strings.Replace(wrappedInventory(),
+				"\n"+quiet+"\n  no functions or methods declared\n",
+				"\n"+quiet+"\n  no functions or methods declared\n"+fileBHeader, 1),
+			want: "neither a listed file nor a limitations header",
+		},
+		{
+			name:  "a limitations header stated twice",
+			files: inventoryFiles(),
+			text:  strings.Replace(wrappedInventory(), spacedHeader, spacedHeader+spacedHeader, 1),
+			want:  "more than once",
+		},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			_, err := parseExplain([]byte(testCase.text), decoded(testCase.files...))
 			if err == nil {
 				t.Fatalf("parseExplain accepted input it should refuse, want a mention of %q", testCase.want)
 			}

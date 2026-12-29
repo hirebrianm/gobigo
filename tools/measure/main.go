@@ -221,7 +221,9 @@ func load(root, hash string) ([]evidence, error) {
 		if err != nil {
 			return nil, err
 		}
-		parsed, err := parseExplain(explainStdout, report.Files)
+		// The decoded report above is the only source of identity, so the explain
+		// output is read against it here and nothing is compared afterwards.
+		parsed, err := parseExplain(explainStdout, report)
 		if err != nil {
 			return nil, err
 		}
@@ -232,9 +234,6 @@ func load(root, hash string) ([]evidence, error) {
 			// group's.
 			return nil, fmt.Errorf("%s: the explain run reports no statement, so it measured no statement of the group",
 				group)
-		}
-		if err := crossCheck(report, parsed); err != nil {
-			return nil, err
 		}
 		found = append(found, evidence{
 			checkExit: checkExit, explainExit: explainExit,
