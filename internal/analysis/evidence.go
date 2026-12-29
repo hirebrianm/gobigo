@@ -487,6 +487,18 @@ func (ev *evidence) resolved(expr ast.Expr) bool {
 	return expr != nil && ev.types[expr].Type != nil
 }
 
+// valueEstablished reports whether the checker recorded one expression as a value
+// of an established type.
+//
+// A type name written where a value belongs is not one: the checker still records
+// the type the name denotes, so the recovered type alone does not say the source
+// evaluated to it. Reading such a record as an operand would claim a value the
+// program never has.
+func (ev *evidence) valueEstablished(expr ast.Expr) bool {
+	recorded, ok := ev.types[expr]
+	return ok && recorded.Type != nil && recorded.IsValue()
+}
+
 // object returns the object an identifier denotes, preferring its definition.
 func (ev *evidence) object(ident *ast.Ident) types.Object {
 	if object := ev.defs[ident]; object != nil {

@@ -175,6 +175,65 @@ early exits and branches all fall outside this rule. The exception reaches
 neither nested ranges nor fixed-count bodies, nor statements around the loop,
 and it never licenses an index outside this loop.
 
+### The cost of one control transfer
+
+A direct, unlabeled `break` or `continue` whose nearest target the rules can name
+reports **Θ(1)** per execution on its own statement. Save this example as
+`first.go` and run `gobigo explain first.go`.
+
+```go
+package demo
+
+// First returns the index of want in xs, or -1 when it is absent.
+func First(xs []int, want int) int {
+    found := -1
+    for i := 0; i < len(xs); i++ {
+        if xs[i] == want {
+            found = i
+            break
+        }
+    }
+    return found
+}
+```
+
+`First` stays unknown, and so does the loop, while the `break` takes Θ(1): the
+transfer is one jump to a point the source fixes — the statement after the loop
+for a `break`, the loop's continuation point for a `continue`. The claim covers
+the jump alone. It performs no loop post, condition or iteration step of its own
+and does none of the work the loop skips; what the loop runs after the transfer
+is a question about the loop, which this says nothing about. Nor does it say
+anything about how often the statement is reached, loop termination, bounds or
+safety, deferred work, storage or the declaration around it.
+
+The target is the nearest enclosing statement of the right kind, resolved through
+the syntax tree and stopping at the enclosing function or closure. A `break`
+targets the nearest `for`, range, `switch`, type `switch` or `select`, and a
+`break` that stops at one of the last three stays unknown. A `continue` reaches
+past a `switch` and a `select` to the nearest `for` or range. A range is admitted
+only when the checker resolved its expression to a slice, an array or a pointer
+to one, a string, a map, a receive-capable channel or an integer. A range over a
+function is refused, because leaving an iterator can resume work and run its
+cleanup, and a range over a type parameter, an invalid type or one this selection
+did not resolve is refused too — a rejected nearest target is never skipped in
+favour of an outer loop.
+
+A shape the checker recovered is not by itself a shape the language accepts. The
+range expression must be a value, not a type name written where a value belongs,
+and neither its own header nor its own name may carry a checker problem. The
+header is every token the statement writes before its body, so a problem on the
+`:=` of `for _ := range xs` refuses the transfer even though `xs` still reads as
+a slice. The name is read on the type the source wrote rather than on what
+unaliasing leaves, so an operand declared twice keeps the shape of its first
+declaration and is still refused. A send-only channel, one iteration variable too
+many and a name declared twice each keep a usable recovered type while the
+compiler rejects the loop.
+
+Labels are outside the rule: a labeled `break` or `continue` transfers to a
+statement this analysis does not resolve, and `goto` and `fallthrough` are not
+transfers it reads at all. A transfer the checker reported a problem in stays
+unknown as well, including one outside any loop.
+
 ## Fixed and input-dependent counts
 
 ### Fixed-count loops

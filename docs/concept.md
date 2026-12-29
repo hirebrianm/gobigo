@@ -1376,6 +1376,60 @@ its `SumInts` helper is an indexed loop the rules bound only as a conditional
 needs an established traversal in the helper. Insert, repeated refresh and byte-exact
 strip round-tripped on the multiline fixture. The goal is met, so M22 is complete.
 
+#### M23 — The cost of one control transfer
+
+- [x] Extend the failed statement fallback beside the empty struct return to one direct
+  unlabeled `break` or `continue` whose nearest target is an ordinary `for` statement
+  or a range the checker resolved to a built-in type, so the transfer states **Θ(1)**
+  per execution on its own. Record the scope, the measured goal and the exclusions
+  here first.
+- [ ] Repeat the pinned measurements, confirm the goal below and check the closing
+  numbers off here.
+
+**Before changing the rule.** The gap is a text screen of the pinned group 1 to 3
+reports at M22 `230e581`: 2,351, 910 and 1,369 bounded four-space statement headers,
+against unknown four-space statement headers whose source line reads `break` or
+`continue` and nothing else. Joining those headers to the source at their own line and
+column, 132, 32 and 59 headers read `continue` and 13, 30 and 33 read `break`: 299
+candidates in all. These are text matches only. The screen excludes trailing comments
+and does not resolve targets. For example, Go 1.27.4 `src/bytes/bytes.go` has an
+unbounded `break` at line 45 in `explode` and a `continue` at line 259 in `IndexAny`.
+
+The goal, set before any rule change, is at least 130 newly bounded statement headers
+across pinned groups 1 to 3, with gains in at least two of the three groups, over the
+recorded M22 counts of 2,351, 910 and 1,369, and with no statement, declaration or
+storage record lost, no bound value changed and no whole declaration changing verdict
+in any group. The held-out group 4 is not used.
+
+**Compatibility limits.** The extension adds established time claims for one statement
+shape and nothing else. It writes no memo entry and changes no composition, no control
+flow, no whole-declaration rule, no budget policy, no CLI contract, no report schema
+and no mode. Only one direct `break` or `continue` with no label qualifies, whose
+nearest enclosing statement of the right kind is an ordinary `for`, or a range the
+checker resolved to a slice, an array, a pointer to an array, a string, a map, a
+receive-capable channel or an integer. Go itself picks the target: a `break` stops at
+the nearest `for`, range, `switch`, type `switch` or `select`, and the last three stay
+unknown; a `continue` reaches past a `switch` and a `select`. The walk stops at the
+innermost enclosing function or closure, and a range that fails the built-in check is
+refused rather than skipped in favour of an outer loop. A range over a function is
+refused because leaving an iterator can resume work and run its own cleanup. A shape
+the checker recovered is not by itself one the language accepts, so the range
+expression must be a value rather than a type name written where a value belongs, and
+neither its header nor its own name may carry a checker problem. The header is every
+token the statement writes before its body, so a problem on its `:=` refuses the
+transfer too, and the name is read on the type the source wrote rather than on what
+unaliasing leaves, so a duplicate alias keeps its first declaration's shape and is
+still refused. A send-only channel, one iteration variable too many and a name
+declared twice each stay unknown. Labeled transfers, `goto`, `fallthrough`, a range
+over a type parameter, an invalid type and one this selection did not resolve, and a
+transfer the checker reported a problem in each stay unknown, including a transfer
+outside any loop. The bound covers the transfer alone: it performs no loop post,
+condition or iteration step of its own, runs no iterator work and does none of the
+work the loop skips, and says nothing about what the loop runs after the transfer. It
+also claims nothing about how often the statement is reached, the cost of the enclosing
+declaration, loop termination, bounds or safety, deferred work, storage, allocation or
+the caller. A statement bound never promotes the loop or the declaration it sits in.
+
 ### Release decision
 
 The owner can request a candidate review when the evidence supports a useful first

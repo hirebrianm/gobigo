@@ -77,11 +77,13 @@ func checkSkipSearchStatementCounts(t *testing.T, testCase skipSearchCase) {
 		}
 	}
 	// continue skips each non-match: at most m when the key is absent, zero when
-	// the input is empty.
+	// the input is empty. Its own time is the transfer's Θ(1) — the jump to the
+	// enclosing loop's continuation point costs nothing the scan's counts do not
+	// already carry — while the assumption belongs to the cumulative record.
 	cont := commentsAbove(t, published, "continue")
 	for _, want := range []string{
 		"Executions: 0 to m (per execution)", "Cumulative time: O(m) (conditional)",
-		"Time: unknown", "Assumptions:",
+		"Time: Θ(1)", "Assumptions:",
 	} {
 		if !strings.Contains(cont, want) {
 			t.Errorf("continue annotation missing %q; got:\n%s", want, cont)
