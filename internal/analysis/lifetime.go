@@ -75,7 +75,16 @@ func (a *analyzer) lifetimeBody(body *ast.BlockStmt, accumulator, values *types.
 	if !ok || destination == accumulator || destination == values {
 		return false
 	}
-	addAssign, ok := body.List[1].(*ast.AssignStmt)
+	return a.accumulatorTakesCopy(body.List[1], accumulator, destination, values)
+}
+
+// accumulatorTakesCopy reports whether one statement is the single statement both
+// copying rules accept: the accumulator's own object taking the integer result of
+// one built-in copy that writes into destination and reads from source, with
+// neither side spelled with an ellipsis. Which statement carries it and how the
+// destination was bound are the caller's questions.
+func (a *analyzer) accumulatorTakesCopy(statement ast.Stmt, accumulator, destination, values *types.Var) bool {
+	addAssign, ok := statement.(*ast.AssignStmt)
 	if !ok || addAssign.Tok != token.ADD_ASSIGN || len(addAssign.Lhs) != 1 || len(addAssign.Rhs) != 1 {
 		return false
 	}
@@ -169,6 +178,169 @@ func lifetimeAllocationEvidence(outer, inner Dimension) []string {
 	}
 }
 
+// scratchBufferSpace recognizes the lifetime pattern's sibling in which the
+// throwaway buffer is bound once ahead of the loop instead of inside it:
+//
+//	func Reuse(rounds, values []int) int {
+//	    total := 0
+//	    tmp := make([]int, len(values))
+//	    for range rounds {
+//	        total += copy(tmp, values)
+//	    }
+//	    return total
+//	}
+//
+// Every pass writes into that one buffer, so the peak is one buffer whatever the
+// iteration count is and the whole invocation allocates it once. The two parameters
+// keep the roles, types and either spelling order the lifetime rule reads, and no
+// time claim is added here.
+func (a *analyzer) scratchBufferSpace(declaration *ast.FuncDecl) (*Space, bool) {
+	if declaration.Recv != nil || declaration.Type.TypeParams != nil {
+		return nil, false
+	}
+	if a.declarationHasProblems(declaration) {
+		return nil, false
+	}
+	if !a.resultIsPlainInt(declaration) {
+		return nil, false
+	}
+	body := declaration.Body
+	if body == nil || len(body.List) != 4 {
+		return nil, false
+	}
+	loop, ok := body.List[2].(*ast.RangeStmt)
+	if !ok {
+		return nil, false
+	}
+	rounds, values, ok := a.loopRoleParameters(declaration, loop)
+	if !ok {
+		return nil, false
+	}
+	accumulator, ok := a.zeroedPrelude(body.List[0], declaration, loop)
+	if !ok {
+		return nil, false
+	}
+	// The buffer is the fresh local ahead of the loop, and it may be neither
+	// parameter: the inputs may share backing with each other, but the scratch has
+	// to be storage of its own.
+	destination, ok := a.freshIntSliceBinding(body.List[1], values)
+	if !ok || destination == rounds || destination == values {
+		return nil, false
+	}
+	if !a.scratchBufferBody(loop.Body, accumulator, destination, values) {
+		return nil, false
+	}
+	if !a.returnsAccumulator(body.List[3], accumulator) {
+		return nil, false
+	}
+	// Only the buffer's own length enters the record. The iteration count changes
+	// how often the same buffer is written and nothing about how much storage the
+	// invocation holds, so it states no size of its own. The count of backing
+	// elements is the slice clone proof's own measure: one make over this size,
+	// counted once per invocation.
+	dimension := cloneDimension(values.Name())
+	allocation := cloneAllocationMeasure(dimension)
+	return &Space{
+		Additional:           scratchBufferWorking(dimension),
+		Output:               lifetimeOutputMeasure(),
+		CumulativeAllocation: &allocation,
+		Total:                nil,
+		Scope:                SpaceScope,
+		Evidence:             scratchBufferEvidence(dimension),
+	}, true
+}
+
+// scratchBufferBody requires the loop's whole body to be the one statement that adds
+// that copy's result into the accumulator. Nothing else in the declaration names the
+// buffer, so no reference to it escapes the statement and no second buffer or rebind
+// can appear.
+func (a *analyzer) scratchBufferBody(body *ast.BlockStmt, accumulator *types.Var,
+	destination, values *types.Var) bool {
+	if body == nil || len(body.List) != 1 {
+		return false
+	}
+	return a.accumulatorTakesCopy(body.List[0], accumulator, destination, values)
+}
+
+// scratchBufferEvidence names the facts the reused buffer record rests on: the one
+// allocation ahead of the loop, the reason no pass adds storage, and the two ways
+// the loop can hold no passes at all, which the statement order tells apart. The
+// make runs before the range, so an empty ranged parameter still costs the whole
+// buffer while an empty buffer allocates nothing.
+func scratchBufferEvidence(dimension Dimension) []string {
+	return []string{
+		"make allocates one buffer of " + dimension.Symbol + " elements before the loop, and every entry into " +
+			"the loop copies into that same buffer",
+		"the body's only reference to that buffer is as the destination of the built-in copy, and the " +
+			"accumulator takes only that copy's integer result",
+		"the peak is the frame plus that one buffer whatever the iteration count is, and the invocation " +
+			"allocates the buffer once",
+		"the make runs before the range, so a zero iteration count still allocates the whole buffer",
+		"an empty buffer leaves the fixed frame and the one returned integer, and allocates no logical elements",
+	}
+}
+
+// scratchBufferWorking builds the reused buffer proof's peak additional space: the
+// constant frame plus the one buffer the iterations write into, Θ(1 + symbol) over
+// the buffer's own length. That length is the whole of the size, so an empty or a
+// nonempty ranged parameter states the same bound.
+func scratchBufferWorking(dimension Dimension) Bound {
+	return Bound{
+		Kind:       Theta,
+		Expression: linearExpression(dimension.Symbol),
+		Growth:     GrowthLinear,
+		Dimension:  dimension,
+		Certainty:  CertaintyConditional,
+		Evidence: []string{
+			"one buffer of " + dimension.Symbol + " elements is in reach for the whole invocation, so the peak " +
+				"counts it once however many passes write into it",
+			"the leading 1 covers the fixed logical call frame and the fixed-width locals",
+		},
+		Assumptions: sliceAssumptions(),
+	}
+}
+
+// scratchBufferSupported validates the reused buffer record as one complete proof:
+// a conditional working measure and the cumulative allocation both stated over the
+// one collision-safe size of the buffer, a constant conditional output measure, all
+// conditional on the shared assumptions, and no total.
+func (s Space) scratchBufferSupported() bool {
+	if s.Total != nil || s.CumulativeAllocation == nil {
+		return false
+	}
+	dimension := s.Additional.Dimension
+	if !provedSizeName(dimension.Name) || !provedSize(dimension) {
+		return false
+	}
+	// Working and allocation are checked against the one size, so a record whose
+	// two growing measures name different sizes is refused.
+	if !provedScratchWorking(s.Additional, dimension) {
+		return false
+	}
+	return conditionalStorageConstant(s.Output, sliceAssumptions()) &&
+		conditionalElements(*s.CumulativeAllocation, dimension, sliceAssumptions())
+}
+
+// provedScratchWorking reports whether one measure is the reused buffer proof's
+// peak over the very size the record names: a tight Θ(1 + symbol) in the setup
+// class, in that size and no second one, conditional on exactly the shared
+// assumptions in their stated order, and carrying evidence of its own.
+func provedScratchWorking(measure Bound, want Dimension) bool {
+	if measure.Kind != Theta || measure.Growth != GrowthLinear {
+		return false
+	}
+	if measure.Expression != linearExpression(want.Symbol) || measure.Dimension != want {
+		return false
+	}
+	if !noSize(measure.InnerDimension) {
+		return false
+	}
+	if measure.Certainty != CertaintyConditional || !slices.Equal(measure.Assumptions, sliceAssumptions()) {
+		return false
+	}
+	return hasEvidence(measure.Evidence) && measure.Supported()
+}
+
 // lifetimeSupported validates the allocation lifetime record as one complete
 // proof: a conditional buffer working measure, a constant output measure, and a
 // product allocation measure, all conditional on the same two assumptions, over
@@ -229,16 +401,16 @@ func lifetimeBound(measure Bound, growth Growth, expression string, outer, inner
 // order restate the sizes in letters the proof never assigned, so a record that
 // forges both definitions and both expressions coherently would otherwise pass.
 func provedLifetimePair(outer, inner Dimension) bool {
-	if !provedLifetimeName(outer.Name) || !provedLifetimeName(inner.Name) || outer.Name == inner.Name {
+	if !provedSizeName(outer.Name) || !provedSizeName(inner.Name) || outer.Name == inner.Name {
 		return false
 	}
 	want := NestedSymbols(outer.Name, inner.Name)
 	return provedLifetimeSize(outer, want[0]) && provedLifetimeSize(inner, want[1])
 }
 
-// provedLifetimeName reports whether a dimension's parameter name is one the
-// lifetime proof may state a size in: a real identifier and not the blank.
-func provedLifetimeName(name string) bool {
+// provedSizeName reports whether a dimension's parameter name is one a storage
+// proof may state a size in: a real identifier and not the blank.
+func provedSizeName(name string) bool {
 	return token.IsIdentifier(name) && name != "_"
 }
 

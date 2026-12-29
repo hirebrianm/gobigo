@@ -21,7 +21,7 @@ const (
 // Space records logical storage over one invocation. Each proof separates
 // working storage from output. Only the slice sum and the guarded count include
 // total storage.
-// The slice clone and temporary buffer proofs count cumulative allocation.
+// The slice clone, temporary buffer and reused buffer proofs count cumulative allocation.
 // Only a direct recursion states a stack measure.
 // Missing measures are unknown.
 type Space struct {
@@ -55,7 +55,9 @@ func (s *Space) ConditionalMeasure() *Bound {
 		return nil
 	}
 	if s.CumulativeAllocation != nil {
-		if s.Additional.Growth == GrowthConditionalBuffer {
+		// The lifetime and reused buffer proofs state their size in the working
+		// measure; the clone and append clone proofs state theirs in the output.
+		if s.Additional.Growth == GrowthConditionalBuffer || s.Additional.Growth == GrowthLinear {
 			return &s.Additional
 		}
 		return &s.Output
@@ -78,7 +80,8 @@ func (s Space) Supported() bool {
 		return s.recursionSupported()
 	}
 	if s.CumulativeAllocation != nil {
-		return s.lifetimeSupported() || s.cloneSupported() || s.appendCloneSupported()
+		return s.lifetimeSupported() || s.scratchBufferSupported() || s.cloneSupported() ||
+			s.appendCloneSupported()
 	}
 	return s.scalarOrSumSupported() || s.mapSupported()
 }
@@ -282,6 +285,9 @@ func (a *analyzer) spaceFacts(declaration *ast.FuncDecl) *Space {
 		return space
 	}
 	if space, ok := a.lifetimeSpace(declaration); ok {
+		return space
+	}
+	if space, ok := a.scratchBufferSpace(declaration); ok {
 		return space
 	}
 	if space, ok := a.fieldGetterSpace(declaration); ok {

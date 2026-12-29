@@ -711,6 +711,408 @@ func TestLifetimeConditionalMeasureSelectsWorking(t *testing.T) {
 	}
 }
 
+// TestScratchBufferProvesReuse covers the record for the buffer bound once ahead of
+// the loop, which every entry writes into again instead of binding a fresh one. Each
+// case is a valid shape: the accumulator may be zeroed either way, the pair may be
+// spelled in either order, and the size takes the canonical letter the copied
+// parameter's own name yields to. Every one reports the three conditional measures
+// over one size, and no case adds a time claim.
+func TestScratchBufferProvesReuse(t *testing.T) {
+	tests := []struct {
+		name     string
+		declName string
+		decl     string
+		size     analysis.Dimension
+	}{
+		{
+			name:     "canonical",
+			declName: "Reuse",
+			decl:     "func Reuse(rounds, values []int) int { total := 0; tmp := make([]int, len(values)); for range rounds { total += copy(tmp, values) }; return total }",
+			size:     analysis.Dimension{Name: "values", Symbol: "n", Definition: "n = len(values)"},
+		},
+		{
+			name:     "bare var accumulator",
+			declName: "Reuse",
+			decl:     "func Reuse(rounds, values []int) int { var total int; tmp := make([]int, len(values)); for range rounds { total += copy(tmp, values) }; return total }",
+			size:     analysis.Dimension{Name: "values", Symbol: "n", Definition: "n = len(values)"},
+		},
+		{
+			name:     "the pair takes the roles in the other order",
+			declName: "Reuse",
+			decl:     "func Reuse(rounds, values []int) int { total := 0; tmp := make([]int, len(rounds)); for range values { total += copy(tmp, rounds) }; return total }",
+			size:     analysis.Dimension{Name: "rounds", Symbol: "n", Definition: "n = len(rounds)"},
+		},
+		{
+			name:     "copied parameter first and ranged one boolean",
+			declName: "Reuse",
+			decl:     "func Reuse(values []int, rounds []bool) int { total := 0; tmp := make([]int, len(values)); for range rounds { total += copy(tmp, values) }; return total }",
+			size:     analysis.Dimension{Name: "values", Symbol: "n", Definition: "n = len(values)"},
+		},
+		{
+			name:     "the copied parameter owns n",
+			declName: "Reuse",
+			decl:     "func Reuse(rounds, n []int) int { total := 0; tmp := make([]int, len(n)); for range rounds { total += copy(tmp, n) }; return total }",
+			size:     analysis.Dimension{Name: "n", Symbol: "m", Definition: "m = len(n)"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, "package demo\n\n"+tt.decl)
+			if report.IllTyped {
+				t.Fatalf("invalid fixture: %v", report.TypeErrors)
+			}
+			result := declarationOf(t, report, tt.declName)
+			if result.Time.Supported() {
+				t.Errorf("the rule states a time bound: %s", describeBound(result))
+			}
+			space := result.Space
+			if space == nil {
+				t.Fatalf("the declaration states no space:\n%s", dumpResults(report))
+			}
+			if !space.Supported() {
+				t.Error("the space record is not supported")
+			}
+			if space.Additional.Kind != analysis.Theta || space.Additional.Expression != "1 + "+tt.size.Symbol {
+				t.Errorf("working measure = %s(%s), want Θ(1 + %s)",
+					space.Additional.Kind, space.Additional.Expression, tt.size.Symbol)
+			}
+			if space.Additional.Growth != analysis.GrowthLinear {
+				t.Errorf("working growth = %v, want linear", space.Additional.Growth)
+			}
+			if space.Additional.Dimension != tt.size {
+				t.Errorf("working dimension = %+v, want %+v", space.Additional.Dimension, tt.size)
+			}
+			if space.Additional.InnerDimension != (analysis.Dimension{}) {
+				t.Errorf("working measure carries a second size: %+v", space.Additional.InnerDimension)
+			}
+			if space.Additional.Certainty != analysis.CertaintyConditional {
+				t.Errorf("working certainty = %v, want conditional", space.Additional.Certainty)
+			}
+			wantLifetimeAssumptions(t, "working", space.Additional.Assumptions)
+			wantLifetimeEvidence(t, "working", space.Additional.Evidence, tt.size.Symbol)
+			if space.Output.Growth != analysis.GrowthConstant || space.Output.Expression != "1" {
+				t.Errorf("output measure = %s(%s), want Θ(1)", space.Output.Kind, space.Output.Expression)
+			}
+			if space.Output.Certainty != analysis.CertaintyConditional {
+				t.Errorf("output certainty = %v, want conditional", space.Output.Certainty)
+			}
+			wantLifetimeAssumptions(t, "output", space.Output.Assumptions)
+			if space.CumulativeAllocation == nil {
+				t.Fatal("the declaration states no cumulative allocation")
+			}
+			allocation := *space.CumulativeAllocation
+			if allocation.Growth != analysis.GrowthLinearElements || allocation.Expression != tt.size.Symbol {
+				t.Errorf("cumulative measure = %s(%s), want Θ(%s) in the element class",
+					allocation.Kind, allocation.Expression, tt.size.Symbol)
+			}
+			if allocation.Dimension != tt.size {
+				t.Errorf("cumulative dimension = %+v, want %+v", allocation.Dimension, tt.size)
+			}
+			if allocation.InnerDimension != (analysis.Dimension{}) {
+				t.Errorf("cumulative measure carries a second size: %+v", allocation.InnerDimension)
+			}
+			if allocation.Certainty != analysis.CertaintyConditional {
+				t.Errorf("cumulative certainty = %v, want conditional", allocation.Certainty)
+			}
+			wantLifetimeAssumptions(t, "cumulative allocation", allocation.Assumptions)
+			wantLifetimeEvidence(t, "cumulative allocation", allocation.Evidence, tt.size.Symbol)
+			if space.Total != nil {
+				t.Error("the record states total space, want none")
+			}
+			if space.Stack != nil {
+				t.Error("the record states stack space, want none")
+			}
+			if space.Scope != analysis.SpaceScope {
+				t.Errorf("scope = %q, want %q", space.Scope, analysis.SpaceScope)
+			}
+			wantLifetimeEvidence(t, "space", space.Evidence, tt.size.Symbol)
+			// The working measure is the one carrying the size, so it is the one
+			// every consumer reads the size and the conditions from.
+			if measure := space.ConditionalMeasure(); measure != &space.Additional {
+				t.Error("ConditionalMeasure does not select the working bound")
+			}
+		})
+	}
+}
+
+// TestScratchBufferEvidenceSeparatesTheTwoEmptyCases checks the two clauses this
+// record states about a loop that runs no passes, which the statement order tells
+// apart.
+//
+// Reasoning: the make runs before the range, so a zero iteration count still costs
+// the whole buffer and only an empty buffer leaves the constant frame with no
+// logical elements allocated. One clause covering both cases would grant the
+// constant frame to a call that ran no passes but still allocated the full buffer,
+// so each case is asserted on its own.
+func TestScratchBufferEvidenceSeparatesTheTwoEmptyCases(t *testing.T) {
+	const source = `package demo
+
+func Reuse(rounds, values []int) int {
+	total := 0
+	tmp := make([]int, len(values))
+	for range rounds {
+		total += copy(tmp, values)
+	}
+	return total
+}
+`
+	report, _ := analyzeSource(t, source)
+	space := declarationOf(t, report, "Reuse").Space
+	if space == nil || !space.Supported() {
+		t.Fatalf("the declaration states no supported space:\n%s", dumpResults(report))
+	}
+	for _, want := range []string{
+		"the make runs before the range, so a zero iteration count still allocates the whole buffer",
+		"an empty buffer leaves the fixed frame and the one returned integer, and allocates no logical elements",
+	} {
+		if !slices.Contains(space.Evidence, want) {
+			t.Errorf("the joint evidence lacks %q:\n%v", want, space.Evidence)
+		}
+	}
+	for _, clause := range space.Evidence {
+		if strings.Contains(clause, "zero iteration count") && strings.Contains(clause, "fixed frame") {
+			t.Errorf("the evidence %q merges the empty buffer and the zero count", clause)
+		}
+	}
+}
+
+// TestScratchBufferRefusesBorrowedBacking checks that a buffer borrowed from the
+// parameter instead of made of storage of its own is refused, and that the fixture
+// is well typed, so the refusal turns on the shape and not on a type error.
+//
+// Reasoning: `tmp := values[:]` shares the parameter's own backing, so nothing here
+// allocates and the rule's destination is a fresh make of its own.
+func TestScratchBufferRefusesBorrowedBacking(t *testing.T) {
+	const source = "package demo\n\nfunc Reuse(rounds, values []int) int { total := 0; tmp := values[:]; for range rounds { total += copy(tmp, values) }; return total }\n"
+	report, _ := analyzeSource(t, source)
+	if report.IllTyped {
+		t.Fatalf("invalid fixture: %v", report.TypeErrors)
+	}
+	if result := declarationOf(t, report, "Reuse"); result.Space != nil {
+		t.Errorf("the borrowed backing states storage:\n%s", dumpResults(report))
+	}
+}
+
+// TestScratchBufferRefusals keeps the rule on the one shape. Each case is the
+// canonical Reuse with a single edit, and every one states no storage at all.
+func TestScratchBufferRefusals(t *testing.T) {
+	tests := []struct{ name, src string }{
+		{"explicit blank", "func Reuse(rounds, values []int) int { total := 0; tmp := make([]int, len(values)); for _ = range rounds { total += copy(tmp, values) }; return total }"},
+		{"overwrite count", "func Reuse(rounds, values []int) int { total := 0; tmp := make([]int, len(values)); for range rounds { total = copy(tmp, values) }; return total }"},
+		{"empty body", "func Reuse(rounds, values []int) int { total := 0; tmp := make([]int, len(values)); for range rounds { }; return total }"},
+		{"rebuilt buffer", "func Reuse(rounds, values []int) int { total := 0; tmp := make([]int, len(values)); for range rounds { tmp = make([]int, len(values)); total += copy(tmp, values) }; return total }"},
+		{"extra body statement", "func Reuse(rounds, values []int) int { total := 0; tmp := make([]int, len(values)); for range rounds { total += copy(tmp, values); total += 1 }; return total }"},
+		{"retained buffer", "var retained []int\nfunc Reuse(rounds, values []int) int { total := 0; tmp := make([]int, len(values)); for range rounds { total += copy(tmp, values); retained = tmp }; return total }"},
+		{"copy into the parameter", "func Reuse(rounds, values []int) int { total := 0; tmp := make([]int, len(values)); for range rounds { total += copy(values, tmp) }; return total }"},
+		{"copy from the other parameter", "func Reuse(rounds, values []int) int { total := 0; tmp := make([]int, len(values)); for range rounds { total += copy(tmp, rounds) }; return total }"},
+		{"range over the copied slice", "func Reuse(rounds, values []int) int { total := 0; tmp := make([]int, len(values)); for range values { total += copy(tmp, values) }; return total }"},
+		{"copy from a global", "var other []int\nfunc Reuse(rounds, values []int) int { total := 0; tmp := make([]int, len(values)); for range rounds { total += copy(tmp, other) }; return total }"},
+		{"no len in make", "func Reuse(rounds, values []int) int { total := 0; tmp := make([]int, 10); for range rounds { total += copy(tmp, values) }; return total }"},
+		{"buffer declared first", "func Reuse(rounds, values []int) int { tmp := make([]int, len(values)); total := 0; for range rounds { total += copy(tmp, values) }; return total }"},
+		{"var buffer then assign", "func Reuse(rounds, values []int) int { var tmp []int; total := 0; tmp = make([]int, len(values)); for range rounds { total += copy(tmp, values) }; return total }"},
+		{"extra prelude statement", "func Reuse(rounds, values []int) int { total := 0; steps := 1; tmp := make([]int, len(values)); for range rounds { total += copy(tmp, values) }; return total }"},
+		{"statement after the loop", "func Reuse(rounds, values []int) int { total := 0; tmp := make([]int, len(values)); for range rounds { total += copy(tmp, values) }; total += 1; return total }"},
+		{"wrong return", "func Reuse(rounds, values []int) int { total := 0; tmp := make([]int, len(values)); for range rounds { total += copy(tmp, values) }; return len(rounds) }"},
+		{"buffer retained before the loop", "var retained []int\nfunc Reuse(rounds, values []int) int { total := 0; tmp := make([]int, len(values)); retained = tmp; for range rounds { total += copy(tmp, values) }; return total }"},
+		{"wrong accumulator object", "var total int\nfunc Reuse(rounds, values []int) int { var sum int; tmp := make([]int, len(values)); for range rounds { total += copy(tmp, values) }; return sum }"},
+		{"single param", "func Reuse(rounds []int) int { total := 0; tmp := make([]int, len(rounds)); for range rounds { total += copy(tmp, rounds) }; return total }"},
+		{"three params", "func Reuse(rounds, values, extra []int) int { total := 0; tmp := make([]int, len(values)); for range rounds { total += copy(tmp, values) }; return total }"},
+		{"unnamed param", "func Reuse([]int, []int) int { total := 0; tmp := make([]int, len(values)); for range rounds { total += copy(tmp, values) }; return total }"},
+		{"named result", "func Reuse(rounds, values []int) (total int) { total = 0; tmp := make([]int, len(values)); for range rounds { total += copy(tmp, values) }; return }"},
+		{"receiver", "type T int\nfunc (t T) Reuse(rounds, values []int) int { total := 0; tmp := make([]int, len(values)); for range rounds { total += copy(tmp, values) }; return total }"},
+		{"generic", "func Reuse[T any](rounds, values []int) int { total := 0; tmp := make([]int, len(values)); for range rounds { total += copy(tmp, values) }; return total }"},
+		{"ill-typed", "func Reuse(rounds, values []int) int { total := 0; tmp := make([]int, len(values)); for range rounds { total += copy(tmp, values) }; return total + \"x\" }"},
+		{"shadowed len", "func len(values []int) int { return 0 }\nfunc Reuse(rounds, values []int) int { total := 0; tmp := make([]int, len(values)); for range rounds { total += copy(tmp, values) }; return total }"},
+		{"shadowed copy", "func copy(dst, src []int) int { return 0 }\nfunc Reuse(rounds, values []int) int { total := 0; tmp := make([]int, len(values)); for range rounds { total += copy(tmp, values) }; return total }"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, "package demo\n\n"+tt.src)
+			if tt.name == "ill-typed" && !report.IllTyped {
+				t.Fatalf("expected IllTyped for the ill-typed case: %v", report.TypeErrors)
+			}
+			for _, result := range report.Results {
+				if result.Space != nil {
+					t.Errorf("the %s result %q states space:\n%s", result.Kind, result.Name, dumpResults(report))
+				}
+			}
+		})
+	}
+}
+
+// TestScratchBufferLeavesAnIdentityReturnUnproved checks the borrow near miss: a
+// declaration that hands its own input back keeps the established Θ(1) time the
+// return rules prove and states no storage, because nothing here allocates and the
+// reused buffer rule reads a fresh destination of its own.
+func TestScratchBufferLeavesAnIdentityReturnUnproved(t *testing.T) {
+	const source = "package demo\n\nfunc Shared(values []byte) []byte { return values }\n"
+	report, _ := analyzeSource(t, source)
+	result := declarationOf(t, report, "Shared")
+	if !result.Time.Supported() || result.Time.Growth != analysis.GrowthConstant ||
+		result.Time.Certainty != analysis.CertaintyEstablished {
+		t.Errorf("time = %s, want an established Θ(1)", describeBound(result))
+	}
+	if result.Space != nil {
+		t.Errorf("the declaration states storage:\n%s", dumpResults(report))
+	}
+}
+
+// TestScratchBufferSupportedRefusesMalformed checks the validation gate over the
+// reused buffer record. Each case breaks exactly one half of the proof, and each
+// one stays internally consistent where it can, so the case turns on the guard it
+// names and not on an unrelated disagreement.
+func TestScratchBufferSupportedRefusesMalformed(t *testing.T) {
+	other := analysis.Dimension{Name: "rounds", Symbol: "m", Definition: "m = len(rounds)"}
+	cases := []struct {
+		name    string
+		corrupt func(*analysis.Space)
+	}{
+		{"missing cumulative", func(s *analysis.Space) { s.CumulativeAllocation = nil }},
+		{"with a total", func(s *analysis.Space) {
+			total := analysis.Bound{
+				Kind:       analysis.Theta,
+				Expression: "1 + n",
+				Growth:     analysis.GrowthLinear,
+				Dimension:  analysis.Dimension{Name: "values", Symbol: "n", Definition: "n = len(values)"},
+				Certainty:  analysis.CertaintyEstablished,
+				Evidence:   []string{"the n input elements count once"},
+			}
+			s.Total = &total
+		}},
+		{"working in the conditional buffer class", func(s *analysis.Space) {
+			s.Additional.Growth = analysis.GrowthConditionalBuffer
+			s.Additional.Expression = "1 + min(1, n)·n"
+		}},
+		{"working drops the setup", func(s *analysis.Space) { s.Additional.Expression = "n" }},
+		{"working expression disagrees", func(s *analysis.Space) { s.Additional.Expression = "1 + 1" }},
+		{"working over another parameter", func(s *analysis.Space) {
+			s.Additional.Dimension = other
+			s.Additional.Expression = "1 + m"
+		}},
+		{"working carries a second size", func(s *analysis.Space) {
+			s.Additional.InnerDimension = other
+			s.Additional.Expression = "1 + n·m"
+		}},
+		{"working established", func(s *analysis.Space) { s.Additional.Certainty = analysis.CertaintyEstablished }},
+		{"working unconditional", func(s *analysis.Space) { s.Additional.Assumptions = nil }},
+		{"working assumptions reordered", func(s *analysis.Space) {
+			s.Additional.Assumptions = []string{"allocation succeeds", "make, len and copy resolve to the built-ins"}
+		}},
+		{"no working evidence", func(s *analysis.Space) { s.Additional.Evidence = nil }},
+		{"output established", func(s *analysis.Space) { s.Output.Certainty = analysis.CertaintyEstablished }},
+		{"output grows", func(s *analysis.Space) {
+			s.Output.Growth = analysis.GrowthLinearElements
+			s.Output.Expression = "n"
+			s.Output.Dimension = other
+		}},
+		{"output assumptions differ", func(s *analysis.Space) { s.Output.Assumptions = []string{"only one"} }},
+		{"no output evidence", func(s *analysis.Space) { s.Output.Evidence = nil }},
+		{"cumulative in the setup class", func(s *analysis.Space) {
+			s.CumulativeAllocation.Growth = analysis.GrowthLinear
+			s.CumulativeAllocation.Expression = "1 + n"
+		}},
+		{"cumulative adds a setup term", func(s *analysis.Space) { s.CumulativeAllocation.Expression = "1 + n" }},
+		{"cumulative over another parameter", func(s *analysis.Space) {
+			s.CumulativeAllocation.Dimension = other
+			s.CumulativeAllocation.Expression = "m"
+		}},
+		{"cumulative carries a second size", func(s *analysis.Space) {
+			s.CumulativeAllocation.InnerDimension = other
+		}},
+		{"cumulative unconditional", func(s *analysis.Space) {
+			s.CumulativeAllocation.Certainty = analysis.CertaintyEstablished
+			s.CumulativeAllocation.Assumptions = nil
+		}},
+		{"no cumulative evidence", func(s *analysis.Space) { s.CumulativeAllocation.Evidence = nil }},
+		{"no joint evidence", func(s *analysis.Space) { s.Evidence = nil }},
+		{"blank joint evidence", func(s *analysis.Space) { s.Evidence = []string{" "} }},
+		{"empty scope", func(s *analysis.Space) { s.Scope = "" }},
+		{"foreign scope", func(s *analysis.Space) { s.Scope = "one entry into this loop" }},
+	}
+	coherent := scratchBufferRecord()
+	if !coherent.Supported() {
+		t.Fatal("the coherent reused buffer record reads as unsupported, so the cases below prove nothing")
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			record := scratchBufferRecord()
+			tc.corrupt(&record)
+			if record.Supported() {
+				t.Error("the record reads as supported, want it refused")
+			}
+		})
+	}
+}
+
+// TestScratchBufferSupportedRefusesForeignSizes checks the collision-safe size the
+// record is allowed to state. Each case writes its formulas in the very symbols the
+// record's own definitions assign, so each is coherent in every way its halves can
+// be checked against each other, and what each gets wrong is the assignment alone.
+func TestScratchBufferSupportedRefusesForeignSizes(t *testing.T) {
+	cases := []struct {
+		name string
+		size analysis.Dimension
+	}{
+		{"a letter the parameter does not take", analysis.Dimension{Name: "values", Symbol: "m", Definition: "m = len(values)"}},
+		{"a symbol that disagrees with its definition", analysis.Dimension{Name: "values", Symbol: "n", Definition: "n = len(values2)"}},
+		{"the blank parameter name", analysis.Dimension{Name: "_", Symbol: "n", Definition: "n = len(_)"}},
+		{"no parameter name", analysis.Dimension{Name: "", Symbol: "n", Definition: "n = len()"}},
+		{"a name that is not an identifier", analysis.Dimension{Name: "for", Symbol: "n", Definition: "n = len(for)"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			record := scratchBufferRecordFor(tc.size)
+			if record.Supported() {
+				t.Errorf("the record reads as supported, want it refused: %+v", record)
+			}
+		})
+	}
+}
+
+// scratchBufferRecordFor builds a record shaped exactly like the one the rule builds
+// for the canonical Reuse pattern over the supplied size, so a case can vary one
+// field without creating an unrelated formula mismatch.
+func scratchBufferRecordFor(size analysis.Dimension) analysis.Space {
+	working := analysis.Bound{
+		Kind:        analysis.Theta,
+		Expression:  "1 + " + size.Symbol,
+		Growth:      analysis.GrowthLinear,
+		Dimension:   size,
+		Certainty:   analysis.CertaintyConditional,
+		Evidence:    []string{"one buffer is in reach for the whole invocation"},
+		Assumptions: lifetimeAssumptionList(),
+	}
+	elements := analysis.Bound{
+		Kind:        analysis.Theta,
+		Expression:  size.Symbol,
+		Growth:      analysis.GrowthLinearElements,
+		Dimension:   size,
+		Certainty:   analysis.CertaintyConditional,
+		Evidence:    []string{"the buffer's backing elements are allocated once"},
+		Assumptions: lifetimeAssumptionList(),
+	}
+	output := analysis.Bound{
+		Kind:        analysis.Theta,
+		Expression:  "1",
+		Growth:      analysis.GrowthConstant,
+		Certainty:   analysis.CertaintyConditional,
+		Evidence:    []string{"one fixed-width scalar returned"},
+		Assumptions: lifetimeAssumptionList(),
+	}
+	return analysis.Space{
+		Additional:           working,
+		Output:               output,
+		CumulativeAllocation: &elements,
+		Scope:                analysis.SpaceScope,
+		Evidence:             []string{"one buffer is allocated before the loop"},
+	}
+}
+
+// scratchBufferRecord is the reused buffer record over the canonical size.
+func scratchBufferRecord() analysis.Space {
+	return scratchBufferRecordFor(analysis.Dimension{Name: "values", Symbol: "n", Definition: "n = len(values)"})
+}
+
 // lifetimeAssumptionList is the pair of assumptions every lifetime measure
 // carries. A fresh slice is returned each time.
 func lifetimeAssumptionList() []string {

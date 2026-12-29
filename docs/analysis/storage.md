@@ -341,6 +341,9 @@ Working space is `Θ(1 + min(1, n)·m)`. The frame contributes constant space ev
 empty. Cumulative allocation counts every one of the `n` buffers over the invocation, `Θ(n·m)`
 elements in all. The returned counter takes `Θ(1)` space.
 
+A loop that binds its buffer once ahead of the loop instead states the
+[reused scratch buffer](#working-space-for-a-reused-scratch-buffer) record, which counts that one buffer once.
+
 A sibling file could shadow any of the three built-ins, so the estimates assume they are available and that
 the allocation succeeds. Time and total space remain unknown. The following excerpt comes from
 `gobigo analyze lifetime.go`.
@@ -368,6 +371,72 @@ The [generated summary](../annotations/examples.md#76-slice-allocation-and-copyi
 includes both size definitions, all three conditional measures and both assumptions. It leaves time unknown and
 omits total space.
 
+## Working space for a reused scratch buffer
+
+Save this example as `reuse.go`.
+
+```go
+package demo
+
+// Reuse copies into one buffer every pass writes into again.
+func Reuse(rounds, values []int) int {
+    total := 0
+    tmp := make([]int, len(values))
+    for range rounds {
+        total += copy(tmp, values)
+    }
+    return total
+}
+```
+
+Three lifetimes decide how much storage a copying loop holds, and each has its own rule. `Copied` above binds a
+fresh buffer on every entry and retains none of them, so its peak is one buffer and its cumulative allocation is
+one buffer per entry. This rule binds the buffer once ahead of the loop and every entry copies into that same
+buffer, so the peak is that one buffer whatever the iteration count is and the whole invocation allocates it
+once. The [slice clone](#cumulative-allocation-for-a-slice-clone) retains its one buffer as the result, so its
+output and cumulative allocation name the same storage.
+
+Let `s = len(values)`, the one size this record states, which the report writes as `n`, or as `m` when the copied
+parameter is already named `n`. Working space is `Θ(1 + s)`: the fixed frame plus that one buffer. The returned counter
+takes `Θ(1)` output space, and cumulative allocation is `Θ(s)`, the one buffer counted once and not once per
+pass. Only the buffer's own length enters the record, so the iteration count states no size: an empty or nil
+`rounds` states these same three figures, and a nil or empty `values` leaves the fixed frame and the result.
+The `range` runs a count fixed before the first pass and its body holds no statement that leaves the loop, so
+the passes all run even where the accumulator wraps past the integer boundary.
+
+The two parameters keep the roles the lifetime rule reads, so they can appear in either order and the ranged one
+may hold numeric or boolean elements, while the copied one has to be the plain `[]int` the built-ins are called
+with. The two parameters may share backing with each other; the scratch has to be storage of its own, bound by a
+fresh `make` before the loop that the body reads nowhere else. The accumulator may be zeroed with `total := 0`
+or a bare `var total int`.
+
+A buffer bound inside the loop states the lifetime record instead, and only in that exact shape. A rebuild or a
+retained reference inside the body, a copy that reads or writes the wrong slice, a range over the slice the body
+copies, a buffer declared before the accumulator, an extra statement and a shadowed built-in are all refused
+here, and this rule states no storage for any of them.
+
+Time remains unknown, and the record states no total, stack or per-statement storage. A sibling file could shadow
+any of the three built-ins, so the estimates assume they are available and that the allocation succeeds. The
+following excerpt comes from `gobigo analyze reuse.go`.
+
+```text
+reuse.go
+  func Reuse, line 4: unknown
+    Reuse is not a supported constant-time function: tmp holds storage that is not
+    fixed-width; call to make is not a supported operation; the cost of a call belongs
+    to its callee, which this analysis does not read; the total cost of this range loop
+    is not established
+    size: n = len(values), measured over one invocation of the declaration
+    additional space: Θ(1 + n) (conditional) per invocation
+    output space: Θ(1) (conditional) per invocation
+    cumulative allocation: Θ(n) (conditional) per invocation
+    conditional on:
+        make, len and copy resolve to the built-ins
+        allocation succeeds
+```
+
+`explain` adds the evidence behind the three measures, each stated in that one letter.
+
 ## Conditional storage for the append clone
 
 Save this example as `snapshot.go`.
@@ -388,8 +457,9 @@ func Clone(b []byte) []byte {
 ```
 
 The [append copy rule](functions.md#copying-bytes-from-a-slice-or-string-with-append) proves `Snapshot`'s time.
-`Clone`'s time stays unknown, because no rule composes the branches of a guard, but its storage is proved by a
-second rule of the same shape, which states one size and one set of conditions for both.
+`Clone`'s time stays unknown: its two branches are the ones GoBigO does not combine, because branch costs are
+combined only when the surrounding function or loop is one it recognizes. Its storage is proved by a second rule
+of the same shape, which states one size and one set of conditions for both.
 
 Let `n = len(data)` in bytes, and `n = len(b)` for `Clone`. Both destination spellings start at zero length and
 zero capacity, so the `append` writes exactly the parameter's bytes and nothing else.
