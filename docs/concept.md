@@ -595,7 +595,7 @@ M15 is complete.
 
 #### M16 — Usability on real projects
 
-- [ ] Repeat the pinned measurements. Also evaluate a separately pinned set of Go
+- [x] Repeat the pinned measurements. Also evaluate a separately pinned set of Go
   projects that did not guide rule development. Record selection criteria, source
   revisions, build context, commands, exclusions and type gaps. Report each corpus
   separately. If the independent sample guides subsequent rules, retain it for
@@ -607,6 +607,118 @@ M15 is complete.
 - [ ] Compare runtime, peak memory, report size and repeatability. Summarize useful
   workflows, gaps and blockers. Recommend a candidate review or further scoped
   improvements with evidence for the choice.
+
+**Item 1, recorded results at `d9c0955`.** Two binaries were built offline from clean
+`git archive` exports of the audited M10 revision `e004d9b` and this milestone's entry
+`d9c0955`, each with `go build -trimpath -o <binary> ./cmd/gobigo` and `GOPROXY=off`
+under Go 1.27.4 on Darwin arm64. Only GoBigO itself was built; no analyzed project was
+compiled or executed and no dependency was loaded. Every binary received one warmup and
+three timed runs per group and command, `check --package --json --max-time=constant` and
+`explain --package`, each into its own file, and a second measurement pass repeated the
+whole set. For each binary, group and command, all four runs repeated their stdout, stderr
+and exit status exactly.
+
+Repeating the pinned inputs reproduces the [measurement baseline](#measurement-baseline).
+A binary built from `28de361` gives every declaration, statement and space count in that
+table and every recorded byte size. The targets are the ones that section names. Group 1
+ran from the `28de361` export root with its relative `cmd/...` and `internal/...` patterns;
+groups 2 to 4 ran with absolute directory paths from a working directory outside every
+target tree. Those spellings reproduce the recorded byte sizes. Rendering group 2's
+directories relative to `GOROOT/src` instead shortens the printed paths and changes both of
+its report sizes by 22,059 and 3,268 bytes. That difference is the path text the baseline's
+note about target paths refers to, not a difference in evidence.
+
+The tables below count declarations from the `check` JSON report and statement headers and
+space rows in the `explain` output, as the baseline convention prescribes. The report's
+`statements` block is empty for these runs, so no statement figure comes from it.
+
+| Group | Corpus | Declarations | Established | Conditional | Unknown | Bounded statements | Space: additional / output / cumulative |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | GoBigO at `28de361` | 1,694 | 63 | 91 | 1,540 | 1,705 of 14,370 | 1 / 1 / 1 |
+| 2 | Go 1.27.4 `GOROOT/src` directories | 476 | 55 | 4 | 417 | 843 of 3,268 | 6 / 6 / 1 |
+| 3 | Five pinned module roots | 1,345 | 114 | 18 | 1,213 | 1,055 of 8,096 | 10 / 10 / 0 |
+| 4 | Five further module roots | 304 | 25 | 1 | 278 | 743 of 3,788 | 5 / 5 / 0 |
+
+At `e004d9b` the same corpora report 60, 53, 114 and 25 established declarations,
+1,703, 841, 1,055 and 743 bounded statement headers, and `0 / 0 / 0`, `5 / 5 / 0`,
+`10 / 10 / 0` and `5 / 5 / 0` space rows. Groups 1 to 3 therefore reproduce the M15
+record exactly. Between `28de361` and `e004d9b` fourteen `pflag` declarations move from
+unknown to established Θ(1) with no loss, which is the M10 improvement record's fourteen and
+why group 3 stands at 114 rather than the baseline's 100.
+
+Each run also records what it saw beyond the declarations it judged. The `check` report
+lists every file the package load supplied and whether a target selected it, and each file
+left outside the active non-test source set draws a skipped notice on stderr. The import
+column counts import paths, since one grouped declaration can name several.
+
+| Group | Selected | Context only | Skipped: tests / other | Unloaded imports | Files with a type gap |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 1 | 117 | 0 | 257 / 1 | 511 | none |
+| 2 | 31 | 6 | 66 / 14 | 90 | `slices/sort.go`, two diagnostics |
+| 3 | 91 | 0 | 92 / 3 | 253 | `toml/lex.go` and `pflag/errors.go`, one each |
+| 4 | 18 | 0 | 26 / 6 | 70 | `logr@v1.4.4/context_slog.go`, two diagnostics |
+
+Tests are most of the skipped files and the rest are files whose build constraints do not
+select them on this platform, among them fsnotify's non-Darwin backends and logr's
+`context_noslog.go`. Group 2's six context files are a different set: files the load of
+those directories supplied that no target named, so they were analyzed but not selected.
+A type gap is what the run's limited type check reported for that file, so it marks a limit
+of that check and not evidence that those Go sources are broken.
+
+| Group | Command | `e004d9b` | `d9c0955` |
+| --- | --- | --- | --- |
+| 1 | `check` | 120.5 ms, 122.58 MiB, 980075 B | 124.2 ms, 130.19 MiB, 981720 B |
+| 1 | `explain` | 209.4 ms, 130.52 MiB, 7263230 B | 218.6 ms, 134.23 MiB, 7268958 B |
+| 2 | `check` | 38.0 ms, 21.75 MiB, 237362 B | 36.8 ms, 20.95 MiB, 236931 B |
+| 2 | `explain` | 58.0 ms, 20.84 MiB, 1630942 B | 57.1 ms, 22.73 MiB, 1632254 B |
+| 3 | `check` | 65.3 ms, 37.92 MiB, 693283 B | 65.1 ms, 37.47 MiB, 693283 B |
+| 3 | `explain` | 109.2 ms, 40.00 MiB, 3381338 B | 110.1 ms, 38.14 MiB, 3381338 B |
+| 4 | `check` | 28.5 ms, 26.02 MiB, 157016 B | 28.7 ms, 25.97 MiB, 157016 B |
+| 4 | `explain` | 46.7 ms, 26.17 MiB, 1482654 B | 47.9 ms, 25.58 MiB, 1482654 B |
+
+The table is the first pass; the second pass repeated every command. Each cell gives the
+median elapsed time of that pass's three timed runs, the largest child peak RSS across its
+four runs in MiB, reported per child in bytes on Darwin, and the stdout byte count. The two
+passes agreed on every stdout byte count and exit status; between them their medians differ
+by at most 8.9 ms and their peak RSS by at most 15.4 per cent, the largest of those spreads
+and on the biggest group. That spread is what two passes of this one sample showed; it is
+not a general noise estimate for this tool. `check` exits `2` for group 1 at `d9c0955`,
+with one violation alongside 1,631 inconclusive findings, and `3` elsewhere; every
+`explain` run exits `0`.
+
+Against `e004d9b`, group 1 gains three established declarations, `foldHash`,
+`(*analyzer).evidenceScope` and `unknownTime`, two newly bounded statements and one
+declaration with all three storage measures. Group 2 gains `Reverse32` and `Reverse64`,
+two newly bounded statements, and one further declaration with each storage measure.
+`Reverse` and `ReverseBytes` stay unknown with changed reasons, which is a rewording and
+not a gain. Groups 3 and 4 change nothing at all: their `check` and `explain` reports are
+byte-identical between the two revisions. No declaration, statement or storage record was
+lost in any group.
+
+Group 4 is the separately pinned sample, chosen from the local module cache as a purposive
+cross-section outside the development groups: `github.com/fsnotify/fsnotify@v1.9.0` for
+filesystem events, `github.com/hashicorp/go-version@v1.9.0` for version parsing,
+`github.com/mitchellh/mapstructure@v1.5.0` for configuration decoding,
+`github.com/go-logr/logr@v1.4.4` for logging and `github.com/tidwall/gjson@v1.20.0` for
+JSON queries. No reference to any of them was found in the rule development sources. As for
+the pinned groups, each root is one nonrecursive directory at the cached revision, analyzed
+with the same two commands from a working directory outside the corpora. The run selects 18
+files, being 4, 3, 3, 7 and 1 per root.
+
+That corpus reports 304 declarations of 18 files, 8.2 per cent established and 91.4 per
+cent unknown, 743 bounded statement headers of 3,788 and 5 declarations with storage, all
+five of them simple field getters. Counting the first reported obstacle of each unknown
+declaration gives 77 with storage that is not fixed width, 67 in an unrecognized enclosing
+branch or loop context, 63 on a call the rules do not support, 23 with an unproved loop
+total, 17 with a function literal and 13 with unsupported branching constructs. These
+categories overlap in cause and no count implies that every unknown is solvable.
+
+The limitations are these. The sample is purposive and small, judged on one platform with
+one toolchain, and its module roots are the cached revisions rather than current releases.
+Its byte sizes carry the same path-length effect as the other groups. Independence means
+only that these projects did not guide rule development; the rules still decide what counts
+as proved, so a rule motivated by this corpus would end its independent use and a fresh
+sample would be needed.
 
 ### Release decision
 
