@@ -1284,7 +1284,7 @@ is met, so M21 is complete.
   scan the rules already proved complete over that second parameter, so the caller
   states that scan's **Θ(1 + n)** over its own parameter. Record the scope, the measured
   goal and the exclusions here first.
-- [ ] Repeat the pinned measurements, confirm the goal below and check the closing
+- [x] Repeat the pinned measurements, confirm the goal below and check the closing
   numbers off here.
 
 **Before changing the rule.** The gap is the pinned group 1 `check --package` report at
@@ -1329,6 +1329,52 @@ checker reported a problem in each stay unknown. Such a named constant may hold 
 a literal-written one holds, so the gate reads the declaration's provenance and then still demands
 the checker's own exact `uint64` value. The one-parameter `[]int` scans keep their own gates, and
 one hop only: a call to the newly bounded caller keeps its own unknown.
+
+**Closing results at `01f8d8f`.** The runs repeat the pinned groups 1 to 3 with the
+[M16 method](#m16--usability-on-real-projects) from a fresh binary built offline from
+this revision; no timing was rerun and the held-out group 4 is not used. Every pair
+repeated its stdout, stderr and exit status byte for byte. The group 2 and 3 `check` and
+`explain` reports are byte-identical to M21; both group 1 reports changed.
+
+| Group | Established | Conditional | Unknown | Bounded statements | Space: additional / output | Gains over M10 `e004d9b` | New established over M21 `607bebe` |
+| --- | ---: | ---: | ---: | --- | ---: | --- | ---: |
+| 1 | 64 | 91 | 1,539 | 2,351 of 14,370 | 1 / 1 | 4 and 648 | 1 |
+| 2 | 55 | 4 | 417 | 910 of 3,268 | 6 / 6 | 2 and 69 | 0 |
+| 3 | 117 | 30 | 1,198 | 1,369 of 8,096 | 10 / 10 | 3 and 314 | 0 |
+
+The whole change from M21 is `hashLine` at `internal/preview/diff.go:510`, which moves
+from unknown to established **Θ(1 + n)** over `n = len(line)`, together with its return
+statement and call expression. Group 1's `check --package` run exits 2 with 2 over-budget
+and 1,630 inconclusive declarations: `hashLine` joins `foldHash` as a genuinely
+over-budget linear declaration, so the over count rises from 1 to 2 as the goal
+predicted. Pairing the group 1 records by file, name and line confines the whole diff to
+that one declaration and its two inner records, so no previously supported bound was
+lost: no declaration, statement or storage record disappeared, no bound value changed
+and no declaration changed verdict other than `hashLine`, whose return statement moves
+from unknown to the same Θ(1 + n). Group 1 gained one bounded statement, rising from
+2,350 to 2,351 of 14,370. Groups 2 and 3 exit 3 with unchanged counts and unchanged
+reports. The gains over M10 are cumulative across the intervening milestones, not
+produced solely by M22. The comparison baseline is the M21 run at its implementation
+commit `607bebe`; the M21 milestone tip `c57603b` added documentation only. The goal of
+at least one newly established declaration in group 1 is met at 1.
+
+The CLI verification confirmed the supported shape in package mode with an untyped
+constant seed, a `uint64` constant seed and a multiline fixture, and confirmed that a
+derived constant seed leaves its caller unknown. In the `a-supported`, `b-uint64-conv`,
+`c-derived-const` and `e-multiline` fixtures read as single files, the caller stays
+unknown as well. Each of those fixtures keeps its caller and helper in a separate file,
+and the file-mode reports leave every caller unknown because the cost of a call belongs
+to a callee this analysis does not read; the same fixtures read in package mode type the
+two files together, and `a-supported`, `b-uint64-conv` and `e-multiline` then resolve
+the sibling helpers and bound their callers. `c-derived-const` stays unknown in both
+modes, for the reason above. The first three are source selection and not the shape, as
+the [rule section](analysis/functions.md#a-byte-scan-forwarded-behind-a-constant-seed)
+records. The `d-int-scan` fixture is a separate case and not a near miss of this rule:
+its `SumInts` helper is an indexed loop the rules bound only as a conditional
+**Θ(1 + n)**, so its `SumWrapper` caller stays unknown because the
+[simple `[]int` scan forwarding](analysis/functions.md#returning-the-result-of-a-slice-scan)
+needs an established traversal in the helper. Insert, repeated refresh and byte-exact
+strip round-tripped on the multiline fixture. The goal is met, so M22 is complete.
 
 ### Release decision
 
