@@ -56,10 +56,11 @@ func checkPackage(files []syntax.File, fset *token.FileSet, complete bool) ([]Re
 	// file boundary in either direction.
 	prepared := make([]*analyzer, len(selected))
 	leaves := map[*types.Func]bool{}
-	helpers := map[*types.Func]int{}
+	helpers := map[*types.Func]scanHelper{}
+	seeds := map[*types.Const]bool{}
 	transforms := newWordChain()
 	for _, index := range order {
-		a := preparePackageFile(fset, &selected[index], shared, leaves, helpers, transforms)
+		a := preparePackageFile(fset, &selected[index], shared, leaves, helpers, seeds, transforms)
 		a.indexScalarLeaves(selected[index].parsed)
 		prepared[index] = a
 	}
@@ -305,10 +306,11 @@ func mark(evidence *evidence, position syntax.Position) {
 }
 
 // Each file has its own classification state, discovery nodes and import
-// modeling, backed by the shared checker maps and the one leaf, scan helper and
-// transform chain index of the selection.
+// modeling, backed by the shared checker maps and the one leaf, scan helper,
+// literal seed and transform chain index of the selection.
 func preparePackageFile(fset *token.FileSet, selected *packageFile, shared evidence,
-	scalarLeaves map[*types.Func]bool, scanHelpers map[*types.Func]int, transforms *wordChain,
+	scalarLeaves map[*types.Func]bool, scanHelpers map[*types.Func]scanHelper,
+	literalSeeds map[*types.Const]bool, transforms *wordChain,
 ) *analyzer {
 	selected.evidence.types = shared.types
 	selected.evidence.defs = shared.defs
@@ -318,7 +320,7 @@ func preparePackageFile(fset *token.FileSet, selected *packageFile, shared evide
 	selected.evidence.brokenTypeNames = shared.brokenTypeNames
 	selected.evidence.brokenConstants = shared.brokenConstants
 	selected.evidence.collectImports(selected.parsed, fset)
-	a := newAnalyzer(selected.file, selected.evidence, scalarLeaves, scanHelpers, transforms)
+	a := newAnalyzer(selected.file, selected.evidence, scalarLeaves, scanHelpers, literalSeeds, transforms)
 	a.packageMode = true
 	a.modelsMathBits = modelsMathBitsImport(selected.parsed)
 	// Index this file's spec diagnostics into the shared maps before any method is

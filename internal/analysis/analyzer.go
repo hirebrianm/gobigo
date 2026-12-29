@@ -43,14 +43,21 @@ type analyzer struct {
 	// asks for it.
 	transforms *wordChain
 	// scanHelpers maps the functions declared with a body whose complete scalar slice
-	// traversals the rules proved to the number of them, which is one for a single
-	// range and two for a proved pair over the same parameter. It is kept separate
+	// traversals the rules proved to what was proved about them. It is kept separate
 	// from scalar leaf eligibility. It is prepared after the scalar leaves and before
 	// any file is classified, and AnalyzePackage shares one index of the whole
 	// selection across its prepared analyzers. A forwarded scan resolves the callee by
 	// this object identity, reads the parameter it ranges over from the callee's own
-	// signature, and reads its pass count here. A missing key has no proved traversal.
-	scanHelpers map[*types.Func]int
+	// signature, and reads the entry here. A missing key has no proved traversal.
+	scanHelpers map[*types.Func]scanHelper
+	// literalSeeds marks the package constants whose own declaration writes one
+	// integer literal directly, so a seeded forward reads the seed's provenance off
+	// that declaration instead of off the value the checker recovered for it. It is
+	// built while the scan helpers are indexed, once per defining file, and
+	// AnalyzePackage shares one index of the whole selection across its prepared
+	// analyzers, so a caller in one file reads a constant another file declares. A
+	// missing key states no literal the rules can vouch for.
+	literalSeeds map[*types.Const]bool
 	// normalizeHelpers maps each free function this file declares with a body that
 	// is exactly one of the two modeled normalization shapes to the recognized
 	// form of that body, so the composer publishes a helper's proof from this
@@ -157,8 +164,8 @@ func analyze(file syntax.File, usage *FileUsage) (Report, error) {
 			"cannot be gathered", file.Path)
 	}
 
-	a := newAnalyzer(file, collectEvidence(parsed, fset), map[*types.Func]bool{}, map[*types.Func]int{},
-		newWordChain())
+	a := newAnalyzer(file, collectEvidence(parsed, fset), map[*types.Func]bool{}, map[*types.Func]scanHelper{},
+		map[*types.Const]bool{}, newWordChain())
 	indexBrokenTypes(fset, parsed, a.evidence, a.problems)
 	propagateBrokenTypes(a.evidence, []*ast.File{parsed})
 	a.modelsMathBits = modelsMathBitsImport(parsed)
@@ -188,7 +195,7 @@ func validatedTree(file syntax.File) (*ast.File, error) {
 // Only the helper indexes and checker bindings can be shared between files.
 // Keep syntax nodes, diagnostics and classifications local to each analyzer.
 func newAnalyzer(file syntax.File, ev evidence, scalarLeaves map[*types.Func]bool,
-	scanHelpers map[*types.Func]int, transforms *wordChain,
+	scanHelpers map[*types.Func]scanHelper, literalSeeds map[*types.Const]bool, transforms *wordChain,
 ) *analyzer {
 	a := &analyzer{
 		evidence:     ev,
@@ -197,6 +204,7 @@ func newAnalyzer(file syntax.File, ev evidence, scalarLeaves map[*types.Func]boo
 		expressions:  map[ast.Expr]classification{},
 		scalarLeaves: scalarLeaves,
 		scanHelpers:  scanHelpers,
+		literalSeeds: literalSeeds,
 		transforms:   transforms,
 		cumulative:   map[ast.Node]*Cumulative{},
 	}

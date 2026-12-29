@@ -427,6 +427,60 @@ In each row `n` is the length of the first slice the declaration reads and `m` t
 the second. One call to a two-pass helper performs two traversals, and no record multiplies the
 calls by the passes.
 
+#### A byte scan forwarded behind a constant seed
+
+The same one hop carries a seed. Save this as `hash.go` and run `gobigo explain --package hash.go`.
+
+```go
+package demo
+
+func HashLine(line []byte) uint64 { return foldHash(fnvOffset, line) }
+
+const (
+    fnvOffset = 14695981039346656037
+    fnvPrime  = 1099511628211
+)
+
+func foldHash(h uint64, line []byte) uint64 {
+    for _, c := range line {
+        h = (h ^ uint64(c)) * fnvPrime
+    }
+    return h
+}
+```
+
+Passing `line` copies a slice descriptor and `foldHash` visits every element, so `HashLine`
+takes **Θ(1 + n)** with `n = len(line)`. The seed is one fixed-width value handed over by
+value, so it adds the constant work the scan already pays, and the return and the call report
+that same bound. Nothing in the record claims the value the seed holds, the elements the scan
+traverses or the numeric result.
+
+The helper must be a free function of one plainly spelled `uint64` seed and one plainly spelled
+`[]byte` slice with one unnamed `uint64` result, and the rules must already have proved one
+complete established traversal of that second parameter. The caller must be a free function of
+one named `[]byte` parameter with one unnamed `uint64` result whose whole body is that one
+return, and it hands the parameter over unchanged. The seed must be one integer literal, or one
+package constant of a single name and a single value whose own declaration writes that integer
+literal directly, behind no type or behind a plainly spelled predeclared `uint64`. The untyped
+`fnvOffset` above qualifies, and so does `const fnvSeed uint64 = 14695981039346656037`.
+
+A variable, a call, a computed expression, a float constant and a value too large for `uint64`
+each leave the caller unknown. So does a named seed whose own declaration writes no integer
+literal of its own, however sound every name it reads happens to be. Such a constant may hold
+exactly the value a literal-written one holds, so the gate reads the declaration's provenance and
+then still demands the checker's own exact `uint64` value. A conditional or unproved helper, a
+helper that ranges over another slice, a helper that only forwards or recurses, a changed or
+derived slice, a second scanned argument, a method, a generic, an alias, a named result and a
+second hop leave it unknown too. The helper's own parameter never becomes the caller's size: a
+caller whose parameter is itself named `n` is stated in `m`. The helper may sit in a sibling file
+of the same package, and a selection that leaves it out leaves the caller unknown.
+
+This example needs a settled package. Its helper converts each element to the predeclared
+`uint64` inside the loop, so read as one file alone that conversion is conditional, the
+helper's traversal and its declaration are unknown, and the caller keeps its unknown. That
+limitation is this helper's and not the shape's: a byte scan the rules prove on their own terms
+qualifies in file mode too, as the `[]int` scans above do.
+
 ### Two modeled standard operations
 
 **A modeled operation of an unloaded import is conditional.** Save this example as `bits.go`.

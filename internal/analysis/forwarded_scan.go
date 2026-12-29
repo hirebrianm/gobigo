@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"go/ast"
+	gobconstant "go/constant"
 	"go/token"
 	"go/types"
 	"strconv"
@@ -14,20 +15,41 @@ const (
 	scanPassesTwice = 2
 )
 
+// scanHelper is what the index records about one helper: how many complete
+// traversals of one of its parameters the rules proved, and which of the two shapes
+// that parameter belongs to. The two shapes have disjoint arities and signatures, so
+// one key never carries both.
+type scanHelper struct {
+	// passes counts the complete traversals: one for a single range and two for a
+	// proved pair over the same parameter.
+	passes int
+	// seeded marks the func(uint64, []byte) uint64 shape, whose traversed parameter is
+	// the second and whose first is the seed a caller hands over.
+	seeded bool
+}
+
 // indexScanHelpers records only complete traversals proved in their
 // defining file. Requiring a direct range excludes forwarding chains.
 //
 // The count is the traversals the proved body makes over the helper's own parameter.
 // Each shape is tried on its own, so a third traversal, a reslice between the two, a
 // helper that forwards or a body the rules cannot prove leaves the helper unindexed.
+//
+// The same pass over the file's own declarations records the constants a seeded forward
+// may read a seed from, so neither index needs a tree walk of its own at proof time.
 func (a *analyzer) indexScanHelpers(parsed *ast.File) {
 	for _, declaration := range parsed.Decls {
+		if general, ok := declaration.(*ast.GenDecl); ok {
+			a.indexLiteralSeeds(general)
+			continue
+		}
 		funcDecl, ok := declaration.(*ast.FuncDecl)
 		if !ok || !hasDirectRange(funcDecl.Body) {
 			continue
 		}
 		function, parameter, ok := a.scanDeclaration(funcDecl)
 		if !ok {
+			a.indexSeededScanHelper(funcDecl)
 			continue
 		}
 		passes := 0
@@ -37,9 +59,106 @@ func (a *analyzer) indexScanHelpers(parsed *ast.File) {
 			passes = scanPassesTwice
 		}
 		if passes > 0 {
-			a.scanHelpers[function] = passes
+			a.scanHelpers[function] = scanHelper{passes: passes}
 		}
 	}
+}
+
+// indexLiteralSeeds records the package constants whose own declaration states one
+// directly written integer literal, so a seeded forward can read the seed's provenance
+// off that declaration.
+//
+// Only a package-level const spec of one name and one integer literal value enters the
+// index, and an explicit type has to spell the predeclared uint64 plainly. Everything
+// else states no literal of its own: a spec that repeats the value list of an earlier
+// one inherits it, a computed value, a conversion, a float, a rune or a string states
+// something the rules would have to evaluate, and a type spelled through an alias or a
+// name states a type the source did not write. The entry is keyed by the checker's own
+// constant object, so a name resolved elsewhere in the selection reads the same entry,
+// and the value gate stays with the reader.
+func (a *analyzer) indexLiteralSeeds(declaration *ast.GenDecl) {
+	if declaration.Tok != token.CONST {
+		return
+	}
+	for _, spec := range declaration.Specs {
+		field, ok := spec.(*ast.ValueSpec)
+		if !ok || len(field.Names) != 1 || len(field.Values) != 1 {
+			continue
+		}
+		literal, ok := field.Values[0].(*ast.BasicLit)
+		if !ok || literal.Kind != token.INT {
+			continue
+		}
+		if field.Type != nil && !a.isPredeclared(field.Type, types.Typ[types.Uint64]) {
+			continue
+		}
+		konst, ok := a.evidence.defs[field.Names[0]].(*types.Const)
+		if !ok {
+			continue
+		}
+		a.literalSeeds[konst] = true
+	}
+}
+
+// indexSeededScanHelper records one byte scan whose traversed parameter is the
+// helper's second. Only the single-traversal proof indexes it: the two-traversal shape
+// belongs to the pair of ranges over one []int parameter, and a seed adds nothing to a
+// second pass. The same proved-traversal gate holds either way, so a conditional pass
+// leaves the helper unindexed here too.
+func (a *analyzer) indexSeededScanHelper(funcDecl *ast.FuncDecl) {
+	function, parameter, ok := a.seededScanDeclaration(funcDecl)
+	if !ok {
+		return
+	}
+	if class, ok := a.composeLoop(funcDecl); ok && provedScanTraversal(class, parameter) {
+		a.scanHelpers[function] = scanHelper{passes: scanPassesOnce, seeded: true}
+	}
+}
+
+// seededScanDeclaration checks the source spelling and resolved objects of one byte
+// scan a caller may hand a seed to: a free function of one plain uint64 seed and one
+// plain []byte slice with one unnamed plain uint64 result. It returns the second
+// parameter, the one the traversal has to be proved over.
+func (a *analyzer) seededScanDeclaration(decl *ast.FuncDecl) (*types.Func, *types.Var, bool) {
+	function, ok := a.evidence.defs[decl.Name].(*types.Func)
+	if !ok || !scalarResult(function) || decl.Type.TypeParams != nil {
+		return nil, nil, false
+	}
+	signature := function.Signature()
+	fields, parameters := decl.Type.Params, signature.Params()
+	if fields == nil || len(fields.List) != 2 || parameters.Len() != 2 || signature.Results().Len() != 1 ||
+		len(fields.List[0].Names) != 1 || len(fields.List[1].Names) != 1 {
+		return nil, nil, false
+	}
+	// A variadic parameter, a generic and a method are already outside scalarResult.
+	if !a.isPredeclared(fields.List[0].Type, types.Typ[types.Uint64]) ||
+		!a.isPlainByteSlice(fields.List[1].Type) || !a.resultIsPredeclaredUint64(decl) {
+		return nil, nil, false
+	}
+	seed, ok := a.evidence.defs[fields.List[0].Names[0]].(*types.Var)
+	if !ok || seed == nil || seed != parameters.At(0) || !types.Identical(seed.Type(), types.Typ[types.Uint64]) {
+		return nil, nil, false
+	}
+	parameter, ok := a.evidence.defs[fields.List[1].Names[0]].(*types.Var)
+	if !ok || parameter == nil || parameter != parameters.At(1) || seed == parameter {
+		return nil, nil, false
+	}
+	for _, named := range []*types.Var{seed, parameter} {
+		if name := named.Name(); name == "" || name == "_" {
+			return nil, nil, false
+		}
+	}
+	return function, parameter, true
+}
+
+// resultIsPredeclaredUint64 reports whether a declaration hands back exactly one
+// unnamed result written as the predeclared uint64.
+func (a *analyzer) resultIsPredeclaredUint64(declaration *ast.FuncDecl) bool {
+	results := declaration.Type.Results
+	if results == nil || len(results.List) != 1 || len(results.List[0].Names) != 0 {
+		return false
+	}
+	return a.isPredeclared(results.List[0].Type, types.Typ[types.Uint64])
 }
 
 func hasDirectRange(body *ast.BlockStmt) bool {
@@ -128,6 +247,11 @@ func (a *analyzer) composeForwardedScan(declaration *ast.FuncDecl) (classificati
 		}
 		callee, parameter, passes, ok := a.forwardedScanCall(declaration, call)
 		if !ok {
+			// The seeded shape carries its own gates on both sides and its own arity,
+			// so it is tried only where the one-parameter rule has refused this call.
+			if class, ok := a.composeSeededScanForward(declaration, closing, call); ok {
+				return class, true
+			}
 			return classification{}, false
 		}
 		class := a.forwardedScanClass(callee.Name(), scanDimension(parameter), passes)
@@ -137,6 +261,171 @@ func (a *analyzer) composeForwardedScan(declaration *ast.FuncDecl) (classificati
 		return class, true
 	}
 	return a.composeRepeatedScan(declaration)
+}
+
+// composeSeededScanForward admits one return of one direct call that hands a constant
+// seed and the caller's own byte slice, unchanged, to a proved byte scan. The seed is
+// one fixed-width value the helper would read anyway, so the caller states the same
+// Θ(1 + symbol) the one-parameter rule states, over the caller's own parameter and
+// never over the helper's seed. Nothing here claims anything about the elements the
+// scan traverses, about the value the seed holds or about the numeric result.
+func (a *analyzer) composeSeededScanForward(declaration *ast.FuncDecl, closing *ast.ReturnStmt,
+	call *ast.CallExpr,
+) (classification, bool) {
+	callee, parameter, ok := a.seededScanCall(declaration, call)
+	if !ok {
+		return classification{}, false
+	}
+	class := a.seededScanClass(callee.Name(), call.Args[0], scanDimension(parameter))
+	// The walk visits the return and call after the declaration.
+	a.statements[closing] = class
+	a.expressions[call] = class
+	return class, true
+}
+
+// seededScanCaller checks one declaration that may forward its own slice to a proved
+// byte scan: a free function of one named plain []byte parameter and one unnamed plain
+// uint64 result. A method, a generic, a variadic and a blank name each name no slice
+// the rules read here.
+func (a *analyzer) seededScanCaller(declaration *ast.FuncDecl) (*types.Func, *types.Var, bool) {
+	function, ok := a.evidence.defs[declaration.Name].(*types.Func)
+	if !ok || !scalarResult(function) || declaration.Type.TypeParams != nil {
+		return nil, nil, false
+	}
+	fields, parameters := declaration.Type.Params, function.Signature().Params()
+	if fields == nil || len(fields.List) != 1 || parameters.Len() != 1 || len(fields.List[0].Names) != 1 {
+		return nil, nil, false
+	}
+	parameter, ok := a.evidence.defs[fields.List[0].Names[0]].(*types.Var)
+	if !ok || parameter == nil || parameter != parameters.At(0) {
+		return nil, nil, false
+	}
+	if name := parameter.Name(); name == "" || name == "_" {
+		return nil, nil, false
+	}
+	if !a.isPlainByteSlice(fields.List[0].Type) || !a.resultIsPredeclaredUint64(declaration) {
+		return nil, nil, false
+	}
+	return function, parameter, true
+}
+
+// seededScanCall checks one direct call that hands a constant seed and the
+// declaration's own slice parameter, unchanged, to a proved byte scan, and reports the
+// helper and the parameter it traverses. The helper was held to the signature
+// func(uint64, []byte) uint64 when it was indexed, so its second parameter is the
+// storage the argument has to match by identity and type, and its first is the seed
+// the argument has to be a constant for. An ellipsis is refused outright, as it is for
+// the one-parameter rule, because that signature is not variadic: Go spreads a slice
+// only into a variadic parameter's own rest, so `helper(seed, line...)` against this
+// signature is source the compiler rejects rather than one valid call this proof could
+// read differently.
+func (a *analyzer) seededScanCall(declaration *ast.FuncDecl,
+	call *ast.CallExpr,
+) (*types.Func, *types.Var, bool) {
+	caller, parameter, ok := a.seededScanCaller(declaration)
+	if !ok || len(call.Args) != 2 || call.Ellipsis.IsValid() {
+		return nil, nil, false
+	}
+	ident, ok := call.Fun.(*ast.Ident)
+	if !ok {
+		return nil, nil, false
+	}
+	callee, ok := a.evidence.object(ident).(*types.Func)
+	if !ok {
+		return nil, nil, false
+	}
+	helper := a.scanHelpers[callee]
+	if !helper.seeded || helper.passes != scanPassesOnce || caller == callee {
+		return nil, nil, false
+	}
+	argument, ok := call.Args[1].(*ast.Ident)
+	if !ok {
+		return nil, nil, false
+	}
+	passed, ok := a.evidence.object(argument).(*types.Var)
+	if !ok || passed != parameter {
+		return nil, nil, false
+	}
+	signature := callee.Signature().Params()
+	if signature.Len() != 2 || !types.Identical(parameter.Type(), signature.At(1).Type()) {
+		return nil, nil, false
+	}
+	if !a.seedConstant(call.Args[0]) || a.declarationHasProblems(declaration) {
+		return nil, nil, false
+	}
+	return callee, parameter, true
+}
+
+// seedConstant reports whether one argument is a seed the rules can charge as constant
+// work: an integer literal, or one package constant whose own declaration writes an
+// integer literal directly, optionally behind a plainly spelled predeclared uint64, and
+// whose value the checker resolved to an exact value that fits uint64.
+//
+// The provenance is read off the constant's declaration and not off the value the
+// checker recovered for it. A recovered value says nothing about what produced it: a
+// constant spelled `const seed uint64 = other`, `const seed = uint64(other)` or
+// `const seed = other + 1` holds the very same usable uint64 value as one written from
+// a literal, so the checker's own record cannot tell a seed the source states from one
+// it inherited, converted, computed or derived from a declaration the checker rejected.
+// Only the declaration's own spelling separates them, so the index that records it is
+// what admits an identifier here.
+//
+// The value is then read by identity and by its own exactness, never by its spelling or
+// by any diagnostic prose, so a clean constant that shares a name with a faulty one
+// still states its seed. A variable, a call, a computed expression, a constant the
+// checker reached a diagnostic through and a value too large for uint64 all name no
+// fixed-width seed the rules can charge. So does a constant whose declaration states no
+// literal of its own, however sound every name it reads happens to be.
+func (a *analyzer) seedConstant(seed ast.Expr) bool {
+	if !types.Identical(a.evidence.typeOf(seed), types.Typ[types.Uint64]) {
+		return false
+	}
+	switch expr := seed.(type) {
+	case *ast.BasicLit:
+		if expr.Kind != token.INT {
+			return false
+		}
+	case *ast.Ident:
+		konst, ok := a.evidence.object(expr).(*types.Const)
+		if !ok || a.evidence.brokenConstants[konst] || !a.literalSeeds[konst] {
+			return false
+		}
+		// The checker records the argument's own type and value after the conversion
+		// to the parameter, so a float constant that happens to hold a whole number
+		// reads as an integer there. The declaration states which one it is, and the
+		// index read it before any unaliasing, so this stays the backstop that keeps a
+		// non-integer constant out however its value was recovered.
+		basic, ok := konst.Type().(*types.Basic)
+		if !ok || basic.Info()&types.IsInteger == 0 {
+			return false
+		}
+	default:
+		return false
+	}
+	value := a.evidence.types[seed].Value
+	if value == nil || value.Kind() != gobconstant.Int {
+		return false
+	}
+	_, exact := gobconstant.Uint64Val(value)
+	return exact
+}
+
+// seededScanClass states the cost of one seeded forward in the caller's own size.
+func (a *analyzer) seededScanClass(name string, seed ast.Expr, dimension Dimension) classification {
+	evidence := []string{
+		"the call resolves to " + name + " in " + a.calleeScope(),
+		"the second argument " + dimension.Name + " is the caller's own slice parameter, and passing it copies " +
+			"one slice descriptor and preserves its length",
+		"the first argument " + describe(seed) + " is a constant the checker resolved to one uint64 value, and " +
+			"handed over by value it is an established unconditional Θ(1) operation",
+		forwardedScanEvidence(name, scanPassesOnce),
+		"a call pays its setup even when the slice it is handed is nil or empty, so an empty " +
+			dimension.Name + " still pays that setup and one traversal of nothing",
+	}
+	reason := "the invocation hands " + describe(seed) + " over by value and forwards " + dimension.Name +
+		" to " + name + ", which " + forwardedScanPasses(scanPassesOnce) + ", so the whole call costs Θ(1 + " +
+		dimension.Symbol + ") where " + dimension.Definition
+	return linear(evidence, dimension, reason)
 }
 
 // forwardedScanCall checks one direct call that hands the declaration's own
@@ -175,7 +464,7 @@ func (a *analyzer) scanHelperCall(declaration *ast.FuncDecl,
 	if !ok {
 		return nil, 0, false
 	}
-	passes := a.scanHelpers[callee]
+	passes := a.scanHelpers[callee].passes
 	if passes == 0 {
 		return nil, 0, false
 	}

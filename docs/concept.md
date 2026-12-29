@@ -1277,6 +1277,59 @@ as conditional, package mode settles the `bool` half against the checked active 
 Insert, repeated refresh and byte-exact strip round-tripped in LF and CRLF. The goal
 is met, so M21 is complete.
 
+#### M22 — One-hop forwarding of a seeded byte scan
+
+- [x] Extend the one-hop forwarding rule to a declaration whose whole body is one return
+  of one direct call handing a constant seed and its own `[]byte` parameter to a byte
+  scan the rules already proved complete over that second parameter, so the caller
+  states that scan's **Θ(1 + n)** over its own parameter. Record the scope, the measured
+  goal and the exclusions here first.
+- [ ] Repeat the pinned measurements, confirm the goal below and check the closing
+  numbers off here.
+
+**Before changing the rule.** The gap is the pinned group 1 `check --package` report at
+M21 `c57603b`, where `hashLine` at `internal/preview/diff.go:510` is one of that
+revision's 1,631 inconclusive declarations, 1,540 of them unknown, while the helper it
+forwards to, `foldHash` at `internal/preview/diff.go:524`, is an established **Θ(1 + n)**
+over `n = len(line)` and group 1's single over-budget declaration. `hashLine` is the whole
+of one return of one direct call, `foldHash(fnvOffset, line)`, over an untyped constant
+seed and the caller's own parameter, and no admitted shape reads two arguments, a `uint64`
+seed or a `[]byte` slice, so the call keeps the ordinary unknown of a call to a declared
+non-leaf.
+`hashRun` at `internal/preview/diff.go:514` holds the same helper behind a reslice of
+its own and stays outside this rule. No measurement was repeated here.
+
+The goal, set before any rule change, is at least one newly established declaration in
+pinned group 1, 63 to 64, being `hashLine` itself at an established **Θ(1 + n)** over
+`n = len(line)`, over the recorded M21 counts of 63, 55 and 117 established and 91, 4
+and 30 conditional declarations, with no lost bound, no lost violation and no false
+budget pass in any group. Establishing `hashLine` also names one further genuinely
+over-budget declaration in group 1 beside `foldHash`, so that group's over count rises
+from 1 to 2 on a real linear declaration rather than on a weaker claim. The held-out
+group 4 is not used.
+
+**Compatibility limits.** The extension adds established time claims for one caller
+shape: its declaration, its return statement and the forwarded call expression each state
+that scan's bound in the caller's own dimension. It adds no second hop, and no storage,
+allocation, safety, defer, frequency or seed-value claim, and no change to the statement
+fallbacks, the whole-declaration rules before it, the composition of an enclosing bound
+or the budget policy. The helper has to be a non-generic free function of one predeclared
+`uint64` seed and one plainly spelled `[]byte` slice with one unnamed predeclared
+`uint64` result, whose single range over that second parameter the rules already proved a
+complete established traversal. The caller has to be a non-generic free function of one
+named plain `[]byte` parameter with one unnamed predeclared `uint64` result whose whole
+body is that one return. The seed has to be one integer literal, or one package constant of a
+single name and a single value whose own declaration writes that integer literal directly, behind
+no type or behind a plainly spelled predeclared `uint64`; the example's untyped `fnvOffset`
+qualifies. A conditional or unproved helper, a variable, a call, a computed or overflowing seed, a
+named constant whose own declaration writes no integer literal, however sound every name it reads
+happens to be, a changed or derived slice, a second scanned argument, a variadic or generic
+signature, a method, an alias, a named result, a second hop, a recursion and a declaration the
+checker reported a problem in each stay unknown. Such a named constant may hold exactly the value
+a literal-written one holds, so the gate reads the declaration's provenance and then still demands
+the checker's own exact `uint64` value. The one-parameter `[]int` scans keep their own gates, and
+one hop only: a call to the newly bounded caller keeps its own unknown.
+
 ### Release decision
 
 The owner can request a candidate review when the evidence supports a useful first

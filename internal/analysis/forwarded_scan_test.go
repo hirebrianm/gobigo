@@ -1209,3 +1209,528 @@ func TestScanLoopRefusals(t *testing.T) {
 		})
 	}
 }
+
+// The pinned seeded shape M22 admits: a byte scan proved over its second parameter,
+// with the seed the caller hands over in the first. The untyped seed is the width this
+// shape exists for, so it does not fit int64 either.
+const (
+	seededScanSeeds = "const (\n\tfnvOffset = 14695981039346656037\n\tfnvPrime  = 1099511628211\n)"
+	// seededScanLoop is the one proved traversal of a seeded helper's second parameter.
+	seededScanLoop = "func foldHash(h uint64, line []byte) uint64 {\n" +
+		"\tfor _, c := range line {\n\t\th = (h ^ uint64(c)) * fnvPrime\n\t}\n\treturn h\n}"
+
+	seededScanHelper = seededScanSeeds + "\n" + seededScanLoop
+	seededScanCaller = "func HashBytes(data []byte) uint64 { return foldHash(fnvOffset, data) }"
+)
+
+// seededScanDirectory analyzes the fixtures as the complete active set of one
+// directory and returns every report it produced.
+func seededScanDirectory(t *testing.T, snapshots ...source.Snapshot) []analysis.Report {
+	t.Helper()
+	return directoryReports(t, directoryLoad(t, snapshots...))
+}
+
+// seededScanDeclarationOf returns the one classification of the named declaration
+// across the whole selection.
+func seededScanDeclarationOf(t *testing.T, reports []analysis.Report, name string) analysis.Result {
+	t.Helper()
+	for _, report := range reports {
+		for _, result := range report.Results {
+			if result.Kind == analysis.TargetFunction && result.Name == name {
+				return result
+			}
+		}
+	}
+	t.Fatalf("no declaration of %s in the selection", name)
+	return analysis.Result{}
+}
+
+// TestSeededScanForward covers the pinned pattern. The whole caller — declaration,
+// return and call — earns the helper's Θ(1 + n) in a dimension of the caller's own
+// parameter, the seed reads as the constant work it is, and one hop is all the proof
+// makes: a call to the newly bounded caller keeps its own unknown. The helper may sit
+// in the caller's own file or in a selected sibling, in either input order.
+func TestSeededScanForward(t *testing.T) {
+	const second = "func HashTwice(data []byte) uint64 { return HashBytes(data) }"
+	for _, layout := range []struct {
+		name      string
+		snapshots []source.Snapshot
+	}{
+		{"helper first", []source.Snapshot{packageInput("a.go", seededScanHelper),
+			packageInput("b.go", seededScanCaller+"\n"+second)}},
+		{"caller first", []source.Snapshot{packageInput("a.go", seededScanCaller+"\n"+second),
+			packageInput("b.go", seededScanHelper)}},
+		{"same file", []source.Snapshot{packageInput("a.go", seededScanHelper+"\n"+seededScanCaller+"\n"+second)}},
+	} {
+		t.Run(layout.name, func(t *testing.T) {
+			var declared bool
+			for _, report := range seededScanDirectory(t, layout.snapshots...) {
+				for _, result := range report.Results {
+					if result.Kind != analysis.TargetFunction {
+						continue
+					}
+					switch result.Name {
+					case "HashBytes":
+						declared = true
+						if got := describeBound(result); got != linearBound {
+							t.Errorf("HashBytes is %s, want %s\n  reason: %s", got, linearBound, result.Reason)
+						}
+						if result.Time.Dimension != (analysis.Dimension{
+							Name: "data", Symbol: "n", Definition: "n = len(data)",
+						}) {
+							t.Errorf("HashBytes dimension = %+v, want the caller's data in n", result.Time.Dimension)
+						}
+						if carriesAForeignFact(result) {
+							t.Error("the forward carries a count, a storage measure or an advice record")
+						}
+						if !containsEvidence(result.Time.Evidence, "preserves its length") ||
+							!containsEvidence(result.Time.Evidence, "is a constant") {
+							t.Errorf("the record lacks the descriptor or the seed fact: %v", result.Time.Evidence)
+						}
+						if strings.Contains(result.Reason, "line)") || strings.Contains(result.Reason, "fnvPrime") {
+							t.Errorf("the helper's own spelling appears in the caller's record: %s", result.Reason)
+						}
+					case "HashTwice":
+						if result.Time.Supported() {
+							t.Errorf("the second hop is %s, want the ordinary unknown", describeBound(result))
+						}
+					}
+				}
+			}
+			if !declared {
+				t.Error("HashBytes was never classified")
+			}
+		})
+	}
+}
+
+// TestSeededScanNeedsASettledDirectory pins the other half of that boundary. The
+// helper's own conversion names the predeclared uint64, so read as one file alone that
+// conversion stays conditional, its traversal and its declaration stay unknown, and the
+// caller keeps the ordinary unknown of a call to a declared non-leaf.
+func TestSeededScanNeedsASettledDirectory(t *testing.T) {
+	src := "package p\n" + seededScanHelper + "\n" + seededScanCaller + "\n"
+	report, _ := analyzeSource(t, src)
+	if helper := seededScanDeclarationOf(t, []analysis.Report{report}, "foldHash"); helper.Time.Supported() {
+		t.Errorf("foldHash is %s, want the unsettled file mode's unknown\n  reason: %s",
+			describeBound(helper), helper.Reason)
+	}
+	call := onlyResultAt(t, report, src, "foldHash(fnvOffset, data)", analysis.TargetExpression, "")
+	if call.Time.Supported() || !strings.Contains(call.Reason, "this file declares it") {
+		t.Errorf("the call is %s, want unknown\n  reason: %s", describeBound(call), call.Reason)
+	}
+}
+
+// TestSeededScanOwnsItsSymbol checks the fresh dimension: a caller whose parameter is
+// itself named n is stated in m, and the helper's spelling never becomes the caller's.
+func TestSeededScanOwnsItsSymbol(t *testing.T) {
+	reports := seededScanDirectory(t, packageInput("a.go", seededScanHelper),
+		packageInput("b.go", "func HashBytes(n []byte) uint64 { return foldHash(fnvOffset, n) }"))
+	declared := seededScanDeclarationOf(t, reports, "HashBytes")
+	if got := describeBound(declared); got != "Θ(1 + m)/established" {
+		t.Errorf("HashBytes is %s, want Θ(1 + m)/established\n  reason: %s", got, declared.Reason)
+	}
+	if declared.Time.Dimension != (analysis.Dimension{Name: "n", Symbol: "m", Definition: "m = len(n)"}) {
+		t.Errorf("HashBytes dimension = %+v, want the caller's n in m", declared.Time.Dimension)
+	}
+}
+
+// TestSeededScanSeedValues covers the seeds the rules charge as constant work: both
+// boundaries of uint64 and the literal spellings of one value.
+func TestSeededScanSeedValues(t *testing.T) {
+	for _, seed := range []string{"0", "1", "18446744073709551615", "0xFFFFFFFFFFFFFFFF", "0b1_0000"} {
+		t.Run(seed, func(t *testing.T) {
+			caller := strings.Replace(seededScanCaller, "fnvOffset", seed, 1)
+			reports := seededScanDirectory(t, packageInput("a.go", seededScanHelper), packageInput("b.go", caller))
+			declared := seededScanDeclarationOf(t, reports, "HashBytes")
+			if got := describeBound(declared); got != linearBound {
+				t.Errorf("HashBytes is %s, want %s\n  reason: %s", got, linearBound, declared.Reason)
+			}
+		})
+	}
+}
+
+// seededScanQuiet is a byte scan whose own proof needs no settled package: its body
+// performs no uint64 operation, so the rules establish its traversal even in file
+// mode. The gates below read it, so a near miss is refused by the gate itself and not
+// by the unsettled package around it.
+const seededScanQuiet = "func foldHash(h uint64, line []byte) uint64 {\n\tfor range line {\n\t}\n\treturn h\n}"
+
+// seededScanQuietVariant builds one helper of the quiet shape around a header and a
+// body of its own, so a near miss changes only what it means to change.
+func seededScanQuietVariant(header, body string) string {
+	return header + " {\n\t" + body + "\n}"
+}
+
+// TestSeededScanRefusals keeps the admission narrow. Each row leaves the call at the
+// ordinary unknown of a call to a declared non-leaf, and `broken` marks the fixtures
+// the checker is meant to reject. Every row reads the quiet helper, whose traversal is
+// established without a settled package, so the gate is what refuses the call.
+func TestSeededScanRefusals(t *testing.T) {
+	const quiet = "func foldHash(h uint64, line []byte) uint64"
+	const forward = "for range line {\n\t}\n\treturn h"
+	for _, tc := range []struct {
+		name, anchor, helper, caller, reason string
+		broken                               bool
+	}{
+		{
+			name: "the seed is a variable", anchor: "foldHash(seed, line)",
+			helper: seededScanQuiet + "\nvar seed uint64 = 1",
+			caller: "func HashBytes(line []byte) uint64 { return foldHash(seed, line) }",
+		},
+		{
+			name: "the seed is a call", anchor: "foldHash(seed(), line)",
+			helper: seededScanQuiet + "\nfunc seed() uint64 { return 1 }",
+			caller: "func HashBytes(line []byte) uint64 { return foldHash(seed(), line) }",
+		},
+		{
+			name: "the seed is computed", anchor: "foldHash(1+1, line)",
+			caller: "func HashBytes(line []byte) uint64 { return foldHash(1+1, line) }",
+		},
+		{
+			name: "the seed is a float literal", anchor: "foldHash(1.0, line)",
+			caller: "func HashBytes(line []byte) uint64 { return foldHash(1.0, line) }",
+		},
+		{
+			name: "the seed is a non-integer constant", anchor: "foldHash(seed, line)",
+			helper: seededScanQuiet + "\nconst seed = 1.0",
+			caller: "func HashBytes(line []byte) uint64 { return foldHash(seed, line) }",
+		},
+		{
+			name: "the seed constant is redeclared", anchor: "foldHash(seed, line)", broken: true,
+			helper: seededScanQuiet + "\nconst seed = 1\nconst seed = 2",
+			caller: "func HashBytes(line []byte) uint64 { return foldHash(seed, line) }",
+		},
+		{
+			name: "the seed overflows uint64", anchor: "foldHash(seed, line)", broken: true,
+			helper: seededScanQuiet + "\nconst seed = 18446744073709551616",
+			caller: "func HashBytes(line []byte) uint64 { return foldHash(seed, line) }",
+		},
+		{
+			name: "the seed is negative", anchor: "foldHash(-1, line)", broken: true,
+			caller: "func HashBytes(line []byte) uint64 { return foldHash(-1, line) }",
+		},
+		{
+			name: "the caller passes a different slice", anchor: "foldHash(0, shared)",
+			helper: seededScanQuiet + "\nvar shared []byte",
+			caller: "func HashBytes(line []byte) uint64 { return foldHash(0, shared) }",
+		},
+		{
+			name: "the caller slices the input", anchor: "foldHash(0, line[:])",
+			caller: "func HashBytes(line []byte) uint64 { return foldHash(0, line[:]) }",
+		},
+		{
+			name: "the caller adds work", anchor: "foldHash(0, line)",
+			caller: "func HashBytes(line []byte) uint64 { n := len(line); _ = n; return foldHash(0, line) }",
+		},
+		{
+			name: "the arguments are swapped", anchor: "foldHash(line, 0)", broken: true,
+			caller: "func HashBytes(line []byte) uint64 { return foldHash(line, 0) }",
+		},
+		{
+			name: "the caller is generic", anchor: "foldHash(0, line)",
+			caller: "func HashBytes[T any](line []byte) uint64 { return foldHash(0, line) }",
+		},
+		{
+			name: "the caller passes a derived slice type", anchor: "foldHash(0, line)",
+			caller: "type Bytes []byte\nfunc HashBytes(line Bytes) uint64 { return foldHash(0, line) }",
+		},
+		{
+			name: "the caller hands back an aliased uint64", anchor: "foldHash(0, line)",
+			caller: "type Hash = uint64\nfunc HashBytes(line []byte) Hash { return foldHash(0, line) }",
+		},
+		{
+			name: "the caller names its result", anchor: "foldHash(0, line)",
+			caller: "func HashBytes(line []byte) (hash uint64) { return foldHash(0, line) }",
+		},
+		{
+			name: "the caller is a method", anchor: "foldHash(0, line)",
+			caller: "type box struct{}\nfunc (box) HashBytes(line []byte) uint64 { return foldHash(0, line) }",
+		},
+		{
+			name: "the caller takes the seed as a parameter", anchor: "foldHash(h, line)",
+			caller: "func HashBytes(line []byte, h uint64) uint64 { return foldHash(h, line) }",
+		},
+		{
+			name: "a local hides the helper with the same name", anchor: "foldHash(0, line)",
+			caller: "func HashBytes(line []byte) uint64 { " +
+				"foldHash := func(h uint64, data []byte) uint64 { return 0 }; return foldHash(0, line) }",
+			reason: "the cost of a call belongs to its callee",
+		},
+		{
+			name: "the helper ranges over another slice", anchor: "foldHash(0, line)",
+			helper: seededScanQuietVariant(quiet, "for range shared {\n\t}\n\treturn h") + "\nvar shared []byte",
+			caller: "func HashBytes(line []byte) uint64 { return foldHash(0, line) }",
+		},
+		{
+			name: "the helper is conditional inside the loop", anchor: "foldHash(0, line)",
+			helper: seededScanQuietVariant(quiet, "for _, c := range line {\n\tif c > 0 {\n\t\t_ = c\n\t}\n\t}\n\treturn h"),
+			caller: "func HashBytes(line []byte) uint64 { return foldHash(0, line) }",
+		},
+		{
+			name: "the helper recurses", anchor: "foldHash(0, line)",
+			helper: seededScanQuietVariant(quiet, "for range line {\n\t}\n\treturn foldHash(h, line)"),
+			caller: "func HashBytes(line []byte) uint64 { return foldHash(0, line) }",
+		},
+		{
+			name: "the helper itself forwards", anchor: "fold(0, line)",
+			helper: "func fold(h uint64, line []byte) uint64 { return foldHash(h, line) }\n" + seededScanQuiet,
+			caller: "func HashBytes(line []byte) uint64 { return fold(0, line) }",
+		},
+		{
+			name: "the helper is a method reached through a selector", anchor: "box{}.foldHash(0, line)",
+			helper: "type box struct{}\n" + seededScanQuietVariant("func (box) foldHash(h uint64, line []byte) uint64",
+				forward),
+			caller: "func HashBytes(line []byte) uint64 { return box{}.foldHash(0, line) }",
+			reason: "call through foldHash is not resolved",
+		},
+		{
+			name: "the helper has a named result", anchor: "foldHash(0, line)",
+			helper: seededScanQuietVariant("func foldHash(h uint64, line []byte) (hash uint64)", forward),
+			caller: "func HashBytes(line []byte) uint64 { return foldHash(0, line) }",
+		},
+		{
+			name: "the helper hands back an aliased uint64", anchor: "foldHash(0, line)",
+			helper: "type Hash = uint64\n" +
+				seededScanQuietVariant("func foldHash(h uint64, line []byte) Hash", forward),
+			caller: "func HashBytes(line []byte) uint64 { return foldHash(0, line) }",
+		},
+		{
+			name: "the helper takes an aliased seed", anchor: "foldHash(0, line)",
+			helper: "type Seed = uint64\n" +
+				seededScanQuietVariant("func foldHash(h Seed, line []byte) uint64", forward),
+			caller: "func HashBytes(line []byte) uint64 { return foldHash(0, line) }",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			helper := tc.helper
+			if helper == "" {
+				helper = seededScanQuiet
+			}
+			src := "package p\n" + helper + "\n" + tc.caller + "\n"
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped != tc.broken {
+				t.Fatalf("the fixture is ill-typed = %v, want %v: %v", report.IllTyped, tc.broken,
+					report.TypeErrors)
+			}
+			// The helper stays proved, so the unknown below is the gate's and not the
+			// fixture's. Rows that replace the helper with an unproved one are the
+			// exception, and they say so by name.
+			if !strings.HasPrefix(tc.name, "the helper") {
+				proved := seededScanDeclarationOf(t, []analysis.Report{report}, "foldHash")
+				if got := describeBound(proved); got != linearBound {
+					t.Fatalf("the quiet helper is %s, want %s\n  reason: %s", got, linearBound, proved.Reason)
+				}
+			}
+			call := onlyResultAt(t, report, src, tc.anchor, analysis.TargetExpression, "")
+			want := tc.reason
+			if want == "" {
+				want = "not a supported operation"
+			}
+			if call.Time.Supported() || !strings.Contains(call.Reason, want) {
+				t.Errorf("the call is %s, want unknown\n  reason: %s", describeBound(call), call.Reason)
+			}
+		})
+	}
+}
+
+// TestSeededScanKeepsTheIntegerScans checks the two shapes stay apart: one settled
+// package holds a proved []int scan and a proved byte scan, and each declaration earns
+// only its own helper's bound.
+func TestSeededScanKeepsTheIntegerScans(t *testing.T) {
+	reports := seededScanDirectory(t, packageInput("a.go", seededScanHelper+"\n"+scanSum),
+		packageInput("b.go", "func Count(xs []int) int { return total(xs) }\n"+seededScanCaller))
+	for name, want := range map[string]string{
+		"total": linearBound, "foldHash": linearBound, "Count": linearBound, "HashBytes": linearBound,
+	} {
+		if got := describeBound(seededScanDeclarationOf(t, reports, name)); got != want {
+			t.Errorf("%s is %s, want %s", name, got, want)
+		}
+	}
+}
+
+// TestSeededScanRefusesAnAliasedSeedName pins the seed gate against a type the checker
+// rejected. `type Bad = uint64` written twice leaves go/types holding a usable alias to
+// a sound underlying type, and the constant that states it and the constant derived from
+// that one all keep a usable uint64 value and name. Nothing the checker recovered shows
+// any of those declarations was sound, so none of them states a seed this rule can vouch
+// for; the argument's own type is read before any unaliasing, which would erase the very
+// name at fault.
+//
+// The clean siblings beside them keep their bound — declaration, return and call alike,
+// in the caller's own dimension — and the one-parameter []int proof in the same file is
+// untouched, so the gate narrows the seed and nothing else.
+func TestSeededScanRefusesAnAliasedSeedName(t *testing.T) {
+	const src = "package p\n" + seededScanQuiet + "\n" +
+		"type Bad = uint64\n" +
+		"type Bad = uint64\n" +
+		"const bad Bad = 1\n" +
+		"const dep = bad\n" +
+		"const seed = 1\n" +
+		"func BadForward(line []byte) uint64 { return foldHash(bad, line) }\n" +
+		"func DepForward(line []byte) uint64 { return foldHash(dep, line) }\n" +
+		"func Also(line []byte) uint64 { return foldHash(seed, line) }\n" +
+		"func Good(line []byte) uint64 { return foldHash(1, line) }\n" +
+		scanSum + "\n" +
+		"func Count(xs []int) int { return total(xs) }\n"
+	report, _ := analyzeSource(t, src)
+	if !report.IllTyped {
+		t.Fatalf("the fixture is meant to be ill-typed: %v", report.TypeErrors)
+	}
+	// The helper stays proved, so each unknown below is the seed gate's and not the
+	// fixture's.
+	if got := describeBound(seededScanDeclarationOf(t, []analysis.Report{report}, "foldHash")); got != linearBound {
+		t.Errorf("foldHash is %s, want %s", got, linearBound)
+	}
+	for _, tc := range []struct{ name, anchor string }{
+		{"BadForward", "return foldHash(bad, line)"},
+		{"DepForward", "return foldHash(dep, line)"},
+	} {
+		declared := seededScanDeclarationOf(t, []analysis.Report{report}, tc.name)
+		if declared.Time.Supported() {
+			t.Errorf("%s is %s, want the ordinary unknown\n  reason: %s", tc.name, describeBound(declared),
+				declared.Reason)
+		}
+		returned := onlyResultAt(t, report, src, tc.anchor, analysis.TargetStatement, "")
+		if returned.Time.Supported() {
+			t.Errorf("the return of %s is %s, want the ordinary unknown\n  reason: %s", tc.name,
+				describeBound(returned), returned.Reason)
+		}
+	}
+	want := analysis.Dimension{Name: "line", Symbol: "n", Definition: "n = len(line)"}
+	for _, name := range []string{"Also", "Good"} {
+		declared := seededScanDeclarationOf(t, []analysis.Report{report}, name)
+		if got := describeBound(declared); got != linearBound {
+			t.Errorf("%s is %s, want %s\n  reason: %s", name, got, linearBound, declared.Reason)
+		}
+		if declared.Time.Dimension != want {
+			t.Errorf("%s dimension = %+v, want %+v", name, declared.Time.Dimension, want)
+		}
+	}
+	returned := onlyResultAt(t, report, src, "return foldHash(seed, line)", analysis.TargetStatement, "")
+	called := onlyResultAt(t, report, src, "foldHash(seed, line)", analysis.TargetExpression, "")
+	if got := describeBound(returned); got != linearBound {
+		t.Errorf("the clean return is %s, want %s\n  reason: %s", got, linearBound, returned.Reason)
+	}
+	if got := describeBound(called); got != linearBound {
+		t.Errorf("the clean call is %s, want %s\n  reason: %s", got, linearBound, called.Reason)
+	}
+	if called.Time.Dimension != want {
+		t.Errorf("the clean call dimension = %+v, want %+v", called.Time.Dimension, want)
+	}
+	// The one-parameter proof beside them is unchanged.
+	for _, name := range []string{"total", "Count"} {
+		preserved := seededScanDeclarationOf(t, []analysis.Report{report}, name)
+		if got := describeBound(preserved); got != linearBound {
+			t.Errorf("%s is %s, want %s\n  reason: %s", name, got, linearBound, preserved.Reason)
+		}
+	}
+}
+
+// seededScanProvenance holds seed constants the checker resolves to exactly the same
+// plain uint64 value a literal-written one holds, so the recovered value alone cannot
+// tell these spellings apart. `inherited` states a predeclared uint64 type over a name
+// the checker rejected, `converted` spells a conversion of that name and `computed`
+// adds to it, and `derived` computes over a constant that is sound in every respect.
+// Only `stated` and `plain` write the integer literal themselves.
+const seededScanProvenance = "type Fault = uint64\n" +
+	"type Fault = uint64\n" +
+	"const faulty Fault = 1\n" +
+	"const inherited uint64 = faulty\n" +
+	"const converted = uint64(faulty)\n" +
+	"const computed = converted + 4\n" +
+	"const stated uint64 = 8\n" +
+	"const plain = 1\n" +
+	"const derived uint64 = stated + 1\n"
+
+// TestSeededScanReadsTheSeedDeclaration pins the provenance the seed gate reads. Each
+// caller hands one of those constants to the proved byte scan, and only the two whose
+// own declaration writes an integer literal — behind no type or behind a plainly
+// spelled predeclared uint64 — earn the scan's bound. The rest keep the ordinary unknown
+// of a call to a declared non-leaf however exactly the checker resolved their value,
+// because a recovered value says nothing about the declaration that produced it.
+// `Derived` is the sound negative: no diagnostic reaches it and every name it reads is
+// clean, and it is still refused for computing its value.
+func TestSeededScanReadsTheSeedDeclaration(t *testing.T) {
+	const src = "package p\n" + seededScanQuiet + "\n" + seededScanProvenance +
+		"func Inherited(line []byte) uint64 { return foldHash(inherited, line) }\n" +
+		"func Converted(line []byte) uint64 { return foldHash(converted, line) }\n" +
+		"func Computed(line []byte) uint64 { return foldHash(computed, line) }\n" +
+		"func Derived(line []byte) uint64 { return foldHash(derived, line) }\n" +
+		"func Stated(line []byte) uint64 { return foldHash(stated, line) }\n" +
+		"func Plain(line []byte) uint64 { return foldHash(plain, line) }\n" +
+		"func Literal(line []byte) uint64 { return foldHash(1, line) }\n"
+	report, _ := analyzeSource(t, src)
+	if !report.IllTyped {
+		t.Fatalf("the fixture is meant to be ill-typed: %v", report.TypeErrors)
+	}
+	// The helper stays proved, so every unknown below is the seed gate's and not the
+	// fixture's.
+	helper := seededScanDeclarationOf(t, []analysis.Report{report}, "foldHash")
+	if got := describeBound(helper); got != linearBound {
+		t.Fatalf("foldHash is %s, want %s\n  reason: %s", got, linearBound, helper.Reason)
+	}
+	for _, name := range []string{"Inherited", "Converted", "Computed", "Derived"} {
+		declared := seededScanDeclarationOf(t, []analysis.Report{report}, name)
+		if declared.Time.Supported() {
+			t.Errorf("%s is %s, want the ordinary unknown\n  reason: %s", name, describeBound(declared),
+				declared.Reason)
+		}
+	}
+	want := analysis.Dimension{Name: "line", Symbol: "n", Definition: "n = len(line)"}
+	for _, name := range []string{"Stated", "Plain", "Literal"} {
+		declared := seededScanDeclarationOf(t, []analysis.Report{report}, name)
+		if got := describeBound(declared); got != linearBound {
+			t.Errorf("%s is %s, want %s\n  reason: %s", name, got, linearBound, declared.Reason)
+		}
+		if declared.Time.Dimension != want {
+			t.Errorf("%s dimension = %+v, want %+v", name, declared.Time.Dimension, want)
+		}
+	}
+	called := onlyResultAt(t, report, src, "foldHash(inherited, line)", analysis.TargetExpression, "")
+	if called.Time.Supported() {
+		t.Errorf("the refused call is %s, want the ordinary unknown\n  reason: %s", describeBound(called),
+			called.Reason)
+	}
+}
+
+// TestSeededScanReadsASeedAcrossFiles checks that the seed provenance is one index of
+// the whole selection and not one per file: the constants and the callers sit in two
+// different files in either input order, and the index is built while the scan helpers
+// are indexed, before any file is classified. A constant that computes its value stays
+// refused across the boundary exactly as it is inside one file.
+func TestSeededScanReadsASeedAcrossFiles(t *testing.T) {
+	const declared = "const stated uint64 = 8\n" +
+		"const plain = 1\n" +
+		"const derived uint64 = stated + 1\n" +
+		"const converted = uint64(stated)\n"
+	const callers = "func Stated(line []byte) uint64 { return foldHash(stated, line) }\n" +
+		"func Plain(line []byte) uint64 { return foldHash(plain, line) }\n" +
+		"func Derived(line []byte) uint64 { return foldHash(derived, line) }\n" +
+		"func Converted(line []byte) uint64 { return foldHash(converted, line) }"
+	for _, layout := range []struct {
+		name      string
+		snapshots []source.Snapshot
+	}{
+		{"seed file first", []source.Snapshot{packageInput("a.go", seededScanQuiet+"\n"+declared),
+			packageInput("b.go", callers)}},
+		{"caller file first", []source.Snapshot{packageInput("a.go", callers),
+			packageInput("b.go", seededScanQuiet+"\n"+declared)}},
+	} {
+		t.Run(layout.name, func(t *testing.T) {
+			reports := seededScanDirectory(t, layout.snapshots...)
+			helper := seededScanDeclarationOf(t, reports, "foldHash")
+			if got := describeBound(helper); got != linearBound {
+				t.Fatalf("foldHash is %s, want %s\n  reason: %s", got, linearBound, helper.Reason)
+			}
+			for name, want := range map[string]string{
+				"Stated": linearBound, "Plain": linearBound, "Derived": "unknown", "Converted": "unknown",
+			} {
+				declared := seededScanDeclarationOf(t, reports, name)
+				if got := describeBound(declared); got != want {
+					t.Errorf("%s is %s, want %s\n  reason: %s", name, got, want, declared.Reason)
+				}
+			}
+		})
+	}
+}
