@@ -210,15 +210,15 @@ hashing assumptions the expected time requires. It leaves the implementation unc
 
 ## 7. Milestones
 
-**Completed through M27. Next is [M28](#m28--loop-bodies-and-collection-traversals).**
-M28 to M31 focus on proving the cost of whole functions and methods and checking
-how useful those results are on ordinary Go projects. M10 at `e004d9b` remains the
-accepted engineering baseline. The [release decision](#release-decision) is separate.
+**Completed through M28. Next is [M29](#m29--standard-library-operations).**
+M29 to M31 focus on modelling standard library operations and checking how useful
+those results are on ordinary Go projects. M10 at `e004d9b` remains the accepted
+engineering baseline. The [release decision](#release-decision) is separate.
 No candidate, date or version is assigned and the proposed benchmarks remain open.
 
 The table lists completed outcomes and planned work in order. The
 [historical records](#historical-milestone-records) hold the goals, measurements
-and corrections behind each M10 to M27 row.
+and corrections behind each M10 to M28 row.
 
 | Milestone | Outcome or planned work | Record |
 | --- | --- | --- |
@@ -254,7 +254,7 @@ and corrections behind each M10 to M27 row.
 | M25 | A nested guard and a guard chain of scalar stores with one shared return proved `terminatorAt` and the three `math/bits` `Len` functions whole-declaration Θ(1). | [M25](#m25--branches-and-early-returns) |
 | M26 | A positional descriptor literal stored through a pointer or returned from a constructor proved `(*bytes.Reader).Reset` and `(*strings.Reader).Reset` whole-declaration Θ(1) and stated the additional and output storage of the two `NewReader` constructors. | [M26](#m26--initializers-and-logical-storage) |
 | M27 | A direct call to a constant string table read proved the four `math/bits` leading-zero wrappers whole-declaration Θ(1), and a method forwarding to a direct string conversion proved `(tomlBaseType).String` conditional Θ(1). | [M27](#m27--function-and-method-calls) |
-| M28 | Combine loop-body costs with traversal bounds for collections. | [M28](#m28--loop-bodies-and-collection-traversals) |
+| M28 | A trimming loop that drops one matching byte at a fixed end states two conditional per-invocation cases for the declaration and bounds its reslice update per execution, for three `strings` and `bytes` helpers. | [M28](#m28--loop-bodies-and-collection-traversals) |
 | M29 | Model common standard library operations that prevent bounds for their callers. | [M29](#m29--standard-library-operations) |
 | M30 | Repeat the usability review on the pinned projects and an independent sample. | [M30](#m30--usability-on-real-projects) |
 | M31 | Review proof correctness and regressions across the new rules. | [M31](#m31--correctness-and-regression-review) |
@@ -284,45 +284,6 @@ Measuring two revisions is [supporting practice](development.md#reconcile-two-re
 for that review rather than a milestone of its own.
 
 ### Planned milestones
-
-#### M28 — Loop bodies and collection traversals
-
-- [ ] Extend [traversal analysis](analysis/loops.md) where a missing body or loop
-  bound prevents a whole-function result. State the collection size, prove
-  termination and distinguish work per visit from work over the traversal.
-- [ ] Check an empty collection, a complete traversal and a path that skips work
-  or exits early. A local bound for `break` or `continue` gives no execution count.
-  Report gains for enclosing declarations separately from gains inside the loop.
-
-**The byte-trimming loops, recorded before the rule changed.** At M27 `d904ede`
-group 2 stands at 64 established, 4 conditional and 408 unknown whole declarations
-with 977 of 3,268 bounded statements. Under Go 1.27.4 three short standard-library
-loops report `unknown` for the whole declaration although their final return is
-already Θ(1): `trimLeftByte` (`strings/strings.go:1010`, `(s string, c byte) string`),
-`trimRightByte` (`strings/strings.go:1055`, `(s string, c byte) string`) and
-`trimRightByte` (`bytes/bytes.go:1078`, `(s []byte, c byte) []byte`). Each body is
-one loop guarded by the built-in length and one byte comparison at a fixed end, one
-reslice update that drops exactly one matching byte, and the final return of the
-same object.
-
-The goal for this rule is three new declaration case pairs — best Θ(1) for an empty
-or immediately mismatched input, worst Θ(1 + n) over `n = len(s)` initial bytes —
-and three newly bounded per-execution updates, one per declaration, counted
-separately, with no bound and no evidence the pinned sources already carry lost.
-Neither the declaration nor its loop gains a single bound, and no budget is
-certified. Termination holds because the guard reads the length before any byte
-and each successful iteration decreases the length by exactly one, so `k` matches
-take `k` updates and `k + 1` guard checks, and the guard protects both endpoints.
-
-Excluded from this rule: `trimLeftByte` (`bytes/bytes.go:1023`), whose extra nil
-guard falls outside the shape, and a method, a generic, a variadic, an unnamed or
-blank parameter, a named or type-mismatched result, an aliased or non-plain type,
-an extra statement, a loop initializer or post, a length read that is not the
-built-in `len` of the same parameter in every occurrence, a comparison at another
-index or against another key, a guard and update that do not drop the same end, a
-reslice with a third index, a nonprogressing update and a declaration the checker
-diagnosed. The rule landed as [trimming one byte at a fixed
-end](analysis/search.md#trimming-one-byte-at-a-fixed-end).
 
 #### M29 — Standard library operations
 
@@ -2105,6 +2066,84 @@ unchanged caller `unknown` and the package inconclusive at exit `3`. Duplicated
 methods, cycles, interfaces and aliases stay outside the method forwarding rule. A
 repeated annotation refresh changed nothing and strip restored the original bytes
 on the private controls.
+
+#### M28 — Loop bodies and collection traversals
+
+- [x] Extend [traversal analysis](analysis/loops.md) where a missing body or loop
+  bound prevents a whole-function result. State the collection size, prove
+  termination and distinguish work per visit from work over the traversal.
+- [x] Check an empty collection, a complete traversal and a path that skips work
+  or exits early. A local bound for `break` or `continue` gives no execution count.
+  Report gains for enclosing declarations separately from gains inside the loop.
+
+**The rule, recorded before it changed.** At M27 `d904ede`
+group 2 stands at 64 established, 4 conditional and 408 unknown whole declarations
+with 977 of 3,268 bounded statements. Under Go 1.27.4 three short standard-library
+loops report `unknown` for the whole declaration although their final return is
+already Θ(1): `trimLeftByte` (`strings/strings.go:1010`, `(s string, c byte) string`),
+`trimRightByte` (`strings/strings.go:1055`, `(s string, c byte) string`) and
+`trimRightByte` (`bytes/bytes.go:1078`, `(s []byte, c byte) []byte`). Each body is
+one loop guarded by the built-in length and one byte comparison at a fixed end, one
+reslice update that drops exactly one matching byte, and the final return of the
+same object.
+
+The goal for this rule is three new declaration case pairs — best Θ(1) for an empty
+or immediately mismatched input, worst Θ(1 + n) over `n = len(s)` initial bytes —
+and three newly bounded per-execution updates, one per declaration, counted
+separately, with no bound and no evidence the pinned sources already carry lost.
+Neither the declaration nor its loop gains a single bound, and no budget is
+certified. Termination holds because the guard reads the length before any byte
+and each successful iteration decreases the length by exactly one, so `k` matches
+take `k` updates and `k + 1` guard checks, and the guard protects both endpoints.
+
+Excluded from this rule: `trimLeftByte` (`bytes/bytes.go:1023`), whose extra nil
+guard falls outside the shape, and a method, a generic, a variadic, an unnamed or
+blank parameter, a named or type-mismatched result, an aliased or non-plain type,
+an extra statement, a loop initializer or post, a length read that is not the
+built-in `len` of the same parameter in every occurrence, a comparison at another
+index or against another key, a guard and update that do not drop the same end, a
+reslice with a third index, a nonprogressing update and a declaration the checker
+diagnosed. The rule landed as [trimming one byte at a fixed
+end](analysis/search.md#trimming-one-byte-at-a-fixed-end).
+
+**Measurements at `fc2d61b`.** The runs follow the
+[reconciling two revisions](development.md#reconcile-two-revisions) method: at
+clean `fc2d61b`, `bash tools/measure/measure.sh BASE fc2d61b` ran separately with
+BASE `d904ede` (M27) and `e004d9b` (audited M10) under Go 1.27.4 on Darwin arm64,
+each command repeated identically within each revision. Groups 1 to 3 use the same
+pinned targets as M24, and the equivalence of the local group 2 and 3 sources to
+the recorded M10 sources is assumed, as at M24 to M27. Group 4 is untouched and no
+timing was rerun. `check` exits `2`/`3`/`3` — group 1 exits `2` with `foldHash`
+and `hashLine` over the constant budget, as at M24 to M27 — and every `explain`
+run exits `0`.
+
+| Group | Established | Conditional | Unknown (including no single bound) | Bounded statements | Declarations with storage | Gains over M10 `e004d9b` (established, conditional, statements, storage rows) |
+| --- | ---: | ---: | ---: | --- | ---: | --- |
+| 1 | 65 | 91 | 1,538 | 2,426 of 14,370 | 1 | +5, +0, +723, +3 |
+| 2 | 64 | 4 | 408 | 980 of 3,268 | 8 | +11, +0, +139, +7 |
+| 3 | 117 | 31 | 1,197 | 1,456 of 8,096 | 10 | +3, +13, +401, +0 |
+| All | 246 | 126 | 3,143 | 4,862 of 25,734 | 19 | +19, +13, +1,263, +10 |
+
+Against M27 only group 2 moves. All three named targets gain the two conditional
+case bounds for the declaration — best Θ(1) and worst Θ(1 + n) per invocation —
+and their reslice update is newly established per execution over a complete
+directory, adding the three bounded statements; the trailing reads stay conditional
+on the built-in `len` when the declaration is read in isolation. The comparison
+names the movement `unknown` to `no single bound` against both baselines: the
+declaration states two cases and no loop-wide single bound, so none of the three
+counts as a new single declaration bound and each budget verdict stays inconclusive.
+Declaration totals by certainty and storage measures were unchanged from M27. The
+table shows the gains over M10 across all three groups. No evidence was lost
+against either.
+
+The controls confirm the rule holds its shape. The byte slice's `trimLeftByte`
+with its extra nil guard, a comparison at the wrong end and a blank function name
+each stay outside it. On a private fixture a repeated annotation refresh changed
+nothing and strip restored the original bytes with a comment present and mixed
+line endings. Both goals are met: the collection size, the two per-invocation cases
+and the termination argument are stated for the three loops, and the gains inside
+the loops are reported without claiming a single bound for any of the three
+declarations.
 
 #### M10 measurement and review record
 
