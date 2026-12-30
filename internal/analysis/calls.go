@@ -42,7 +42,7 @@ func (a *analyzer) scalarLeaf(function *types.Func, declaration *ast.FuncDecl) b
 	if !scalarResult(function) {
 		return false
 	}
-	if !scalarParameters(function.Signature().Params()) {
+	if !a.scalarParameters(function.Signature().Params()) {
 		return false
 	}
 	if a.declarationHasProblems(declaration) {
@@ -55,13 +55,17 @@ func (a *analyzer) scalarLeaf(function *types.Func, declaration *ast.FuncDecl) b
 // nonblank fixed-width scalar. A leaf takes exactly these parameters: an unnamed
 // or blank one names no storage the rules read, and a parameter outside the
 // scalar subset is not a leaf's. Free leaves and method leaves share it.
-func scalarParameters(parameters *types.Tuple) bool {
+//
+// A parameter the checker typed over a name it rejected is not one either: the
+// leaf rule charges a call the width of the parameter it passes, so the recovered
+// type alone does not show the parameter holds that width.
+func (a *analyzer) scalarParameters(parameters *types.Tuple) bool {
 	for i := 0; i < parameters.Len(); i++ {
 		param := parameters.At(i)
 		if param.Name() == "" || param.Name() == "_" {
 			return false
 		}
-		if !isFixedWidthScalar(param.Type()) {
+		if !a.soundScalarType(param.Type()) {
 			return false
 		}
 	}

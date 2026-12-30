@@ -401,3 +401,208 @@ func TestBrokenDependencyClosureReachesLocalDeclarationsInPackage(t *testing.T) 
 			caller.Path, describeBound(result), establishedBound, result.Reason)
 	}
 }
+
+// scalarProofDeclares is the one scalar fixture the rows and the cross-file case
+// below read. Every declaration except Only and Good rests on the recovered type
+// of the name A is declared over: a field, a parameter, a result, an indexed
+// element, a declared local, a conversion, a comparison, a method parameter or a
+// receiver.
+var scalarProofDeclares = []string{
+	"type B A",
+	"type R = B",
+	"type S struct{X B; Y int}",
+	"type Counter A",
+	"var Global B",
+	"var Counted Counter",
+	"func Field(v S) B { return v.X }",
+	"func Only(v S) int { return v.Y }",
+	"func Identity(x R) R { return x }",
+	"func Leaf(x R) R { return Identity(x) }",
+	"func Get(v []A, i int) int { return v[i] }",
+	"func Assign() int { var v A = 2; v++; return 3 }",
+	"func Ignore(x A) int { return 1 }",
+	"func Caller() int { return Ignore(1) }",
+	"type Thing int",
+	"func (t Thing) Store(x A) int { return 1 }",
+	"func Method(t Thing) int { return t.Store(1) }",
+	"func (c Counter) Bump(x int) int { return x }",
+	"func CallCounter() int { return Counted.Bump(1) }",
+	"func Convert(n int) int { return A(n) }",
+	"func Cmp() bool { return Global == Global }",
+	"func Sum(n int) int { return A(n) + 1 }",
+	"func Pair(v S) bool { return v.X == v.X }",
+	"func Good(v int) int { return v + 1 }",
+}
+
+// scalarProofReadings is the expectation set the same fixture is read against:
+// each declaration in source order, and the reason it states when the rejected
+// name withholds its bound. An empty reason keeps the bound either way: the time
+// reads no width the name withholds, though Ignore, Store and Bump still lose the
+// leaf eligibility of a call to them and their scalar storage record.
+var scalarProofReadings = []struct{ name, reason string }{
+	{"Field", "rests on a name the type checker rejected"},
+	{"Only", ""},
+	{"Identity", "rests on a name the type checker rejected"},
+	{"Leaf", "not a scalar leaf"},
+	{"Get", "rests on a name the type checker rejected"},
+	{"Assign", "rests on a name the type checker rejected"},
+	{"Ignore", ""},
+	{"Caller", "not a scalar leaf"},
+	{"Store", ""},
+	{"Method", "not a scalar leaf"},
+	{"Bump", ""},
+	{"CallCounter", "call through Bump is not resolved"},
+	{"Convert", "rests on a name the type checker rejected"},
+	{"Cmp", "rests on a name the type checker rejected"},
+	{"Sum", "rests on a name the type checker rejected"},
+	{"Pair", "rests on a name the type checker rejected"},
+	{"Good", ""},
+}
+
+// scalarProofStores names the free declarations whose scalar storage record rests
+// on a parameter width. Good's one parameter is a plain int the rejected name
+// cannot reach, so its record survives while Identity's and Ignore's do not.
+var scalarProofStores = []string{"Identity", "Ignore", "Good"}
+
+// checkScalarProofs reads the expectation set against one report: a rejected name
+// withholds the bound of every reading whose reason is stated and takes the scalar
+// storage record with it, and leaves the rest.
+func checkScalarProofs(t *testing.T, report analysis.Report, scope string, rejected bool) {
+	t.Helper()
+	for _, reading := range scalarProofReadings {
+		result := declarationOf(t, report, reading.name)
+		want := establishedBound
+		if rejected && reading.reason != "" {
+			want = boundUnknown
+		}
+		if got := describeBound(result); got != want {
+			t.Errorf("%s: %s reports %s, want %s\n  reason: %s", scope, reading.name, got, want, result.Reason)
+			continue
+		}
+		if want == boundUnknown && !strings.Contains(result.Reason, reading.reason) {
+			t.Errorf("%s: %s does not refuse the broken name: %s", scope, reading.name, result.Reason)
+		}
+	}
+	for _, name := range scalarProofStores {
+		recorded := declarationOf(t, report, name).Space != nil
+		if want := name == "Good" || !rejected; recorded != want {
+			t.Errorf("%s: %s carries a space record = %v, want %v", scope, name, recorded, want)
+		}
+	}
+}
+
+// TestBrokenTypeNamesDeclineScalarProofs holds the scalar side of the M31
+// correction: a declaration the checker rejected still leaves go/types holding a
+// usable type for the name, so every reading that takes a width on the name's
+// behalf declines with it while the healthy reads beside them keep their bounds.
+// The two rows read one fixture and differ only in whether A is declared twice.
+func TestBrokenTypeNamesDeclineScalarProofs(t *testing.T) {
+	for _, testCase := range []struct {
+		label     string
+		duplicate bool
+	}{
+		{label: "the rejected name withholds every proof that reads its width", duplicate: true},
+		{label: "the same shapes over one valid declaration keep every proof", duplicate: false},
+	} {
+		t.Run(testCase.label, func(t *testing.T) {
+			declares := []string{"type A = int"}
+			if testCase.duplicate {
+				declares = append(declares, "type A = string")
+			}
+			src := decl(append(declares, scalarProofDeclares...)...)
+			report, _ := analyzeSource(t, src)
+			if got := report.IllTyped; got != testCase.duplicate {
+				t.Fatalf("IllTyped = %v, want %v: %v", got, testCase.duplicate, report.TypeErrors)
+			}
+			checkScalarProofs(t, report, "the isolated file", testCase.duplicate)
+			// The v++ store declines on its own target and states the rejected
+			// name, while the unrelated return 3 beside it keeps its bound.
+			want := establishedBound
+			if testCase.duplicate {
+				want = boundUnknown
+			}
+			increment := wantResult(t, report, src, analysis.TargetStatement, "v++")
+			if got := describeBound(increment); got != want {
+				t.Errorf("v++ reports %s, want %s\n  reason: %s", got, want, increment.Reason)
+			}
+			if want == boundUnknown &&
+				!strings.Contains(increment.Reason, "rests on a name the type checker rejected") {
+				t.Errorf("v++ does not name the rejected name: %s", increment.Reason)
+			}
+			returned := wantResult(t, report, src, analysis.TargetStatement, "return 3")
+			if got := describeBound(returned); got != establishedBound {
+				t.Errorf("return 3 reports %s, want %s\n  reason: %s", got, establishedBound, returned.Reason)
+			}
+		})
+	}
+}
+
+// TestBrokenTypeNamesDeclineScalarProofsAcrossFiles holds the same correction
+// across a file boundary: the healthy shapes and the surviving declaration live in
+// one file and the rejected redeclaration in another. The surviving file is not
+// diagnostic-free — go/types points an "other declaration" diagnostic at it as
+// well — and the selection's shared index declines the readings that depend on the
+// name. One run states the case, the selection being checked in path order.
+func TestBrokenTypeNamesDeclineScalarProofsAcrossFiles(t *testing.T) {
+	files, set := syntax.DiscoverTogether([]source.Snapshot{
+		packageInput("m.go", strings.Join(append([]string{"type A = int"}, scalarProofDeclares...), "\n")),
+		packageInput("x.go", "type A = string\n"),
+	})
+	reports := packageReports(t, files, set)
+	var checked bool
+	for _, report := range reports {
+		if report.Path == "/fixtures/m.go" {
+			checkScalarProofs(t, report, report.Path, true)
+			checked = true
+		}
+	}
+	if !checked {
+		t.Fatalf("the selection produced no report for /fixtures/m.go: %d reports", len(reports))
+	}
+}
+
+// TestRejectedLocalTypeNameDeclinesScalarEvidence holds the local seeding: a
+// rejected alias a function body states enters the shared index as a top-level one
+// does, so the conversion over it and the return that reads its constant decline
+// together. The paired control removes only the duplicate declaration.
+func TestRejectedLocalTypeNameDeclinesScalarEvidence(t *testing.T) {
+	for _, testCase := range []struct {
+		label     string
+		decl      string
+		duplicate bool
+	}{
+		{
+			label:     "a local rejected alias declines the conversion and the return",
+			decl:      "func Local() int { type A = int; type A = string; const K = A(3); return K }",
+			duplicate: true,
+		},
+		{
+			label: "the local alias without the duplicate keeps both proofs",
+			decl:  "func Local() int { type A = int; const K = A(3); return K }",
+		},
+	} {
+		t.Run(testCase.label, func(t *testing.T) {
+			src := decl(testCase.decl)
+			report, _ := analyzeSource(t, src)
+			want := boundUnknown
+			if !testCase.duplicate {
+				want = establishedBound
+			}
+			for _, target := range []struct {
+				anchor string
+				kind   analysis.TargetKind
+			}{
+				{anchor: "A(3)", kind: analysis.TargetExpression},
+				{anchor: "return K", kind: analysis.TargetStatement},
+			} {
+				result := wantResult(t, report, src, target.kind, target.anchor)
+				if got := describeBound(result); got != want {
+					t.Errorf("%s reports %s, want %s\n  reason: %s", target.anchor, got, want, result.Reason)
+				}
+			}
+			if result := declarationOf(t, report, "Local"); describeBound(result) != want {
+				t.Errorf("Local reports %s, want %s\n  reason: %s", describeBound(result), want, result.Reason)
+			}
+		})
+	}
+}

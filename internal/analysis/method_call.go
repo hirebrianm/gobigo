@@ -22,7 +22,7 @@ func (a *analyzer) classifyMethodCall(call *ast.CallExpr) (classification, bool)
 		return classification{}, false
 	}
 	receiver := method.Signature().Recv()
-	if !scalarValueReceiver(receiver) {
+	if !a.scalarValueReceiver(receiver) {
 		return classification{}, false
 	}
 	// The checker keeps a usable object for a method the source declares twice
@@ -81,8 +81,10 @@ func (a *analyzer) scalarReceiverReference(expr ast.Expr) bool {
 	}
 }
 
-// Only a non-generic, named scalar value qualifies.
-func scalarValueReceiver(receiver *types.Var) bool {
+// Only a non-generic, named scalar value qualifies. The receiver is one input the
+// call charges for like a parameter, so a name the checker rejected over it is
+// refused the same way.
+func (a *analyzer) scalarValueReceiver(receiver *types.Var) bool {
 	if receiver == nil {
 		return false
 	}
@@ -96,7 +98,7 @@ func scalarValueReceiver(receiver *types.Var) bool {
 	if named.TypeArgs() != nil && named.TypeArgs().Len() > 0 {
 		return false
 	}
-	return isFixedWidthScalar(named)
+	return a.soundScalarType(named)
 }
 
 // Qualify the method name to distinguish methods on different types.
@@ -117,13 +119,13 @@ func methodName(method *types.Func) string {
 // restrictions as a free function.
 func (a *analyzer) methodLeaf(function *types.Func, declaration *ast.FuncDecl) bool {
 	signature := function.Signature()
-	if !scalarSignature(signature) || !scalarValueReceiver(signature.Recv()) {
+	if !scalarSignature(signature) || !a.scalarValueReceiver(signature.Recv()) {
 		return false
 	}
 	if receiver := signature.Recv(); receiver.Name() == "" || receiver.Name() == "_" {
 		return false
 	}
-	if !scalarParameters(signature.Params()) {
+	if !a.scalarParameters(signature.Params()) {
 		return false
 	}
 	if a.declarationHasProblems(declaration) {

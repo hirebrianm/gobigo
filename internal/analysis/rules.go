@@ -653,6 +653,9 @@ func (a *analyzer) resultTypeCause(expr ast.Expr) string {
 	if !isFixedWidthScalar(typ) {
 		return "a non-scalar named type"
 	}
+	if a.typeRestsOnBrokenName(typ) {
+		return "a name the type checker rejected"
+	}
 	return ""
 }
 
@@ -710,8 +713,12 @@ func (a *analyzer) classifyDecl(decl *ast.DeclStmt) classification {
 			}
 		}
 		for _, name := range spec.Names {
-			if !a.declaredScalar(name) {
+			variable, ok := a.evidence.defs[name].(*types.Var)
+			if !ok || !isFixedWidthScalar(variable.Type()) {
 				failed.addCause(fmt.Sprintf("the declared %s holds storage that is not fixed-width", name.Name))
+			} else if a.typeRestsOnBrokenName(variable.Type()) {
+				failed.addCause(fmt.Sprintf("the declared %s holds storage that rests on a name the type "+
+					"checker rejected", name.Name))
 			}
 		}
 	}
@@ -1129,7 +1136,9 @@ func (a *analyzer) knownScalarConstant(ident *ast.Ident) bool {
 // operand rule above also requires a known value, and a constant the
 // broken-constant index reaches refuses the read whatever its recovered value
 // looks like: a duplicate declaration still leaves one usable, so the
-// recovered value alone does not show the source fixed it.
+// recovered value alone does not show the source fixed it. A variable whose own
+// type is a name the broken-name index reaches is refused the same way: the
+// recovered type alone does not show the source declared it soundly.
 func (a *analyzer) classifyIdent(ident *ast.Ident) classification {
 	if !a.resolvedScalar(ident) {
 		return unknown(fmt.Sprintf("%s is not a resolved fixed-width scalar", describe(ident)))
@@ -1143,6 +1152,10 @@ func (a *analyzer) classifyIdent(ident *ast.Ident) classification {
 			[]string{"the scalar constant requires no runtime initialization or mutable storage"},
 			"use of a scalar constant",
 		)
+	}
+	if a.typeRestsOnBrokenName(a.evidence.typeOf(ident)) {
+		return unknown(fmt.Sprintf("%s rests on a name the type checker rejected, so no cost is established "+
+			"for reading it", describe(ident)))
 	}
 	return constant(
 		[]string{"the identifier resolves to a fixed-width scalar variable"},
@@ -1200,9 +1213,17 @@ func (a *analyzer) classifyIndex(index *ast.IndexExpr) classification {
 	if !a.resolvedScalar(index.Index) {
 		return unknown(fmt.Sprintf("indexing with %s is not a resolved scalar index", describe(index.Index)))
 	}
-	if !a.resolvedScalar(index) {
+	// The element is storage the read copies. A name the checker rejected still
+	// leaves go/types holding a usable scalar type for it, so the element declines
+	// by the name it rests on rather than by a width it does have. The index
+	// operand is classified below, and a name it reaches refuses that read on its
+	// own.
+	if elem := a.evidence.typeOf(index); !isFixedWidthScalar(elem) {
 		return unknown(fmt.Sprintf("the element at %s is not a fixed-width scalar, so reading it copies "+
 			"storage the rules classify no bound for", describe(index)))
+	} else if a.typeRestsOnBrokenName(elem) {
+		return unknown(fmt.Sprintf("the element at %s holds storage that rests on a name the type checker "+
+			"rejected, so reading it copies storage the rules classify no bound for", describe(index)))
 	}
 	// Evaluating an index expression includes evaluating both its base and its
 	// index, so the result carries what either of them depends on. The base is
@@ -1245,6 +1266,16 @@ func (a *analyzer) classifySelector(selector *ast.SelectorExpr) classification {
 	if !a.resolvedScalar(selector) {
 		return unknown(fmt.Sprintf("%s selects storage that is not a resolved fixed-width scalar",
 			describe(selector)))
+	}
+	// The field's own type is an evidence input like the read itself: a rejected
+	// name still leaves go/types holding a usable scalar type, so the field read
+	// refuses the broken-name index the same way the identifier read does. A
+	// sound field of a struct that mentions a faulty type elsewhere keeps its
+	// proof, because the index is keyed by the checker's object, not the
+	// struct's spelling.
+	if a.typeRestsOnBrokenName(a.evidence.typeOf(selector)) {
+		return unknown(fmt.Sprintf("%s rests on a name the type checker rejected, so no cost is established "+
+			"for the field read", describe(selector)))
 	}
 	if class, ok := a.classifyIndexedField(selector); ok {
 		return class
@@ -1314,6 +1345,10 @@ func (a *analyzer) destination(target ast.Expr) classification {
 		variable, ok := a.evidence.object(node).(*types.Var)
 		if !ok || !isFixedWidthScalar(variable.Type()) {
 			return unknown(fmt.Sprintf("%s holds storage that is not fixed-width", describe(node)))
+		}
+		if a.typeRestsOnBrokenName(variable.Type()) {
+			return unknown(fmt.Sprintf("%s holds storage that rests on a name the type checker rejected",
+				describe(node)))
 		}
 		return constant([]string{"the destination is a fixed-width scalar variable"},
 			"store into a fixed-width scalar variable")

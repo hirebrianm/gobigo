@@ -626,6 +626,11 @@ func (a *analyzer) spaceShape(declaration *ast.FuncDecl) bool {
 }
 
 // spaceSignature checks the resolved parameter types regardless of grouping or names.
+//
+// A parameter is eligibility for the record, not storage the record charges:
+// spaceAdditionalFact counts the call frame and fixed-width locals while excluding
+// inputs and results. A parameter typed over a name the checker rejected states no
+// width the record may rest on, so the record is declined, exactly as a leaf is.
 func (a *analyzer) spaceSignature(declaration *ast.FuncDecl) bool {
 	function, ok := a.evidence.defs[declaration.Name].(*types.Func)
 	if !ok || !scalarResult(function) {
@@ -633,7 +638,7 @@ func (a *analyzer) spaceSignature(declaration *ast.FuncDecl) bool {
 	}
 	params := function.Signature().Params()
 	for i := 0; i < params.Len(); i++ {
-		if !isFixedWidthScalar(params.At(i).Type()) {
+		if !a.soundScalarType(params.At(i).Type()) {
 			return false
 		}
 	}

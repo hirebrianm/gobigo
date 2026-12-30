@@ -33,8 +33,17 @@ func predeclaredScalarTypeNames() []string {
 }
 
 // Include the cost and the preconditions of evaluating the operand.
+//
+// The conversion's own type name is an evidence input like its operand: an alias
+// restores the width its right-hand side has, so the recovered types of `A(n)`
+// can both be sound while A itself is a name the checker rejected, and the
+// written name is what the conversion rests on.
 func (a *analyzer) classifyConversion(ident *ast.Ident, call *ast.CallExpr) classification {
 	name := ident.Name
+	if typeName, ok := a.evidence.object(ident).(*types.TypeName); ok && a.evidence.brokenTypeNames[typeName] {
+		return unknown(fmt.Sprintf("%s rests on a name the type checker rejected, so no cost is established "+
+			"for the conversion to it", name))
+	}
 	argument, refusal := a.conversionOperands(name, call)
 	if refusal != "" {
 		return unknown(refusal)

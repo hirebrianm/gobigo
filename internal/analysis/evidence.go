@@ -96,22 +96,24 @@ func collectEvidence(parsed *ast.File, fset *token.FileSet) evidence {
 	return ev
 }
 
-// indexBrokenTypes marks every top-level type spec the checker reported a problem
-// inside. The name the checker's own scope resolves for that spec goes into
-// brokenTypeNames, and the underlying struct of a struct spec goes into
+// indexBrokenTypes marks every type spec the checker reported a problem inside,
+// the ones a function body states included: the closure downstream walks local
+// declarations, so a rejected local alias has to be seeded exactly like a
+// top-level one. The name the checker's own scope resolves for that spec goes
+// into brokenTypeNames, and the underlying struct of a struct spec goes into
 // brokenStructs. Neither recovered type nor recovered field shows the spec was
 // sound. A redeclared spec has no definition of its own, so the surviving
 // declaration carries the mark the readers of that name consult. Parentheses
-// around the type are transparent, and an unlocated diagnostic marks every
-// top-level type spec.
+// around the type are transparent, and an unlocated diagnostic marks every type
+// spec.
 func indexBrokenTypes(fset *token.FileSet, parsed *ast.File, ev evidence, index problemIndex) {
 	if !index.invalid && len(index.offsets) == 0 {
 		return
 	}
-	for _, declaration := range parsed.Decls {
-		general, ok := declaration.(*ast.GenDecl)
+	ast.Inspect(parsed, func(node ast.Node) bool {
+		general, ok := node.(*ast.GenDecl)
 		if !ok || general.Tok != token.TYPE {
-			continue
+			return true
 		}
 		for _, spec := range general.Specs {
 			typeSpec, ok := spec.(*ast.TypeSpec)
@@ -130,7 +132,8 @@ func indexBrokenTypes(fset *token.FileSet, parsed *ast.File, ev evidence, index 
 				ev.brokenStructs[structure] = true
 			}
 		}
-	}
+		return true
+	})
 }
 
 // propagateBrokenDependencies closes the broken indexes over the declarations that

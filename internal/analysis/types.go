@@ -94,6 +94,36 @@ func underlyingOf(typ types.Type) types.Type {
 	}
 }
 
+// typeRestsOnBrokenName reports whether one checked type is an alias or a named
+// type whose own name the broken-name index reaches. The scalar rules rest on the
+// recovered type alone, and a declaration the checker rejected still leaves
+// go/types holding a usable type for the name, so the index is what shows the
+// source declared that name soundly. The name is read before unaliasing, for the
+// reason wordTypeIsBroken states: the underlying type may be sound while the name
+// is faulty.
+func (a *analyzer) typeRestsOnBrokenName(typ types.Type) bool {
+	return len(a.evidence.brokenTypeNames) != 0 && wordTypeIsBroken(&a.evidence, typ)
+}
+
+// soundScalarType reports whether one checked type is the fixed-width scalar a
+// proof rests on. Both halves are evidence, and neither alone is enough: the
+// checker has to establish a fixed width, and the broken-name index has to reach
+// no name the type is written as, because a declaration the checker rejected
+// still leaves go/types holding a usable type for it. The refusal is one decision
+// and not one per rule: every gate that asks for a width on behalf of a
+// declaration — a parameter, a receiver, a declared local, an indexed element, a
+// store target — rests on these two halves. A parameter and a receiver read this
+// test; a rule that states a more precise cause spells the two halves out to name
+// the rejected name.
+//
+// resolvedScalar stays the pure width question. An operand is classified on its
+// own, and the rules that read one state a more precise refusal for a rejected
+// name than the width gate's does, so a name the index reaches has to be
+// refused there and not here.
+func (a *analyzer) soundScalarType(typ types.Type) bool {
+	return isFixedWidthScalar(typ) && !a.typeRestsOnBrokenName(typ)
+}
+
 // resolvedScalar reports whether an expression is a resolved fixed-width scalar.
 //
 // Both halves are required. The checker must have established a type — an
@@ -123,14 +153,7 @@ func (a *analyzer) isScalarValue(expr ast.Expr) bool {
 	if !ok {
 		return a.resolvedScalar(expr)
 	}
-	return isFixedWidthScalar(variable.Type())
-}
-
-// declaredScalar reports whether a declared name holds fixed-width scalar
-// storage, using the checker's definition for the name.
-func (a *analyzer) declaredScalar(name *ast.Ident) bool {
-	variable, ok := a.evidence.defs[name].(*types.Var)
-	return ok && isFixedWidthScalar(variable.Type())
+	return a.soundScalarType(variable.Type())
 }
 
 // declaredInteger resolves the index variable by object identity. Callers
