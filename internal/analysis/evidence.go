@@ -44,12 +44,16 @@ type evidence struct {
 	// faulty declaration in another.
 	brokenTypeNames map[*types.TypeName]bool
 	// brokenConstants marks the constants a checker diagnostic reaches by name or
-	// value expression, and every constant whose value reads one. A duplicate
-	// package declaration still leaves go/types holding a usable object and value
-	// for the name, so the recovered value alone cannot show the count is sound.
-	// One map is shared across a package selection: a caller in one file must see a
-	// faulty declaration in another, and a derived constant must inherit its
-	// base's fault. Only the readers of a fixed count consult it.
+	// value expression, every constant whose value reads one, and every constant
+	// whose declaration — an explicit type, a conversion or a nested type
+	// expression — reads a type the broken-name index reaches. A duplicate package
+	// declaration still leaves go/types holding a usable object and value for the
+	// name, so the recovered value alone cannot show the count is sound. One map
+	// is shared across a package selection: a caller in one file must see a faulty
+	// declaration in another, a derived constant must inherit its base's fault, and
+	// an erroneous check leaves the map in place, empty when no constant is faulty,
+	// so the broken-name closure extends the one map every copy of the selection
+	// holds. The readers of a count and the leaves that read one consult it.
 	brokenConstants map[*types.Const]bool
 }
 
@@ -129,83 +133,187 @@ func indexBrokenTypes(fset *token.FileSet, parsed *ast.File, ev evidence, index 
 	}
 }
 
-// propagateBrokenTypes closes the broken-name index over the declarations that read
-// a broken name. go/types holds a usable object for `type Count Base` even when the
-// checker rejects Base itself, so a recovered type alone does not show a derived
-// declaration was sound either: whatever a faulty declaration reaches through the
-// names the source reads is faulty as well.
+// propagateBrokenDependencies closes the broken indexes over the declarations that
+// read a faulty one, in either direction. go/types holds a usable object for
+// `type Count Base` even when the checker rejects Base itself, and for a constant
+// whose declaration reads a rejected name, so a recovered type or count alone does
+// not show a derived declaration was sound: whatever a faulty declaration reaches
+// through the names the source reads is faulty as well. A constant states its count
+// over whatever its declaration names — an explicit type, a conversion, a nested
+// type expression — and a type declares itself over whatever its right-hand side
+// names — an array length or a type argument included — so the closure carries both
+// kinds of object on one graph and a chain that alternates between them settles the
+// same way.
 //
-// The analyzer builds the reverse edges from the checker's own objects for every
-// name a right-hand side reads, whatever that shape is and with parentheses and
-// aliases included, so no spelling, underlying type or struct identity takes part
-// and only top-level declarations are walked. An edge runs from a name a spec reads
-// to the name the spec declares, and a worklist seeded by the directly marked names
-// visits each name once, so a chain settles without recursion and a cyclic
-// declaration cannot loop. A struct is never marked broken because a name derived
-// from it is faulty, so a sound getter over a struct a broken chain reads keeps its
-// proof.
+// The walk reaches every type and constant declaration of the selection,
+// including the ones a function body states, and builds the reverse edges from
+// the checker's own objects for every name a declaration reads, whatever that
+// shape is and with parentheses and aliases included, so no spelling, underlying
+// type or struct identity takes part. Outputs group by the declaration
+// expression: an edge names the expression a spec reads through rather than each
+// object the spec declares over it, so an expression that reads R objects and
+// declares M of them costs R + M edges instead of R × M, an implicit repetition
+// walks its inherited expression once, and the drain spends each expression
+// once. A worklist seeded by every directly marked object visits each object
+// once, so a chain settles without recursion and a cyclic declaration cannot
+// loop. A struct is never marked broken because a name derived from it is
+// faulty, so a sound getter over a struct a broken chain reads keeps its proof.
 //
-// The caller must run this once every direct mark of the selection exists, because
-// the closure is only as wide as the marks it is seeded with.
-func propagateBrokenTypes(ev evidence, files []*ast.File) {
-	if len(ev.brokenTypeNames) == 0 {
+// The constant index is extended in place. An erroneous check leaves the map in
+// place, empty when no constant is faulty, so every copy the selection holds
+// shares it and sees what the closure adds; a clean check leaves both indexes
+// empty and the closure builds no graph.
+//
+// The caller must run this once every direct mark of the selection exists,
+// because the closure is only as wide as the marks it is seeded with, and before
+// any leaf, method or scan helper is indexed, because those proofs read the
+// closed indexes.
+func propagateBrokenDependencies(ev evidence, files []*ast.File) {
+	if len(ev.brokenTypeNames) == 0 && len(ev.brokenConstants) == 0 {
 		return
 	}
-	// reads holds the reverse graph, from a name a spec reads to every name that
-	// spec declares over it. Parentheses around the read name are transparent, and a
-	// spec whose objects the checker declined is no edge at all.
-	reads := map[*types.TypeName][]*types.TypeName{}
-	for _, parsed := range files {
-		for _, declaration := range parsed.Decls {
-			general, ok := declaration.(*ast.GenDecl)
-			if !ok || general.Tok != token.TYPE {
-				continue
-			}
-			for _, spec := range general.Specs {
-				typeSpec, ok := spec.(*ast.TypeSpec)
-				if !ok {
-					continue
-				}
-				declared, ok := ev.defs[typeSpec.Name].(*types.TypeName)
-				if !ok {
-					continue
-				}
-				for _, read := range typeNamesRead(ev, typeSpec.Type) {
-					reads[read] = append(reads[read], declared)
-				}
-			}
+	// outputs holds each distinct declaration expression once, with every object
+	// the declaration maps to it. affected is the reverse graph, from an object an
+	// expression reads to the expressions that read it.
+	outputs := map[ast.Expr][]types.Object{}
+	affected := map[types.Object][]ast.Expr{}
+	// link records one object a declaration states over one expression. The
+	// first link walks the expression's reads; later links only add to the
+	// outputs an implicit repetition or a shared value lists.
+	link := func(expr ast.Expr, object types.Object, typeExpr bool) {
+		outputs[expr] = append(outputs[expr], object)
+		if len(outputs[expr]) > 1 {
+			return
+		}
+		var reads []types.Object
+		if typeExpr {
+			reads = typeObjectsRead(ev, expr)
+		} else {
+			reads = valueObjectsRead(ev, expr)
+		}
+		for _, read := range reads {
+			affected[read] = append(affected[read], expr)
 		}
 	}
-	var queue []*types.TypeName
+	for _, parsed := range files {
+		ast.Inspect(parsed, func(node ast.Node) bool {
+			general, ok := node.(*ast.GenDecl)
+			if !ok {
+				return true
+			}
+			switch general.Tok {
+			case token.TYPE:
+				for _, spec := range general.Specs {
+					typeSpec, ok := spec.(*ast.TypeSpec)
+					if !ok {
+						continue
+					}
+					declared, ok := ev.defs[typeSpec.Name].(*types.TypeName)
+					if !ok {
+						continue
+					}
+					link(typeSpec.Type, declared, true)
+				}
+			case token.CONST:
+				// A spec that states no value repeats the value list, and the type
+				// that travels with it, of the nearest earlier spec in the same
+				// block that stated them, and inherits their dependencies the same
+				// way. A spec that states values states its own types, written or
+				// inferred, so the type it carries is the one the repetitions below
+				// inherit.
+				var inheritedType ast.Expr
+				var inheritedValues []ast.Expr
+				for _, spec := range general.Specs {
+					value, ok := spec.(*ast.ValueSpec)
+					if !ok {
+						continue
+					}
+					declaredType := value.Type
+					values := value.Values
+					if len(values) > 0 {
+						inheritedValues = values
+						inheritedType = declaredType
+					} else {
+						values = inheritedValues
+						if declaredType == nil {
+							declaredType = inheritedType
+						}
+					}
+					for i, name := range value.Names {
+						konst, ok := ev.defs[name].(*types.Const)
+						if !ok {
+							// The checker declined to declare this name, so nothing
+							// a reader could resolve denotes it here.
+							continue
+						}
+						if declaredType != nil {
+							link(declaredType, konst, true)
+						}
+						// A value list the names cannot map states no count for any
+						// name it declares, and the diagnostic pass already refuses
+						// them all, so the ordinal pairing ends where the values do.
+						if i < len(values) {
+							link(values[i], konst, false)
+						}
+					}
+				}
+			}
+			return true
+		})
+	}
+	var queue []types.Object
 	for name := range ev.brokenTypeNames {
 		queue = append(queue, name)
 	}
+	for konst := range ev.brokenConstants {
+		queue = append(queue, konst)
+	}
 	for len(queue) > 0 {
-		name := queue[len(queue)-1]
+		object := queue[len(queue)-1]
 		queue = queue[:len(queue)-1]
-		for _, dependent := range reads[name] {
-			if ev.brokenTypeNames[dependent] {
+		for _, expr := range affected[object] {
+			declared, ok := outputs[expr]
+			if !ok {
 				continue
 			}
-			ev.brokenTypeNames[dependent] = true
-			queue = append(queue, dependent)
+			// An expression spent by one trigger is deleted, which leaves every
+			// later read of it a no-op.
+			delete(outputs, expr)
+			for _, dependent := range declared {
+				switch dependent := dependent.(type) {
+				case *types.TypeName:
+					if ev.brokenTypeNames[dependent] {
+						continue
+					}
+					ev.brokenTypeNames[dependent] = true
+					queue = append(queue, dependent)
+				case *types.Const:
+					if ev.brokenConstants[dependent] {
+						continue
+					}
+					ev.brokenConstants[dependent] = true
+					queue = append(queue, dependent)
+				}
+			}
 		}
 	}
 }
 
-// typeNamesRead lists the type names a right-hand side reads, by the object the
-// checker's own uses resolve each of them to. Every shape is walked, because the
+// typeObjectsRead lists the objects a type expression reads, by the object the
+// checker's own uses resolve each of them to: the type names and the constants an
+// array length or a type argument can name. Every shape is walked, because the
 // right-hand side derives the declaration from whatever it names and the root shape
 // carries no evidence of that: a slice, a map, a function or a pointer over a name
 // reads the names it spells just as a bare name does, and the inspection reaches a
-// nested type argument, so `Pair[[]Broken, int]` reads Broken as well as Pair.
+// nested type argument, so `Pair[[]Broken, int]` reads Broken as well as Pair, and
+// `[Count]int` reads Count as well.
 //
 // A struct body is the one exception. The names a field mentions are not a
 // declaration the struct derives from, so the inspection stops at a struct: a field
 // naming a faulty type does not on its own mark that struct broken, though a problem
 // the checker reports inside the struct spec still does.
-func typeNamesRead(ev evidence, expr ast.Expr) []*types.TypeName {
-	var names []*types.TypeName
+func typeObjectsRead(ev evidence, expr ast.Expr) []types.Object {
+	var objects []types.Object
 	ast.Inspect(expr, func(node ast.Node) bool {
 		if _, isStruct := node.(*ast.StructType); isStruct {
 			return false
@@ -214,12 +322,42 @@ func typeNamesRead(ev evidence, expr ast.Expr) []*types.TypeName {
 		if !ok {
 			return true
 		}
-		if typeName, ok := ev.uses[ident].(*types.TypeName); ok {
-			names = append(names, typeName)
+		switch object := ev.uses[ident].(type) {
+		case *types.TypeName:
+			objects = append(objects, object)
+		case *types.Const:
+			objects = append(objects, object)
 		}
 		return true
 	})
-	return names
+	return objects
+}
+
+// valueObjectsRead lists the objects a constant value expression reads, by the
+// object the checker's own uses resolve each of them to: a constant derived from
+// another reads it, and a conversion or a nested type expression reads the type
+// names it spells. A function literal body is a scope of its own that the
+// declaration walk indexes separately, and the value it computes is not part of
+// this expression's count, so its reads are no dependency of it.
+func valueObjectsRead(ev evidence, expr ast.Expr) []types.Object {
+	var objects []types.Object
+	ast.Inspect(expr, func(node ast.Node) bool {
+		if _, isFuncLit := node.(*ast.FuncLit); isFuncLit {
+			return false
+		}
+		ident, ok := node.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		switch object := ev.uses[ident].(type) {
+		case *types.TypeName:
+			objects = append(objects, object)
+		case *types.Const:
+			objects = append(objects, object)
+		}
+		return true
+	})
+	return objects
 }
 
 // specHoldsProblem reports whether the checker reported a problem inside the
@@ -266,8 +404,10 @@ func newEvidence() evidence {
 //
 // A check that reported anything also fills the evidence's broken-constant
 // index, from the same diagnostics and the same checked objects, before the
-// replay. A clean check reports nothing and leaves the index nil, so nothing is
-// walked and nothing is allocated for it.
+// replay, and leaves the index in place — empty when no constant is faulty — so
+// the broken-name closure can extend the one map the selection shares. A clean
+// check reports nothing and leaves the index nil, so nothing is walked and
+// nothing is allocated for it.
 func typeCheck(fset *token.FileSet, ev *evidence, pkg string, files []*ast.File, report func(error)) {
 	info := &types.Info{
 		Types:      ev.types,

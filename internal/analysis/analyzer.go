@@ -184,7 +184,10 @@ func analyze(file syntax.File, usage *FileUsage) (Report, error) {
 	a := newAnalyzer(file, collectEvidence(parsed, fset), map[*types.Func]bool{}, map[methodSlot]methodEntry{},
 		map[*types.Func]scanHelper{}, map[*types.Const]bool{}, newWordChain(), newTableChain())
 	indexBrokenTypes(fset, parsed, a.evidence, a.problems)
-	propagateBrokenTypes(a.evidence, []*ast.File{parsed})
+	// Close the broken-name index over the declarations that read a faulty one
+	// before any leaf, method or scan helper is indexed, so every proof below reads
+	// the closed indexes.
+	propagateBrokenDependencies(a.evidence, []*ast.File{parsed})
 	a.modelsMathBits = modelsMathBitsImport(parsed)
 	a.indexScalarLeaves(parsed)
 	a.indexMethods(parsed)

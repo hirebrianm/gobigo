@@ -179,10 +179,26 @@ checks whether an error falls within a node's half-open byte range. Unrelated
 declarations keep their results, and diagnostics retain their original order.
 If the checker cannot locate an error, GoBigO withholds bounds across the checked set.
 
-GoBigO builds a dependency graph only if a diagnostic points inside a constant declaration.
+A redeclared name still leaves go/types holding a usable object for it, so a recovered type
+or count alone cannot show the declaration was sound. GoBigO marks the type specs and
+constant declarations a diagnostic reaches, then closes both indexes over every declaration
+that reads a faulty one — including the declarations a function body states — before any
+leaf, method or scan index is built, so every proof reads the closed indexes. One graph
+keyed by the checker's own objects carries both kinds of object: an edge runs from the
+object a spec reads to the object that spec declares, a constant reading its explicit type
+and value expressions — an implicit repetition inheriting the type that travels with its
+value list — and a type reading whatever its right-hand side names. Outputs group by the
+declaration expression, so an implicit repetition walks its inherited expression once, an
+expression that reads R objects and declares M of them costs R + M edges and not R × M, and
+each expression is spent once. A chain that alternates between the two kinds settles the
+same way, the worklist visits each object once and a cyclic declaration cannot loop, and a
+struct is never marked broken because a name derived from it is faulty.
+
 When two files declare `Passes`, `go/types` may still supply a value. GoBigO rejects that
-count and any count derived from it. It follows constant objects across files, so a separate
-local `Passes` keeps its own proof.
+count and any count derived from it — through a constant, a type or a chain alternating
+between the two, across files — and the indexes are keyed by the checker's object, never by
+spelling, so a separate local `Passes` keeps its own proof. A clean check leaves both
+indexes empty, and the closure builds no graph.
 
 Before classifying callers, each file contributes [scalar leaves](analysis/functions.md#one-call-one-leaf)
 and [proven slice scans](analysis/functions.md#returning-the-result-of-a-slice-scan) to separate

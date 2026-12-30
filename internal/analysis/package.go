@@ -48,14 +48,10 @@ func checkPackage(files []syntax.File, fset *token.FileSet, complete bool) ([]Re
 	typeCheck(fset, &shared, selected[order[0]].parsed.Name.Name, trees, func(err error) {
 		attribute(owners, fset, selected, err)
 	})
-	// Build the leaf index and then the scan helper index before classifying any
-	// file, so resolution never depends on declaration or file order. Each
-	// analyzer checks its own declarations with its own syntax and diagnostics.
-	// The leaf pass also registers each candidate on the one transform chain and
-	// the one table chain the whole selection shares, before any of them is
-	// proved, so a chain crosses a file boundary in either direction. Neither
-	// proof runs here: both wait for the first call that needs one, which is after
-	// the broken-name index below has closed.
+	// Index every file of the selection before any leaf, method or scan helper is
+	// indexed and before any proof runs, so resolution never depends on declaration
+	// or file order. Each analyzer checks its own declarations with its own syntax
+	// and diagnostics.
 	prepared := make([]*analyzer, len(selected))
 	leaves := map[*types.Func]bool{}
 	methods := map[methodSlot]methodEntry{}
@@ -64,15 +60,13 @@ func checkPackage(files []syntax.File, fset *token.FileSet, complete bool) ([]Re
 	transforms := newWordChain()
 	tables := newTableChain()
 	for _, index := range order {
-		a := preparePackageFile(fset, &selected[index], shared, leaves, methods, helpers,
+		prepared[index] = preparePackageFile(fset, &selected[index], shared, leaves, methods, helpers,
 			seeds, transforms, tables)
-		a.indexScalarLeaves(selected[index].parsed)
-		prepared[index] = a
 	}
 	// Close the broken-name index over the declarations that read a faulty one only
 	// once every file of the selection is indexed, so the closure never depends on
 	// declaration or file order.
-	propagateBrokenTypes(shared, trees)
+	propagateBrokenDependencies(shared, trees)
 	// File preparation can add import diagnostics. Wait for every file
 	// before settling shadows, including for scans indexed below.
 	var settled map[string]string
@@ -82,8 +76,18 @@ func checkPackage(files []syntax.File, fset *token.FileSet, complete bool) ([]Re
 			settled = activeSetEvidence(bound)
 		}
 	}
+	// Build the leaf index before any scan helper or method index, so a forwarded
+	// call resolves its callee against the whole selection, and after the
+	// broken-name closure, so a leaf body reads the closed indexes exactly as the
+	// proofs below do. The leaf pass also registers each candidate on the one
+	// transform chain and the one table chain the whole selection shares, before
+	// any of them is proved, so a chain crosses a file boundary in either direction.
+	// Neither proof runs here: both wait for the first call that needs one.
 	for _, index := range order {
 		prepared[index].settled = settled
+		prepared[index].indexScalarLeaves(selected[index].parsed)
+	}
+	for _, index := range order {
 		// The method index reads the same proofs the composer runs, so it waits for
 		// the broken-name index above exactly as the scan helpers do: a wrapper in
 		// one file has to see the conversion and any duplicate every file of the
