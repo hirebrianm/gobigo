@@ -25,6 +25,14 @@ func (a *analyzer) classifyMethodCall(call *ast.CallExpr) (classification, bool)
 	if !scalarValueReceiver(receiver) {
 		return classification{}, false
 	}
+	// The checker keeps a usable object for a method the source declares twice
+	// over, whichever copy it resolves the name to, so a recovered object alone
+	// does not show the name stands for one method. The slot index the wrapper and
+	// the fmt rules share refuses that pair, and the entry has to hold this very
+	// declaration, so a duplicate callee keeps the generic unknown here too.
+	if entry, unique := a.indexedMethod(receiver, method.Name()); !unique || entry.function != method {
+		return classification{}, false
+	}
 	leaf, declared := a.scalarLeaves[method]
 	if !declared {
 		return classification{}, false

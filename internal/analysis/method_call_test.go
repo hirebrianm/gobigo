@@ -588,6 +588,129 @@ func Use(o Outer) bool { return o.In.Code.Finished() }
 	}
 }
 
+// TestMethodLeafCallRefusesADuplicateCallee covers the ambiguous name: the source
+// declares one method name twice over on one receiver type, so the checker still
+// hands a usable object to the selector, but no single method stands behind the
+// name. The call, the return that carries it and the caller all stay unknown,
+// while the same-named method of another type keeps the bound its own healthy
+// declaration earns and no leaf claim rides along with the duplicate.
+//
+// Reasoning: the slot index the wrapper and fmt rules share keys a slot by the
+// canonical receiver type, so a value and a pointer receiver of one type claim one
+// slot and an alias on either side claims the same one. Two claimants leave the
+// slot empty, which is what the call-site rule reads before it bounds a call.
+func TestMethodLeafCallRefusesADuplicateCallee(t *testing.T) {
+	const healthy = "type T int\n\nfunc (v T) Next() T { return v + 1 }\n\n" +
+		"func Use(v T) T { return v.Next() }"
+	const other = "type U int\n\nfunc (u U) Next() U { return u + 1 }\n\n" +
+		"func Same(u U) U { return u.Next() }"
+	for _, tc := range []struct{ name, duplicate string }{
+		{"a value duplicate in the same file", "func (v T) Next() T { return v }"},
+		{"a pointer duplicate in the same file", "func (v *T) Next() T { for {} }"},
+		{"a duplicate the pointer alias spells", "type P = *T\n\nfunc (v P) Next() T { for {} }"},
+		{"a duplicate the value alias spells", "type A = T\n\nfunc (v *A) Next() T { for {} }"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := decl(healthy, tc.duplicate, other)
+			report, _ := analyzeSource(t, src)
+			if !report.IllTyped {
+				t.Fatal("the checker must reject the duplicate declaration")
+			}
+			wantUnknown(t, onlyResultAt(t, report, src, "v.Next()", analysis.TargetExpression, ""), "")
+			wantUnknown(t, onlyResultAt(t, report, src, "return v.Next()", analysis.TargetStatement, ""), "")
+			if got := describeBound(declarationOf(t, report, "Use")); got != boundUnknown {
+				t.Errorf("func Use is %s, want %s\n  reason: %s", got, boundUnknown,
+					declarationOf(t, report, "Use").Reason)
+			}
+			// The duplicate spoils one type only: the same-named method of another
+			// type keeps its own bound and its own leaf claim.
+			call := onlyResultAt(t, report, src, "u.Next()", analysis.TargetExpression,
+				"call of the scalar leaf method U.Next")
+			if got := describeBound(call); got != establishedBound {
+				t.Errorf("the healthy call is %s, want %s\n  reason: %s", got, establishedBound, call.Reason)
+			}
+			if got := describeBound(declarationOf(t, report, "Same")); got != establishedBound {
+				t.Errorf("func Same is %s, want %s\n  reason: %s", got, establishedBound,
+					declarationOf(t, report, "Same").Reason)
+			}
+			for _, result := range report.Results {
+				if strings.Contains(result.Reason, "call of the scalar leaf method T.Next") {
+					t.Errorf("the duplicate earns a leaf claim: %s", result.Reason)
+				}
+			}
+		})
+	}
+}
+
+// TestPackageMethodLeafCallRefusesADuplicateCalleeAcrossFiles covers the duplicate
+// the selection holds apart from the caller: the shared slot index closes over
+// every file before any proof runs, so a caller refuses a duplicate it never
+// reads. The check order sorts by path, so the duplicate's file name decides which
+// copy the checker resolves first. dup.go precedes use.go and the pointer duplicate
+// resolves first, a refusal the receiver rule already held. zdup.go follows the
+// caller's file, so the healthy value leaf resolves first and the caller's file
+// stays healthy: only the duplicate refusal stands between the caller and its
+// bound. With the duplicate omitted the same caller stays established, so the
+// refusal belongs to the duplicate and not to anything in the caller's file.
+func TestPackageMethodLeafCallRefusesADuplicateCalleeAcrossFiles(t *testing.T) {
+	const caller = "func Use(v T) T { return v.Next() }"
+	const first = "type T int\n\nfunc (v T) Next() T { return v + 1 }"
+	const second = "func (v *T) Next() T { for {} }"
+	for _, layout := range []struct {
+		name          string
+		selection     []source.Snapshot
+		healthyCaller bool
+	}{
+		{"duplicate first", []source.Snapshot{
+			packageInput("dup.go", second), packageInput("use.go", first+"\n\n"+caller)}, false},
+		{"duplicate last", []source.Snapshot{
+			packageInput("use.go", first+"\n\n"+caller), packageInput("zdup.go", second)}, true},
+	} {
+		t.Run(layout.name, func(t *testing.T) {
+			files, set := syntax.DiscoverTogether(layout.selection)
+			checked := false
+			for _, report := range packageReports(t, files, set) {
+				holdsCaller := false
+				for _, result := range report.Results {
+					holdsCaller = holdsCaller || result.Kind == analysis.TargetFunction && result.Name == "Use"
+					if strings.Contains(result.Reason, "call of the scalar leaf method T.Next") {
+						t.Errorf("the caller earns a leaf claim: %s", result.Reason)
+					}
+				}
+				if !holdsCaller {
+					continue
+				}
+				checked = true
+				if got := describeBound(declarationOf(t, report, "Use")); got != boundUnknown {
+					t.Errorf("func Use is %s, want %s\n  reason: %s", got, boundUnknown,
+						declarationOf(t, report, "Use").Reason)
+				}
+				// When the duplicate sorts after the caller's file, the healthy
+				// leaf resolves first and the caller's file stays healthy, so no
+				// problem in it masks the refusal.
+				if layout.healthyCaller && report.IllTyped {
+					t.Errorf("the caller's file is ill typed and could mask the refusal: %v",
+						report.TypeErrors)
+				}
+			}
+			if !checked {
+				t.Fatal("no report holds the caller")
+			}
+		})
+	}
+	// The supported control: the same caller with the duplicate omitted keeps its
+	// bound, so the refusal above belongs to the duplicate.
+	t.Run("duplicate omitted", func(t *testing.T) {
+		files, set := syntax.DiscoverTogether([]source.Snapshot{
+			packageInput("use.go", first+"\n\n"+caller)})
+		report := packageReports(t, files, set)[0]
+		if got := describeBound(declarationOf(t, report, "Use")); got != establishedBound {
+			t.Errorf("func Use is %s, want %s\n  reason: %s", got, establishedBound,
+				declarationOf(t, report, "Use").Reason)
+		}
+	})
+}
+
 // TestMethodLeafCallCarriesNoStorageFact covers the separation of the two
 // measures: the method-leaf rule proves time only, and no storage fact rides
 // along with a method leaf or its caller.

@@ -106,7 +106,9 @@ At the call site, use a variable or a direct field path such as `item.Phase`
 of the exact receiver type. The receiver and each argument must have
 established constant cost. Pointer steps, promotion, interface dispatch,
 method values, method expressions and generic receivers stay outside this
-rule. The proof covers time only. Run `gobigo explain call.go` for the evidence.
+rule, and so does a method name the source declares twice over on one
+receiver type, which states no single method whatever copy the checker
+resolves. The proof covers time only. Run `gobigo explain call.go` for the evidence.
 This excerpt comes from `gobigo analyze call.go`.
 
 ```text
