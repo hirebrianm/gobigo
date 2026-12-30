@@ -183,6 +183,99 @@ transform.go
   func Rotate, line 10: Θ(1)
 ```
 
+### One call, one constant-table read
+
+**A direct call to a constant-table read carries its cost.** Save this example as
+`table.go`.
+
+```go
+package demo
+
+// Widths is the byte-width table the package declares as one constant string.
+const Widths = "\x00\x01\x02\x03"
+
+// Bits8 reads the one element of the table x selects.
+func Bits8(x uint8) int { return int(Widths[x]) }
+
+// LeadingZeros8 subtracts that read from a constant.
+func LeadingZeros8(x uint8) int { return 8 - Bits8(x) }
+```
+
+`Widths` is one constant string the checker resolved to a compile-time value, so `Widths[x]`
+reads one byte of a table whose length and contents the source itself fixes. `Bits8` takes
+one fixed-width scalar by value and hands one back, and every call its body holds is a
+conversion the checker verified, so one invocation reads at most one element of that constant
+string. The call inside `LeadingZeros8` therefore carries a constant.
+
+Each eligible direct call whose arguments have established constant cost takes Θ(1) per
+evaluation, and every evaluation adds that constant again, so two calls in one fixed
+expression are charged twice. The enclosing function still needs a proof of its own.
+
+A constant-table read is a free function with no receiver, no type parameters and no
+variadic parameter, exactly one named non-blank parameter of fixed-width scalar type, and
+one result of fixed-width scalar type, named or not. Every call anywhere in its body must be
+a fixed-width scalar conversion the checker verified, which is what keeps a cycle and a
+dynamic dispatch out of the rule, because no helper this rule admits can reach another one.
+The body then takes one of two shapes. Either it is that single return, or the rule for
+[a guard chain that accumulates a scalar](branches.md#a-guard-chain-that-accumulates-a-scalar)
+proves it, and that rule reads a named result. In both cases the returned expression reads
+at least one element of a table the source declares as a constant string: an index whose
+subject the checker resolves to a constant of string type. Every index anywhere else in the
+body reads such a constant too, and every constant the body names — an index subject, an
+offset, a guard condition — is one no checker diagnostic reaches. The count the call states
+is the source's own: the number of index expressions the body writes. The body holds no
+loop, each guard runs at most once and the return runs once, so one invocation reads at
+most that many elements of the table and no more.
+
+The chain resolves by object identity, lazily, and each candidate's verdict is settled once
+and cached, refusal included, so neither declaration order nor file order decides a verdict
+and no candidate is proved twice. The table scan itself is one walk that settles the body's
+calls, constants and indexes together and stops at the first refusal, so the returned
+expression is still required to hold at least one sound index even when an earlier refusal
+skips it. A cycle never proves itself: the rule holds no recursive chain, because the
+no-calls gate refuses any helper that calls another one, so a cycle refuses at that gate
+instead of at a proof in progress.
+
+This rule leaves the following unknown: a second parameter, an unnamed or blank parameter,
+a generic, variadic or method declaration, a parameter or a result that is not a
+fixed-width scalar; a body that is neither one return nor a proved guard chain, which
+includes a loop, a branch that is not a guard, and a guard chain whose result is unnamed;
+any call in the body that is not a verified scalar conversion, including a call to another
+helper; an index anywhere in the body whose subject is not a constant string the checker
+resolved without a diagnostic — a variable, a field, an array, a slice or a computed string;
+a body that reads no table element; a constant the checker rejected named anywhere in the
+body, as a table, an offset or a guard condition; a type name the checker rejected, held by
+the declaration or named by one of its conversions; a callee whose own declaration is
+unproved; an indirect or shadowed callee; and a cycle. The one gate every
+supported call shares still applies: each argument needs an established constant cost, a
+matching arity, no ellipsis and no multi-value result. Only time is proved. No storage
+measure is stated, no bounds safety is claimed for the table index, and no declaration keeps
+a different bound than its own rules give it. Run `gobigo explain table.go` for the
+evidence.
+
+The conversion inside the helper still names the predeclared type `int`, so a file checked
+on its own keeps that assumption, and so does the caller:
+
+```text
+table.go
+  func Bits8, line 7: Θ(1) (conditional)
+    conditional on: no unchecked source shadows the predeclared type int
+  func LeadingZeros8, line 10: Θ(1) (conditional)
+    conditional on: no unchecked source shadows the predeclared type int
+```
+
+The same source analyzed as one [package](../cli.md#package-analysis) is checked against the
+whole active set, which settles the name and replaces the assumption with that completeness
+fact:
+
+```text
+Package files in .:
+  table.go
+table.go
+  func Bits8, line 7: Θ(1)
+  func LeadingZeros8, line 10: Θ(1)
+```
+
 ### Returning the result of a slice scan
 
 Save both functions in `total.go` and run `gobigo explain total.go`.

@@ -295,6 +295,63 @@ for that review rather than a milestone of its own.
   caller's budget verdict. Test shadowing, ambiguous dispatch and a cycle without
   a termination proof. Count caller gains separately from callee gains.
 
+**The first rule of this milestone, recorded before the rule changed.** At M26
+`f5a3295` group 2 stands at 60 established, 4 conditional and 412 unknown whole
+declarations. Under Go 1.27.4 the four `math/bits` leading-zero wrappers
+(`bits.go:28`, `:31`, `:34` and `:37`) report `unknown` for the whole declaration
+even though the four `Len` calls they make are proved: `Len8` (`bits.go:310`)
+predates the guard-chain family and returns `int(len8tab[x])` in one return the
+ordinary rules already bound, and `Len16`, `Len32` and `Len64` (`bits.go:315`,
+`:324` and `:337`) each accumulate a scalar through the [M25 guard
+chain](#m25--branches-and-early-returns) and return `n + int(len8tab[uint8(x)])`,
+reading one element of the constant string table `len8tab` the package declares
+in a sibling file. `LeadingZeros8` is one subtraction, `return 8 - Len8(x)`, and
+the other three wrappers subtract a call to a `Len` the same way. The unsigned
+word transform rule already reads a call of a proved declaration whose body is
+not a scalar leaf, but no `Len` is a transform: each result is `int`, not the
+parameter's own unsigned type, and each body reads a table, which word work
+excludes. So each wrapper reports the refusal a non-leaf callee gets.
+
+The goal for this rule is four additional **established** whole-declaration Θ(1)
+bounds in group 2 — these four wrappers, over a complete directory — moving 60
+to 64 or more, with every bound the pinned sources already carry preserved. Its
+input size is the fixed-width parameter alone: the source fixes how many guards
+the callee tests and how many values each one stores, the callee reads one
+element of a source-fixed-size table and performs nothing else the rules do not
+already charge a constant to, and the caller adds one subtraction, so no bound
+depends on the input length, including the zero input. Termination holds because
+the callee's body holds no loop and no call this rule admits. The proof promises
+no bounds safety for the table index, no value for the shifts, the stores or the
+subtraction, and no storage record. The corpus measurement behind the goal belongs
+to the milestone record and is not claimed here.
+
+**What this rule excludes.** A method and every receiver, a second parameter, a
+generic, variadic, unnamed or blank parameter, a parameter or result outside the
+fixed-width scalar subset, and a result the checker did not resolve all stay out.
+So does a body that is neither one return nor the M25 guard chain: a loop, a
+nested statement, a branch beside the guards, a statement between guards, an
+initializer or an `else` block, and any work the ordinary rules do not already
+charge a constant per evaluation to. Every call the helper holds must be one the
+checker verified as a fixed-width scalar conversion, which is what keeps a cycle
+and a dynamic dispatch out of the rule; any other call refuses the proof. An
+index anywhere in the body refuses it when its subject is not a constant string
+the checker resolved without a diagnostic — a variable, a field, a computed
+string, an array or slice the source does not fix as a constant — as does a
+constant the body names elsewhere, an offset or a guard condition, that a
+checker diagnostic reached, and a return that reads no element of a constant
+string refuses it too. The call then states the source's own upper count: the
+number of index expressions the helper's body writes.
+
+At the call site the one gate every supported call shares still applies: a
+matching arity, no ellipsis, no multi-value argument, and each actual carrying an
+established constant cost, which a repeated call in one fixed expression pays
+again per invocation. An actual resting on a name the checker rejected refuses
+the call, and so does a helper the checker reported a problem in or one that
+spells a rejected type name. The conversion assumptions the callee's own bound
+carries stay with the call and are discharged only by an intact active directory,
+never silently upgraded. Nothing here changes a storage measure, a CLI contract,
+an annotation or a callee's own bound, and no method extends the rule yet.
+
 #### M28 — Loop bodies and collection traversals
 
 - [ ] Extend [traversal analysis](analysis/loops.md) where a missing body or loop

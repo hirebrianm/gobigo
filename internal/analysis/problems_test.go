@@ -22,7 +22,7 @@ func TestProblemContainment(t *testing.T) {
 	problems := []problem{newProblem(problemPosition(30)), newProblem(problemPosition(10)),
 		newProblem(problemPosition(20)), newProblem(problemPosition(20))}
 	before := slices.Clone(problems)
-	a := newAnalyzer(syntax.File{}, evidence{illTyped: true, problems: problems}, nil, nil, nil, newWordChain())
+	a := newAnalyzer(syntax.File{}, evidence{illTyped: true, problems: problems}, nil, nil, nil, newWordChain(), newTableChain())
 	decl := &ast.FuncDecl{}
 	for _, tc := range []struct {
 		start, end int
@@ -63,7 +63,7 @@ func TestProblemScope(t *testing.T) {
 		{"unlocated", evidence{illTyped: true, problems: []problem{located, newProblem(syntax.Position{})}}, true, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			a := newAnalyzer(syntax.File{}, tc.ev, nil, nil, nil, newWordChain())
+			a := newAnalyzer(syntax.File{}, tc.ev, nil, nil, nil, newWordChain(), newTableChain())
 			if a.declarationHasProblems(&ast.FuncDecl{}) != tc.missing || a.unsound(&syntax.Node{}) != tc.missing ||
 				a.unsound(nodeSpan(20, 40)) != tc.inside || a.unsound(nodeSpan(50, 60)) != tc.outside {
 				t.Errorf("incorrect diagnostic scope for %+v", tc.ev.problems)
@@ -75,7 +75,7 @@ func TestProblemScope(t *testing.T) {
 func TestProblemIndexPerFile(t *testing.T) {
 	build := func(offset int) *analyzer {
 		ev := evidence{illTyped: true, problems: []problem{newProblem(problemPosition(offset))}}
-		return newAnalyzer(syntax.File{}, ev, nil, nil, nil, newWordChain())
+		return newAnalyzer(syntax.File{}, ev, nil, nil, nil, newWordChain(), newTableChain())
 	}
 	first, second := build(20), build(70)
 	left, right := nodeSpan(10, 30), nodeSpan(60, 80)

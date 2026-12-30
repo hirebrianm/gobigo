@@ -11,9 +11,12 @@ import (
 // ordinary traversal so file order cannot affect resolution. Free functions are
 // checked by the leaf rule and methods by the value-receiver method leaf rule.
 // The body check excludes calls before any expression classification. A free
-// function the signature gate admits is recorded on the transform chain on the
-// same pass, so every file of a selection registers its candidates before any
-// proof runs and a chain crosses a file boundary in either direction.
+// function the signature gate admits is recorded on the transform chain and on
+// the table chain on the same pass, so every file of a selection registers its
+// candidates before any proof runs and a chain crosses a file boundary in either
+// direction. Neither chain proves anything here: the signature gate is the only
+// test that runs on this pass, and both proofs wait for the first call that needs
+// one, by which time the broken-name index has closed over the whole selection.
 func (a *analyzer) indexScalarLeaves(parsed *ast.File) {
 	for _, declaration := range parsed.Decls {
 		funcDecl, ok := declaration.(*ast.FuncDecl)
@@ -30,6 +33,7 @@ func (a *analyzer) indexScalarLeaves(parsed *ast.File) {
 		}
 		a.scalarLeaves[function] = a.scalarLeaf(function, funcDecl)
 		a.transforms.register(function, a, funcDecl)
+		a.tables.register(function, a, funcDecl)
 	}
 }
 
@@ -131,10 +135,10 @@ func scalarSignature(signature *types.Signature) bool {
 // classifyLeafCall handles calls to functions declared with a body in the
 // analyzed scope: this file for Analyze, the selection for AnalyzePackage.
 // Each argument must have an independently established constant cost, and a
-// transform call additionally refuses actuals that rest on a name the checker
-// rejected. A callee the index holds is either a scalar leaf or, when its whole
-// declaration is a proved unsigned word transform, that; every other callee in the
-// index gets an explicit reason.
+// transform or table call additionally refuses actuals that rest on a name the
+// checker rejected. A callee the index holds is a scalar leaf, or, when its whole
+// declaration is proved, an unsigned word transform or a constant-table read;
+// every other callee in the index gets an explicit reason.
 func (a *analyzer) classifyLeafCall(ident *ast.Ident, call *ast.CallExpr) (classification, bool) {
 	callee, _ := a.evidence.object(ident).(*types.Func)
 	leaf, declared := a.scalarLeaves[callee]
@@ -142,8 +146,16 @@ func (a *analyzer) classifyLeafCall(ident *ast.Ident, call *ast.CallExpr) (class
 		return classification{}, false
 	}
 	name := callee.Name()
-	if !leaf && !a.transforms.proved(callee) {
-		return a.notAScalarLeafCallee(name), true
+	// Settle both chains once, so no declaration is proved twice and every
+	// verdict below reads one resolution of each.
+	var table tableProof
+	var transform bool
+	if !leaf {
+		table = a.tables.proved(callee)
+		transform = a.transforms.proved(callee)
+		if !table.ok && !transform {
+			return a.notAScalarLeafCallee(name), true
+		}
 	}
 	if refused, ok := a.leafCallRefusals(name, callee.Signature().Params().Len(), call); ok {
 		return refused, true
@@ -154,7 +166,16 @@ func (a *analyzer) classifyLeafCall(ident *ast.Ident, call *ast.CallExpr) (class
 	if refused, ok := a.wordActualRefusal(name, call.Args); ok {
 		return refused, true
 	}
-	return constant(a.callEvidence(name, wordDeclarationClause, call.Args), wordCallReason(name)), true
+	if transform {
+		return constant(a.callEvidence(name, wordDeclarationClause, call.Args), wordCallReason(name)), true
+	}
+	// A constant-table read keeps the assumptions its own bound carries, so the
+	// call states them and only an intact active directory can discharge them.
+	evidence := a.callEvidence(name, tableDeclarationClause(table.reads), call.Args)
+	if len(table.bound.assumptions) == 0 {
+		return constant(evidence, tableCallReason(name, table.reads)), true
+	}
+	return conditionalConstant(evidence, table.bound.assumptions, tableCallReason(name, table.reads)), true
 }
 
 // notAScalarLeafCallee states the refusal of a call of a callee the index holds
@@ -273,4 +294,32 @@ func leafArgumentCost(arguments []ast.Expr) string {
 // rests on.
 func leafCallReason(name string) string {
 	return "call of the scalar leaf " + name + ", whose own inclusive cost is Θ(1) per invocation"
+}
+
+// tableDeclarationClause states what the rule proved about the callee's own
+// declaration, which is the whole of what the call rests on. The count is the
+// source's own: the number of index expressions the declaration's body writes,
+// which bounds how many table elements one invocation reads at most.
+func tableDeclarationClause(reads int) string {
+	return "that declaration is a constant-table read over one fixed-width scalar " +
+		"argument: its body holds no loop and no call but the conversions the checker verified, and either one " +
+		"return or a guard chain that stores only into its own parameter and its own result, so one invocation " +
+		"reads at most " + tableReadCount(reads) +
+		" and performs no other operation the ordinary rules do not already charge a constant to"
+}
+
+// tableReadCount words what one invocation reads at most, which the source's own
+// body fixes: one element of one constant string, or that many elements spread
+// across the constant string tables the body reads.
+func tableReadCount(reads int) string {
+	if reads == 1 {
+		return "one element of a table the source fixes as a constant string"
+	}
+	return fmt.Sprintf("%d elements from constant string tables the source fixes", reads)
+}
+
+// tableCallReason states the cost one supported constant-table call carries.
+func tableCallReason(name string, reads int) string {
+	return "call of the constant-table read " + name + ", which reads at most " + tableReadCount(reads) +
+		", so its own inclusive cost is Θ(1) per invocation"
 }

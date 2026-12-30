@@ -51,16 +51,19 @@ func checkPackage(files []syntax.File, fset *token.FileSet, complete bool) ([]Re
 	// Build the leaf index and then the scan helper index before classifying any
 	// file, so resolution never depends on declaration or file order. Each
 	// analyzer checks its own declarations with its own syntax and diagnostics.
-	// The leaf pass also registers each candidate on the one transform chain the
-	// whole selection shares, before any of them is proved, so a chain crosses a
-	// file boundary in either direction.
+	// The leaf pass also registers each candidate on the one transform chain and
+	// the one table chain the whole selection shares, before any of them is
+	// proved, so a chain crosses a file boundary in either direction. Neither
+	// proof runs here: both wait for the first call that needs one, which is after
+	// the broken-name index below has closed.
 	prepared := make([]*analyzer, len(selected))
 	leaves := map[*types.Func]bool{}
 	helpers := map[*types.Func]scanHelper{}
 	seeds := map[*types.Const]bool{}
 	transforms := newWordChain()
+	tables := newTableChain()
 	for _, index := range order {
-		a := preparePackageFile(fset, &selected[index], shared, leaves, helpers, seeds, transforms)
+		a := preparePackageFile(fset, &selected[index], shared, leaves, helpers, seeds, transforms, tables)
 		a.indexScalarLeaves(selected[index].parsed)
 		prepared[index] = a
 	}
@@ -307,10 +310,10 @@ func mark(evidence *evidence, position syntax.Position) {
 
 // Each file has its own classification state, discovery nodes and import
 // modeling, backed by the shared checker maps and the one leaf, scan helper,
-// literal seed and transform chain index of the selection.
+// literal seed, transform chain and table chain index of the selection.
 func preparePackageFile(fset *token.FileSet, selected *packageFile, shared evidence,
 	scalarLeaves map[*types.Func]bool, scanHelpers map[*types.Func]scanHelper,
-	literalSeeds map[*types.Const]bool, transforms *wordChain,
+	literalSeeds map[*types.Const]bool, transforms *wordChain, tables *tableChain,
 ) *analyzer {
 	selected.evidence.types = shared.types
 	selected.evidence.defs = shared.defs
@@ -320,7 +323,7 @@ func preparePackageFile(fset *token.FileSet, selected *packageFile, shared evide
 	selected.evidence.brokenTypeNames = shared.brokenTypeNames
 	selected.evidence.brokenConstants = shared.brokenConstants
 	selected.evidence.collectImports(selected.parsed, fset)
-	a := newAnalyzer(selected.file, selected.evidence, scalarLeaves, scanHelpers, literalSeeds, transforms)
+	a := newAnalyzer(selected.file, selected.evidence, scalarLeaves, scanHelpers, literalSeeds, transforms, tables)
 	a.packageMode = true
 	a.modelsMathBits = modelsMathBitsImport(selected.parsed)
 	// Index this file's spec diagnostics into the shared maps before any method is
