@@ -298,6 +298,48 @@ immediate mismatch takes **Θ(1)** time. A palindrome uses `⌊n/2⌋` compariso
 and takes **Θ(1 + n)** time. Both bounds assume the built-in `len`.
 The constant-time budget remains inconclusive.
 
+### Trimming one byte at a fixed end
+
+A trimming loop shrinks its input by one matching byte at a fixed end.
+Save this as `trim.go` and run `gobigo explain trim.go`.
+
+```go
+package demo
+
+func TrimLeading(text string, cut byte) string {
+    for len(text) > 0 && text[0] == cut {
+        text = text[1:]
+    }
+    return text
+}
+```
+
+For `n = len(text)` bytes, an empty input or an immediate mismatch takes
+**Θ(1)** time. An input of all `n` matching bytes takes **Θ(1 + n)** time.
+The guard reads the built-in length before any byte, so it protects both
+endpoints, and each successful iteration reslices away exactly one byte:
+`k` matches take `k` updates and `k + 1` guard checks. The guard is checked
+`k + 1` times in total. This mathematical count can exceed the largest `int`,
+but the loop never computes it. The trailing form subtracts one from the
+length only at positive length, and the final return copies one fixed-size
+descriptor. Both bounds assume the built-in `len`, and the constant-time budget
+remains inconclusive because the declaration has two cases. The reslice update
+itself is Θ(1) per execution; the trailing form, whose endpoint reads `len`,
+states it conditional on the same assumption.
+
+The same proof covers the trailing form `s[len(s)-1] == c` with the update
+`s = s[:len(s)-1]`, so the plain leading and trailing forms both work over a
+`string` and over a `[]byte`, mirroring the standard library's byte trimming
+helpers. The guard and the update must test and drop the same end, and every
+`len` must be the built-in over the same parameter. The loop and the
+declaration state no single bound and no iteration count. A blank function
+name, an extra statement, a loop initializer or post, a comparison at another
+index or against another key, a reslice with a third index, a nonprogressing
+update, a named or type-mismatched result, an aliased or non-plain type, a
+method or a generic, a declaration the checker diagnosed, and the byte
+slice's left-end helper `trimLeftByte`, which carries an extra nil guard
+outside the loop, all fall outside this rule.
+
 ## Halving the search interval
 
 ### Iterative binary search

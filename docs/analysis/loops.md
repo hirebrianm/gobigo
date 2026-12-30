@@ -4,6 +4,11 @@
 
 Compare how many times a loop runs with how much work one iteration does.
 
+Not every loop states a single bound. The byte-trimming loops of
+[trimming one byte at a fixed end](search.md#trimming-one-byte-at-a-fixed-end)
+keep best and worst cases over the input bytes, bound each reslice update
+per execution, and leave the loop and the declaration without a single bound.
+
 ## Accounting for a traversal
 
 ### Slice traversal counts

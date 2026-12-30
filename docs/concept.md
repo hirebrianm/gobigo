@@ -294,6 +294,36 @@ for that review rather than a milestone of its own.
   or exits early. A local bound for `break` or `continue` gives no execution count.
   Report gains for enclosing declarations separately from gains inside the loop.
 
+**The byte-trimming loops, recorded before the rule changed.** At M27 `d904ede`
+group 2 stands at 64 established, 4 conditional and 408 unknown whole declarations
+with 977 of 3,268 bounded statements. Under Go 1.27.4 three short standard-library
+loops report `unknown` for the whole declaration although their final return is
+already Θ(1): `trimLeftByte` (`strings/strings.go:1010`, `(s string, c byte) string`),
+`trimRightByte` (`strings/strings.go:1055`, `(s string, c byte) string`) and
+`trimRightByte` (`bytes/bytes.go:1078`, `(s []byte, c byte) []byte`). Each body is
+one loop guarded by the built-in length and one byte comparison at a fixed end, one
+reslice update that drops exactly one matching byte, and the final return of the
+same object.
+
+The goal for this rule is three new declaration case pairs — best Θ(1) for an empty
+or immediately mismatched input, worst Θ(1 + n) over `n = len(s)` initial bytes —
+and three newly bounded per-execution updates, one per declaration, counted
+separately, with no bound and no evidence the pinned sources already carry lost.
+Neither the declaration nor its loop gains a single bound, and no budget is
+certified. Termination holds because the guard reads the length before any byte
+and each successful iteration decreases the length by exactly one, so `k` matches
+take `k` updates and `k + 1` guard checks, and the guard protects both endpoints.
+
+Excluded from this rule: `trimLeftByte` (`bytes/bytes.go:1023`), whose extra nil
+guard falls outside the shape, and a method, a generic, a variadic, an unnamed or
+blank parameter, a named or type-mismatched result, an aliased or non-plain type,
+an extra statement, a loop initializer or post, a length read that is not the
+built-in `len` of the same parameter in every occurrence, a comparison at another
+index or against another key, a guard and update that do not drop the same end, a
+reslice with a third index, a nonprogressing update and a declaration the checker
+diagnosed. The rule landed as [trimming one byte at a fixed
+end](analysis/search.md#trimming-one-byte-at-a-fixed-end).
+
 #### M29 — Standard library operations
 
 - [ ] Select a recurring library call from the M24 findings. Identify the imported

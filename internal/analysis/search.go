@@ -130,7 +130,8 @@ func (f SearchCases) Valid() bool {
 		return false
 	}
 	if f.Strategy == SearchRuneRange || f.Strategy == SearchPalindrome ||
-		f.Strategy == SearchByteScan || f.Strategy == SearchByteRange {
+		f.Strategy == SearchByteScan || f.Strategy == SearchByteRange ||
+		f.Strategy == SearchTrim {
 		if !validByteLengthDimension(f.Size) {
 			return false
 		}
@@ -140,7 +141,8 @@ func (f SearchCases) Valid() bool {
 	var growth Growth
 	var expression string
 	switch f.Strategy {
-	case SearchScan, SearchRange, SearchRuneRange, SearchPalindrome, SearchByteScan, SearchByteRange:
+	case SearchScan, SearchRange, SearchRuneRange, SearchPalindrome, SearchByteScan, SearchByteRange,
+		SearchTrim:
 		growth, expression = GrowthLinear, linearExpression(f.Size.Symbol)
 	case SearchBisect:
 		growth, expression = GrowthLogarithmic, binarySearchWorstExpression(f.Size.Symbol)
@@ -197,6 +199,9 @@ func (a *analyzer) searchCase(declaration *ast.FuncDecl) (classification, bool) 
 	if fact, ok := a.palindromeSearchFacts(declaration); ok {
 		return searchClassification(fact, palindromeSearchReason,
 			"a byte palindrome scan can stop before reaching the middle"), true
+	}
+	if fact, ok := a.trimSearchFacts(declaration); ok {
+		return searchClassification(fact, trimSearchReason, trimSearchCause), true
 	}
 	return classification{}, false
 }

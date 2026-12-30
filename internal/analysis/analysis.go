@@ -501,6 +501,9 @@ const (
 	// SearchByteRange compares each byte of a []byte range with the key until the
 	// first match. The index gives the byte offset of that position.
 	SearchByteRange
+	// SearchTrim shrinks a string or a byte slice by one matching byte at one
+	// fixed end until the guard fails, then returns the shared descriptor.
+	SearchTrim
 )
 
 // SearchCases gives tight best and worst times for one input size.
