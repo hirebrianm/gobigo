@@ -1242,15 +1242,17 @@ or an interpreted spelling of the literal reads the same. The qualifier must
 refer to `fmt` through one unambiguous import of the file, so an import alias is
 accepted and a qualifier bound to another name or path is not.
 
-The bound is constant because the source names the width of the value: the exact
-format writes a bounded number of characters for one value of that type — the
-decimal digits and at most one sign of the integer, up to the unsigned digits of
-the fixed-width word `uint` has on its own target, for a finite float the default
-precision of six fractional digits beside an integer part bounded by the float's
-range while NaN and the infinities format to a few fixed letters, and for the
-escape a literal backslash and the letter `x` beside the two hex digits its verb
-writes — the model charges bounded work per character, the boxing of the argument
-into the variadic interface and one fixed setup, and the return copies only a
+The bound is constant because the source names the width of the value. The exact
+format writes a bounded number of characters for one value of that type. An
+integer writes its decimal digits and at most one sign, and `uint` writes the
+unsigned digits of the fixed-width word its own target has with no sign. A finite
+float writes the default precision of six fractional digits beside an integer part
+bounded by the float's range, while NaN and each signed infinity write a few fixed
+letters. The escape writes two prefix bytes, the backslash and the letter `x`,
+beside the two zero-padded hex digits its verb writes, four bytes in total.
+
+The model charges bounded work per character of that text, the boxing of the one
+argument into the variadic interface and one fixed setup. The return copies only a
 fixed-size descriptor.
 
 The analyzer assumes the standard behavior of this unloaded `fmt` import, that

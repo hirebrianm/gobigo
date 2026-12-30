@@ -210,15 +210,16 @@ hashing assumptions the expected time requires. It leaves the implementation unc
 
 ## 7. Milestones
 
-**Completed through M28. Next is [M29](#m29--standard-library-operations).**
-M29 to M31 focus on modelling standard library operations and checking how useful
-those results are on ordinary Go projects. M10 at `e004d9b` remains the accepted
-engineering baseline. The [release decision](#release-decision) is separate.
-No candidate, date or version is assigned and the proposed benchmarks remain open.
+**Completed through M29. Next is [M30](#m30--usability-on-real-projects).**
+M30 and M31 remain, and both are review milestones: a repeated usability review on
+the pinned projects and an independent sample, then a correctness and regression
+review across the new rules. M10 at `e004d9b` remains the accepted engineering
+baseline. The [release decision](#release-decision) is separate. No candidate, date
+or version is assigned and the proposed benchmarks remain open.
 
 The table lists completed outcomes and planned work in order. The
 [historical records](#historical-milestone-records) hold the goals, measurements
-and corrections behind each M10 to M28 row.
+and corrections behind each M10 to M29 row.
 
 | Milestone | Outcome or planned work | Record |
 | --- | --- | --- |
@@ -255,7 +256,7 @@ and corrections behind each M10 to M28 row.
 | M26 | A positional descriptor literal stored through a pointer or returned from a constructor proved `(*bytes.Reader).Reset` and `(*strings.Reader).Reset` whole-declaration Θ(1) and stated the additional and output storage of the two `NewReader` constructors. | [M26](#m26--initializers-and-logical-storage) |
 | M27 | A direct call to a constant string table read proved the four `math/bits` leading-zero wrappers whole-declaration Θ(1), and a method forwarding to a direct string conversion proved `(tomlBaseType).String` conditional Θ(1). | [M27](#m27--function-and-method-calls) |
 | M28 | A trimming loop that drops one matching byte at a fixed end states two conditional per-invocation cases for the declaration and bounds its reslice update per execution, for three `strings` and `bytes` helpers. | [M28](#m28--loop-bodies-and-collection-traversals) |
-| M29 | Model common standard library operations that prevent bounds for their callers. | [M29](#m29--standard-library-operations) |
+| M29 | A direct `fmt.Sprintf` return over one predeclared fixed-width primitive states a conditional Θ(1) for the declaration, its sole return and the call, for six named callers. | [M29](#m29--standard-library-operations) |
 | M30 | Repeat the usability review on the pinned projects and an independent sample. | [M30](#m30--usability-on-real-projects) |
 | M31 | Review proof correctness and regressions across the new rules. | [M31](#m31--correctness-and-regression-review) |
 
@@ -284,44 +285,6 @@ Measuring two revisions is [supporting practice](development.md#reconcile-two-re
 for that review rather than a milestone of its own.
 
 ### Planned milestones
-
-#### M29 — Standard library operations
-
-- [ ] Select a recurring library call from the M24 findings. Identify the imported
-  operation, state its cost model and assumptions, and include argument and result
-  costs in the caller's bound.
-- [ ] Test a renamed import, a shadowed package name and an argument outside the
-  model. Count established and conditional caller gains separately. Verify that
-  a conditional model alone cannot certify a budget pass.
-
-**Goal, recorded before any code change.** At M28 `83e8d64` group 1 stands at 91
-conditional and group 3 at 31 conditional whole declarations. The first M29 rule
-models one direct `fmt.Sprintf` return over one predeclared fixed-width primitive:
-a non-generic named free function or method with one named nonblank parameter of
-the exact predeclared type `int32`, `int64`, `uint`, `float32`, `float64` or
-`byte`, one unnamed predeclared `string` result, and a body of exactly one return
-of one direct `fmt.Sprintf` whose format literal decodes to exactly `%d` for the
-three integer types, `%f` for the two floats, or `\x%02x` for `byte`. The method
-form adds one named unused pointer receiver to a locally defined non-generic
-struct that the body never reads and never dereferences. The declaration, its
-sole return and the call each state an independent conditional Θ(1), assuming the
-standard behavior of the unloaded `fmt` import, bounded processing for the fixed
-primitive and format including boxing of the one argument, successful
-materialization, and no shadowing of the predeclared names the source spells.
-
-The [M24 shortlist](#m24--remaining-unknown-declarations) names six callers:
-`escaped` (`internal/report/report.go:157`), one `byte` in fixed hexadecimal, and
-the pflag `v1.0.10` `toString` methods in `float32_slice.go:64`,
-`float64_slice.go:58`, `int32_slice.go:64`, `int64_slice.go:58` and
-`uint_slice.go:61`, each with a fixed `%d` or `%f`. The goal is at least six new
-conditional callers, no new established declaration and no lost evidence.
-
-Excluded from this rule: `duration_slice.go:58`, which formats a `time.Duration`
-with `%s`; a format parser, extra text, dynamic width, flags or precision, other
-verbs, a conversion of the argument, aliases, defined or named types, custom
-formatters, methods that read the receiver, shadowed, unresolved or
-checker-rejected bindings, ambiguous or foreign qualifiers, generic or variadic
-declarations, named or multiple results, blank names and any extra work.
 
 #### M30 — Usability on real projects
 
@@ -2173,6 +2136,87 @@ line endings. Both goals are met: the collection size, the two per-invocation ca
 and the termination argument are stated for the three loops, and the gains inside
 the loops are reported without claiming a single bound for any of the three
 declarations.
+
+#### M29 — Standard library operations
+
+- [x] Select a recurring library call from the M24 findings. Identify the imported
+  operation, state its cost model and assumptions, and include argument and result
+  costs in the caller's bound.
+- [x] Test a renamed import, a shadowed package name and an argument outside the
+  model. Count established and conditional caller gains separately. Verify that
+  a conditional model alone cannot certify a budget pass.
+
+**Goal, recorded before any code change.** At M28 `83e8d64` group 1 stands at 91
+conditional and group 3 at 31 conditional whole declarations. The first M29 rule
+models one direct `fmt.Sprintf` return over one predeclared fixed-width primitive:
+a non-generic named free function or method with one named nonblank parameter of
+the exact predeclared type `int32`, `int64`, `uint`, `float32`, `float64` or
+`byte`, one unnamed predeclared `string` result, and a body of exactly one return
+of one direct `fmt.Sprintf` whose format literal decodes to exactly `%d` for the
+three integer types, `%f` for the two floats, or `\x%02x` for `byte`. The method
+form adds one named unused pointer receiver to a locally defined non-generic
+struct that the body never reads and never dereferences. The declaration, its
+sole return and the call each state an independent conditional Θ(1), assuming the
+standard behavior of the unloaded `fmt` import, bounded processing for the fixed
+primitive and format including boxing of the one argument, successful
+materialization, and no shadowing of the predeclared names the source spells.
+
+The [M24 shortlist](#m24--remaining-unknown-declarations) names six callers:
+`escaped` (`internal/report/report.go:157`), one `byte` in fixed hexadecimal, and
+the pflag `v1.0.10` `toString` methods in `float32_slice.go:64`,
+`float64_slice.go:58`, `int32_slice.go:64`, `int64_slice.go:58` and
+`uint_slice.go:61`, each with a fixed `%d` or `%f`. The goal is at least six new
+conditional callers, no new established declaration and no lost evidence.
+
+Excluded from this rule: `duration_slice.go:58`, which formats a `time.Duration`
+with `%s`; a format parser, other verbs, and any text, flag, width or precision
+beyond the exact literal the rule admits; a conversion of the argument, aliases,
+defined or named types, custom formatters, methods that read the receiver,
+shadowed, unresolved or checker-rejected bindings, ambiguous or foreign
+qualifiers, generic or variadic declarations, named or multiple results, blank
+names and any extra work. The rule landed as [formatting one primitive with
+fmt.Sprintf](analysis/functions.md#formatting-one-primitive-with-fmtsprintf).
+
+**Measurements at `2885e40`.** The runs follow the
+[reconciling two revisions](development.md#reconcile-two-revisions) method: at
+clean `2885e40`, `bash tools/measure/measure.sh BASE 2885e40` ran separately with
+BASE `83e8d64` (M28) and `e004d9b` (audited M10) under Go 1.27.4 on Darwin arm64,
+each command repeated identically within each revision. Groups 1 to 3 use the same
+pinned targets as M24, and the equivalence of the local group 2 and 3 sources to
+the recorded M10 sources is assumed, as at M24 to M28. Group 4 is untouched and no
+timing was rerun. `check` exits `2`/`3`/`3` — group 1 exits `2` with `foldHash`
+and `hashLine` over the constant budget, as at M24 to M28 — and every `explain`
+run exits `0`.
+
+| Group | Established | Conditional | Unknown (including no single bound) | Bounded statements | Declarations with storage | Gains over M10 `e004d9b` (established, conditional, statements, storage rows) |
+| --- | ---: | ---: | ---: | --- | ---: | --- |
+| 1 | 65 | 92 | 1,537 | 2,427 of 14,370 | 1 | +5, +1, +724, +3 |
+| 2 | 64 | 4 | 408 | 980 of 3,268 | 8 | +11, +0, +139, +7 |
+| 3 | 117 | 36 | 1,192 | 1,461 of 8,096 | 10 | +3, +18, +406, +0 |
+| All | 246 | 132 | 3,137 | 4,868 of 25,734 | 19 | +19, +19, +1,269, +10 |
+
+Against M28, six declarations move from `unknown` to a conditional
+whole-declaration Θ(1) and their six sole returns become newly bounded, one in
+group 1 and five in group 3: `escaped` and the five pflag `toString` methods the
+shortlist names. Group 2 does not move. No declaration gains an established bound,
+no storage measure changes and no budget verdict changes, and each of the six stays
+inconclusive on its own budget because a conditional bound alone cannot certify a
+pass. The table shows the gains over M10 across all three groups. No evidence was
+lost against either baseline.
+
+The controls confirm the rule holds its shape. A renamed `fmt` import still
+resolves the qualifier, while a qualifier bound to another name or path stays
+outside it. So does a defined type with a custom formatter, a method name the
+receiver type declares twice over, and an argument that is not the parameter
+itself by the checker's own object. `duration_slice.go:58`, which formats a
+`time.Duration` with `%s`, stays outside the rule as well. On a private fixture a
+repeated annotation refresh changed nothing and strip restored the original bytes.
+
+Both goals are met. The imported operation, its assumptions and the argument and
+result costs are stated in the caller's bound. The renamed import, the shadowed
+qualifier and the arguments outside the model were checked, established and
+conditional gains are counted separately at zero and six, and no conditional model
+certified a budget pass.
 
 #### M10 measurement and review record
 
