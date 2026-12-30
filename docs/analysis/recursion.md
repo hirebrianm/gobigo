@@ -267,9 +267,10 @@ product but cannot affect the shift or the next loop test. The bound describes t
 even when the mathematical result does not fit in an `int`. GoBigO uses `M` when the exponent
 is named `N`. If the base or result already uses the chosen symbol, the bound stays unknown.
 
-The declaration also states Θ(1) additional and output space per invocation, covered with
-their rationale in [declaration storage for the digit, bit-length and squaring
-loops](storage.md#declaration-storage-for-the-digit-bit-length-and-squaring-loops).
+This shape states the same two constant storage measures per invocation as the digit and
+bit-length loops above. The [declaration storage for the digit, bit-length and squaring
+loops](storage.md#declaration-storage-for-the-digit-bit-length-and-squaring-loops) covers
+the rationale for all three.
 
 ## Recursive calls
 

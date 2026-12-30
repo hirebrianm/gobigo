@@ -137,11 +137,14 @@ func Rotate(x uint32) uint32 {
 `Fold` takes one unsigned integer by value and hands one back of that same type. Its
 body holds no branch, no loop and no other storage: one store into its own parameter and
 one return, over the parameter, constants whose values the type checker resolved, and
-shifts by a constant count. Every one of those operations is already cost, so one
-invocation of `Fold` is an established Θ(1) and the call inside `Rotate` carries it.
-`Rotate` stores the rotated word into its own parameter and returns that one call, so
-its own invocation is a constant too, and a third function calling either inherits the
-bound. A caller may make as many calls as it likes; each one is cost separately.
+shifts by a constant count. The ordinary cost rules already cover each of those operations,
+so one invocation of `Fold` is an established Θ(1) and the call inside `Rotate` carries it.
+`Rotate` stores the rotated word into its own parameter and returns that one call, and its
+own invocation is a constant under those same rules.
+
+Each eligible direct call whose arguments have established constant cost takes Θ(1) per
+evaluation, and every evaluation adds that constant again. The enclosing function still needs
+a proof of its own.
 
 An unsigned word transform is a free function with no receiver, no type parameters and
 no variadic parameter, exactly one named parameter of unsigned integer type, and one

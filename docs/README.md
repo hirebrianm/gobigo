@@ -24,9 +24,11 @@ Start with the [quickstart](../README.md#quickstart) or [run the examples](../ex
   [branch management](development.md#branch-management) and CI.
 - [Architecture](architecture.md) follows source selection, analysis and safe writes.
 - [Annotation specification](annotations.md) defines ownership, formatting and preservation guarantees.
-- The [roadmap](concept.md#7-milestones) lists every milestone through M23, the
-  [release decision](concept.md#release-decision) that stays separate from them and
-  the [measurement records](concept.md#measurement-baseline) behind those results.
+- The [roadmap](concept.md#7-milestones) holds every milestone number and its progress.
+  The [release decision](concept.md#release-decision) stays separate from them, and the
+  [measurement records](concept.md#measurement-baseline) hold the evidence behind those results.
+- [Reconciling two revisions](development.md#reconcile-two-revisions) compares two analyzer
+  revisions over one frozen corpus. The step is opt-in and never part of `make qa`.
 
 ## Known limits
 

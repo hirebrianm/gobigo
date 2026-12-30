@@ -3,6 +3,15 @@
 Compare `analyze` with `explain` on the same source. For the rules and assumptions
 behind each result, see the [analysis guide](analysis.md).
 
+## Reproducing these examples
+
+The `go` blocks below are source and the `text` blocks are tool output. When an example prints
+no package clause, prepend `package demo` and a blank line before any doc comment.
+
+A report names physical lines and columns, and `gofmt` indents with one tab per level, so
+those tabs move the columns a report prints. Format a file before running `analyze` or
+`explain`. `gofmt -w width.go` is one such command, for the `Width` example.
+
 ## A function with a conditional bound
 
 Save this as `width.go`.
@@ -128,8 +137,10 @@ retains the time field alone or with other supported time information.
 
 ## Summing a slice
 
-The following `gobigo explain` output covers the canonical sum, where the loop qualifies for the linear proof and
-the declaration lifts it:
+The source is the `Sum` declaration of the [round-trip example](annotations/examples.md#71-round-trip-before-annotated-stripped),
+which already prints its `package demo` clause. Save that file as `sum.go`. The following
+`gobigo explain` output covers the canonical sum, where the loop qualifies for the linear
+proof and the declaration lifts it:
 
 ```text
   func Sum, line 4: Θ(1 + n)
@@ -218,11 +229,9 @@ bound above already names.
 
 ## Halving an integer
 
-The following `gobigo explain` output covers one halving loop, whose shape the proof and its narrow lift are
-stated for: the loop is the declaration's first statement and the closing return hands back the same parameter, so
-the declaration and the loop both report the proved logarithmic bound, the declaration also states the two constant
-storage measures this shape proves, the loop's line carries the two exact counts beside it, and the loop's two
-operations each carry the work they perform over one entry into it:
+Save this function in `halve.go`. The following `gobigo explain` output states the
+logarithmic bounds for the loop and the declaration, the two constant storage measures of
+the shape and the exact counts for the loop and its two operations.
 
 ```go
 // Halve divides n by two while n is greater than one.
@@ -328,8 +337,8 @@ For `Halve(8)`, the assignment takes `n` from 8 to 4 to 2 to 1. The fourth compa
 
 ## Nested ranges
 
-For this example, save the function in `pairs.go` after `package demo` and a blank line.
-The first excerpt shows the function bound from `gobigo analyze pairs.go`.
+Save the function in `pairs.go`. The first excerpt shows the function bound from
+`gobigo analyze pairs.go`.
 
 ```go
 func Pairs(xs, ys []int) int {
@@ -396,7 +405,7 @@ empty, the range still runs three times and the body never executes, and the bou
 ## Indexed loops
 
 The indexed product multiplies every element of `a` by every element of `b`. Its counts assume that
-`len` resolves to the built-in function. Save this example in `products.go` after `package demo` and a blank line.
+`len` resolves to the built-in function. Save this example in `products.go`.
 
 ```go
 func Products(a, b []int) int {
@@ -437,8 +446,8 @@ pair costs `Θ(1 + n)` even though it computes no products.
 
 ## Counting positive values
 
-For this example, save the function in `positive.go` after `package demo` and a blank line.
-The first excerpt shows the function bound from `gobigo analyze positive.go`.
+Save the function in `positive.go`. The first excerpt shows the function bound from
+`gobigo analyze positive.go`.
 
 ```go
 func CountPositive(values []int) int {
