@@ -287,7 +287,7 @@ for that review rather than a milestone of its own.
 
 #### M24 — Remaining unknown declarations
 
-- [ ] Repeat the [pinned measurements](#measurement-baseline) for groups 1 to 3.
+- [x] Repeat the [pinned measurements](#measurement-baseline) for groups 1 to 3.
   Reconcile the current results with [M23](#m23--the-cost-of-one-control-transfer)
   and audited M10. At M23, 236 of 3,515 declarations had established time bounds,
   125 had conditional bounds and 3,154 were unknown. Explain any differences by group.
@@ -296,6 +296,28 @@ for that review rather than a milestone of its own.
   many whole declarations each could resolve. Record representative files, names
   and lines, remaining obstacles and cases that must stay unknown. Keep group 4
   independent for M30.
+
+**Measurements at `767ce51`.** The runs follow the [reconciling two revisions](development.md#reconcile-two-revisions)
+method: at clean `767ce51`, `bash tools/measure/measure.sh BASE 767ce51` ran separately
+with BASE `39c4bcd` (M23) and `e004d9b` (audited M10) under Go 1.27.4 on Darwin arm64,
+each command repeated identically within each revision. Group 1 stays pinned at
+`28de361`; groups 2 and 3 use the current local sources, whose fingerprints match in
+both comparisons, though their equivalence to the recorded M10 sources is assumed.
+Group 4 is untouched and no timing was rerun. Against M23, all six commands produced
+byte-identical stdout and stderr with the same exit statuses, so nothing moved there.
+Against audited M10, `check` exits moved from `3`/`3`/`3` to `2`/`3`/`3` — group 1 still
+exits `2` with `foldHash` and `hashLine` over the constant budget — leaving 7 declarations
+newly within and 2 newly over budget, and every `explain` run exits `0`.
+
+| Group | Declarations | Established | Conditional | Unknown | Bounded statements | Declarations with storage | Gains over M10 `e004d9b` (established, conditional, statements, storage rows) |
+| --- | ---: | ---: | ---: | ---: | --- | ---: | --- |
+| 1 | 1,694 | 64 | 91 | 1,539 | 2,426 of 14,370 | 1 | +4, +0, +723, +3 |
+| 2 | 476 | 55 | 4 | 417 | 971 of 3,268 | 6 | +2, +0, +130, +3 |
+| 3 | 1,345 | 117 | 30 | 1,198 | 1,455 of 8,096 | 10 | +3, +12, +400, +0 |
+| All | 3,515 | 236 | 125 | 3,154 | 4,852 of 25,734 | 17 | +9, +12, +1,253, +6 |
+
+No group lost evidence. The 6 new storage rows are the additional, output and cumulative
+rows of one declaration each in groups 1 and 2.
 
 #### M25 — Branches and early returns
 
