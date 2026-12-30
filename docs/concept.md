@@ -210,15 +210,15 @@ hashing assumptions the expected time requires. It leaves the implementation unc
 
 ## 7. Milestones
 
-**Completed through M26. Next is [M27](#m27--function-and-method-calls).**
-M27 to M31 focus on proving the cost of whole functions and methods and checking
+**Completed through M27. Next is [M28](#m28--loop-bodies-and-collection-traversals).**
+M28 to M31 focus on proving the cost of whole functions and methods and checking
 how useful those results are on ordinary Go projects. M10 at `e004d9b` remains the
 accepted engineering baseline. The [release decision](#release-decision) is separate.
 No candidate, date or version is assigned and the proposed benchmarks remain open.
 
 The table lists completed outcomes and planned work in order. The
 [historical records](#historical-milestone-records) hold the goals, measurements
-and corrections behind each M10 to M26 row.
+and corrections behind each M10 to M27 row.
 
 | Milestone | Outcome or planned work | Record |
 | --- | --- | --- |
@@ -253,7 +253,7 @@ and corrections behind each M10 to M26 row.
 | M24 | The remaining unknown declarations grouped by first obstacle, and an inspected shortlist ranking the plausible whole-declaration gains for M25 to M29. | [M24](#m24--remaining-unknown-declarations) |
 | M25 | A nested guard and a guard chain of scalar stores with one shared return proved `terminatorAt` and the three `math/bits` `Len` functions whole-declaration Θ(1). | [M25](#m25--branches-and-early-returns) |
 | M26 | A positional descriptor literal stored through a pointer or returned from a constructor proved `(*bytes.Reader).Reset` and `(*strings.Reader).Reset` whole-declaration Θ(1) and stated the additional and output storage of the two `NewReader` constructors. | [M26](#m26--initializers-and-logical-storage) |
-| M27 | Carry proved costs through more direct function and method calls. | [M27](#m27--function-and-method-calls) |
+| M27 | A direct call to a constant string table read proved the four `math/bits` leading-zero wrappers whole-declaration Θ(1), and a method forwarding to a direct string conversion proved `(tomlBaseType).String` conditional Θ(1). | [M27](#m27--function-and-method-calls) |
 | M28 | Combine loop-body costs with traversal bounds for collections. | [M28](#m28--loop-bodies-and-collection-traversals) |
 | M29 | Model common standard library operations that prevent bounds for their callers. | [M29](#m29--standard-library-operations) |
 | M30 | Repeat the usability review on the pinned projects and an independent sample. | [M30](#m30--usability-on-real-projects) |
@@ -284,120 +284,6 @@ Measuring two revisions is [supporting practice](development.md#reconcile-two-re
 for that review rather than a milestone of its own.
 
 ### Planned milestones
-
-#### M27 — Function and method calls
-
-- [ ] Extend [direct calls](analysis/functions.md#calls-with-a-known-cost) where a
-  local helper has a proved bound but its caller remains unknown. Resolve the callee
-  and receiver by Go object identity, account for argument evaluation and repeated
-  calls, and express the result in the caller's input sizes.
-- [ ] Compare file and package analysis. Change the callee and check the unchanged
-  caller's budget verdict. Test shadowing, ambiguous dispatch and a cycle without
-  a termination proof. Count caller gains separately from callee gains.
-
-**The direct method wrapper rule, recorded before it changed.** At M26 `f5a3295`
-group 3 stands at 117 established, 30 conditional and 1198 unknown whole
-declarations. BurntSushi toml v1.6.0 `type_toml.go:26` reports `unknown` for the
-whole declaration of `(tomlBaseType).String`, which returns `btype.typeString()`,
-while `(tomlBaseType).typeString` at `:25` is a conditional Θ(1) direct string
-conversion of its own receiver. The goal is one or more newly conditional
-whole-callers in group 3 with no callee change and no pinned loss.
-
-The rule admits exactly one shape: a method whose entire body is one direct
-`return r.other()`, over a named nonblank receiver the declaration itself spells
-as one local non-generic defined string value type, with zero parameters and one
-unnamed predeclared `string` result on both sides, where `other` is a distinct
-method the checker resolved by object identity, declared over that same type and
-which itself satisfies the direct string conversion proof. The two receivers need
-not share a name. Excluded are an implicit pointer receiver, promotion, an
-interface, an alias on either side, an ambiguous name or dynamic dispatch, a
-function value, a blank method name, a method the source declares twice, any other
-call, a chained wrapper, a cycle, a rejected type and a malformed declaration. One
-verified conversion terminates the chain, and the fixed descriptor passes and
-return hold for every receiver length including the empty one, so the rule claims
-no traversal and no storage. No budget is certified.
-
-**The first rule of this milestone, recorded before the rule changed.** At M26
-`f5a3295` group 2 stands at 60 established, 4 conditional and 412 unknown whole
-declarations. Under Go 1.27.4 the four `math/bits` leading-zero wrappers
-(`bits.go:28`, `:31`, `:34` and `:37`) report `unknown` for the whole declaration
-even though the four `Len` calls they make are proved: `Len8` (`bits.go:310`)
-predates the guard-chain family and returns `int(len8tab[x])` in one return the
-ordinary rules already bound, and `Len16`, `Len32` and `Len64` (`bits.go:315`,
-`:324` and `:337`) each accumulate a scalar through the [M25 guard
-chain](#m25--branches-and-early-returns) and return `n + int(len8tab[uint8(x)])`,
-reading one element of the constant string table `len8tab` the package declares
-in a sibling file. `LeadingZeros8` is one subtraction, `return 8 - Len8(x)`, and
-the other three wrappers subtract a call to a `Len` the same way. The unsigned
-word transform rule already reads a call of a proved declaration whose body is
-not a scalar leaf, but no `Len` is a transform: each result is `int`, not the
-parameter's own unsigned type, and each body reads a table, which word work
-excludes. So each wrapper reports the refusal a non-leaf callee gets.
-
-The goal for this rule is four additional **established** whole-declaration Θ(1)
-bounds in group 2 — these four wrappers, over a complete directory — moving 60
-to 64 or more, with every bound the pinned sources already carry preserved. Its
-input size is the fixed-width parameter alone: the source fixes how many guards
-the callee tests and how many values each one stores, the callee reads one
-element of a source-fixed-size table and performs nothing else the rules do not
-already charge a constant to, and the caller adds one subtraction, so no bound
-depends on the input length, including the zero input. Termination holds because
-the callee's body holds no loop and no call this rule admits. The proof promises
-no bounds safety for the table index, no value for the shifts, the stores or the
-subtraction, and no storage record. The corpus measurement behind the goal belongs
-to the milestone record and is not claimed here.
-
-**What this rule excludes.** A method and every receiver, a second parameter, a
-generic, variadic, unnamed or blank parameter, a parameter or result outside the
-fixed-width scalar subset, and a result the checker did not resolve all stay out.
-So does a body that is neither one return nor the M25 guard chain: a loop, a
-nested statement, a branch beside the guards, a statement between guards, an
-initializer or an `else` block, and any work the ordinary rules do not already
-charge a constant per evaluation to. Every call the helper holds must be one the
-checker verified as a fixed-width scalar conversion, which is what keeps a cycle
-and a dynamic dispatch out of the rule; any other call refuses the proof. An
-index anywhere in the body refuses it when its subject is not a constant string
-the checker resolved without a diagnostic — a variable, a field, a computed
-string, an array or slice the source does not fix as a constant — as does a
-constant the body names elsewhere, an offset or a guard condition, that a
-checker diagnostic reached, and a return that reads no element of a constant
-string refuses it too. The call then states the source's own upper count: the
-number of index expressions the helper's body writes.
-
-At the call site the one gate every supported call shares still applies: a
-matching arity, no ellipsis, no multi-value argument, and each actual carrying an
-established constant cost, which a repeated call in one fixed expression pays
-again per invocation. An actual resting on a name the checker rejected refuses
-the call, and so does a helper the checker reported a problem in or one that
-spells a rejected type name. The conversion assumptions the callee's own bound
-carries stay with the call and are discharged only by an intact active directory,
-never silently upgraded. Nothing here changes a storage measure, a CLI contract,
-an annotation or a callee's own bound, and no method extends the rule yet.
-
-**A correctness finding of this milestone, recorded before the fix.** At M27
-`a6d43c4` the broken-constant index was consulted only by the fixed-count
-readers and the table-read, word-transform and seeded-scan rules; the ordinary
-scalar and constant-string leaves still vouched for constants the checker
-rejected. A duplicate `table` and `off` declaration still leaves go/types
-holding a usable object and value for each name, and `check --package --json
---max-time=constant` on a one-file synthetic package showed all eleven whole
-declarations established within. Seven rest on a rejected object: `Bad` and
-`Direct` read `table`, `Derived` the `tab2` derived from it, `Offset` indexes
-through `off`, `Fault` guards on it, `Plus` adds the `inc` derived from it, and
-`Forward` calls `Plus`. `Bad`, `Offset` and `Fault` reproduce at declaration
-level on M26 `f5a3295` too: the table-call refusal protects the new caller rule
-but not the declaration itself.
-
-The goal is that those seven report unknown or inconclusive on that fixture and
-the four healthy ones — `Good`, `Okay`, the shadowing `Shadow` and its caller
-`CallShadow` — keep the established within verdict they carry, the package
-staying inconclusive before and after the fix. The fix reuses the existing
-broken-constant index, keyed by checker object with its derivations already
-closed over, and refuses only those objects where a leaf reads a constant's
-value — the fixed string operand, the scalar constant leaf and the scalar leaf
-operand walk. No new index and no broad veto: the resolved-type versus
-known-value distinction an unloaded import needs, valid constants, aliases,
-shadowing locals and unrelated scalars all stay as they are.
 
 #### M28 — Loop bodies and collection traversals
 
@@ -2028,6 +1914,167 @@ established — and by `9ddea66` `Valid` and `Other` each carry the two storage
 measures while `Good` carries none. A repeated annotation refresh changed
 nothing and strip restored the original bytes on the private constructor and
 reset controls.
+
+#### M27 — Function and method calls
+
+- [x] Extend [direct calls](analysis/functions.md#calls-with-a-known-cost) where a
+  local helper has a proved bound but its caller remains unknown. Resolve the callee
+  and receiver by Go object identity, account for argument evaluation and repeated
+  calls, and express the result in the caller's input sizes.
+- [x] Compare file and package analysis. Change the callee and check the unchanged
+  caller's budget verdict. Test shadowing, ambiguous dispatch and a cycle without
+  a termination proof. Count caller gains separately from callee gains.
+
+**The direct method wrapper rule, recorded before it changed.** At M26 `f5a3295`
+group 3 stands at 117 established, 30 conditional and 1198 unknown whole
+declarations. BurntSushi toml v1.6.0 `type_toml.go:26` reports `unknown` for the
+whole declaration of `(tomlBaseType).String`, which returns `btype.typeString()`,
+while `(tomlBaseType).typeString` at `:25` is a conditional Θ(1) direct string
+conversion of its own receiver. The goal is one or more newly conditional
+whole-callers in group 3 with no callee change and no pinned loss.
+
+The rule admits exactly one shape: a method whose entire body is one direct
+`return r.other()`, over a named nonblank receiver the declaration itself spells
+as one local non-generic defined string value type, with zero parameters and one
+unnamed predeclared `string` result on both sides, where `other` is a distinct
+method the checker resolved by object identity, declared over that same type and
+which itself satisfies the direct string conversion proof. The two receivers need
+not share a name. Excluded are an implicit pointer receiver, promotion, an
+interface, an alias on either side, an ambiguous name or dynamic dispatch, a
+function value, a blank method name, a method the source declares twice, any other
+call, a chained wrapper, a cycle, a rejected type and a malformed declaration. One
+verified conversion terminates the chain, and the fixed descriptor passes and
+return hold for every receiver length including the empty one, so the rule claims
+no traversal and no storage. No budget is certified. The rule landed as
+[forwarding to a conversion method](analysis/functions.md#forwarding-to-a-conversion-method).
+
+**The first rule of this milestone, recorded before the rule changed.** At M26
+`f5a3295` group 2 stands at 60 established, 4 conditional and 412 unknown whole
+declarations. Under Go 1.27.4 the four `math/bits` leading-zero wrappers
+(`bits.go:28`, `:31`, `:34` and `:37`) report `unknown` for the whole declaration
+even though the four `Len` calls they make are proved: `Len8` (`bits.go:310`)
+predates the guard-chain family and returns `int(len8tab[x])` in one return the
+ordinary rules already bound, and `Len16`, `Len32` and `Len64` (`bits.go:315`,
+`:324` and `:337`) each accumulate a scalar through the [M25 guard
+chain](#m25--branches-and-early-returns) and return `n + int(len8tab[uint8(x)])`,
+reading one element of the constant string table `len8tab` the package declares
+in a sibling file. `LeadingZeros8` is one subtraction, `return 8 - Len8(x)`, and
+the other three wrappers subtract a call to a `Len` the same way. The unsigned
+word transform rule already reads a call of a proved declaration whose body is
+not a scalar leaf, but no `Len` is a transform: each result is `int`, not the
+parameter's own unsigned type, and each body reads a table, which word work
+excludes. So each wrapper reports the refusal a non-leaf callee gets.
+
+The goal for this rule is four additional **established** whole-declaration Θ(1)
+bounds in group 2 — these four wrappers, over a complete directory — moving 60
+to 64 or more, with every bound the pinned sources already carry preserved. Its
+input size is the fixed-width parameter alone: the source fixes how many guards
+the callee tests and how many values each one stores, the callee reads one
+element of a source-fixed-size table and performs nothing else the rules do not
+already charge a constant to, and the caller adds one subtraction, so no bound
+depends on the input length, including the zero input. Termination holds because
+the callee's body holds no loop and no call this rule admits. The proof promises
+no bounds safety for the table index, no value for the shifts, the stores or the
+subtraction, and no storage record. The corpus measurement behind the goal belongs
+to the milestone record and is not claimed here.
+
+**What this rule excludes.** A method and every receiver, a second parameter, a
+generic, variadic, unnamed or blank parameter, a parameter or result outside the
+fixed-width scalar subset, and a result the checker did not resolve all stay out.
+So does a body that is neither one return nor the M25 guard chain: a loop, a
+nested statement, a branch beside the guards, a statement between guards, an
+initializer or an `else` block, and any work the ordinary rules do not already
+charge a constant per evaluation to. Every call the helper holds must be one the
+checker verified as a fixed-width scalar conversion, which is what keeps a cycle
+and a dynamic dispatch out of the rule; any other call refuses the proof. An
+index anywhere in the body refuses it when its subject is not a constant string
+the checker resolved without a diagnostic — a variable, a field, a computed
+string, an array or slice the source does not fix as a constant — as does a
+constant the body names elsewhere, an offset or a guard condition, that a
+checker diagnostic reached, and a return that reads no element of a constant
+string refuses it too. The call then states the source's own upper count: the
+number of index expressions the helper's body writes.
+
+At the call site the one gate every supported call shares still applies: a
+matching arity, no ellipsis, no multi-value argument, and each actual carrying an
+established constant cost, which a repeated call in one fixed expression pays
+again per invocation. An actual resting on a name the checker rejected refuses
+the call, and so does a helper the checker reported a problem in or one that
+spells a rejected type name. The conversion assumptions the callee's own bound
+carries stay with the call and are discharged only by an intact active directory,
+never silently upgraded. Nothing here changes a storage measure, a CLI contract,
+an annotation or a callee's own bound, and no method extends the rule yet. The
+rule landed as [one call, one constant-table
+read](analysis/functions.md#one-call-one-constant-table-read).
+
+**A correctness finding of this milestone, recorded before the fix.** At M27
+`a6d43c4` the broken-constant index was consulted only by the fixed-count
+readers and the table-read, word-transform and seeded-scan rules; the ordinary
+scalar and constant-string leaves still vouched for constants the checker
+rejected. A duplicate `table` and `off` declaration still leaves go/types
+holding a usable object and value for each name, and `check --package --json
+--max-time=constant` on a one-file synthetic package showed all eleven whole
+declarations established within. Seven rest on a rejected object: `Bad` and
+`Direct` read `table`, `Derived` the `tab2` derived from it, `Offset` indexes
+through `off`, `Fault` guards on it, `Plus` adds the `inc` derived from it, and
+`Forward` calls `Plus`. `Bad`, `Offset` and `Fault` reproduce at declaration
+level on M26 `f5a3295` too: the table-call refusal protects the new caller rule
+but not the declaration itself.
+
+The goal is that those seven report unknown or inconclusive on that fixture and
+the four healthy ones — `Good`, `Okay`, the shadowing `Shadow` and its caller
+`CallShadow` — keep the established within verdict they carry, the package
+staying inconclusive before and after the fix. The fix reuses the existing
+broken-constant index, keyed by checker object with its derivations already
+closed over, and refuses only those objects where a leaf reads a constant's
+value — the fixed string operand, the scalar constant leaf and the scalar leaf
+operand walk. No new index and no broad veto: the resolved-type versus
+known-value distinction an unloaded import needs, valid constants, aliases,
+shadowing locals and unrelated scalars all stay as they are.
+
+**Measurements at `ea53d23`.** The runs follow the
+[reconciling two revisions](development.md#reconcile-two-revisions) method: at
+clean `ea53d23`, `bash tools/measure/measure.sh BASE ea53d23` ran separately with
+BASE `f5a3295` (M26) and `e004d9b` (audited M10) under Go 1.27.4 on Darwin arm64,
+each command repeated identically within each revision. Groups 1 to 3 use the same
+pinned targets as M24, and the equivalence of the local group 2 and 3 sources to
+the recorded M10 sources is assumed, as at M24 to M26. Group 4 is untouched and no
+timing was rerun. `check` exits `2`/`3`/`3` — group 1 exits `2` with `foldHash`
+and `hashLine` over the constant budget, as at M24 to M26 — and every `explain`
+run exits `0`.
+
+| Group | Established | Conditional | Unknown | Bounded statements | Declarations with storage | Gains over M10 `e004d9b` (established, conditional, statements, storage rows) |
+| --- | ---: | ---: | ---: | --- | ---: | --- |
+| 1 | 65 | 91 | 1,538 | 2,426 of 14,370 | 1 | +5, +0, +723, +3 |
+| 2 | 64 | 4 | 408 | 977 of 3,268 | 8 | +11, +0, +136, +7 |
+| 3 | 117 | 31 | 1,197 | 1,456 of 8,096 | 10 | +3, +13, +401, +0 |
+| All | 246 | 126 | 3,143 | 4,859 of 25,734 | 19 | +19, +13, +1,260, +10 |
+
+Against M26, group 2 moved by exactly the four declarations the first rule
+targets: `LeadingZeros8`, `LeadingZeros16`, `LeadingZeros32` and `LeadingZeros64`
+went from `unknown` to an **established** whole-declaration Θ(1) over a complete
+directory, with their four return statements bounded. Group 3 gained one
+**conditional** whole-declaration Θ(1) for `(tomlBaseType).String` and its
+conditional return, its budget verdict still inconclusive. Group 1 did not move.
+No callee's own bound and no storage measure changed, and no group lost evidence
+against either baseline. Both goals are met: group 2 moved from 60 to 64
+established whole declarations, and group 3 carries one newly conditional
+whole caller with no callee change and no pinned loss.
+
+The malformed fixture confirmed the correction. All seven unsupported individual
+`within` verdicts are gone at `14062ca` — `Bad`, `Direct`, `Derived`, `Offset`,
+`Fault`, `Plus` and `Forward` — while `Good`, `Okay`, the shadowing `Shadow` and
+its caller `CallShadow` keep the established `within` verdict they carry, the
+package stays inconclusive with `check` exiting `3` before and after the fix, and
+the same verdicts hold with the fixture spread over several files.
+
+A private split-file control fixed the caller rule's limits. Repeated `Read` calls
+in one fixed expression leave the caller `unknown` on its own and `within` budget
+over a complete directory, and changing only the helper to a recursion leaves that
+unchanged caller `unknown` and the package inconclusive at exit `3`. Duplicated
+methods, cycles, interfaces and aliases stay outside the method forwarding rule. A
+repeated annotation refresh changed nothing and strip restored the original bytes
+on the private controls.
 
 #### M10 measurement and review record
 
