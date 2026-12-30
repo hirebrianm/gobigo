@@ -119,58 +119,110 @@ tool itself. To isolate changes in the code under review, use the
 ### Reconcile two revisions
 
 For a milestone-scale comparison, `tools/measure/measure.sh` measures two revisions of
-the analyzer over one frozen corpus and writes a reconciled Markdown report. The step
-is opt-in and never part of `make qa`. Run it from the repository root and redirect the
-report, which is the only thing it writes to stdout.
+the analyzer over one frozen corpus and writes one reconciled Markdown report. The step is
+opt-in and never part of `make qa`. The driver's own tests use portable fixtures, not real
+corpora. Run this checkout's own script and redirect the report, which is the only thing it
+sends to stdout.
 
 ```bash
 bash tools/measure/measure.sh d9c0955 39c4bcd > /tmp/gobigo-measure.md
 ```
 
-Both revisions must be trusted local commits and `BASE` must be a strict ancestor of
-`CANDIDATE`, because the order carries the direction of every figure. The script
-exports the corpus and each analyzer with `git archive` into a private temporary
-directory, builds a `gobigo` from each of the two commits offline with
-`GOTOOLCHAIN=local`, `GOWORK=off`, `GOFLAGS=-mod=readonly` and `GOPROXY=off`, runs
-both over the same corpus and removes the directory on exit. Nothing is written
-inside the checkout, no analyzed project is compiled or run, and nothing is
-downloaded. Keep only the report a run generated successfully.
+The script compares its own path with the repository root and refuses a copy run from
+anywhere else. It then changes to the root itself, so its Git commands read this checkout.
 
-Use the previous accepted tip as `BASE` for an incremental comparison. Record a
-cumulative comparison separately against `e004d9b`, the audited M10 revision the
-milestone records compare from.
+Both revisions must be trusted local commits, and this working tree must be trusted too.
+The script builds and runs the analyzer from each commit and builds and runs the reconciler
+from this tree, so a run executes code you would otherwise run yourself.
 
-Each corpus group receives one `gobigo check --package --json --max-time=constant` and
-one `gobigo explain --package` invocation, twice per revision, and a capture stops when
-the second run differs in stdout, stderr or exit status. Only group 1 is the exported
-corpus, which selects `cmd/...` and `internal/...` at the pin `28de361`. Groups 2 and
-3 name absolute directories in the local `GOROOT` and module cache that the
-[baseline](concept.md#measurement-baseline) lists, assumed to stay present and
-unchanged. The script warns when the toolchain or platform is not Go 1.27.4 on
-Darwin arm64, and the report states the same in its provenance. The held-out group 4
-stays independent of this driver.
+`BASE` must be a strict ancestor of `CANDIDATE`. The order carries the direction of every
+figure, so an equal or reversed pair is refused rather than swapped.
+
+Each analyzer comes from its own `git archive` of its revision and is built offline with
+`GOTOOLCHAIN=local`, `GOWORK=off`, `GOFLAGS=-mod=readonly` and `GOPROXY=off`. Neither side
+reads the other's tree. The script works in a private temporary directory it removes on
+exit. Nothing is written inside the checkout, no analyzed project is compiled or run, and
+nothing is downloaded. Keep only the report a run generated successfully.
+
+Use the previous accepted tip as `BASE` for an incremental comparison. Record a cumulative
+comparison separately against `e004d9b`, the audited M10 revision the milestone records
+compare from.
+
+The report's provenance names both revisions, the corpus pin and the toolchain and
+platform.
+
+Before the measurements and again after them the script compares this checkout's `HEAD`,
+Git's `clean` or `dirty` flag for `tools/measure`, `internal`, `go.mod` and `go.sum`, and
+the unfiltered Git blob ID of its own script. A difference aborts the run. The script
+records the unfiltered Git blob ID of the reconciler binary it built from this working tree
+once, after the build. The report saves neither the bytes nor the changed paths. A test-only
+edit marks the scope dirty and further changes while it is dirty may escape detection, so
+prefer a clean checkout, or retain the local tool sources of a dirty run to reproduce it.
+
+The script warns when the toolchain or platform is not Go 1.27.4 on Darwin arm64. The
+report states the same.
+
+Group 1 is this repository's `cmd/...` and `internal/...`, exported once at the pin
+`28de361`. Both analyzers read that one export. Groups 2 and 3 name absolute `GOROOT` and
+module-cache directories the [baseline](concept.md#measurement-baseline) lists. They are
+read in place because those absolute paths are part of the evidence, and moving them would
+change what the runs report.
+
+Each group is fingerprinted before the first run, after the last, and around each of its
+commands. One SHA-256 covers every `.go` file the group's targets name, generated,
+context-only, inactive and test files included. Each entry is framed by logical target ID
+and path, and the entries are sorted together, so the figure is the same wherever the
+sources sit. Group 1's walk is recursive under the export. Groups 2 and 3 stop one
+directory deep, as the baseline measured them.
+
+Any difference refuses the run. These are samples and cannot exclude a transient change
+inside one run. Groups 2 and 3 carry no historical digest, so their equivalence with the
+baseline is only assumed.
+
+Each group receives one `gobigo check --package --json --max-time=constant` and one
+`gobigo explain --package` invocation per revision, twice each. A capture stops when the
+second run differs in stdout, stderr or exit status. Only a completed status is accepted.
+Check exits `0` for compliance, `2` for a proven violation and `3` for unresolved work, and
+explain exits `0`. Any other status is an operational failure with no report behind it, not
+a measurement. The held-out group 4 stays independent of this driver.
 
 ### Read the generated report
 
 Keep the generated provenance and tables together. Record interpretation separately.
 Driver success means it produced a report. Each captured command has its own status.
 
+- Validated package-mode check JSON supplies declaration identity (file,
+  receiver-qualified name and line), reported time and verdict. The outcome must match the
+  exit status and no declarations may be skipped or partially assessed. `explain` must match
+  the ordered package file lists, including context files. Only selected files have result
+  sections. Each evaluated declaration must have exactly one matching header and a compatible
+  displayed bound.
+- Compare verdicts separately from time bounds. Even if a supported bound renders
+  identically, the report flags changes to the underlying time record, including
+  assumptions.
 - `check` counts established, conditional and unknown time bounds over **all
   evaluated declarations**. Only established bounds can certify compliance. Under
   the constant budget a proven violation exits `2` even with inconclusive results.
   Without a violation, unresolved work exits `3`.
-- Match declarations by file, name and line. Compare their verdicts separately
-  from their time bounds. Even if a supported bound renders identically, the
-  report flags changes to the underlying time record, including assumptions.
-- `explain` supplies statement headers with exactly four leading spaces. Bounded
-  includes conditional results. A local statement bound alone cannot establish
-  a whole declaration. Statements match by file, line and column. Storage rows
-  match by declaration and measure. Both comparisons use rendered bounds only.
+- Statements are the rows at exactly four leading spaces, the depth of a statement of a
+  declaration body, and match by file, line and column. Bounded includes conditional
+  results. A local statement bound alone cannot establish a whole declaration.
+- A declaration's storage block opens with the working pair (`additional space`,
+  `output space`), may carry one measure that excludes the others, and closes with the
+  evidence rows. A measure a proof does not state is absent rather than `unknown`, and
+  storage rows match by declaration and measure, so a measure that appears cannot cancel
+  a measure that disappears.
+- The statement and storage comparisons use rendered bounds only, so the reconciliation
+  validates the shape of the evidence, never the proofs behind it. Incompatible or invalid
+  measured input, such as two revisions that selected different files, a missing digest or
+  an unnamed tool, is refused before any Markdown. Nothing partial is printed.
+- It cannot detect an arbitrary format change, or evidence both sides omit uniformly.
+  Review format changes by hand, and check specific claims against the source at the
+  reported positions.
 
 Review gains, losses and transitions even when net change is zero. The same totals
-can hide a lost proof and a new one elsewhere. Check specific claims against the
-source at the reported positions, especially after changes to the `explain` format.
-Measure elapsed time, runtime memory and report size separately.
+can hide a lost proof and a new one elsewhere. Measure elapsed time, runtime memory and
+report size separately.
 
 ### Support a new proof rule
 
