@@ -639,12 +639,28 @@ func linesReason(group reasonGroup) string {
 	return strings.Join(values, ", ")
 }
 
+// lines renders the owned-line positions in the order they were reported. A run
+// of three or more consecutive positive lines collapses into one inclusive
+// "lines a-b" range; every other position reads as it always has. A gap, a
+// repeat, an unavailable position or a line that is not the next one breaks the
+// run, so a range never bridges positions that are not consecutive.
 func lines(positions []int) string {
-	values := make([]string, 0, len(positions))
-	for _, line := range positions {
-		values = append(values, lineText(line))
+	parts := make([]string, 0, len(positions))
+	runStart := 0
+	for index := 1; index <= len(positions); index++ {
+		if index < len(positions) && positions[index-1] > 0 && positions[index] == positions[index-1]+1 {
+			continue
+		}
+		if index-runStart >= 3 {
+			parts = append(parts, fmt.Sprintf("lines %d-%d", positions[runStart], positions[index-1]))
+		} else {
+			for _, line := range positions[runStart:index] {
+				parts = append(parts, lineText(line))
+			}
+		}
+		runStart = index
 	}
-	return strings.Join(values, ", ")
+	return strings.Join(parts, ", ")
 }
 
 // lineText renders one physical line as a position label. A result whose range

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/hirebrianm/gobigo/internal/analysis"
+	"github.com/hirebrianm/gobigo/internal/annotate"
 	"github.com/hirebrianm/gobigo/internal/annotationplan"
 	"github.com/hirebrianm/gobigo/internal/syntax"
 	"github.com/hirebrianm/gobigo/internal/workflow"
@@ -875,5 +876,60 @@ func TestGroupedPositionsKeepAnUnavailableOne(t *testing.T) {
 	}
 	if got := linesReason(group); got != "position unavailable, line 3, line 7" {
 		t.Errorf("linesReason = %q, want every distinct position kept in ascending order", got)
+	}
+}
+
+// TestOwnershipSummaryCompactsConsecutiveRuns checks the owned-line list of the
+// ownership summary: the count names every owned line, a run of three or more
+// consecutive lines reads as one inclusive range, and singles, pairs, gaps,
+// repeats, unavailable positions and out-of-order positions are never bridged
+// into a range. Safety findings keep their own grouping unchanged.
+func TestOwnershipSummaryCompactsConsecutiveRuns(t *testing.T) {
+	owned := func(positions ...int) []annotate.Finding {
+		findings := make([]annotate.Finding, 0, len(positions))
+		for _, line := range positions {
+			findings = append(findings, annotate.Finding{
+				Class:    annotate.ClassOwned,
+				Position: syntax.Position{Line: line},
+			})
+		}
+		return findings
+	}
+	for _, tc := range []struct {
+		name     string
+		findings []annotate.Finding
+		want     string
+	}{
+		{"single", owned(7), "ownership: 1 owned at line 7"},
+		{"pair", owned(7, 8), "ownership: 2 owned at line 7, line 8"},
+		{"run of three", owned(7, 8, 9), "ownership: 3 owned at lines 7-9"},
+		{"gap keeps both sides", owned(7, 8, 10, 11, 12),
+			"ownership: 5 owned at line 7, line 8, lines 10-12"},
+		{"repeat breaks the run", owned(7, 7, 8, 9, 10),
+			"ownership: 5 owned at line 7, lines 7-10"},
+		{"unavailable position never joins a run", owned(0, 7, 8, 9),
+			"ownership: 4 owned at position unavailable, lines 7-9"},
+		{"descending order is not a run", owned(9, 8, 7),
+			"ownership: 3 owned at line 9, line 8, line 7"},
+		{"run ends at a gap", owned(7, 8, 9, 10, 11, 13),
+			"ownership: 6 owned at lines 7-11, line 13"},
+		{
+			"safety findings keep their own rendering",
+			append(owned(7, 8, 9), annotate.Finding{
+				Class:    annotate.ClassNearMiss,
+				Position: syntax.Position{Line: 4},
+				Message:  "a near-miss comment",
+			}),
+			"ownership: 3 owned at lines 7-9; near-miss at line 4: a near-miss comment",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stderr strings.Builder
+			renderer := mutationRenderer{runner: runner{stderr: &stderr}, command: "strip"}
+			renderer.ownership(tc.findings)
+			if got := flatten(stderr.String()); !strings.Contains(got, tc.want) {
+				t.Errorf("ownership output = %q, want it to contain %q", got, tc.want)
+			}
+		})
 	}
 }

@@ -211,10 +211,14 @@ same order. With writes enabled, stdout stays empty. Each file reports `would ch
 or `changed`, `unchanged`, `skipped`, `conflict` or `failed`.
 
 The report groups repeated messages by line. It includes ownership findings,
-placement skips, omitted expressions and physical parse errors. The analysis summary
-counts results by certainty, lists distinct assumptions and import limits, and gives
-the number of type errors with the first diagnostic. It shows up to two distinct
-reasons for unknown costs and counts the rest. Use `gobigo explain` for full detail. Unknown costs have no stated bound.
+placement skips, omitted expressions and physical parse errors. The ownership
+summary counts every owned line and reads three or more consecutive owned lines
+as one inclusive range, so a large file's report stays compact without losing a
+position. The analysis summary counts results by certainty, lists distinct
+assumptions and import limits, and gives the number of type errors with the
+first diagnostic. It shows up to two distinct reasons for unknown costs and
+counts the rest. Use `gobigo explain` for full detail. Unknown costs have no
+stated bound.
 
 A placement skip names one request, not one declaration. A request whose anchor is not a
 standalone line boundary is skipped while the requests around it are placed, so a
