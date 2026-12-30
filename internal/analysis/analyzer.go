@@ -34,6 +34,14 @@ type analyzer struct {
 	// Analyze holds one index of the file it was given; AnalyzePackage shares one
 	// index of the whole selection, filled before any traversal begins.
 	scalarLeaves map[*types.Func]bool
+	// methods records the method declarations of the selection by the one slot each
+	// claims: the canonical receiver type the checker holds and the method's own
+	// name. A direct method wrapper reads both sides of its hop through this index
+	// and never re-proves the callee, which is what keeps the chain one hop. One
+	// index is shared by the whole selection and is filled after the broken-name
+	// index has closed over it and before any classification, so a wrapper in one
+	// file sees the declaration another file holds, whatever the order.
+	methods map[methodSlot]methodEntry
 	// transforms settles, by checker object, which free functions of the analyzed
 	// scope are unsigned word transforms: declarations that rearrange one unsigned
 	// integer they hold by value using nothing but operations the rules already cost,
@@ -173,12 +181,13 @@ func analyze(file syntax.File, usage *FileUsage) (Report, error) {
 			"cannot be gathered", file.Path)
 	}
 
-	a := newAnalyzer(file, collectEvidence(parsed, fset), map[*types.Func]bool{}, map[*types.Func]scanHelper{},
-		map[*types.Const]bool{}, newWordChain(), newTableChain())
+	a := newAnalyzer(file, collectEvidence(parsed, fset), map[*types.Func]bool{}, map[methodSlot]methodEntry{},
+		map[*types.Func]scanHelper{}, map[*types.Const]bool{}, newWordChain(), newTableChain())
 	indexBrokenTypes(fset, parsed, a.evidence, a.problems)
 	propagateBrokenTypes(a.evidence, []*ast.File{parsed})
 	a.modelsMathBits = modelsMathBitsImport(parsed)
 	a.indexScalarLeaves(parsed)
+	a.indexMethods(parsed)
 	a.indexScanHelpers(parsed)
 	a.classify(parsed)
 	if usage != nil {
@@ -204,8 +213,8 @@ func validatedTree(file syntax.File) (*ast.File, error) {
 // Only the helper indexes and checker bindings can be shared between files.
 // Keep syntax nodes, diagnostics and classifications local to each analyzer.
 func newAnalyzer(file syntax.File, ev evidence, scalarLeaves map[*types.Func]bool,
-	scanHelpers map[*types.Func]scanHelper, literalSeeds map[*types.Const]bool, transforms *wordChain,
-	tables *tableChain,
+	methods map[methodSlot]methodEntry, scanHelpers map[*types.Func]scanHelper,
+	literalSeeds map[*types.Const]bool, transforms *wordChain, tables *tableChain,
 ) *analyzer {
 	a := &analyzer{
 		evidence:     ev,
@@ -213,6 +222,7 @@ func newAnalyzer(file syntax.File, ev evidence, scalarLeaves map[*types.Func]boo
 		statements:   map[ast.Stmt]classification{},
 		expressions:  map[ast.Expr]classification{},
 		scalarLeaves: scalarLeaves,
+		methods:      methods,
 		scanHelpers:  scanHelpers,
 		literalSeeds: literalSeeds,
 		transforms:   transforms,

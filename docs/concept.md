@@ -295,6 +295,28 @@ for that review rather than a milestone of its own.
   caller's budget verdict. Test shadowing, ambiguous dispatch and a cycle without
   a termination proof. Count caller gains separately from callee gains.
 
+**The direct method wrapper rule, recorded before it changed.** At M26 `f5a3295`
+group 3 stands at 117 established, 30 conditional and 1198 unknown whole
+declarations. BurntSushi toml v1.6.0 `type_toml.go:26` reports `unknown` for the
+whole declaration of `(tomlBaseType).String`, which returns `btype.typeString()`,
+while `(tomlBaseType).typeString` at `:25` is a conditional Θ(1) direct string
+conversion of its own receiver. The goal is one or more newly conditional
+whole-callers in group 3 with no callee change and no pinned loss.
+
+The rule admits exactly one shape: a method whose entire body is one direct
+`return r.other()`, over a named nonblank receiver the declaration itself spells
+as one local non-generic defined string value type, with zero parameters and one
+unnamed predeclared `string` result on both sides, where `other` is a distinct
+method the checker resolved by object identity, declared over that same type and
+which itself satisfies the direct string conversion proof. The two receivers need
+not share a name. Excluded are an implicit pointer receiver, promotion, an
+interface, an alias on either side, an ambiguous name or dynamic dispatch, a
+function value, a blank method name, a method the source declares twice, any other
+call, a chained wrapper, a cycle, a rejected type and a malformed declaration. One
+verified conversion terminates the chain, and the fixed descriptor passes and
+return hold for every receiver length including the empty one, so the rule claims
+no traversal and no storage. No budget is certified.
+
 **The first rule of this milestone, recorded before the rule changed.** At M26
 `f5a3295` group 2 stands at 60 established, 4 conditional and 412 unknown whole
 declarations. Under Go 1.27.4 the four `math/bits` leading-zero wrappers

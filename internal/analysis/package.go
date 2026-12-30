@@ -58,12 +58,14 @@ func checkPackage(files []syntax.File, fset *token.FileSet, complete bool) ([]Re
 	// the broken-name index below has closed.
 	prepared := make([]*analyzer, len(selected))
 	leaves := map[*types.Func]bool{}
+	methods := map[methodSlot]methodEntry{}
 	helpers := map[*types.Func]scanHelper{}
 	seeds := map[*types.Const]bool{}
 	transforms := newWordChain()
 	tables := newTableChain()
 	for _, index := range order {
-		a := preparePackageFile(fset, &selected[index], shared, leaves, helpers, seeds, transforms, tables)
+		a := preparePackageFile(fset, &selected[index], shared, leaves, methods, helpers,
+			seeds, transforms, tables)
 		a.indexScalarLeaves(selected[index].parsed)
 		prepared[index] = a
 	}
@@ -82,6 +84,11 @@ func checkPackage(files []syntax.File, fset *token.FileSet, complete bool) ([]Re
 	}
 	for _, index := range order {
 		prepared[index].settled = settled
+		// The method index reads the same proofs the composer runs, so it waits for
+		// the broken-name index above exactly as the scan helpers do: a wrapper in
+		// one file has to see the conversion and any duplicate every file of the
+		// selection holds, whatever the order.
+		prepared[index].indexMethods(selected[index].parsed)
 		prepared[index].indexScanHelpers(selected[index].parsed)
 	}
 	reports := make([]Report, len(files))
@@ -309,11 +316,12 @@ func mark(evidence *evidence, position syntax.Position) {
 }
 
 // Each file has its own classification state, discovery nodes and import
-// modeling, backed by the shared checker maps and the one leaf, scan helper,
-// literal seed, transform chain and table chain index of the selection.
+// modeling, backed by the shared checker maps and the one leaf, method, scan
+// helper, literal seed, transform chain and table chain index of the selection.
 func preparePackageFile(fset *token.FileSet, selected *packageFile, shared evidence,
-	scalarLeaves map[*types.Func]bool, scanHelpers map[*types.Func]scanHelper,
-	literalSeeds map[*types.Const]bool, transforms *wordChain, tables *tableChain,
+	scalarLeaves map[*types.Func]bool, methods map[methodSlot]methodEntry,
+	scanHelpers map[*types.Func]scanHelper, literalSeeds map[*types.Const]bool,
+	transforms *wordChain, tables *tableChain,
 ) *analyzer {
 	selected.evidence.types = shared.types
 	selected.evidence.defs = shared.defs
@@ -323,7 +331,8 @@ func preparePackageFile(fset *token.FileSet, selected *packageFile, shared evide
 	selected.evidence.brokenTypeNames = shared.brokenTypeNames
 	selected.evidence.brokenConstants = shared.brokenConstants
 	selected.evidence.collectImports(selected.parsed, fset)
-	a := newAnalyzer(selected.file, selected.evidence, scalarLeaves, scanHelpers, literalSeeds, transforms, tables)
+	a := newAnalyzer(selected.file, selected.evidence, scalarLeaves, methods,
+		scanHelpers, literalSeeds, transforms, tables)
 	a.packageMode = true
 	a.modelsMathBits = modelsMathBitsImport(selected.parsed)
 	// Index this file's spec diagnostics into the shared maps before any method is

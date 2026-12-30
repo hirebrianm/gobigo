@@ -1085,6 +1085,50 @@ take **Θ(1)** time, conditional on `string` referring to the predeclared type.
 The same rule covers a function with one string parameter and the same direct
 return.
 
+### Forwarding to a conversion method
+
+A second method can hand its own receiver to that conversion and nothing else.
+
+```go
+package demo
+
+type tomlBaseType string
+
+func (btype tomlBaseType) typeString() string { return string(btype) }
+func (btype tomlBaseType) String() string     { return btype.typeString() }
+```
+
+GoBigO reports **conditional Θ(1)** for the whole declaration of `String`, for its
+sole return and for the call, over the same single assumption that no unchecked
+file shadows the predeclared type `string`. `typeString` keeps the bound it already
+carried, and so does every unrelated method.
+
+The whole body is one direct `return r.other()`. Both methods declare a named
+nonblank receiver, no parameters and one unnamed predeclared `string` result, and
+each declaration itself spells that receiver as one local non-generic defined
+string value type, so an alias over it qualifies on neither side. The two
+receivers need not share a name, and `other` is a distinct method that itself
+satisfies the direct `string(receiver)` conversion rule. The callee is resolved
+through the checker's own method selection and by function object identity, and the
+argument reads that method's own receiver object, so the proof never depends on how
+the two methods are spelled or ordered in the file.
+
+The bound rests on one verified conversion. Each invocation copies one fixed-size
+string descriptor into the call and one back out, so it holds for every receiver
+length, the empty one included, and it makes no claim about any byte the receiver
+holds. Termination holds because the callee's body holds no loop and no call but
+the one conversion the checker verified, so the chain is one hop by construction.
+The rule states no storage measure and certifies no budget.
+
+Outside the rule: an implicit pointer receiver, promotion through an embedded
+field, an interface, an alias on either side, an ambiguous name and dynamic
+dispatch, a method expression or a function value, an argument, an ellipsis, a
+second statement, a second or a named result, a callee on another type, a wrapper
+of a wrapper, a cycle, a blank method name, a method the source declares twice, a
+type name the checker rejected and a malformed declaration. A caller whose helper
+the source changed away from the direct conversion keeps its own unknown bound. The
+callee's own bound never changes here.
+
 ### Formatting bytes as hex
 
 Save this example as `hex.go` and run `gobigo explain hex.go`.
