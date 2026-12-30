@@ -18,6 +18,9 @@ const (
 	baseHash      = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	candidateHash = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	corpusHash    = "cccccccccccccccccccccccccccccccccccccccc"
+	headHash      = "dddddddddddddddddddddddddddddddddddddddd"
+	scriptBlob    = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+	toolBlob      = "ffffffffffffffffffffffffffffffffffffffff"
 )
 
 func constantBound() analysis.Bound {
@@ -124,6 +127,23 @@ func writeCapture(t *testing.T, root string, hashes []string, check, explain str
 		if err := os.WriteFile(filepath.Join(root, group+".sha256"), []byte(fixtureDigest(group)+"\n"), 0o600); err != nil {
 			t.Fatalf("write %s.sha256: %v", group, err)
 		}
+	}
+	writeToolState(t, root, fixtureToolState())
+}
+
+// fixtureToolState states the capture's tool provenance the way the driver
+// states a clean run's: the four figures in the order the driver writes them.
+func fixtureToolState() string {
+	return "head\t" + headHash + "\nstate\tclean\nscript\t" + scriptBlob +
+		"\nreconciler\t" + toolBlob + "\n"
+}
+
+// writeToolState states the capture's tool provenance, so a test can state a
+// dirty run's without building a whole capture around it.
+func writeToolState(t *testing.T, root, text string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(root, toolStateFile), []byte(text), 0o600); err != nil {
+		t.Fatalf("write %s: %v", toolStateFile, err)
 	}
 }
 
@@ -400,6 +420,11 @@ func TestRenderIsDeterministicAndStatesEveryFigure(t *testing.T) {
 		"over the archived corpus",
 		"over the current sources",
 		"cannot exclude a transient change",
+		// The tool's own provenance names the commit the working tree was at, its
+		// condition, and the object IDs of the script and reconciler that ran.
+		headHash, scriptBlob, toolBlob,
+		"clean over tools/measure, internal, go.mod and go.sum",
+		"built from the working tree",
 		"| all groups | net |",
 	} {
 		if !strings.Contains(first, want) {
@@ -664,6 +689,122 @@ func TestSameCorpusRefusesUnequalFileLists(t *testing.T) {
 	}
 }
 
+// TestRenderQualifiesADirtyToolRun holds the report to the qualification a dirty
+// working tree carries: Git reported changes over the tool's source scope, while
+// the blob IDs still identify the script and the binary. The clean run states the
+// condition Git reports and no more.
+func TestRenderQualifiesADirtyToolRun(t *testing.T) {
+	root := captureRoot(t)
+	check := reportJSON(t, []complexityqa.Declaration{known(), unknown()}, fixtureFiles())
+	writeCapture(t, root, []string{baseHash, candidateHash}, check, realisticExplain, "3", "0")
+	clean, err := render(mustReconciled(t, root))
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	if want := "clean over tools/measure, internal, go.mod and go.sum"; !strings.Contains(clean, want) {
+		t.Errorf("the report does not state %q:\n%s", want, clean)
+	}
+	if strings.Contains(clean, "Git reported changes") {
+		t.Errorf("a clean run states a dirty tool qualification:\n%s", clean)
+	}
+
+	writeToolState(t, root, "head\t"+headHash+"\nstate\tdirty\nscript\t"+scriptBlob+
+		"\nreconciler\t"+toolBlob+"\n")
+	dirty, err := render(mustReconciled(t, root))
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	for _, want := range []string{
+		"dirty over tools/measure, internal, go.mod and go.sum",
+		"Git reported changes over tools/measure, internal, go.mod and go.sum",
+		"Local sources\nare retained to reproduce this run",
+		"the changes may not affect either",
+	} {
+		if !strings.Contains(dirty, want) {
+			t.Errorf("the report does not state %q:\n%s", want, dirty)
+		}
+	}
+	if strings.Contains(dirty, "clean over tools/measure") {
+		t.Errorf("a dirty run states a clean tool tree:\n%s", dirty)
+	}
+}
+
+// mustReconciled loads and validates one capture, failing the test when it does.
+func mustReconciled(t *testing.T, root string) document {
+	t.Helper()
+	doc, err := reconciled(root)
+	if err != nil {
+		t.Fatalf("reconciled: %v", err)
+	}
+	return doc
+}
+
+// TestLoadToolStateRefusesAnUnnamedTool holds the capture's provenance to its
+// shape: four figures in order, nothing else. A missing, unparseable or reordered
+// statement of the tool's own state names no bytes, so the reconciliation is
+// refused rather than stated over an unknown tool.
+func TestLoadToolStateRefusesAnUnnamedTool(t *testing.T) {
+	cases := []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{name: "an empty file", content: "", want: "states 0 line(s)"},
+		{name: "a line without a pair",
+			content: "head " + headHash + "\nstate\tclean\nscript\t" + scriptBlob + "\nreconciler\t" +
+				toolBlob + "\n",
+			want: "the head figure"},
+		{name: "an unknown figure", content: "branch\tmain\nstate\tclean\nscript\t" + scriptBlob +
+			"\nreconciler\t" + toolBlob + "\n", want: "the head figure"},
+		{name: "a fifth line", content: fixtureToolState() + "branch\tmain\n", want: "states 5 line(s)"},
+		{name: "a missing figure", content: strings.Replace(fixtureToolState(), "state\tclean\n", "", 1),
+			want: "states 3 line(s)"},
+		{name: "the figures out of order", content: "state\tclean\nhead\t" + headHash + "\nscript\t" +
+			scriptBlob + "\nreconciler\t" + toolBlob + "\n", want: "the head figure"},
+		{name: "an abbreviated head", content: strings.Replace(fixtureToolState(), headHash, "ddddddd", 1),
+			want: "not a full Git object ID"},
+		{name: "an abbreviated script", content: strings.Replace(fixtureToolState(), scriptBlob, "e", 1),
+			want: "not a full Git object ID"},
+		{name: "an empty value", content: strings.Replace(fixtureToolState(), "state\tclean", "state\t", 1),
+			want: "the state figure"},
+		{name: "an unknown tool condition", content: strings.Replace(fixtureToolState(), "clean", "pristine", 1),
+			want: "neither clean nor dirty"},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			root := captureRoot(t)
+			writeToolState(t, root, testCase.content)
+			_, err := loadToolState(filepath.Join(root, toolStateFile))
+			if err == nil {
+				t.Fatalf("loadToolState accepted the tool state, want a mention of %q", testCase.want)
+			}
+			if !strings.Contains(err.Error(), testCase.want) {
+				t.Errorf("loadToolState = %v, want a mention of %q", err, testCase.want)
+			}
+		})
+	}
+}
+
+// TestLoadToolStateReadsBothConditions holds the two conditions a run states:
+// the commit, the condition and the two object IDs, read as they are stated.
+func TestLoadToolStateReadsBothConditions(t *testing.T) {
+	for _, condition := range []string{"clean", "dirty"} {
+		t.Run(condition, func(t *testing.T) {
+			root := captureRoot(t)
+			writeToolState(t, root, "head\t"+headHash+"\nstate\t"+condition+"\nscript\t"+scriptBlob+
+				"\nreconciler\t"+toolBlob+"\n")
+			state, err := loadToolState(filepath.Join(root, toolStateFile))
+			if err != nil {
+				t.Fatalf("loadToolState: %v", err)
+			}
+			if state.head != headHash || state.state != condition ||
+				state.scriptBlob != scriptBlob || state.toolBlob != toolBlob {
+				t.Errorf("tool state = %+v", state)
+			}
+		})
+	}
+}
+
 func TestRenderQualifiesAnUnpinnedEnvironment(t *testing.T) {
 	root := captureRoot(t)
 	check := reportJSON(t, []complexityqa.Declaration{known(), unknown()}, fixtureFiles())
@@ -701,11 +842,15 @@ func reconciled(root string) (document, error) {
 	if err != nil {
 		return document{}, err
 	}
+	tool, err := loadToolState(filepath.Join(root, toolStateFile))
+	if err != nil {
+		return document{}, err
+	}
 	return document{
 		settings: settings{
 			capture: root, base: baseHash, candidate: candidateHash, corpus: corpusHash,
 			goVersion: baselineGo, platform: baselinePlatform,
 		},
-		base: base, candidate: candidate, fingerprints: fingerprints,
+		base: base, candidate: candidate, fingerprints: fingerprints, tool: tool,
 	}, nil
 }

@@ -79,6 +79,72 @@ type settings struct {
 	platform  string
 }
 
+// toolStateFile is the capture file that states the measurement tool's own
+// provenance, beside the input digests it describes.
+const toolStateFile = "provenance"
+
+// toolState is the measurement tool's own provenance: the commit this checkout
+// was at, the condition Git reports for the tool's own sources over it, and the
+// Git blob IDs of the driver script and of the reconciler that ran. The
+// analyzers are built from the archived revisions this report names, and the
+// reconciler is built from the working tree.
+type toolState struct {
+	head       string
+	state      string
+	scriptBlob string
+	toolBlob   string
+}
+
+// toolScope is the scope the tool's own condition is read over. It is the tool's
+// own sources and the modules it builds against, not the archived revisions the
+// two analyzers come from.
+const toolScope = "tools/measure, internal, go.mod and go.sum"
+
+// toolStateFigures are the four figures the capture's provenance states, in the
+// order the driver writes them.
+var toolStateFigures = []string{"head", "state", "script", "reconciler"}
+
+// loadToolState reads the capture's provenance and refuses anything that is not
+// the four figures in that order. A capture whose tool is unnamed says nothing
+// about which bytes reconciled its evidence, so the reconciliation is refused
+// rather than stated over an unknown tool.
+func loadToolState(path string) (toolState, error) {
+	data, err := os.ReadFile(path) // #nosec G304 -- the capture tree is this tool's own input directory.
+	if err != nil {
+		return toolState{}, fmt.Errorf("cannot read the tool state: %w", err)
+	}
+	lines := strings.Split(string(data), "\n")
+	if len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	if len(lines) != len(toolStateFigures) {
+		return toolState{}, fmt.Errorf("%s states %d line(s), want %d", path, len(lines), len(toolStateFigures))
+	}
+	values := make([]string, len(lines))
+	for position, line := range lines {
+		figure, value, ok := strings.Cut(line, "\t")
+		if !ok || value == "" || figure != toolStateFigures[position] {
+			return toolState{}, fmt.Errorf("%s line %d does not state the %s figure and its value",
+				path, position+1, toolStateFigures[position])
+		}
+		values[position] = value
+	}
+	state := toolState{head: values[0], state: values[1], scriptBlob: values[2], toolBlob: values[3]}
+	// The commit, the script and the reconciler are each named by the Git object
+	// ID that holds them.
+	for _, figure := range [][2]string{
+		{"head", state.head}, {"script", state.scriptBlob}, {"reconciler", state.toolBlob},
+	} {
+		if !isHash(figure[1]) {
+			return toolState{}, fmt.Errorf("%s is %q, which is not a full Git object ID", figure[0], figure[1])
+		}
+	}
+	if state.state != "clean" && state.state != "dirty" {
+		return toolState{}, fmt.Errorf("the tool state is %q, which is neither clean nor dirty", state.state)
+	}
+	return state, nil
+}
+
 // evidence is one revision's validated evidence for one corpus group.
 type evidence struct {
 	checkExit   int
@@ -118,7 +184,12 @@ func run(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	text, err := render(document{settings: settings, base: base, candidate: candidate, fingerprints: fingerprints})
+	tool, err := loadToolState(filepath.Join(settings.capture, toolStateFile))
+	if err != nil {
+		return err
+	}
+	text, err := render(document{settings: settings, base: base, candidate: candidate,
+		fingerprints: fingerprints, tool: tool})
 	if err != nil {
 		return err
 	}

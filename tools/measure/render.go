@@ -51,6 +51,9 @@ type document struct {
 	// the order corpusGroups lists them. They name the bytes the runs read; the
 	// report states them apart from the figures they were measured over.
 	fingerprints []string
+	// tool is the driver's own state: the commit and working tree its reconciler
+	// was built from, and the object IDs of the bytes that ran.
+	tool toolState
 }
 
 // render states the whole report. Every group's movements are counted first, so a
@@ -86,7 +89,9 @@ func render(doc document) (string, error) {
 // no figure depends on them. The input fingerprints state the bytes each group's
 // runs read: group1's cover the archived corpus the pin exports, while groups 2
 // and 3 carry no historical digest, so their figures state the current sources
-// and nothing older than this capture.
+// and nothing older than this capture. The tool's own state names the commit,
+// the condition Git reports over it and the object IDs of the bytes that
+// reconciled the capture; the reconciler is built from the working tree.
 func writeProvenance(out *strings.Builder, doc document) {
 	environment := "matches the pinned baseline"
 	if doc.settings.goVersion != baselineGo || doc.settings.platform != baselinePlatform {
@@ -99,6 +104,10 @@ func writeProvenance(out *strings.Builder, doc document) {
 		{"Corpus pin", "`" + doc.settings.corpus + "`; it fixes group1's targets only"},
 		{"Groups 2 and 3", "the local directories " + baselineReference + " lists; no digest pins their history"},
 		{"Input fingerprints", inputFingerprints(doc)},
+		{"Repository HEAD", "`" + doc.tool.head + "`"},
+		{"Tool sources", doc.tool.state + " over " + toolScope},
+		{"Measurement driver", "`" + doc.tool.scriptBlob + "`"},
+		{"Reconciliation tool", "`" + doc.tool.toolBlob + "` built from the working tree"},
 		{"Toolchain", "`" + doc.settings.goVersion + "` on `" + doc.settings.platform + "`"},
 		{"Baseline environment", environment},
 		{"Repeats", "every command ran twice per group and revision, and the capture stops when " +
@@ -111,6 +120,11 @@ func writeProvenance(out *strings.Builder, doc document) {
 		"baseline lists those directories but recorded no content hash, so their fingerprints state the\n" +
 		"sources as these runs read them, equivalence with the baseline is assumed, and the checks\n" +
 		"around each run cannot exclude a transient change.\n\n")
+	if doc.tool.state == "dirty" {
+		out.WriteString("Git reported changes over " + toolScope + " while this tool ran. Local sources\n" +
+			"are retained to reproduce this run; the blob IDs identify the script and the binary, but\n" +
+			"the changes may not affect either. Which paths differed are not stated.\n\n")
+	}
 }
 
 // inputFingerprints states each group's input digest, grouped by what it covers:

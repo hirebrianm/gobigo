@@ -10,10 +10,15 @@
 # one export; groups 2 and 3 name directories on this machine, which the pin
 # cannot fix. A fingerprint of every group's actual sources is taken before the
 # first run and re-checked around every run after it. These are sampled checks:
-# they cannot exclude a transient change inside one run, but a difference in
-# the report is then a difference in the analyzer rather than in the input the
-# runs read. Groups 2 and 3 carry no historical digest: equivalence with
-# the baseline is assumed, and the report states that.
+# they cannot exclude a transient change inside one run, so a report that differs
+# may differ in the analyzer or in the input the runs read. Groups 2 and 3 carry
+# no historical digest: equivalence with the baseline is assumed, and the report
+# states that.
+#
+# The report also states the tool's own provenance: the commit this checkout is
+# at, the condition Git reports for the tool's own sources over it, and the blob
+# IDs of the script and of the reconciler that ran. A dirty run's report
+# qualifies that Git reported changes over the tool's source scope.
 #
 # Nothing is written inside the checkout, no analyzed project is compiled or
 # executed, and nothing is downloaded. The Markdown report goes to stdout alone;
@@ -34,7 +39,16 @@ if [ "$#" -ne 2 ]; then
 	exit 1
 fi
 
+# The driver must be this repository's own copy at its own path: a script run
+# from anywhere else would state the provenance of a tool this checkout does not
+# hold.
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P) || exit 1
 root=$(git rev-parse --show-toplevel) || exit 1
+if [ "$here/$(basename -- "${BASH_SOURCE[0]}")" != "$root/tools/measure/measure.sh" ]; then
+	echo "measure: run the repository's own tools/measure/measure.sh" >&2
+	exit 1
+fi
+driver=$root/tools/measure/measure.sh
 cd "$root"
 
 # resolve prints one revision's full hash. An abbreviated or ambiguous revision
@@ -88,6 +102,38 @@ export_revision() {
 	git archive "$hash" | tar -x -C "$destination"
 }
 
+# tool_state states the tool's own provenance as four fixed lines: the commit this
+# checkout is at, the condition Git reports for the tool's own scope over it, and
+# the blob ID of the script actually running. The scope is the tool's own sources,
+# because the analyzers are built from the archived revisions, and the status read
+# takes no index lock. A Git error is a refusal rather than an empty figure, and
+# the state is taken again after the last run so a change during the measurement
+# is caught instead of reported as a figure.
+tool_state() {
+	local head blob state
+	head=$(git rev-parse --verify --end-of-options HEAD) || {
+		echo "measure: HEAD cannot be read, so the tool's state is unknown" >&2
+		exit 1
+	}
+	blob=$(git hash-object --no-filters -- "$driver") || {
+		echo "measure: the driver script cannot be hashed" >&2
+		exit 1
+	}
+	state=$(GIT_OPTIONAL_LOCKS=0 git status --porcelain --untracked-files=all -- \
+		tools/measure internal go.mod go.sum) || {
+		echo "measure: the working tree state of the tool cannot be read" >&2
+		exit 1
+	}
+	if [ -n "$state" ]; then
+		state=dirty
+	else
+		state=clean
+	fi
+	printf 'head\t%s\nstate\t%s\nscript\t%s\n' "$head" "$state" "$blob"
+}
+
+tool_state >"$work/tool.before"
+
 echo "measure: exporting the corpus at $corpus" >&2
 export_revision "$corpus" "$work/corpus"
 
@@ -106,8 +152,16 @@ for side in "$base" "$candidate"; do
 done
 
 echo "measure: building the reconciliation tool" >&2
-"${offline[@]}" go build -trimpath -o "$work/bin-reconcile" ./tools/measure || {
+# The reconciler is the only binary built from this working tree rather than from
+# an archived revision, so it is built without VCS stamping: the report states the
+# bytes through their blob ID, and unrelated build metadata would only make that
+# figure move.
+"${offline[@]}" go build -trimpath -buildvcs=false -o "$work/bin-reconcile" ./tools/measure || {
 	echo "measure: the reconciliation tool did not build" >&2
+	exit 1
+}
+reconciler_blob=$(git hash-object --no-filters -- "$work/bin-reconcile") || {
+	echo "measure: the built reconciliation tool cannot be hashed" >&2
 	exit 1
 }
 
@@ -259,7 +313,6 @@ for side in base candidate; do
 	# The full hash keys the directory, so a capture can never carry a label the
 	# revision it was made from does not have.
 	destination="$capture/$hash"
-	mkdir -p "$destination"
 	for group in group1 group2 group3; do
 		targets=()
 		while IFS=$'\t' read -r _ target; do
@@ -286,6 +339,20 @@ for group in group1 group2 group3; do
 	verify_group "$group" "after the last run"
 	cp "$work/$group.fingerprint" "$capture/$group.sha256"
 done
+
+# The tool's own state is read once more after the last run: a checkout that
+# moved while the measurement ran would otherwise state a provenance for bytes
+# that never produced this evidence.
+tool_state >"$work/tool.after"
+cmp -s "$work/tool.before" "$work/tool.after" || {
+	echo "measure: the tool's own state changed while it measured; nothing was measured" >&2
+	exit 1
+}
+# The provenance travels with the capture, beside the digests it describes: the
+# tool's state as it was before the first run, and the blob ID of the bytes the
+# reconciliation itself ran from.
+cp "$work/tool.before" "$capture/provenance"
+printf 'reconciler\t%s\n' "$reconciler_blob" >>"$capture/provenance"
 
 echo "measure: reconciling" >&2
 "$work/bin-reconcile" "$capture" "$base" "$candidate" "$corpus" "$goversion" "$platform"
