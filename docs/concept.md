@@ -210,15 +210,15 @@ hashing assumptions the expected time requires. It leaves the implementation unc
 
 ## 7. Milestones
 
-**Completed through M25. Next is [M26](#m26--initializers-and-logical-storage).**
-M26 to M31 focus on proving the cost of whole functions and methods and checking
+**Completed through M26. Next is [M27](#m27--function-and-method-calls).**
+M27 to M31 focus on proving the cost of whole functions and methods and checking
 how useful those results are on ordinary Go projects. M10 at `e004d9b` remains the
 accepted engineering baseline. The [release decision](#release-decision) is separate.
 No candidate, date or version is assigned and the proposed benchmarks remain open.
 
 The table lists completed outcomes and planned work in order. The
 [historical records](#historical-milestone-records) hold the goals, measurements
-and corrections behind each M10 to M25 row.
+and corrections behind each M10 to M26 row.
 
 | Milestone | Outcome or planned work | Record |
 | --- | --- | --- |
@@ -252,7 +252,7 @@ and corrections behind each M10 to M25 row.
 | M23 | A direct unlabeled `break` or `continue` aimed at a supported loop states Θ(1) for that transfer alone, per execution. | [M23](#m23--the-cost-of-one-control-transfer) |
 | M24 | The remaining unknown declarations grouped by first obstacle, and an inspected shortlist ranking the plausible whole-declaration gains for M25 to M29. | [M24](#m24--remaining-unknown-declarations) |
 | M25 | A nested guard and a guard chain of scalar stores with one shared return proved `terminatorAt` and the three `math/bits` `Len` functions whole-declaration Θ(1). | [M25](#m25--branches-and-early-returns) |
-| M26 | Account for variable-size values in initializers and measure their storage separately. | [M26](#m26--initializers-and-logical-storage) |
+| M26 | A positional descriptor literal stored through a pointer or returned from a constructor proved `(*bytes.Reader).Reset` and `(*strings.Reader).Reset` whole-declaration Θ(1) and stated the additional and output storage of the two `NewReader` constructors. | [M26](#m26--initializers-and-logical-storage) |
 | M27 | Carry proved costs through more direct function and method calls. | [M27](#m27--function-and-method-calls) |
 | M28 | Combine loop-body costs with traversal bounds for collections. | [M28](#m28--loop-bodies-and-collection-traversals) |
 | M29 | Model common standard library operations that prevent bounds for their callers. | [M29](#m29--standard-library-operations) |
@@ -284,95 +284,6 @@ Measuring two revisions is [supporting practice](development.md#reconcile-two-re
 for that review rather than a milestone of its own.
 
 ### Planned milestones
-
-#### M26 — Initializers and logical storage
-
-- [ ] Extend [value initialization](analysis/values.md) for a measured family of
-  string or slice values. Distinguish copying a descriptor from constructing or
-  copying its contents. State which input length governs the work.
-- [ ] Check empty values, aliases and shared backing storage. Count time gains
-  separately from [peak working storage, output and cumulative allocation](analysis/storage.md).
-  Leave any measure that depends on an uncertain lifetime unknown.
-
-**The first rule of this milestone, recorded before the rule changed.** At M25
-`e4c4c30`, group 2 stands at 58 established, 4 conditional and 414 unknown
-whole declarations with 971 of 3,268 statements bounded. Under Go 1.27.4,
-`(*bytes.Reader).Reset` (`bytes/reader.go:156`) and `(*strings.Reader).Reset`
-(`strings/reader.go:152`) each report `unknown` for the whole declaration and
-for the single assignment in it: the body is one positional struct literal
-stored through the pointer receiver, a shape no rule reads today. The goal for
-the first rule is two additional **established** whole-declaration Θ(1) bounds
-in group 2 — these two methods — and the same two assignment statements
-bounded, with no bound the pinned sources already carry lost. Its input size is
-`len(b)` or `len(s)` in bytes: the source fixes how many fields the struct has
-and how many stores the assignment performs, the first field holds one
-fixed-size descriptor whatever length or capacity it names, and every other
-field is a fixed-width scalar written from a literal, so no bound depends on
-the input length, including the empty input and shared storage.
-
-**What this rule excludes.** Keyed and empty literals, another assignment
-target, blank fields and a blank method name, a first element that is not the
-parameter itself, conversions, boxed values, calls, computed expressions,
-defined slice types, a second parameter, a declared result and any statement
-beside the assignment all stay outside it, as does a generic receiver. So does
-any name the broken-type index reaches, whether the declaration spells it or one
-of the receiver's fields does; a sound reset beside such a name keeps its own
-proof rather than inheriting a veto over the package. Nothing here changes a
-constructor, a space measure, a CLI contract or a measurement, and no bound the
-pinned sources already carry is given up.
-
-**A correctness finding of this milestone, recorded before the fix.** At M26
-`5ab41cd` the struct constructors read the types the checker recovered, and
-the broken-name index the reset rule above already keeps was consulted only
-where the empty-slice projection admitted one, and there only over the names
-the declaration itself spells. A package that declares one alias twice still
-leaves go/types holding a usable type for that name, so a check of one fixture
-— a duplicated `Bad`, a `Thru` derived from it and a duplicated `Alias` —
-showed ten whole-declaration bounds the source cannot support: eight
-conditional, `Param`, `Param2`, `Field`, `Lit`, `Result`, `Keyed`, `ZeroP` and
-the nil-guarded `Wrap`, and two established, `Zero` and `ByVal`. Each reads a
-name the checker rejected as a parameter, a result, the literal's own spelling
-or one field of the constructed struct, and a field's faulty name marks no
-struct broken, so the recovered layout did not show its own names were sound.
-The nil-guarded `Guard` of the same fixture already reported `unknown` before
-the fix: an empty literal leaves the constructor rule on its own.
-
-The goal is that all ten report `unknown` on that fixture — the two established
-bounds move from an individual `within` verdict to inconclusive, the eight
-conditional ones stay inconclusive as they already were against any budget, and
-the whole package stays inconclusive before and after the fix — that no refused
-return passes a cost the constructor no longer claims and that no space measure
-appears, while the three sound constructors of the same fixture keep the bounds
-they carry: `Valid` and `Other` conditional and `Good` established. The fix
-reuses the existing broken-name index and its propagation, the way the reset
-rule does, and refuses no healthy unrelated work: the index stays empty unless
-a diagnostic reaches a type name, so a valid pinned source loses no bound.
-
-**The second rule of this milestone, recorded before the rule changed.** At
-M25 `e4c4c30` the pinned sources carry two more of these constructors with a
-conditional Θ(1) time and no space: `bytes.NewReader` (`bytes/reader.go:159`)
-and `strings.NewReader` (`strings/reader.go:156`), each returning one
-positional literal — `&Reader{b, 0, -1}` for the byte reader and
-`&Reader{s, 0, -1}` for the string reader — whose first field holds the
-parameter descriptor and every other field a fixed-width scalar literal, and
-group 2 stands at 6 declarations with storage. The goal for this rule is at
-least two more group 2 declarations carrying the declaration-only Θ(1)
-additional and output storage measures, with no cumulative measure and no time,
-budget or proof loss: the conditional time bound, the reset rule, callers,
-verdicts and the `gobigo.check/v1` contracts stay as they are. Its input size
-is `len(b)` or `len(s)` in bytes: the type fixes the struct, the literal stores
-one fixed-size descriptor whatever length or capacity it names and one
-fixed-width scalar per remaining field, so no measure depends on the input
-length, including the empty input and shared storage.
-
-**What this rule excludes.** A keyed or empty literal, a method, a blank
-function name, a generic function, a second parameter, a parameter that is not
-the predeclared `string` or an unnamed byte slice under a true alias, a
-remaining field that is not a fixed-width scalar written from a numeric or
-signed integer literal, and every conversion, computed expression, boxed value,
-copy and arbitrary pointer, as does any name a checker diagnostic reached. The
-record claims no cumulative allocation, total, stack, lifetime, retention,
-escape or heap measure, and a near miss of the shape states no storage figure.
 
 #### M27 — Function and method calls
 
@@ -1876,6 +1787,143 @@ file. The nested-guard and shared-return examples are established; a costlier
 concatenation fallback and an unresolved call on one path stay `unknown`. A
 repeated annotation refresh changed nothing and strip restored the original bytes
 on the combined fixture.
+
+#### M26 — Initializers and logical storage
+
+- [x] Extend [value initialization](analysis/values.md) for a measured family of
+  string or slice values. Distinguish copying a descriptor from constructing or
+  copying its contents. State which input length governs the work.
+- [x] Check empty values, aliases and shared backing storage. Count time gains
+  separately from [peak working storage, output and cumulative allocation](analysis/storage.md).
+  Leave any measure that depends on an uncertain lifetime unknown.
+
+**The first rule of this milestone, recorded before the rule changed.** At M25
+`e4c4c30`, group 2 stands at 58 established, 4 conditional and 414 unknown
+whole declarations with 971 of 3,268 statements bounded. Under Go 1.27.4,
+`(*bytes.Reader).Reset` (`bytes/reader.go:156`) and `(*strings.Reader).Reset`
+(`strings/reader.go:152`) each report `unknown` for the whole declaration and
+for the single assignment in it: the body is one positional struct literal
+stored through the pointer receiver, a shape no rule reads today. The goal for
+the first rule is two additional **established** whole-declaration Θ(1) bounds
+in group 2 — these two methods — and the same two assignment statements
+bounded, with no bound the pinned sources already carry lost. Its input size is
+`len(b)` or `len(s)` in bytes: the source fixes how many fields the struct has
+and how many stores the assignment performs, the first field holds one
+fixed-size descriptor whatever length or capacity it names, and every other
+field is a fixed-width scalar written from a literal, so no bound depends on
+the input length, including the empty input and shared storage.
+
+**What this rule excludes.** Keyed and empty literals, another assignment
+target, blank fields and a blank method name, a first element that is not the
+parameter itself, conversions, boxed values, calls, computed expressions,
+defined slice types, a second parameter, a declared result and any statement
+beside the assignment all stay outside it, as does a generic receiver. So does
+any name the broken-type index reaches, whether the declaration spells it or one
+of the receiver's fields does; a sound reset beside such a name keeps its own
+proof rather than inheriting a veto over the package. Nothing here changes a
+constructor, a space measure, a CLI contract or a measurement, and no bound the
+pinned sources already carry is given up. The rule landed as [resetting a whole receiver
+through a pointer](analysis/values.md#resetting-a-whole-receiver-through-a-pointer).
+
+**A correctness finding of this milestone, recorded before the fix.** At M26
+`5ab41cd` the struct constructors read the types the checker recovered, and
+the broken-name index the reset rule above already keeps was consulted only
+where the empty-slice projection admitted one, and there only over the names
+the declaration itself spells. A package that declares one alias twice still
+leaves go/types holding a usable type for that name, so a check of one fixture
+— a duplicated `Bad`, a `Thru` derived from it and a duplicated `Alias` —
+showed ten whole-declaration bounds the source cannot support: eight
+conditional, `Param`, `Param2`, `Field`, `Lit`, `Result`, `Keyed`, `ZeroP` and
+the nil-guarded `Wrap`, and two established, `Zero` and `ByVal`. Each reads a
+name the checker rejected as a parameter, a result, the literal's own spelling
+or one field of the constructed struct, and a field's faulty name marks no
+struct broken, so the recovered layout did not show its own names were sound.
+The nil-guarded `Guard` of the same fixture already reported `unknown` before
+the fix: an empty literal leaves the constructor rule on its own.
+
+The goal is that all ten report `unknown` on that fixture — the two established
+bounds move from an individual `within` verdict to inconclusive, the eight
+conditional ones stay inconclusive as they already were against any budget, and
+the whole package stays inconclusive before and after the fix — that no refused
+return passes a cost the constructor no longer claims and that no space measure
+appears, while the three sound constructors of the same fixture keep the bounds
+they carry: `Valid` and `Other` conditional and `Good` established. The fix
+reuses the existing broken-name index and its propagation, the way the reset
+rule does, and refuses no healthy unrelated work: the index stays empty unless
+a diagnostic reaches a type name, so a valid pinned source loses no bound.
+
+**The second rule of this milestone, recorded before the rule changed.** At
+M25 `e4c4c30` the pinned sources carry two more of these constructors with a
+conditional Θ(1) time and no space: `bytes.NewReader` (`bytes/reader.go:159`)
+and `strings.NewReader` (`strings/reader.go:156`), each returning one
+positional literal — `&Reader{b, 0, -1}` for the byte reader and
+`&Reader{s, 0, -1}` for the string reader — whose first field holds the
+parameter descriptor and every other field a fixed-width scalar literal, and
+group 2 stands at 6 declarations with storage. The goal for this rule is at
+least two more group 2 declarations carrying the declaration-only Θ(1)
+additional and output storage measures, with no cumulative measure and no time,
+budget or proof loss: the conditional time bound, the reset rule, callers,
+verdicts and the `gobigo.check/v1` contracts stay as they are. Its input size
+is `len(b)` or `len(s)` in bytes: the type fixes the struct, the literal stores
+one fixed-size descriptor whatever length or capacity it names and one
+fixed-width scalar per remaining field, so no measure depends on the input
+length, including the empty input and shared storage.
+
+**What this rule excludes.** A keyed or empty literal, a method, a blank
+function name, a generic function, a second parameter, a parameter that is not
+the predeclared `string` or an unnamed byte slice under a true alias, a
+remaining field that is not a fixed-width scalar written from a numeric or
+signed integer literal, and every conversion, computed expression, boxed value,
+copy and arbitrary pointer, as does any name a checker diagnostic reached. The
+record claims no cumulative allocation, total, stack, lifetime, retention,
+escape or heap measure, and a near miss of the shape states no storage figure.
+The rule landed as [declaration storage for a paired positional descriptor
+constructor](analysis/storage.md#declaration-storage-for-a-paired-positional-descriptor-constructor).
+
+**Measurements at `9ddea66`.** The runs follow the
+[reconciling two revisions](development.md#reconcile-two-revisions) method: at
+clean `9ddea66`, `bash tools/measure/measure.sh BASE 9ddea66` ran separately
+with BASE `e4c4c30` (M25) and `e004d9b` (audited M10) under Go 1.27.4 on Darwin
+arm64, each command repeated identically within each revision. Groups 1 to 3 use
+the same pinned targets as M24 and M25, and the equivalence of the local group 2
+and 3 sources to the recorded M10 sources is assumed, as at M24 and M25. Group 4
+is untouched and no timing was rerun. `check` exits `2`/`3`/`3` — group 1 exits
+`2` with `foldHash` and `hashLine` over the constant budget, as at M24 and M25
+— and every `explain` run exits `0`.
+
+| Group | Declarations | Established | Conditional | Unknown | Bounded statements | Declarations with storage | Gains over M10 `e004d9b` (established, conditional, statements, storage rows) |
+| --- | ---: | ---: | ---: | ---: | --- | ---: | --- |
+| 1 | 1,694 | 65 | 91 | 1,538 | 2,426 of 14,370 | 1 | +5, +0, +723, +3 |
+| 2 | 476 | 60 | 4 | 412 | 973 of 3,268 | 8 | +7, +0, +132, +7 |
+| 3 | 1,345 | 117 | 30 | 1,198 | 1,455 of 8,096 | 10 | +3, +12, +400, +0 |
+| All | 3,515 | 242 | 125 | 3,148 | 4,854 of 25,734 | 19 | +15, +12, +1,255, +10 |
+
+Storage rows break down per group as additional, output and cumulative: group 1
+one declaration with all three, group 2 eight declarations with the additional
+and output measures and one declaration with a cumulative measure, group 3 ten
+declarations with the additional and output measures and no cumulative measure.
+
+Against M25, only group 2 moved, by exactly the four declarations both rules
+target: the two `Reset` methods from `unknown` to an **established** whole
+declaration Θ(1) with their two assignment statements bounded, and the two
+`NewReader` constructors gaining the declaration-only additional and output
+storage measures while keeping their conditional time and their inconclusive
+budget verdicts. Group 2 therefore carries 2 more established declarations, 2
+more bounded statements and 4 more storage rows, and groups 1 and 3 were
+byte-identical. No group lost evidence against either baseline. Both goals are
+met: group 2 moved from 58 to 60 established whole declarations and from 6 to 8
+declarations with storage, the two newly covered `NewReader` constructors each
+with the additional and output measure and no cumulative one, while of all 8 one
+older declaration does carry a cumulative measure as the breakdown above
+records, and no bound the pinned sources already carry was given up.
+
+The malformed fixture confirmed the correction. All ten unsupported bounds are
+gone at `2ae24ce`, `Guard` stays `unknown`, the healthy constructors of that
+fixture keep the bounds they carry — `Valid` and `Other` conditional and `Good`
+established — and by `9ddea66` `Valid` and `Other` each carry the two storage
+measures while `Good` carries none. A repeated annotation refresh changed
+nothing and strip restored the original bytes on the private constructor and
+reset controls.
 
 #### M10 measurement and review record
 
