@@ -167,6 +167,60 @@ independently from that same struct keep their proofs, and so does a getter over
 package selection a faulty sibling spec is read the same way, and a sound getter beside a faulty one
 keeps its record.
 
+## Declaration storage for a paired positional descriptor constructor
+
+A free function can build one descriptor-backed struct the same way a reset
+method does, returning its address instead of storing through a receiver. Save
+the [positional example](functions.md#constructing-one-struct-value) as `text.go`
+and run `gobigo explain text.go`.
+
+```go
+package demo
+
+type Text struct {
+    Source   string
+    Offset   int64
+    Previous int
+}
+
+func Open(s string) *Text {
+    return &Text{s, 0, -1}
+}
+```
+
+`Open` keeps the constructor rule's **conditional Θ(1)** time bound, and its
+declaration now also states two storage measures, both `Θ(1)`.
+
+- **Additional space** is Θ(1): one logical call frame and the bounded
+  temporaries of the literal, excluding the inputs and the result.
+- **Output space** is Θ(1): the one fixed-size pointer the result holds, and
+  the one newly constructed fixed-size struct it names, whose descriptor field
+  shares the input's existing bytes, so no backing byte is counted again.
+
+Both measures are established and unconditional, and this rule proves them from
+the declaration shape independently of the conditional time bound. The measures
+hold whatever length or capacity the input holds, so an empty input and shared
+storage state the same figures, and no measure states an input size. The record
+is the declaration's alone: the return statement keeps its own proof and states
+no storage, and the record claims no cumulative allocation, total, stack,
+lifetime, retention, escape or heap measure.
+
+The shape is one named, non-blank, non-generic free function taking exactly one
+named parameter of the predeclared `string` or an unnamed slice of the
+predeclared byte — a true alias of either resolves to the very type go/types
+resolves there, while a defined type of the same shape stays out — whose only
+statement returns `&T{param, ...}`: one positional literal of a local
+non-generic named struct whose first field holds the parameter itself as one
+fixed-size descriptor, and every other field a fixed-width scalar written from a
+numeric or signed integer literal, or no remaining field at all.
+
+A keyed or empty literal, a method, a blank function name, a generic function, a
+second parameter, a conversion, a computed expression, a boxed field, a copy and
+an arbitrary pointer state no storage, and so does any name a checker diagnostic
+reached, which the constructor rule refuses before this record is reached. A
+near miss keeps the time bound its own rule proves and states no storage figure;
+another rule may still prove a bound for the same declaration.
+
 ## Total space for the canonical slice sum
 
 The supported function takes one `[]int`, initializes a local from zero with `total := 0`

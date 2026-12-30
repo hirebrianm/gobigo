@@ -94,14 +94,18 @@ func TestStructConstructorRejectsBrokenNames(t *testing.T) {
 	// promotes no refused return: the package supports exactly the eight
 	// results the fixture spells — the three declarations, the return
 	// statement of each and the two nil comparisons, which are the guard
-	// classifier's own — and claims no storage measure anywhere.
+	// classifier's own. Valid and Other are the paired positional descriptor
+	// constructors, so their declarations state the storage record exactly;
+	// every other result, their returns included, claims no storage measure.
 	var supported int
 	for _, result := range report.Results {
-		if result.Space != nil {
-			t.Errorf("%q carries a space measure: %+v", result.Name, result.Space)
-		}
 		if result.Supported() {
 			supported++
+		}
+		if result.Kind == analysis.TargetFunction && (result.Name == "Valid" || result.Name == "Other") {
+			wantDescriptorConstructorSpace(t, result, result.Name)
+		} else if result.Space != nil {
+			t.Errorf("%q carries a space measure: %+v", result.Name, result.Space)
 		}
 	}
 	if supported != 8 {
@@ -152,13 +156,23 @@ func TestStructConstructorBrokenNamesAcrossFiles(t *testing.T) {
 	wantNoCarriedFacts(t, wantAt(t, using, string(snapshot.Data), analysis.TargetStatement,
 		"return &Cell{v, 0}", boundUnknown))
 	checkGuardResult(t, using, "PlainBuild", conditionalBound, 1)
+	// PlainBuild is the paired positional descriptor constructor over a sound
+	// struct, so its declaration states the storage record and its return
+	// states none.
+	wantDescriptorConstructorSpace(t, declarationOf(t, using, "PlainBuild"), "PlainBuild")
+	if stmt := wantAt(t, using, string(snapshot.Data), analysis.TargetStatement,
+		"return &Plain{v, 0}", conditionalBound); stmt.Space != nil {
+		t.Errorf("PlainBuild's return carries a storage record: %+v", stmt.Space)
+	}
 }
 
 // TestStructConstructorValidAliases covers the true aliases a constructor may
 // read. An alias is the same type, so a clean package spells one for the
 // parameter, for the literal, for the result or for the empty literal and
 // keeps the bound: the refusal is about a name the checker rejected, never
-// about the spelling.
+// about the spelling. The two pointer constructors are also the paired
+// positional descriptor constructor, so their declarations state the storage
+// record over their aliased spellings.
 func TestStructConstructorValidAliases(t *testing.T) {
 	src := decl(
 		"type Text struct{ s string; i int }",
@@ -173,7 +187,8 @@ func TestStructConstructorValidAliases(t *testing.T) {
 		t.Fatalf("the fixture must be well typed: %v\n  source: %s", report.TypeErrors, src)
 	}
 	for _, function := range []string{"ByParam", "ByLiteral"} {
-		checkGuardResult(t, report, function, conditionalBound, 1)
+		wantDescriptorConstructorSpace(t,
+			checkGuardResult(t, report, function, conditionalBound, 1), function)
 	}
 	for _, function := range []string{"ByResult", "ZeroValue"} {
 		checkGuardResult(t, report, function, establishedBound, 0)

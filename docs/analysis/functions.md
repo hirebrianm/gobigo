@@ -1534,7 +1534,10 @@ func Open(s string) *Text {
 `Open` copies a string descriptor and two integers in declaration order,
 then returns one pointer. The function and its return both have a
 **conditional Θ(1)** time bound under the same storage assumption.
-The budget check remains inconclusive.
+The budget check remains inconclusive. The declaration of a constructor with
+this paired positional shape also states [two constant
+storage measures](storage.md#declaration-storage-for-a-paired-positional-descriptor-constructor),
+and its return states none.
 
 A method may store its own pointer receiver the same way. Save this as
 `session.go` and run `gobigo explain session.go`.

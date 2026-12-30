@@ -77,14 +77,7 @@ func (a *analyzer) composeStructReset(declaration *ast.FuncDecl) (classification
 	// exactly once in declaration order. The first element must denote the
 	// parameter itself under the field's exact type; every other field is a
 	// fixed-width scalar written from a numeric or signed integer literal.
-	positional, elements := a.literalElements(literal, structure, func(field *types.Var, value ast.Expr) bool {
-		if field != structure.Field(0) {
-			return a.resetScalarLiteral(field, value)
-		}
-		return a.objectOf(ast.Unparen(value)) == param &&
-			types.Identical(types.Unalias(field.Type()), types.Unalias(param.Type()))
-	})
-	if !positional || !elements {
+	if !a.descriptorFirstPositionalElements(literal, structure, param) {
 		return classification{}, false
 	}
 	// The proof reads the types the checker recovered, and a redeclared name
@@ -134,6 +127,24 @@ func (a *analyzer) resetScalarLiteral(field *types.Var, value ast.Expr) bool {
 	}
 }
 
+// descriptorFirstPositionalElements reports whether one literal is the shared
+// descriptor-first shape both rules accept: positional and nonempty, so every
+// field is supplied exactly once in declaration order, the first field denoting
+// the descriptor parameter itself under the field's exact type, and every other
+// field a fixed-width scalar written from a numeric or signed integer literal.
+// The literal and the structure must already be resolved.
+func (a *analyzer) descriptorFirstPositionalElements(literal *ast.CompositeLit, structure *types.Struct,
+	param *types.Var) bool {
+	positional, elements := a.literalElements(literal, structure, func(field *types.Var, value ast.Expr) bool {
+		if field != structure.Field(0) {
+			return a.resetScalarLiteral(field, value)
+		}
+		return a.objectOf(ast.Unparen(value)) == param &&
+			types.Identical(types.Unalias(field.Type()), types.Unalias(param.Type()))
+	})
+	return positional && elements
+}
+
 // structResetStoreCost states the store's own proof. The bound covers a valid
 // receiver and says nothing about the length or the capacity of the value the
 // first field's descriptor names.
@@ -173,3 +184,88 @@ func structResetEvidence() []string {
 const structResetReason = "the method stores one positional struct literal of its receiver's own type " +
 	"through the receiver pointer, one fixed-size descriptor for the parameter and one fixed-width scalar " +
 	"literal for every other field, so each invocation takes Θ(1)"
+
+// A paired positional descriptor constructor is the free-function counterpart of
+// the reset above: one named, non-blank, non-generic function taking a single
+// string or []byte parameter and returning the address of one positional struct
+// literal of the same descriptor-first shape, as the standard library readers do:
+//
+//	func NewReader(b []byte) *Reader { return &Reader{b, 0, -1} }
+//
+// The constructor rule already proves the declaration's conditional Θ(1) time.
+// This rule adds the declaration's own logical storage record beside that bound:
+// one logical call frame and the bounded temporaries of the literal beyond the
+// inputs and the result, and the one fixed-size pointer the result holds, naming
+// one newly constructed fixed-size struct whose descriptor field shares the
+// input's existing bytes. The measures hold whatever length or capacity the
+// input holds, so the empty input and shared storage state the same figures.
+// They are established and unconditional even though the time bound is
+// conditional on the storage assumption, and the record is the declaration's
+// alone: the return statement keeps its own proof and states no storage.
+//
+// The element validation is the reset rule's own. Keyed and empty literals,
+// methods, blank names, generics, a second parameter, a defined type of the same
+// shape, conversions, computed expressions, boxed values, copies and arbitrary
+// pointers stay outside it, as does any name a checker diagnostic reached, which
+// the constructor rule refuses before this record is reached. No cumulative
+// allocation, total, stack, lifetime, retention, escape or heap claim rides on
+// the record.
+func (a *analyzer) descriptorConstructorSpace(declaration *ast.FuncDecl, function *types.Func,
+	closing *ast.ReturnStmt) *Space {
+	signature := function.Signature()
+	if declaration.Recv != nil || signature.Recv() != nil || signature.Variadic() ||
+		signature.TypeParams().Len() != 0 || signature.Params().Len() != 1 ||
+		function.Name() == "" || function.Name() == "_" {
+		return nil
+	}
+	param := signature.Params().At(0)
+	if param.Name() == "" || param.Name() == "_" || !isResetDescriptorParam(param.Type()) {
+		return nil
+	}
+	// The literal is the constructor's own: the same single return of the address
+	// of one composite literal the constructor proof just read, so the element
+	// validation stays the reset rule's alone.
+	address, ok := closing.Results[0].(*ast.UnaryExpr)
+	if !ok || address.Op != token.AND {
+		return nil
+	}
+	literal, ok := address.X.(*ast.CompositeLit)
+	if !ok {
+		return nil
+	}
+	named, ok := types.Unalias(a.evidence.typeOf(literal)).(*types.Named)
+	if !ok {
+		return nil
+	}
+	structure, ok := underlyingOf(named).(*types.Struct)
+	if !ok {
+		return nil
+	}
+	if !a.descriptorFirstPositionalElements(literal, structure, param) {
+		return nil
+	}
+	return descriptorConstructorStorage()
+}
+
+// The two facts the constructor's storage record states, one per measure. The
+// output fact names the pointer and the struct it names, and says the descriptor
+// field's bytes are the input's own: they are not copied and not counted again.
+const (
+	descriptorConstructorFrameFact = "one logical call frame and the bounded temporaries of the literal, " +
+		"excluding the inputs and the result"
+	descriptorConstructorOutputFact = "the one fixed-size pointer the result holds and the one newly " +
+		"constructed fixed-size struct it names, whose descriptor field shares the input's existing " +
+		"bytes, so no backing byte is counted again"
+)
+
+// descriptorConstructorStorage builds the record the paired positional descriptor
+// constructor states: the two constant measures, established and unconditional,
+// with no total, stack or cumulative allocation claim.
+func descriptorConstructorStorage() *Space {
+	return &Space{
+		Additional: spaceMeasure([]string{descriptorConstructorFrameFact}),
+		Output:     spaceMeasure([]string{descriptorConstructorOutputFact}),
+		Scope:      SpaceScope,
+		Evidence:   []string{descriptorConstructorFrameFact, descriptorConstructorOutputFact},
+	}
+}

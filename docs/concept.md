@@ -348,6 +348,32 @@ reuses the existing broken-name index and its propagation, the way the reset
 rule does, and refuses no healthy unrelated work: the index stays empty unless
 a diagnostic reaches a type name, so a valid pinned source loses no bound.
 
+**The second rule of this milestone, recorded before the rule changed.** At
+M25 `e4c4c30` the pinned sources carry two more of these constructors with a
+conditional Θ(1) time and no space: `bytes.NewReader` (`bytes/reader.go:159`)
+and `strings.NewReader` (`strings/reader.go:156`), each returning one
+positional literal — `&Reader{b, 0, -1}` for the byte reader and
+`&Reader{s, 0, -1}` for the string reader — whose first field holds the
+parameter descriptor and every other field a fixed-width scalar literal, and
+group 2 stands at 6 declarations with storage. The goal for this rule is at
+least two more group 2 declarations carrying the declaration-only Θ(1)
+additional and output storage measures, with no cumulative measure and no time,
+budget or proof loss: the conditional time bound, the reset rule, callers,
+verdicts and the `gobigo.check/v1` contracts stay as they are. Its input size
+is `len(b)` or `len(s)` in bytes: the type fixes the struct, the literal stores
+one fixed-size descriptor whatever length or capacity it names and one
+fixed-width scalar per remaining field, so no measure depends on the input
+length, including the empty input and shared storage.
+
+**What this rule excludes.** A keyed or empty literal, a method, a blank
+function name, a generic function, a second parameter, a parameter that is not
+the predeclared `string` or an unnamed byte slice under a true alias, a
+remaining field that is not a fixed-width scalar written from a numeric or
+signed integer literal, and every conversion, computed expression, boxed value,
+copy and arbitrary pointer, as does any name a checker diagnostic reached. The
+record claims no cumulative allocation, total, stack, lifetime, retention,
+escape or heap measure, and a near miss of the shape states no storage figure.
+
 #### M27 — Function and method calls
 
 - [ ] Extend [direct calls](analysis/functions.md#calls-with-a-known-cost) where a

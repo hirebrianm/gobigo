@@ -85,12 +85,17 @@ func (a *analyzer) composeValueReturn(declaration *ast.FuncDecl) (classification
 	// return. This dispatch entry admits the empty map literals the free
 	// function form allows; the nil-guarded constructor keeps them out.
 	// Everything the constructor rule refuses falls through to the address
-	// branch unchanged.
+	// branch unchanged. The paired positional descriptor constructor states its
+	// own logical storage record on the declaration alone, beside the
+	// conditional time bound; every other constructor shape keeps the record the
+	// storage rules prove separately.
 	if positional, emptyMaps, ok := a.structConstructorProofFor(declaration, function, closing, true); ok {
 		declarationReason, returnReason := structConstructorReasons(positional)
 		method := function.Signature().Recv() != nil
 		a.statements[closing] = structConstructorCost(positional, method, emptyMaps, returnReason)
-		return structConstructorCost(positional, method, emptyMaps, declarationReason), true
+		declarationCost := structConstructorCost(positional, method, emptyMaps, declarationReason)
+		declarationCost.space = a.descriptorConstructorSpace(declaration, function, closing)
+		return declarationCost, true
 	}
 	if address, isAddress := closing.Results[0].(*ast.UnaryExpr); isAddress && address.Op == token.AND {
 		if !a.addressReturnProof(function.Signature().Results().At(0).Type(), address) {

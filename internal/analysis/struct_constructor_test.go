@@ -187,7 +187,9 @@ func TestStructConstructorDescriptorClaims(t *testing.T) {
 // integer literal. Each fixture is well typed on its own, and each proof lands
 // on the declaration and its return as conditional on the one storage
 // precondition, with evidence that says positional and declaration order and
-// claims neither an explicit key nor a zero value.
+// claims neither an explicit key nor a zero value. Both fixtures are also the
+// paired positional descriptor constructor, so each declaration states the
+// exact storage record and each return states none.
 func TestStructConstructorPositional(t *testing.T) {
 	for _, tc := range []struct{ name, src string }{
 		{"Unkeyed", decl("type Box struct{ Name string }",
@@ -210,8 +212,8 @@ func TestStructConstructorPositional(t *testing.T) {
 					!strings.Contains(result.Time.Assumptions[0], "obtaining storage") {
 					t.Errorf("certainty or assumptions wrong: %+v", result.Time)
 				}
-				if result.Space != nil || carriesAForeignFact(result) || len(result.Time.Evidence) == 0 {
-					t.Errorf("carried facts or missing evidence: %+v", result)
+				if len(result.Time.Evidence) == 0 {
+					t.Errorf("missing evidence: %+v", result)
 				}
 				joined := strings.Join(result.Time.Evidence, " ")
 				for _, part := range []string{"positional", "declaration order", "fixed number of copies",
@@ -226,6 +228,13 @@ func TestStructConstructorPositional(t *testing.T) {
 						t.Errorf("proof claims %q: %s %s", forbidden, result.Reason, joined)
 					}
 				}
+			}
+			// The paired descriptor constructor's record is the declaration's
+			// alone: the helper checks it and the declaration's foreign facts,
+			// and the return carries no fact of its own.
+			wantDescriptorConstructorSpace(t, fn, tc.name)
+			if carriesAForeignFact(ret) {
+				t.Errorf("the return carries facts: %+v", ret)
 			}
 			if !strings.Contains(fn.Reason, "positional struct literal") {
 				t.Errorf("declaration reason %q does not name the positional shape", fn.Reason)
