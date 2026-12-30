@@ -294,6 +294,35 @@ for that review rather than a milestone of its own.
   model. Count established and conditional caller gains separately. Verify that
   a conditional model alone cannot certify a budget pass.
 
+**Goal, recorded before any code change.** At M28 `83e8d64` group 1 stands at 91
+conditional and group 3 at 31 conditional whole declarations. The first M29 rule
+models one direct `fmt.Sprintf` return over one predeclared fixed-width primitive:
+a non-generic named free function or method with one named nonblank parameter of
+the exact predeclared type `int32`, `int64`, `uint`, `float32`, `float64` or
+`byte`, one unnamed predeclared `string` result, and a body of exactly one return
+of one direct `fmt.Sprintf` whose format literal decodes to exactly `%d` for the
+three integer types, `%f` for the two floats, or `\x%02x` for `byte`. The method
+form adds one named unused pointer receiver to a locally defined non-generic
+struct that the body never reads and never dereferences. The declaration, its
+sole return and the call each state an independent conditional Θ(1), assuming the
+standard behavior of the unloaded `fmt` import, bounded processing for the fixed
+primitive and format including boxing of the one argument, successful
+materialization, and no shadowing of the predeclared names the source spells.
+
+The [M24 shortlist](#m24--remaining-unknown-declarations) names six callers:
+`escaped` (`internal/report/report.go:157`), one `byte` in fixed hexadecimal, and
+the pflag `v1.0.10` `toString` methods in `float32_slice.go:64`,
+`float64_slice.go:58`, `int32_slice.go:64`, `int64_slice.go:58` and
+`uint_slice.go:61`, each with a fixed `%d` or `%f`. The goal is at least six new
+conditional callers, no new established declaration and no lost evidence.
+
+Excluded from this rule: `duration_slice.go:58`, which formats a `time.Duration`
+with `%s`; a format parser, extra text, dynamic width, flags or precision, other
+verbs, a conversion of the argument, aliases, defined or named types, custom
+formatters, methods that read the receiver, shadowed, unresolved or
+checker-rejected bindings, ambiguous or foreign qualifiers, generic or variadic
+declarations, named or multiple results, blank names and any extra work.
+
 #### M30 — Usability on real projects
 
 - [ ] Repeat the [M16 review](#m16--usability-on-real-projects) on groups 1 to 3

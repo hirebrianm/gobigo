@@ -1209,6 +1209,65 @@ shadowing of `byte`, `string` or `error` in unchecked files. An empty or
 one-byte string still pays the fixed setup, and the bound makes no allocation,
 latency or space guarantee.
 
+### Formatting one primitive with fmt.Sprintf
+
+Save this example as `label.go` and run `gobigo explain label.go`.
+
+```go
+package demo
+
+import "fmt"
+
+type float32SliceValue struct{ values []float32 }
+
+func escaped(value byte) string                        { return fmt.Sprintf(`\x%02x`, value) }
+func label(v int32) string                             { return fmt.Sprintf("%d", v) }
+func (s *float32SliceValue) toString(val float32) string { return fmt.Sprintf("%f", val) }
+```
+
+GoBigO reports **conditional Θ(1)** for the declaration, the return and the
+call of each wrapper. Two declaration shapes qualify. A free function states one
+named nonblank parameter of the exact predeclared type `int32`, `int64`, `uint`,
+`float32`, `float64` or `byte`. A method states the same parameter beside one
+named pointer receiver to a locally defined non-generic struct; the body never
+reads the receiver, so the caller still hands over one fixed-size pointer that
+the body neither reads nor dereferences. Both state one unnamed predeclared
+`string` result and a body of exactly one return of one direct `fmt.Sprintf`
+call with exactly two arguments and no ellipsis, passing the parameter itself,
+a value and never a literal, by the checker's own object.
+
+The format literal must decode to exactly `%d` for `int32`, `int64` or `uint`,
+exactly `%f` for `float32` or `float64`, or exactly `\x%02x` for `byte`; a raw
+or an interpreted spelling of the literal reads the same. The qualifier must
+refer to `fmt` through one unambiguous import of the file, so an import alias is
+accepted and a qualifier bound to another name or path is not.
+
+The bound is constant because the source names the width of the value: the exact
+format writes a bounded number of characters for one value of that type — the
+decimal digits and at most one sign of the integer, up to the unsigned digits of
+the fixed-width word `uint` has on its own target, for a finite float the default
+precision of six fractional digits beside an integer part bounded by the float's
+range while NaN and the infinities format to a few fixed letters, and for the
+escape a literal backslash and the letter `x` beside the two hex digits its verb
+writes — the model charges bounded work per character, the boxing of the argument
+into the variadic interface and one fixed setup, and the return copies only a
+fixed-size descriptor.
+
+The analyzer assumes the standard behavior of this unloaded `fmt` import, that
+the call completes successfully and materializes its result, and that no
+unchecked file shadows the predeclared `string` or the predeclared type the
+parameter spells. These bounds make no allocation, space or safety guarantee and
+certify no budget.
+
+Other verbs, extra text and any flag, width or precision the admitted literal does
+not carry, the predeclared `int`, the narrow integer kinds, the `uint8` spelling
+of `byte`, `rune`, aliases, defined types including ones with a custom formatter,
+a conversion of the argument, a method that reads its receiver, a method name the
+receiver type declares twice over, a value, alias or non-struct receiver, named or
+multiple results, generic or variadic declarations, blank names, an ellipsis, a
+foreign operand, an ambiguous or shadowed qualifier and any extra work stay
+outside this rule.
+
 ### Formatting one scalar value
 
 Save this example as `scalar.go` and run `gobigo explain scalar.go`.
