@@ -294,6 +294,33 @@ for that review rather than a milestone of its own.
   separately from [peak working storage, output and cumulative allocation](analysis/storage.md).
   Leave any measure that depends on an uncertain lifetime unknown.
 
+**The first rule of this milestone, recorded before the rule changed.** At M25
+`e4c4c30`, group 2 stands at 58 established, 4 conditional and 414 unknown
+whole declarations with 971 of 3,268 statements bounded. Under Go 1.27.4,
+`(*bytes.Reader).Reset` (`bytes/reader.go:156`) and `(*strings.Reader).Reset`
+(`strings/reader.go:152`) each report `unknown` for the whole declaration and
+for the single assignment in it: the body is one positional struct literal
+stored through the pointer receiver, a shape no rule reads today. The goal for
+the first rule is two additional **established** whole-declaration Θ(1) bounds
+in group 2 — these two methods — and the same two assignment statements
+bounded, with no bound the pinned sources already carry lost. Its input size is
+`len(b)` or `len(s)` in bytes: the source fixes how many fields the struct has
+and how many stores the assignment performs, the first field holds one
+fixed-size descriptor whatever length or capacity it names, and every other
+field is a fixed-width scalar written from a literal, so no bound depends on
+the input length, including the empty input and shared storage.
+
+**What this rule excludes.** Keyed and empty literals, another assignment
+target, blank fields and a blank method name, a first element that is not the
+parameter itself, conversions, boxed values, calls, computed expressions,
+defined slice types, a second parameter, a declared result and any statement
+beside the assignment all stay outside it, as does a generic receiver. So does
+any name the broken-type index reaches, whether the declaration spells it or one
+of the receiver's fields does; a sound reset beside such a name keeps its own
+proof rather than inheriting a veto over the package. Nothing here changes a
+constructor, a space measure, a CLI contract or a measurement, and no bound the
+pinned sources already carry is given up.
+
 #### M27 — Function and method calls
 
 - [ ] Extend [direct calls](analysis/functions.md#calls-with-a-known-cost) where a

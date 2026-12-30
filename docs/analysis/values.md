@@ -122,6 +122,63 @@ further statement. Every name is read through the checker's own resolution, so a
 local declaration that shadows the type name or either parameter resolves to a
 different object and leaves the shape.
 
+### Resetting a whole receiver through a pointer
+
+A method can reset its whole receiver by storing one positional struct literal
+of the receiver's own type through the receiver pointer. Save this as `reset.go`
+and run `gobigo explain reset.go`.
+
+```go
+package demo
+
+type Reader struct {
+    s        []byte
+    i        int64
+    prevRune int
+}
+
+func (r *Reader) Reset(b []byte) { *r = Reader{b, 0, -1} }
+
+type TextReader struct {
+    s        string
+    i        int64
+    prevRune int
+}
+
+func (t *TextReader) Reset(s string) { *t = TextReader{s, 0, -1} }
+```
+
+Both declarations take **Θ(1)** time per call on a valid receiver, and the one
+assignment takes **Θ(1)** each time it executes. The literal stores the
+method's own `[]byte` or `string` parameter into the first field as one
+fixed-size descriptor and writes one fixed-width scalar literal into every
+other field, so the store copies a value the type fixes: the number of stores
+is fixed and independent of the length of the input, including the empty input
+and shared backing storage. The proof claims no storage measure, no nil
+guarantee and nothing about backing allocation.
+
+The method must carry a name other than the blank identifier, take one named
+nonblank parameter whose type is the predeclared `string` or an unnamed
+`[]byte`, true aliases of either included, declare no results, and have the one
+assignment as its whole body. The target must be the receiver pointer itself,
+and the literal must construct the receiver's own type, positional and
+nonempty, supplying every field exactly once in declaration order. The first
+field must be the parameter itself under its exact type; every other field
+must be a fixed-width scalar written from a numeric or signed integer literal.
+Keyed or empty literals, another target, blank fields, a first element that is
+not the parameter itself, conversions, boxed values, calls, computed
+expressions, defined slice types, a second parameter, a result and any further
+statement stay outside the rule.
+
+Every name is read through the checker's own resolution, so a package-level
+declaration that changes the type identity of `byte` — `type byte = int` —
+leaves the shape, while a true alias of the predeclared name, `type byte =
+uint8`, still reads as `byte` and stays. A name a checker diagnostic reached
+also leaves the shape, whether the declaration spells it or one of the
+receiver's fields does, because a duplicate declaration still leaves `go/types`
+holding a usable type for it. The index is consulted per name, so a sound reset
+beside a faulty declaration keeps its own proof.
+
 ### Numeric min and max
 
 The predeclared `min` and `max` built-ins select among fixed-width numeric
