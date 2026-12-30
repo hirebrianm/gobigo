@@ -210,17 +210,119 @@ hashing assumptions the expected time requires. It leaves the implementation unc
 
 ## 7. Milestones
 
-**M10 is accepted. The engineering baseline is `e004d9b`.**
-The first release candidate and the first public release have no assigned milestone,
-date or version.
+**Completed through M23.** M10 at `e004d9b` is the accepted engineering baseline. No
+milestone after M23 is assigned, and no release candidate, release date or version is
+assigned. [Release](#release-decision) is a separate decision that no milestone has
+started, and the benchmarks proposed there are not adopted.
 
-Record accepted changes, supporting evidence and blockers here. Start with the first
-unchecked item in the current milestone unless a correctness defect takes priority.
-See the [planned milestones](#planned-milestones), [release decision](#release-decision)
-and [M10 measurements](#measurement-baseline). The [analysis guide](analysis.md)
-describes what works today.
+The table states every milestone in order. The [historical records](#historical-milestone-records)
+below hold the goals, measurements and corrections behind each M10 to M23 row.
 
-### M10 — Engineering baseline
+| Milestone | Outcome | Record |
+| --- | --- | --- |
+| M1 | [Reversible complexity annotations](annotations/examples.md#71-round-trip-before-annotated-stripped) that round trip byte for byte. | — |
+| M1.5 | The [public CLI](cli.md) for running the analysis on Go source. | — |
+| M1.6 | [Constant budget checks](check.md) with reasoned [exemptions](check.md#excluding-expensive-but-necessary-work). | — |
+| M2 | Loop reference cases for linear traversal, nested ranges, indexed products and guarded increments: [loop cost accounting](annotations/model.md#37-loop-cost-accounting), [logarithmic iteration](annotations/examples.md#74-logarithmic-iteration), [nested loops](annotations/examples.md#75-nested-loops-over-independent-input-collections). | — |
+| M3 | [Logical storage](analysis/storage.md#logical-storage) for scalar functions, slice sums, clones, temporary buffers and frequency maps, with [slice allocation and copying](annotations/examples.md#76-slice-allocation-and-copying). | — |
+| M4 | Calls and composition for [slice descriptor reads](analysis/values.md#slice-capacity), [one call, one leaf](analysis/functions.md#one-call-one-leaf) and the [two modeled standard operations](analysis/functions.md#two-modeled-standard-operations). | — |
+| M5 | Recursion and richer bounds, including [halving recursion](analysis/recursion.md#one-halving-recursion), the [equal-pair scan](analysis.md#equal-pair-scan) and [amortized time for binary carries](analysis/recursion.md#amortized-time-for-binary-carries). | — |
+| M6 | Educational guidance and runnable exercises in the [example catalog](../examples/README.md), the [map-based trade-off](annotations/examples.md#77-map-based-optimization-and-time-space-trade-off) and [section 6](#6-optimization-guidance). | — |
+| M6.5 | [Read-only package analysis](cli.md#package-analysis) resolves aliases and scalar calls across sibling files. | — |
+| M6.6 | [Scalar conversions](analysis/values.md#fixed-width-scalar-conversions), [direct returns](analysis/functions.md#direct-returns-of-existing-values), [nil comparisons](analysis/branches.md#comparisons-with-nil) and [rune counts](analysis/values.md#counting-runes-in-a-string). | — |
+| M6.7 | [Sequential traversals](analysis/loops.md#two-sequential-traversals), [fixed work per slice element](analysis/loops.md#fixed-work-per-slice-element), [iterative binary search](analysis/search.md#iterative-binary-search) and [a direct call to a slice scan](analysis/functions.md#returning-the-result-of-a-slice-scan). | — |
+| M7 | [JSON budget reports](check.md#json-reports), [comparison across revisions](check.md#compare-two-revisions) and a [Make target for local and CI reports](development.md#save-a-complexity-report). | — |
+| M8 | Cheaper reading of large reports and [fuzz tests for JSON input and annotation removal](development.md#exercise-difficult-inputs), checked against the standard library and third-party packages. | — |
+| M9 | [Decreasing recursion](analysis/recursion.md#decreasing-by-one), [fixed-base digit loops](analysis/recursion.md#fixed-base-digit-loops), [a fixed number of calls to a slice scan](analysis/functions.md#a-fixed-number-of-scans) and a simpler [quickstart](../README.md#quickstart). | — |
+| M10 | Measurements on the pinned corpora, a rehearsed review workflow and the accepted audit of `e004d9b` after its correctness corrections. | [M10](#m10--engineering-baseline) |
+| M11 | A guarded string return proved the whole declaration of `(*analyzer).evidenceScope`. | [M11](#m11--branches-and-early-returns) |
+| M12 | An explicit empty slice literal no longer blocks a whole-declaration Θ(1), as in `unknownTime`. | [M12](#m12--structs-composite-literals-and-strings) |
+| M13 | One call to an [unsigned word transform](analysis/functions.md#one-call-one-word-transform) proved the whole declarations of `Reverse32` and `Reverse64`. | [M13](#m13--calls-across-functions-and-methods) |
+| M14 | A [conversion inside a complete traversal](analysis/loops.md#converting-scalar-elements) proved the whole declaration of `foldHash` at Θ(1 + n). | [M14](#m14--loops-collections-and-library-operations) |
+| M15 | [Append-clone storage](analysis/storage.md#conditional-storage-for-the-append-clone) states additional, output and cumulative allocation for two declarations, beside the [reused scratch buffer](analysis/storage.md#working-space-for-a-reused-scratch-buffer) rule. | [M15](#m15--space-and-allocation-lifetimes) |
+| M16 | Measurements over the three pinned groups and a separately pinned holdout, plus workflows rehearsed from a clean checkout, recommending further scoped improvements. | [M16](#m16--usability-on-real-projects) |
+| M17 | A descriptor initializer through a pointer gave three `pflag` value constructors an established Θ(1). | [M17](#m17--descriptor-initializers) |
+| M18 | A bare `return nil` to one unnamed `error` result states a conditional local Θ(1) in file mode and an established one in a clean, complete package. | [M18](#m18--bare-nil-error-returns) |
+| M19 | A return of an existing variable whose supported type matches its result states an established local Θ(1). | [M19](#m19--returns-of-existing-variables) |
+| M20 | The four `strconv` scalar formatting operations state a conditional whole-declaration Θ(1), which twelve `pflag` `String` methods reach. | [M20](#m20--scalar-formatting-wrappers) |
+| M21 | A `return T{}, false` of one plain defined struct states a conditional Θ(1) for that statement alone. | [M21](#m21--empty-struct-returns-beside-the-predeclared-false) |
+| M22 | One-hop forwarding of a seeded byte scan proved the whole declaration of `hashLine` at Θ(1 + n). | [M22](#m22--one-hop-forwarding-of-a-seeded-byte-scan) |
+| M23 | A direct unlabeled `break` or `continue` aimed at a supported loop states Θ(1) for that transfer alone, per execution. | [M23](#m23--the-cost-of-one-control-transfer) |
+
+The [analysis topics](analysis.md#the-supported-rules) group the supported patterns,
+among them [search](analysis/search.md), [guarded returns](analysis/branches.md) and
+[access to strings, slices and maps](analysis/values.md), and state the assumptions and
+limits of each rule.
+
+### Selecting the next scope
+
+Start with the first unchecked item in the current milestone unless a correctness defect
+takes priority. When the owner assigns one, begin with a reproducible gap in the [pinned
+sample](#measurement-baseline) and record the affected declarations, a measurable goal
+and the cases that must stay unknown before changing a rule. Prefer a rule that helps
+several real examples over a special case for one function. Always record accepted
+changes, supporting evidence and blockers in the milestone record.
+
+At each milestone review, compare the same inputs with both the audited M10 tool and the
+previous accepted tool revision. Record the revision, the results by group and whether
+the goal was met. Count newly supported cases and lost evidence separately, and explain
+each loss, including corrections to unsound proofs. Review input sizes, assumptions and
+termination independently. Test a supported case, a boundary and a near miss, then check
+the affected reports, budgets and annotations against the same analyzer evidence,
+following the [local quality assurance](development.md#local-quality-assurance) checks.
+Measuring two revisions is [supporting practice](development.md#reconcile-two-revisions)
+for that review rather than a milestone of its own.
+
+### Release decision
+
+The owner can request a candidate review when the evidence supports a useful first
+release. M16 assessed usability and recommended further scoped improvements. No
+milestone automatically starts a feature freeze, designates a candidate or authorizes
+publication.
+
+These proposed benchmarks are not adopted. They help evaluate progress. Revisit their
+feasibility against the pinned and independent samples before adopting any threshold.
+Keep the denominator fixed within each comparison and report raw counts. Never weaken
+proof requirements, drop difficult inputs or promote conditional results to meet a
+target.
+
+| Measure | M10 | Proposed reference point |
+| --- | ---: | ---: |
+| Established whole-declaration time bounds | 6.5% | At least 25% |
+| Established or conditional time bounds | 9.7% | At least 40% |
+| Unknown time bounds, the complement of the preceding row | 90.3% | At most 60% |
+| Go statement coverage from `make test-cover` | 94.3% | At least 90% |
+
+A useful release needs credible results on ordinary projects, understandable limits
+and a repeatable review workflow. Counts alone cannot establish readiness.
+
+1. **Select a revision.** Agree on intended users, supported workflows and platforms.
+   Freeze the proposed candidate's features. Rehearse versioned builds, installation,
+   the quickstart and removal of annotations. Document changes and limitations.
+2. **Audit that exact revision.** Independently review proofs, budget verdicts,
+   deterministic JSON, exit codes, source preservation, test coverage and performance.
+   Confirm [QA and authoritative CI](development.md#continuous-integration) for its
+   commit ID. Record **Hold** with blockers or **Ready** with supporting evidence.
+   Incorrect established bounds, false budget passes and unsafe edits block release.
+   Recheck fixes and audit the corrected revision before lifting a hold.
+3. **Decide separately on publication.** After a Ready assessment and owner acceptance,
+   record the audited commit ID in a separate documentation commit. The audited revision
+   remains the candidate. Review feedback and revalidate changes before deciding on a
+   public release. [Tags and publication](development.md#branch-management) stay with
+   the repository owner.
+
+Possible later work includes dependency-aware analysis, additional budgets and
+repository-wide enforcement. Each needs a separate scope and compatibility review.
+Today analysis stays local, the only budget is constant time, and the inventory
+in CI remains advisory.
+
+### Historical milestone records
+
+These records are the evidence behind the table above, not a plan for later work. Each
+keeps the goal set before its rule changed, the measurements taken, the revision the
+change landed on and the corrections that followed.
+
+#### M10 — Engineering baseline
 
 M10 measures how well developers can explain a function, preview and remove complexity
 comments, and detect regressions in previously proved code. The original plan targeted
@@ -240,7 +342,7 @@ as a comparison point and leave the release decision open.
   `e004d9b` were accepted. M10 is a comparison point for later milestones. Acceptance
   does not designate a release candidate.
 
-#### Audit results
+##### Audit results
 
 The independent audit covered `e004d9bcdfe0f009688bc0018187363f9e269fee` after the
 [correctness fixes](#audit-findings-and-corrections). No unresolved blocker was found
@@ -275,21 +377,6 @@ Another 3.2% had a conditional bound. The remaining 90.3% were unknown. A develo
 can still learn the cost of a statement inside an unknown function. A conditional
 bound cannot pass a budget, and a [new loop in an unknown function](check.md#review-the-loops-a-report-cannot-see)
 can escape a protected comparison. This sample cannot predict results for every Go project.
-
-### Planned milestones
-
-For M11 through M15, start with a reproducible gap in the pinned sample. Record the
-affected declarations, a measurable goal and cases that must stay unknown before changing
-a rule. Prefer a rule that helps several real examples over a special case for one
-function. The examples below guide investigation and do not promise support.
-
-At each milestone review, compare the same inputs with the audited M10 tool and the
-previous accepted tool revision. Record the revision, results by group and whether
-the goal was met. Count newly supported cases and lost evidence separately.
-Explain each loss, including corrections to unsound proofs. Review input sizes,
-assumptions and termination independently. Test a supported case, a boundary and
-a near miss, then check the affected reports, budgets and annotations against the
-same analyzer evidence. Follow the [development checks](development.md#local-quality-assurance).
 
 #### M11 — Branches and early returns
 
@@ -1458,50 +1545,9 @@ loop's direct `break` or `continue` is locally bounded, while a `break` at a `sw
 or `select` and a transfer out of a range over a function stay unknown; a repeated
 annotation refresh changed nothing and strip restored the original bytes.
 
-### Release decision
+#### M10 measurement and review record
 
-The owner can request a candidate review when the evidence supports a useful first
-release. M16 is a planned assessment. Neither M16 nor any later milestone automatically
-starts a feature freeze, designates a candidate or authorizes publication.
-
-These proposed benchmarks help evaluate progress. Revisit their feasibility against
-the pinned and independent samples before adopting any threshold. Keep the denominator
-fixed within each comparison and report raw counts. Never weaken proof requirements,
-drop difficult inputs or promote conditional results to meet a target.
-
-| Measure | M10 | Proposed reference point |
-| --- | ---: | ---: |
-| Established whole-declaration time bounds | 6.5% | At least 25% |
-| Established or conditional time bounds | 9.7% | At least 40% |
-| Unknown time bounds, the complement of the preceding row | 90.3% | At most 60% |
-| Go statement coverage from `make test-cover` | 94.3% | At least 90% |
-
-A useful release needs credible results on ordinary projects, understandable limits
-and a repeatable review workflow. Counts alone cannot establish readiness.
-
-1. **Select a revision.** Agree on intended users, supported workflows and platforms.
-   Freeze the proposed candidate's features. Rehearse versioned builds, installation,
-   the quickstart and removal of annotations. Document changes and limitations.
-2. **Audit that exact revision.** Independently review proofs, budget verdicts,
-   deterministic JSON, exit codes, source preservation, test coverage and performance.
-   Confirm [QA and authoritative CI](development.md#continuous-integration) for its
-   commit ID. Record **Hold** with blockers or **Ready** with supporting evidence.
-   Incorrect established bounds, false budget passes and unsafe edits block release.
-   Recheck fixes and audit the corrected revision before lifting a hold.
-3. **Decide separately on publication.** After a Ready assessment and owner acceptance,
-   record the audited commit ID in a separate documentation commit. The audited revision
-   remains the candidate. Review feedback and revalidate changes before deciding on a
-   public release. [Tags and publication](development.md#branch-management) stay with
-   the repository owner.
-
-Possible later work includes dependency-aware analysis, additional budgets and
-repository-wide enforcement. Each needs a separate scope and compatibility review.
-Today analysis stays local, the only budget is constant time, and the inventory
-in CI remains advisory.
-
-### M10 measurement and review record
-
-#### Measurement baseline
+##### Measurement baseline
 
 The baseline was recorded at revision `28de361` on Darwin arm64 with Go 1.27.4. The
 binary was built from that revision's sources with
@@ -1556,7 +1602,7 @@ M10 set three goals against these pinned sources while preserving sound proofs.
   returning a converted pointer
 - 8 more declarations with storage evidence for simple field getters
 
-#### Improvement and review evidence
+##### Improvement and review evidence
 
 At `bed1460`, on the identical baseline sources, the bounded statements from literal
 string returns grew by 220, 7 and 91 in groups 1, 2 and 3, which is 318 more.
@@ -1578,7 +1624,7 @@ byte-order mark and a missing final newline, with stable refresh and byte-exact 
 `2` for a newly proved traversal over the constant budget alongside an unknown.
 The M10 feature freeze began at this revision.
 
-#### Audit findings and corrections
+##### Audit findings and corrections
 
 The following findings held up earlier revisions. The [audit results](#audit-results)
 cover the corrected revision.
@@ -1679,7 +1725,7 @@ base's own depth decides — a path naming that directory, the directory itself 
 path outside it stays absolute. Selection, the write scope, the traversal, the exit codes and the report schema are
 unchanged.
 
-#### Build and installation rehearsal
+##### Build and installation rehearsal
 
 Independently, from a clean export of `17a2fef` with Go 1.27.4, the versioned binary was
 built and installed to an isolated `GOBIN` on macOS arm64 and in an offline Alpine Linux
@@ -1700,66 +1746,6 @@ Whole-declaration storage evidence now covers
 Unsupported work stays unknown and imports are never loaded. The
 [version label](cli.md#building-and-running-the-cli) used for the rehearsal was
 an example supplied at build time.
-
-### Completed milestones
-
-The reference examples through M6 are implemented.
-
-- M1 — [reversible annotations](annotations/examples.md#71-round-trip-before-annotated-stripped),
-  the [public CLI](cli.md) in M1.5, and [budget checks and exemptions](check.md) in M1.6.
-- M2 — loop reference cases for linear traversal, independent nested ranges, indexed products and
-  guarded increments. See [loop cost accounting](annotations/model.md#37-loop-cost-accounting),
-  [logarithmic iteration](annotations/examples.md#74-logarithmic-iteration) and
-  [nested loops](annotations/examples.md#75-nested-loops-over-independent-input-collections).
-- M3 — logical storage for scalar functions, slice sums, clones, temporary buffers and frequency maps.
-  See [logical storage](analysis/storage.md#logical-storage) and
-  [slice allocation and copying](annotations/examples.md#76-slice-allocation-and-copying).
-- M4 — calls and composition for slice descriptor reads, same-file scalar leaves and the two
-  documented standard operations. See [slice capacity](analysis/values.md#slice-capacity),
-  [one call, one leaf](analysis/functions.md#one-call-one-leaf) and
-  [two modeled standard operations](analysis/functions.md#two-modeled-standard-operations).
-- M5 — recursion and richer bounds, including halving recursion, equal-pair scans, first-match
-  cases and binary carries. See [one halving recursion](analysis/recursion.md#one-halving-recursion),
-  [equal-pair scan](analysis.md#equal-pair-scan),
-  [first-match scan](annotations/examples.md#73-linear-traversal-with-early-return-and-input-dependent-paths)
-  and [amortized time for binary carries](analysis/recursion.md#amortized-time-for-binary-carries).
-- M6 — educational guidance and runnable exercises. See the
-  [example catalog](../examples/README.md), the
-  [map-based trade-off](annotations/examples.md#77-map-based-optimization-and-time-space-trade-off) and
-  [section 6](#6-optimization-guidance).
-
-The [analysis guide](analysis.md) groups supported patterns by topic and explains
-the assumptions and limits of each rule.
-
-#### M6.5 through M9
-
-- **M6.5** adds [read-only package analysis](cli.md#package-analysis). Sibling files
-  can resolve aliases and [scalar calls](analysis/functions.md#one-call-one-leaf). Imported
-  dependencies and test packages remain outside this mode.
-- **M6.6** covers [scalar conversions](analysis/values.md#fixed-width-scalar-conversions),
-  [direct returns](analysis/functions.md#direct-returns-of-existing-values),
-  [nil comparisons](analysis/branches.md#comparisons-with-nil) and
-  [rune counts](analysis/values.md#counting-runes-in-a-string).
-- **M6.7** covers [sequential traversals](analysis/loops.md#two-sequential-traversals),
-  [fixed work per element](analysis/loops.md#fixed-work-per-slice-element),
-  [iterative binary search](analysis/search.md#iterative-binary-search) and
-  [a direct call to a slice scan](analysis/functions.md#returning-the-result-of-a-slice-scan).
-- **M7** adds [JSON budget reports](check.md#json-reports),
-  [comparison across revisions](check.md#compare-two-revisions) and an optional
-  [Make target for local and CI reports](development.md#save-a-complexity-report).
-- **M8** reduces the cost of reading large reports and adds
-  [fuzz tests for JSON input and annotation removal](development.md#exercise-difficult-inputs).
-  Validation includes the Go standard library, command-line tools and third-party packages.
-- **M9** simplifies the [quickstart](../README.md#quickstart) and makes the CLI report
-  an error when it cannot write a complete report. The analyzer now recognizes
-  [decreasing recursion](analysis/recursion.md#decreasing-by-one),
-  [fixed-base digit loops](analysis/recursion.md#fixed-base-digit-loops),
-  [direct `return nil`](analysis/functions.md#direct-returns-of-existing-values) and
-  [a fixed number of calls to a slice scan](analysis/functions.md#a-fixed-number-of-scans).
-
-Later work expanded [search analysis](analysis/search.md), [guarded returns](analysis/branches.md)
-and [access to strings, slices and maps](analysis/values.md). See the
-[analysis topics](analysis.md#the-supported-rules) for the current rules and examples.
 
 ## 8. Initial correctness strategy
 

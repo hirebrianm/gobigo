@@ -24,8 +24,9 @@ Start with the [quickstart](../README.md#quickstart) or [run the examples](../ex
   [branch management](development.md#branch-management) and CI.
 - [Architecture](architecture.md) follows source selection, analysis and safe writes.
 - [Annotation specification](annotations.md) defines ownership, formatting and preservation guarantees.
-- The [roadmap](concept.md#7-milestones) tracks current and completed work,
-  [planned milestones](concept.md#planned-milestones) and the [release decision](concept.md#release-decision).
+- The [roadmap](concept.md#7-milestones) lists every milestone through M23, the
+  [release decision](concept.md#release-decision) that stays separate from them and
+  the [measurement records](concept.md#measurement-baseline) behind those results.
 
 ## Known limits
 
