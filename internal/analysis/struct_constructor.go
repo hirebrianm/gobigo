@@ -84,8 +84,9 @@ func zeroValueReasons(pointer bool) (declarationReason, returnReason string) {
 // receiver object so a different pointer of the same type cannot qualify.
 // The nil-guarded constructor reads this form, so it keeps the empty-map
 // literal out: only the dispatch entry admits them.
-func (a *analyzer) structConstructorProof(function *types.Func, closing *ast.ReturnStmt) (positional, ok bool) {
-	positional, _, ok = a.structConstructorProofFor(function, closing, false)
+func (a *analyzer) structConstructorProof(declaration *ast.FuncDecl, function *types.Func,
+	closing *ast.ReturnStmt) (positional, ok bool) {
+	positional, _, ok = a.structConstructorProofFor(declaration, function, closing, false)
 	return positional, ok
 }
 
@@ -93,8 +94,8 @@ func (a *analyzer) structConstructorProof(function *types.Func, closing *ast.Ret
 // additionally admits one or more keyed element values that are explicit empty
 // map literals, and only for a named, non-blank, non-generic free function:
 // the count it reports tells the dispatch which wording the proof carries.
-func (a *analyzer) structConstructorProofFor(function *types.Func, closing *ast.ReturnStmt,
-	allowEmptyMaps bool) (positional bool, emptyMaps int, ok bool) {
+func (a *analyzer) structConstructorProofFor(declaration *ast.FuncDecl, function *types.Func,
+	closing *ast.ReturnStmt, allowEmptyMaps bool) (positional bool, emptyMaps int, ok bool) {
 	// The shape check runs first, ahead of any map building: the one return
 	// must be &T{...}; the element count belongs to the shared literal check.
 	address, ok := closing.Results[0].(*ast.UnaryExpr)
@@ -145,6 +146,9 @@ func (a *analyzer) structConstructorProofFor(function *types.Func, closing *ast.
 	}
 	structure, ok := underlyingOf(named).(*types.Struct)
 	if !ok {
+		return false, 0, false
+	}
+	if !a.structNamesAreSound(declaration, structure) {
 		return false, 0, false
 	}
 	// The empty-map extension stays inside the free function's own scope, and
@@ -228,6 +232,9 @@ func (a *analyzer) structProjectionProof(declaration *ast.FuncDecl, function *ty
 	if !ok {
 		return false, false, false
 	}
+	if !a.structNamesAreSound(declaration, structure) {
+		return false, false, false
+	}
 	// The literal must construct the declared result itself; the identical test
 	// refuses any implicit conversion between the literal's type and the result.
 	if !a.evidence.resolved(literal) || !types.Identical(types.Unalias(a.evidence.typeOf(literal)), named) {
@@ -252,15 +259,6 @@ func (a *analyzer) structProjectionProof(declaration *ast.FuncDecl, function *ty
 		return false
 	})
 	if !ok {
-		return false, false, false
-	}
-	// An admitted empty slice rests on types the checker recovered, and a
-	// redeclared name still leaves a usable one, so a projection that admits one
-	// beside a name the checker rejected anywhere the declaration spells it —
-	// the result type above all — keeps its declaration unknown. Only this
-	// admission consults the index; the shapes the rule already charged keep the
-	// proof they carry.
-	if emptySlices && len(a.evidence.brokenTypeNames) != 0 && a.usesBrokenTypeName(declaration) {
 		return false, false, false
 	}
 	return positional, emptySlices, true
@@ -336,7 +334,29 @@ func (a *analyzer) zeroValueProof(declaration *ast.FuncDecl, function *types.Fun
 	if !a.evidence.resolved(literal) || !types.Identical(named, declared) {
 		return false, false
 	}
+	structure, isStruct := underlyingOf(named).(*types.Struct)
+	if !isStruct || !a.structNamesAreSound(declaration, structure) {
+		return false, false
+	}
 	return pointer, true
+}
+
+// structNamesAreSound reports whether a declaration and the struct beside it
+// may rest on the types the checker recovered: the declaration spells no name
+// the broken-name index reaches, and no name behind the struct's own fields
+// does either. A redeclared name still leaves go/types holding a usable one,
+// so a field may name a faulty declaration without the struct spec itself
+// being broken, and the recovered layout does not show its own names were
+// sound. The shared walk reads every name before unaliasing erases it.
+func (a *analyzer) structNamesAreSound(declaration *ast.FuncDecl, structure *types.Struct) bool {
+	if len(a.evidence.brokenTypeNames) == 0 {
+		return true
+	}
+	if a.usesBrokenTypeName(declaration) {
+		return false
+	}
+	walk := &descriptorWalk{seen: map[types.Type]struct{}{}, broken: a.evidence.brokenTypeNames}
+	return walk.valid(structure)
 }
 
 // namedParameters collects the function's parameters for identity matching,

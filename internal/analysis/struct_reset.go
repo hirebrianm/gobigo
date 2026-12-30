@@ -92,26 +92,11 @@ func (a *analyzer) composeStructReset(declaration *ast.FuncDecl) (classification
 	// reached keeps the declaration unknown: the names the declaration spells,
 	// receiver, parameter, literal included, and the names behind the
 	// receiver's own fields, which a field's faulty name does not mark broken.
-	// Only this shape consults the index, so a sound reset beside a faulty one
-	// keeps the proof it already carries.
-	if len(a.evidence.brokenTypeNames) != 0 &&
-		(a.usesBrokenTypeName(declaration) || !a.resetFieldNamesAreSound(structure)) {
+	if !a.structNamesAreSound(declaration, structure) {
 		return classification{}, false
 	}
 	a.statements[assign] = structResetStoreCost()
 	return constant(structResetEvidence(), structResetReason), true
-}
-
-// resetFieldNamesAreSound reports whether the receiver struct and every type
-// behind its fields read no name the broken-name index reaches. A field may
-// name a faulty declaration without the struct spec itself being broken, and
-// the checker still holds a usable type for such a field, so the recovered
-// layout the store copies does not show its own names were sound. The shared
-// walk reads every name before unaliasing erases it and refuses a component the
-// checker left invalid.
-func (a *analyzer) resetFieldNamesAreSound(structure *types.Struct) bool {
-	walk := &descriptorWalk{seen: map[types.Type]struct{}{}, broken: a.evidence.brokenTypeNames}
-	return walk.valid(structure)
 }
 
 // isResetDescriptorParam reports whether a parameter type is the predeclared

@@ -321,6 +321,33 @@ proof rather than inheriting a veto over the package. Nothing here changes a
 constructor, a space measure, a CLI contract or a measurement, and no bound the
 pinned sources already carry is given up.
 
+**A correctness finding of this milestone, recorded before the fix.** At M26
+`5ab41cd` the struct constructors read the types the checker recovered, and
+the broken-name index the reset rule above already keeps was consulted only
+where the empty-slice projection admitted one, and there only over the names
+the declaration itself spells. A package that declares one alias twice still
+leaves go/types holding a usable type for that name, so a check of one fixture
+— a duplicated `Bad`, a `Thru` derived from it and a duplicated `Alias` —
+showed ten whole-declaration bounds the source cannot support: eight
+conditional, `Param`, `Param2`, `Field`, `Lit`, `Result`, `Keyed`, `ZeroP` and
+the nil-guarded `Wrap`, and two established, `Zero` and `ByVal`. Each reads a
+name the checker rejected as a parameter, a result, the literal's own spelling
+or one field of the constructed struct, and a field's faulty name marks no
+struct broken, so the recovered layout did not show its own names were sound.
+The nil-guarded `Guard` of the same fixture already reported `unknown` before
+the fix: an empty literal leaves the constructor rule on its own.
+
+The goal is that all ten report `unknown` on that fixture — the two established
+bounds move from an individual `within` verdict to inconclusive, the eight
+conditional ones stay inconclusive as they already were against any budget, and
+the whole package stays inconclusive before and after the fix — that no refused
+return passes a cost the constructor no longer claims and that no space measure
+appears, while the three sound constructors of the same fixture keep the bounds
+they carry: `Valid` and `Other` conditional and `Good` established. The fix
+reuses the existing broken-name index and its propagation, the way the reset
+rule does, and refuses no healthy unrelated work: the index stays empty unless
+a diagnostic reaches a type name, so a valid pinned source loses no bound.
+
 #### M27 — Function and method calls
 
 - [ ] Extend [direct calls](analysis/functions.md#calls-with-a-known-cost) where a

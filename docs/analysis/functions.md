@@ -1564,6 +1564,20 @@ declares, and the literal must store it in at least one field. A method that
 ignores its receiver, a value receiver, a generic receiver and a receiver read
 through a selector stay outside this rule.
 
+Every constructor reads the types the checker recovered, and a redeclared name
+still leaves go/types holding a usable one, so an identity test alone cannot
+tell two recoveries of one faulty declaration apart. A constructor therefore
+stays `unknown` when the broken-name index reaches a name it reads: a name the
+declaration spells anywhere — a parameter, a result, or the literal's own
+spelling — or a name behind one of the constructed struct's fields, which a
+field's faulty name does not mark broken. A true alias is the same type, so a
+clean package spells one freely and keeps its bound, and a sound constructor
+beside a faulty name keeps the proof it already carries rather than inheriting a
+veto over the package. The address, the by-value and the
+[nil-guarded](#nil-guarded-constructors) constructors all refuse the same names,
+and a refused constructor claims no bound of its own; a return inside it may
+still carry a bound an independent local rule proves.
+
 ### Constructors with empty map fields
 
 Save this as `examples.go` and run `gobigo explain examples.go`.
@@ -1751,10 +1765,8 @@ defined named slice type does not. Conversions, boxing values, calls and
 values the rule cannot charge stay outside it, and an array field stays
 outside the rule as it always has.
 
-A proof that admits an empty slice also stays unknown when the destination,
-the literal or any type name the declaration spells — a rejected result
-alias above all — reads a name the checker rejected. go/types keeps a usable
-type for such a name, so the identity test alone cannot tell two recoveries
-of one faulty declaration apart. The [address](#constructing-one-struct-value)
-and [guarded](#nil-guarded-constructors) constructors admit no empty slice
-literal, so they keep their own boundaries.
+A proof that admits an empty slice stays subject to the [refusal of a name
+the checker rejected](#constructing-one-struct-value) that every constructor
+carries, which the destination, the literal and the result type all read.
+The [address](#constructing-one-struct-value) and [guarded](#nil-guarded-constructors)
+constructors admit no empty slice literal, so they keep their own boundaries.

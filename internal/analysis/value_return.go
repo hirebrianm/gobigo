@@ -86,7 +86,7 @@ func (a *analyzer) composeValueReturn(declaration *ast.FuncDecl) (classification
 	// function form allows; the nil-guarded constructor keeps them out.
 	// Everything the constructor rule refuses falls through to the address
 	// branch unchanged.
-	if positional, emptyMaps, ok := a.structConstructorProofFor(function, closing, true); ok {
+	if positional, emptyMaps, ok := a.structConstructorProofFor(declaration, function, closing, true); ok {
 		declarationReason, returnReason := structConstructorReasons(positional)
 		method := function.Signature().Recv() != nil
 		a.statements[closing] = structConstructorCost(positional, method, emptyMaps, returnReason)

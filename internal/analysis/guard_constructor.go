@@ -57,7 +57,7 @@ func (a *analyzer) composeGuardConstructor(declaration *ast.FuncDecl) (classific
 	if !ok || len(closing.Results) != 1 {
 		return classification{}, false
 	}
-	if _, ok := a.structConstructorProof(function, closing); !ok {
+	if _, ok := a.structConstructorProof(declaration, function, closing); !ok {
 		return classification{}, false
 	}
 	return guardConstructorCost(), true
