@@ -19,63 +19,101 @@ import (
 // constant index on one graph keyed by the checker's own objects, so no
 // diagnostic prose and no name spelling takes part.
 //
-// Each table row states one shape: the declarations that must refuse, the
-// refusal reason each names when the reason is specific, and the healthy
-// declarations that keep the bound they carry. The paired control rows remove
-// only the duplicate declaration and keep every proof, which is what shows the
-// refusals are the declaration's fault and not the shape.
-func TestBrokenDependencyClosureDeclines(t *testing.T) {
-	for _, testCase := range []struct {
-		label    string
-		decls    []string
-		illTyped bool
-		unknown  []struct {
-			name   string
-			reason string
+// Each row states one shape once: the declarations the fixture holds — a faulty
+// row carries its duplicate last — the refusals the faulty fixture names and the
+// healthy declarations beside them. Every row also reads its control — the same
+// source minus just that last declaration — which must type check cleanly and keep
+// every proof, the for-loop the faulty fixture withholds included.
+type closureCase struct {
+	name string
+	// decls holds the declarations the fixture states, a faulty row carrying the
+	// duplicate last so the control drops exactly it.
+	decls []string
+	// faulty marks the rows whose last declaration the checker rejects.
+	faulty bool
+	// refuse names the declarations the faulty fixture withholds, each with the
+	// reason it states when the reason is specific.
+	refuse []closureRefusal
+	// keep names the healthy declarations beside the refusals.
+	keep []string
+	// loops anchors the for statements the fixture states, each stated as unknown
+	// by the faulty fixture and established by its control.
+	loops []string
+}
+
+// closureRefusal is one declaration a fixture refuses and the reason it names when
+// the reason is specific. An empty reason accepts the refusal whatever it names.
+type closureRefusal struct{ name, reason string }
+
+// checkClosure asserts the refusals and the healthy declarations one report states.
+func checkClosure(t *testing.T, report analysis.Report, scope string, refuse []closureRefusal, keep []string) {
+	t.Helper()
+	for _, refusal := range refuse {
+		result := declarationOf(t, report, refusal.name)
+		if got := describeBound(result); got != boundUnknown {
+			t.Errorf("%s: %s reports %s, want %s\n  reason: %s", scope, refusal.name, got, boundUnknown, result.Reason)
+			continue
 		}
-		keep []string
-	}{
+		if refusal.reason != "" && !strings.Contains(result.Reason, refusal.reason) {
+			t.Errorf("%s: %s does not refuse the broken dependency: %s", scope, refusal.name, result.Reason)
+		}
+	}
+	for _, name := range keep {
+		result := declarationOf(t, report, name)
+		if got := describeBound(result); got != establishedBound {
+			t.Errorf("%s: %s reports %s, want %s\n  reason: %s", scope, name, got, establishedBound, result.Reason)
+		}
+	}
+}
+
+// checkLoop asserts one for-loop target of a fixture against the bound the fixture
+// or its control must state.
+func checkLoop(t *testing.T, report analysis.Report, src, anchor, want string) {
+	t.Helper()
+	result := wantResult(t, report, src, analysis.TargetStatement, anchor)
+	if got := describeBound(result); got != want {
+		t.Errorf("%s reports %s, want %s\n  reason: %s", anchor, got, want, result.Reason)
+	}
+}
+
+func TestBrokenDependencyClosureDeclines(t *testing.T) {
+	for _, testCase := range []closureCase{
 		{
-			label: "a constant over the rejected alias and every derivation of it",
+			name: "a constant over the rejected alias and every derivation of it",
 			decls: []string{
 				"type A = int",
-				"type A = string",
 				"type B = A",
 				"const K = B(3)",
 				"const J = K + 1",
 				"func Read() int { return J }",
 				"func Total() int { t := 0; for i := 0; i < J; i++ { t++ }; return t }",
 				"func Good() int { return 1 }",
+				"type A = string",
 			},
-			illTyped: true,
-			unknown: []struct {
-				name   string
-				reason string
-			}{
+			faulty: true,
+			refuse: []closureRefusal{
 				{"Read", "rests on a name the type checker rejected"},
 				{"Total", ""},
 			},
-			keep: []string{"Good"},
+			keep:  []string{"Good"},
+			loops: []string{"for i := 0;"},
 		},
 		{
 			// The leaf body is classified while the leaf index is built, so it
 			// reads the same closed index the proofs below do; the closure must
 			// close first or the leaf would be indexed as eligible off a
 			// recovered value the source does not fix.
-			label: "a leaf body that reads a type-linked constant is not a leaf",
+			name: "a leaf body that reads a type-linked constant is not a leaf",
 			decls: []string{
 				"type A = int",
-				"type A = string",
 				"const K = A(3)",
 				"func Read() int { return K }",
 				"func Forward() int { return Read() }",
 				"func Good() int { return 1 }",
+				"type A = string",
 			},
-			illTyped: true,
-			unknown: []struct {
-				name   string
-				reason string
-			}{
+			faulty: true,
+			refuse: []closureRefusal{
 				{"Read", "rests on a name the type checker rejected"},
 				{"Forward", "not a scalar leaf"},
 			},
@@ -85,10 +123,9 @@ func TestBrokenDependencyClosureDeclines(t *testing.T) {
 			// The three shapes a constant states a type over: an explicit type,
 			// an implicit repetition that inherits one, and a nested type
 			// expression inside the value.
-			label: "an explicit type, an implicit repetition and a nested type expression",
+			name: "an explicit type, an implicit repetition and a nested type expression",
 			decls: []string{
 				"type A = int",
-				"type A = string",
 				"const K A = 3",
 				"const (\n\tL A = 4\n\tM\n)",
 				"const N = len([3]A{})",
@@ -97,184 +134,126 @@ func TestBrokenDependencyClosureDeclines(t *testing.T) {
 				"func ViaRepeated() int { return M }",
 				"func ViaNested() int { return N }",
 				"func ViaClean() int { return Clean }",
+				"type A = string",
 			},
-			illTyped: true,
-			unknown: []struct {
-				name   string
-				reason string
-			}{
-				{"ViaExplicit", ""},
-				{"ViaRepeated", ""},
-				{"ViaNested", ""},
-			},
-			keep: []string{"ViaClean"},
+			faulty: true,
+			refuse: []closureRefusal{{"ViaExplicit", ""}, {"ViaRepeated", ""}, {"ViaNested", ""}},
+			keep:   []string{"ViaClean"},
 		},
 		{
 			// The closure reads the declaration graph and never the source
 			// order, so a constant declared before the names it reads refuses
 			// the same way.
-			label: "a constant declared before the names it reads",
+			name: "a constant declared before the names it reads",
 			decls: []string{
 				"const J = K + 1",
 				"const K = A(3)",
 				"type A = int",
-				"type A = string",
 				"func ViaDerived() int { return J }",
 				"func ViaDirect() int { return K }",
 				"func Good() int { return 1 }",
+				"type A = string",
 			},
-			illTyped: true,
-			unknown: []struct {
-				name   string
-				reason string
-			}{
-				{"ViaDerived", ""},
-				{"ViaDirect", ""},
-			},
-			keep: []string{"Good"},
+			faulty: true,
+			refuse: []closureRefusal{{"ViaDerived", ""}, {"ViaDirect", ""}},
+			keep:   []string{"Good"},
 		},
 		{
 			// The reverse link: a constant the checker rejects, a type that
 			// declares itself over that constant, and a constant whose value
 			// reads the type.
-			label: "a rejected constant, a type over it and a constant over the type",
+			name: "a rejected constant, a type over it and a constant over the type",
 			decls: []string{
 				"const Bad = 3",
-				"const Bad = 2",
 				"type Arr = [Bad]int",
 				"const K = len(Arr{})",
 				"func Read() int { return K }",
 				"func Total() int { t := 0; for i := 0; i < K; i++ { t++ }; return t }",
 				"func Good() int { return 1 }",
+				"const Bad = 2",
 			},
-			illTyped: true,
-			unknown: []struct {
-				name   string
-				reason string
-			}{
+			faulty: true,
+			refuse: []closureRefusal{
 				{"Read", "rests on a name the type checker rejected"},
 				{"Total", ""},
 			},
-			keep: []string{"Good"},
+			keep:  []string{"Good"},
+			loops: []string{"for i := 0;"},
 		},
 		{
 			// A chain that alternates between the two indexes settles the same
 			// way: the worklist visits each object once and a cyclic
 			// declaration cannot loop.
-			label: "a chain that alternates between the two indexes",
+			name: "a chain that alternates between the two indexes",
 			decls: []string{
 				"type A = int",
-				"type A = string",
 				"const K = A(3)",
 				"type Arr = [K]int",
 				"const N = len(Arr{})",
 				"func Read() int { return N }",
 				"func Good() int { return 1 }",
+				"type A = string",
 			},
-			illTyped: true,
-			unknown: []struct {
-				name   string
-				reason string
-			}{
-				{"Read", "rests on a name the type checker rejected"},
-			},
-			keep: []string{"Good"},
+			faulty: true,
+			refuse: []closureRefusal{{"Read", "rests on a name the type checker rejected"}},
+			keep:   []string{"Good"},
 		},
 		{
 			// The closure walks the declarations a function body states, not
 			// only the top-level ones: a local constant derived from a rejected
 			// constant and a local constant typed over the rejected name both
 			// state no count, and the returns that read them lose the bound.
-			label: "local constants derived from or typed over the rejected declarations",
+			name: "local constants derived from or typed over the rejected declarations",
 			decls: []string{
 				"type A = int",
-				"type A = string",
 				"const K = A(4)",
 				"func Local() int { const N = K + 1; return N }",
 				"func Loc() int { const T A = 3; return T }",
 				"func Read() int { return K }",
 				"func Good() int { return 1 }",
+				"type A = string",
 			},
-			illTyped: true,
-			unknown: []struct {
-				name   string
-				reason string
-			}{
-				{"Local", ""},
-				{"Loc", ""},
-				{"Read", "rests on a name the type checker rejected"},
-			},
+			faulty: true,
+			refuse: []closureRefusal{{"Local", ""}, {"Loc", ""},
+				{"Read", "rests on a name the type checker rejected"}},
 			keep: []string{"Good"},
 		},
 		{
 			// A local type alias over the rejected name carries the same edges
 			// as a top-level one, and the local constant that reads the alias
 			// states no count.
-			label: "a local type alias over the rejected name read by a local constant",
+			name: "a local type alias over the rejected name read by a local constant",
 			decls: []string{
 				"type A = int",
+				"func Alias() int { type T = A; const K = T(3); return K }",
+				"func Good() int { return 1 }",
 				"type A = string",
-				"func Alias() int { type T = A; const K = T(3); return K }",
-				"func Good() int { return 1 }",
 			},
-			illTyped: true,
-			unknown: []struct {
-				name   string
-				reason string
-			}{
-				{"Alias", ""},
-			},
-			keep: []string{"Good"},
-		},
-		{
-			// The paired control: the same local shapes with only one valid
-			// declaration of the alias keep every proof.
-			label: "the local shapes without the duplicate keep every proof",
-			decls: []string{
-				"type A = int",
-				"const K = A(4)",
-				"func Local() int { const N = K + 1; return N }",
-				"func Loc() int { const T A = 3; return T }",
-				"func Read() int { return K }",
-				"func Good() int { return 1 }",
-			},
-			keep: []string{"Local", "Loc", "Read", "Good"},
-		},
-		{
-			label: "the local alias without the duplicate keeps its proof",
-			decls: []string{
-				"type A = int",
-				"func Alias() int { type T = A; const K = T(3); return K }",
-				"func Good() int { return 1 }",
-			},
-			keep: []string{"Alias", "Good"},
+			faulty: true,
+			refuse: []closureRefusal{{"Alias", ""}},
+			keep:   []string{"Good"},
 		},
 		{
 			// The indexes are keyed by the checker's own object, never by
 			// spelling, so a clean local that happens to share a name with a
 			// faulty one stays usable beside the refusal it spells.
-			label: "a local constant that spells the rejected name is a different object",
+			name: "a local constant that spells the rejected name is a different object",
 			decls: []string{
 				"type A = int",
-				"type A = string",
 				"const K = A(3)",
 				"func Shadow() int {\n\tconst A = 4\n\treturn A\n}",
 				"func Read() int { return K }",
+				"type A = string",
 			},
-			illTyped: true,
-			unknown: []struct {
-				name   string
-				reason string
-			}{
-				{"Read", "rests on a name the type checker rejected"},
-			},
-			keep: []string{"Shadow"},
+			faulty: true,
+			refuse: []closureRefusal{{"Read", "rests on a name the type checker rejected"}},
+			keep:   []string{"Shadow"},
 		},
 		{
-			// The negative control: with one valid declaration of every name,
-			// the same shapes all keep the bounds they carry. The closure
-			// withholds nothing where no diagnostic reaches a declaration.
-			label: "one valid declaration of every name keeps every proof",
+			// The shapes beside each other with no faulty declaration at all:
+			// the closure withholds nothing where no diagnostic reaches a
+			// declaration.
+			name: "one valid declaration of every name keeps every proof",
 			decls: []string{
 				"type A = int",
 				"type B = A",
@@ -288,81 +267,135 @@ func TestBrokenDependencyClosureDeclines(t *testing.T) {
 				"func Typed() int { return M }",
 				"func Nested() int { return N }",
 			},
-			keep: []string{"Read", "Total", "Forward", "Typed", "Nested"},
+			keep:  []string{"Read", "Total", "Forward", "Typed", "Nested"},
+			loops: []string{"for i := 0;"},
 		},
 	} {
-		t.Run(testCase.label, func(t *testing.T) {
+		t.Run(testCase.name, func(t *testing.T) {
 			src := decl(testCase.decls...)
+			if testCase.faulty {
+				report, _ := analyzeSource(t, src)
+				if !report.IllTyped {
+					t.Fatalf("the fixture should be ill typed: %v", report.TypeErrors)
+				}
+				checkClosure(t, report, "the fixture", testCase.refuse, testCase.keep)
+				for _, anchor := range testCase.loops {
+					checkLoop(t, report, src, anchor, boundUnknown)
+				}
+			}
+			// The control is the same source minus just the duplicate declaration,
+			// so every refusal and every withheld loop is the declaration's.
+			control := testCase.decls
+			if testCase.faulty {
+				control = control[:len(control)-1]
+			}
+			src = decl(control...)
 			report, _ := analyzeSource(t, src)
-			if report.IllTyped != testCase.illTyped {
-				t.Fatalf("the fixture should be ill typed: %v", report.TypeErrors)
+			if report.IllTyped {
+				t.Errorf("the control should type check cleanly: %v", report.TypeErrors)
 			}
-			for _, want := range testCase.unknown {
-				result := declarationOf(t, report, want.name)
-				if got := describeBound(result); got != boundUnknown {
-					t.Errorf("%s reports %s, want %s\n  reason: %s", want.name, got, boundUnknown, result.Reason)
-					continue
-				}
-				if want.reason != "" && !strings.Contains(result.Reason, want.reason) {
-					t.Errorf("%s does not refuse the broken dependency: %s", want.name, result.Reason)
-				}
+			healthy := slices.Clone(testCase.keep)
+			for _, refusal := range testCase.refuse {
+				healthy = append(healthy, refusal.name)
 			}
-			for _, name := range testCase.keep {
-				result := declarationOf(t, report, name)
-				if got := describeBound(result); got != establishedBound {
-					t.Errorf("%s reports %s, want %s\n  reason: %s", name, got, establishedBound, result.Reason)
-				}
+			checkClosure(t, report, "the control", nil, healthy)
+			for _, anchor := range testCase.loops {
+				checkLoop(t, report, src, anchor, establishedBound)
 			}
 		})
 	}
 }
 
+// brokenDependencyCalls are the callers the selection reads: two functions the
+// broken dependency reaches, one it does not.
+const brokenDependencyCalls = "func Read() int { return J }\n" +
+	"func Total() int { t := 0; for i := 0; i < J; i++ { t++ }; return t }\n" +
+	"func Good() int { return 1 }"
+
+// brokenDependencySelection is the three-file selection the shared closure exists
+// for: the rejected alias and the type over it, the constants derived from them,
+// and the callers that read the constants. The faulty duplicate sits in the types
+// file, which the selection names a_types.go — before the constants and the
+// callers that read it — or z_types.go, which the checker sorts after them; the
+// control drops just that declaration.
+func brokenDependencySelection(typesPath string, duplicate bool) []source.Snapshot {
+	types := "type A = int"
+	if duplicate {
+		types += "\ntype A = string"
+	}
+	return []source.Snapshot{
+		packageInput(typesPath, types+"\ntype B = A"),
+		packageInput("b_consts.go", "const K = B(3)\nconst J = K + 1"),
+		packageInput("c_calls.go", brokenDependencyCalls),
+	}
+}
+
 // TestBrokenDependencyClosureAcrossFiles holds the boundary the shared indexes
-// exist for: the rejected alias, the derived constants and the reads sit in
-// three files, and the selection's closure reaches all of them in either order,
-// while the healthy read in the caller file keeps its bound.
+// exist for, in the faulty selection and in its control: the rejected alias, the
+// derived constants and the reads sit in three files, and the selection's closure
+// reaches all of them whichever file the types one carries — the checker may sort
+// it before the names it faults, as a_types.go does, or after them, as z_types.go
+// does — while the healthy read in the caller file keeps its bound.
 //
 // Reasoning: one closure is shared across the whole selection, so a constant in
 // one file inherits a fault declared in another, through a type in a third, and
 // the verdict does not depend on the file order because the closure runs before
-// any leaf, method or scan index and before any proof. The caller file owns no
-// diagnostic, so its refusals are the index's alone.
+// any leaf, method or scan index and before any proof. Only the types file owns a
+// diagnostic, so the caller's refusals are the index's alone.
 func TestBrokenDependencyClosureAcrossFiles(t *testing.T) {
-	snaps := []source.Snapshot{
-		packageInput("a_types.go", "type A = int\ntype A = string\ntype B = A"),
-		packageInput("b_consts.go", "const K = B(3)\nconst J = K + 1"),
-		packageInput("c_calls.go", "func Read() int { return J }\n"+
-			"func Total() int { t := 0; for i := 0; i < J; i++ { t++ }; return t }\n"+
-			"func Good() int { return 1 }"),
-	}
-	files, set := syntax.DiscoverTogether(snaps)
-	group := files
-	for range 2 {
-		reports := packageReports(t, group, set)
-		byPath := map[string]analysis.Report{}
-		for _, report := range reports {
-			byPath[report.Path] = report
-		}
-		// The rejected alias is declared in the types file, so only that file
-		// owns a diagnostic; the constants and the caller own none.
-		if !byPath["/fixtures/a_types.go"].IllTyped {
-			t.Errorf("the types file owns no declaration diagnostic: %v", byPath["/fixtures/a_types.go"].TypeErrors)
-		}
-		caller := byPath["/fixtures/c_calls.go"]
-		if caller.IllTyped {
-			t.Errorf("the caller file owns a diagnostic it does not carry: %v", caller.TypeErrors)
-		}
-		for _, name := range []string{"Read", "Total"} {
-			if got := describeBound(declarationOf(t, caller, name)); got != boundUnknown {
-				t.Errorf("%s: %s reports %s, want %s", caller.Path, name, got, boundUnknown)
+	for _, typesPath := range []string{"a_types.go", "z_types.go"} {
+		for _, duplicate := range []bool{true, false} {
+			snaps := brokenDependencySelection(typesPath, duplicate)
+			files, set := syntax.DiscoverTogether(snaps)
+			reports := packageReports(t, files, set)
+			byPath := map[string]analysis.Report{}
+			for _, report := range reports {
+				byPath[report.Path] = report
 			}
+			paths := []string{
+				"/fixtures/" + typesPath,
+				"/fixtures/b_consts.go",
+				"/fixtures/c_calls.go",
+			}
+			for _, path := range paths {
+				if _, ok := byPath[path]; !ok {
+					t.Fatalf("%s, duplicate = %v: the selection produced no report for %s",
+						typesPath, duplicate, path)
+				}
+			}
+			// The rejected alias is declared in the types file, so only that file
+			// owns a diagnostic; the constants and the caller own none.
+			if got, want := byPath["/fixtures/"+typesPath].IllTyped, duplicate; got != want {
+				t.Errorf("%s, duplicate = %v: the types file owns a diagnostic = %v, want %v: %v",
+					typesPath, duplicate, got, want, byPath["/fixtures/"+typesPath].TypeErrors)
+			}
+			for _, path := range []string{"/fixtures/b_consts.go", "/fixtures/c_calls.go"} {
+				if byPath[path].IllTyped {
+					t.Errorf("%s, duplicate = %v: %s owns a diagnostic it does not carry: %v",
+						typesPath, duplicate, path, byPath[path].TypeErrors)
+				}
+			}
+			refuse := []closureRefusal{}
+			keep := []string{"Good"}
+			if duplicate {
+				refuse = []closureRefusal{{"Read", "rests on a name the type checker rejected"}, {"Total", ""}}
+			} else {
+				keep = []string{"Read", "Total", "Good"}
+			}
+			caller := byPath["/fixtures/c_calls.go"]
+			checkClosure(t, caller, caller.Path, refuse, keep)
+			checkLoop(t, caller, string(snaps[2].Data), "for i := 0;", wantLoopBound(duplicate))
 		}
-		if result := declarationOf(t, caller, "Good"); describeBound(result) != establishedBound {
-			t.Errorf("%s: Good reports %s, want %s\n  reason: %s",
-				caller.Path, describeBound(result), establishedBound, result.Reason)
-		}
-		slices.Reverse(group)
 	}
+}
+
+// wantLoopBound is the bound the caller's for-loop target states with or without
+// the duplicate declaration.
+func wantLoopBound(duplicate bool) string {
+	if duplicate {
+		return boundUnknown
+	}
+	return establishedBound
 }
 
 // TestBrokenDependencyClosureReachesLocalDeclarationsInPackage holds the local
@@ -390,16 +423,8 @@ func TestBrokenDependencyClosureReachesLocalDeclarationsInPackage(t *testing.T) 
 	if caller.IllTyped {
 		t.Errorf("the caller file owns a diagnostic it does not carry: %v", caller.TypeErrors)
 	}
-	for _, name := range []string{"Local", "Loc", "Read"} {
-		result := declarationOf(t, caller, name)
-		if got := describeBound(result); got != boundUnknown {
-			t.Errorf("%s: %s reports %s, want %s\n  reason: %s", caller.Path, name, got, boundUnknown, result.Reason)
-		}
-	}
-	if result := declarationOf(t, caller, "Good"); describeBound(result) != establishedBound {
-		t.Errorf("%s: Good reports %s, want %s\n  reason: %s",
-			caller.Path, describeBound(result), establishedBound, result.Reason)
-	}
+	checkClosure(t, caller, caller.Path,
+		[]closureRefusal{{"Local", ""}, {"Loc", ""}, {"Read", ""}}, []string{"Good"})
 }
 
 // scalarProofDeclares is the one scalar fixture the rows and the cross-file case
@@ -647,7 +672,7 @@ func TestBrokenVariableIdentityDeclinesScalarProofs(t *testing.T) {
 		label    string
 		dupVar   bool
 		dupField bool
-		unknown  []struct{ name, reason string }
+		refuse   []closureRefusal
 		keep     []string
 	}{
 		{
@@ -657,21 +682,21 @@ func TestBrokenVariableIdentityDeclinesScalarProofs(t *testing.T) {
 		{
 			label:  "a duplicate variable declaration refuses the reads, the derived returns and the increment",
 			dupVar: true,
-			unknown: []struct{ name, reason string }{{"Read", variableRefusal}, {"Cmp", variableRefusal},
+			refuse: []closureRefusal{{"Read", variableRefusal}, {"Cmp", variableRefusal},
 				{"First", variableRefusal}, {"Update", variableRefusal}},
 			keep: []string{"Other", "Local", "X", "Y"},
 		},
 		{
 			label:    "a duplicate field declines the reads of that field and leaves every proof beside it",
 			dupField: true,
-			unknown:  []struct{ name, reason string }{{"X", fieldRefusal}},
+			refuse:   []closureRefusal{{"X", fieldRefusal}},
 			keep:     []string{"Read", "Cmp", "First", "Other", "Local", "Update", "Y"},
 		},
 		{
 			label:    "the two duplicates beside each other refuse only what each reaches",
 			dupVar:   true,
 			dupField: true,
-			unknown: []struct{ name, reason string }{{"Read", variableRefusal}, {"Cmp", variableRefusal},
+			refuse: []closureRefusal{{"Read", variableRefusal}, {"Cmp", variableRefusal},
 				{"First", variableRefusal}, {"Update", variableRefusal}, {"X", fieldRefusal}},
 			keep: []string{"Other", "Local", "Y"},
 		},
@@ -694,22 +719,7 @@ func TestBrokenVariableIdentityDeclinesScalarProofs(t *testing.T) {
 			if report.IllTyped != wantIllTyped {
 				t.Fatalf("IllTyped = %v, want %v: %v", report.IllTyped, wantIllTyped, report.TypeErrors)
 			}
-			for _, refusal := range testCase.unknown {
-				result := declarationOf(t, report, refusal.name)
-				if got := describeBound(result); got != boundUnknown {
-					t.Errorf("%s reports %s, want %s\n  reason: %s", refusal.name, got, boundUnknown, result.Reason)
-					continue
-				}
-				if !strings.Contains(result.Reason, refusal.reason) {
-					t.Errorf("%s does not refuse the rejected declaration: %s", refusal.name, result.Reason)
-				}
-			}
-			for _, name := range testCase.keep {
-				result := declarationOf(t, report, name)
-				if got := describeBound(result); got != establishedBound {
-					t.Errorf("%s reports %s, want %s\n  reason: %s", name, got, establishedBound, result.Reason)
-				}
-			}
+			checkClosure(t, report, "the fixture", testCase.refuse, testCase.keep)
 			// The increment declines on its own target and names the rejected
 			// variable, while the healthy fixture and the duplicate-field fault
 			// leave it proved.
