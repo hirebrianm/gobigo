@@ -40,7 +40,10 @@ A leaf can use numeric and Boolean constants whose values the type checker
 knows. With `const limit = 10`, a helper returning `x < limit` can qualify.
 Changing the declaration to `var limit = 10` makes the helper read mutable
 package storage and leaves the call unknown. GoBigO checks what each name
-refers to, including `true` and `false`.
+refers to, including `true` and `false`. A constant the type checker rejected
+stays outside the leaf too: a name the source declares twice still leaves a
+usable value around, so a helper reading one is no leaf and its call stays
+unknown.
 
 A leaf can combine scalar comparisons with `&&`, `||` and `!`. For example,
 `return r < 32 || (r >= 127 && r <= 159)` qualifies for a rune parameter.

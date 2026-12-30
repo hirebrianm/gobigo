@@ -833,6 +833,9 @@ func (a *analyzer) classifyBinary(binary *ast.BinaryExpr) classification {
 
 // Only a literal or a name resolved to a constant qualifies. A call
 // that looks constant in isolation could resolve differently in a package.
+// A constant a checker diagnostic reached does not qualify either: a
+// duplicate declaration still leaves go/types holding a usable value for the
+// name, so the recovered value alone does not show the source fixed it.
 func (a *analyzer) fixedStringOperand(expr ast.Expr) bool {
 	switch node := expr.(type) {
 	case *ast.BasicLit:
@@ -840,7 +843,8 @@ func (a *analyzer) fixedStringOperand(expr ast.Expr) bool {
 			return false
 		}
 	case *ast.Ident:
-		if _, ok := a.evidence.object(node).(*types.Const); !ok {
+		konst, ok := a.evidence.object(node).(*types.Const)
+		if !ok || a.evidence.brokenConstants[konst] {
 			return false
 		}
 	default:
@@ -1104,9 +1108,14 @@ const capShadowAssumption = "the predeclared cap is not shadowed by a declaratio
 const mapEntryCountAssumption = "the map implementation maintains an entry count readable in constant time"
 
 // Leaf and traversal proofs need a known constant. The checker can
-// resolve a constant's type even when its value depends on an unloaded import.
+// resolve a constant's type even when its value depends on an unloaded import,
+// and it holds a usable value for a constant it rejected by name or value
+// expression, so the known value and the broken-constant index decide this
+// separately: the first asks the checker for a count, the second asks whether
+// the checker vouched for the declaration that states one.
 func (a *analyzer) knownScalarConstant(ident *ast.Ident) bool {
-	if _, ok := a.evidence.object(ident).(*types.Const); !ok {
+	konst, ok := a.evidence.object(ident).(*types.Const)
+	if !ok || a.evidence.brokenConstants[konst] {
 		return false
 	}
 	if !a.resolvedScalar(ident) {
@@ -1117,12 +1126,19 @@ func (a *analyzer) knownScalarConstant(ident *ast.Ident) bool {
 }
 
 // A resolved type is enough to charge for a scalar read. The stricter
-// operand rule above also requires a known value.
+// operand rule above also requires a known value, and a constant the
+// broken-constant index reaches refuses the read whatever its recovered value
+// looks like: a duplicate declaration still leaves one usable, so the
+// recovered value alone does not show the source fixed it.
 func (a *analyzer) classifyIdent(ident *ast.Ident) classification {
 	if !a.resolvedScalar(ident) {
 		return unknown(fmt.Sprintf("%s is not a resolved fixed-width scalar", describe(ident)))
 	}
-	if _, ok := a.evidence.object(ident).(*types.Const); ok {
+	if konst, ok := a.evidence.object(ident).(*types.Const); ok {
+		if a.evidence.brokenConstants[konst] {
+			return unknown(fmt.Sprintf("%s rests on a name the type checker rejected, so the source does not "+
+				"fix a value for it and no cost is established for reading it", describe(ident)))
+		}
 		return constant(
 			[]string{"the scalar constant requires no runtime initialization or mutable storage"},
 			"use of a scalar constant",

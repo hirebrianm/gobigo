@@ -352,6 +352,31 @@ carries stay with the call and are discharged only by an intact active directory
 never silently upgraded. Nothing here changes a storage measure, a CLI contract,
 an annotation or a callee's own bound, and no method extends the rule yet.
 
+**A correctness finding of this milestone, recorded before the fix.** At M27
+`a6d43c4` the broken-constant index was consulted only by the fixed-count
+readers and the table-read, word-transform and seeded-scan rules; the ordinary
+scalar and constant-string leaves still vouched for constants the checker
+rejected. A duplicate `table` and `off` declaration still leaves go/types
+holding a usable object and value for each name, and `check --package --json
+--max-time=constant` on a one-file synthetic package showed all eleven whole
+declarations established within. Seven rest on a rejected object: `Bad` and
+`Direct` read `table`, `Derived` the `tab2` derived from it, `Offset` indexes
+through `off`, `Fault` guards on it, `Plus` adds the `inc` derived from it, and
+`Forward` calls `Plus`. `Bad`, `Offset` and `Fault` reproduce at declaration
+level on M26 `f5a3295` too: the table-call refusal protects the new caller rule
+but not the declaration itself.
+
+The goal is that those seven report unknown or inconclusive on that fixture and
+the four healthy ones — `Good`, `Okay`, the shadowing `Shadow` and its caller
+`CallShadow` — keep the established within verdict they carry, the package
+staying inconclusive before and after the fix. The fix reuses the existing
+broken-constant index, keyed by checker object with its derivations already
+closed over, and refuses only those objects where a leaf reads a constant's
+value — the fixed string operand, the scalar constant leaf and the scalar leaf
+operand walk. No new index and no broad veto: the resolved-type versus
+known-value distinction an unloaded import needs, valid constants, aliases,
+shadowing locals and unrelated scalars all stay as they are.
+
 #### M28 — Loop bodies and collection traversals
 
 - [ ] Extend [traversal analysis](analysis/loops.md) where a missing body or loop

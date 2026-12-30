@@ -822,6 +822,10 @@ The string must already be available through a variable, a field, a string
 literal, or a named string constant, so a fixed lookup table such as
 `const digits = "0123456789"` can be indexed directly as `digits[i]`. A typed
 or defined constant such as `const table string = "abc"` works the same way.
+A named constant has to be one the checker vouches for: a name the source
+declares twice still leaves the type checker holding a usable value for it, so
+reading a duplicated table — or a scalar constant it rejects in an index or a
+guard condition — stays unknown.
 An index such as `len(s)-1` carries the [assumption on len](#reading-a-string-length).
 When GoBigO cannot bound `next()`, it also leaves `s[next()]` unknown.
 A named constant may carry a concatenated initializer, since the source still
