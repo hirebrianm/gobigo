@@ -334,6 +334,7 @@ func preparePackageFile(fset *token.FileSet, selected *packageFile, shared evide
 	selected.evidence.brokenStructs = shared.brokenStructs
 	selected.evidence.brokenTypeNames = shared.brokenTypeNames
 	selected.evidence.brokenConstants = shared.brokenConstants
+	selected.evidence.brokenVariables = shared.brokenVariables
 	selected.evidence.collectImports(selected.parsed, fset)
 	a := newAnalyzer(selected.file, selected.evidence, scalarLeaves, methods,
 		scanHelpers, literalSeeds, transforms, tables)

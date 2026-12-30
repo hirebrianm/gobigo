@@ -25,7 +25,7 @@ import (
 func indexBrokenConstants(ev *evidence, files []*ast.File, diagnostics []error) {
 	broken := map[*types.Const]bool{}
 	ev.brokenConstants = broken
-	positions := diagnosticPositions(diagnostics)
+	positions := diagnosticPositions(diagnostics, true)
 	if len(positions) == 0 {
 		// Every diagnostic is unlocated, so the file's own problem index already
 		// withholds every confident result and this index would add nothing.
@@ -38,6 +38,43 @@ func indexBrokenConstants(ev *evidence, files []*ast.File, diagnostics []error) 
 	}
 	for konst := range faultyConstants(ev, files, positions) {
 		broken[konst] = true
+	}
+}
+
+// indexBrokenVariables fills ev.brokenVariables with the variables a checker hard
+// diagnostic reaches at a declared name's own site — a name the source declares
+// twice, a package variable or a struct field alike; the broken-name closure
+// extends the map over every inferred variable declaration whose matched
+// initializer reads one. A duplicate declaration still leaves go/types holding a
+// usable object for the first declaration, so the recovered type alone does not
+// show the name named one storage: the diagnostic at the name site does. Every
+// declared name the checker holds an object for is a candidate, struct fields
+// included, so the exact object a later read, store or selection resolves to is
+// what the index decides.
+//
+// Only a hard diagnostic seeds the index: the soft unused-variable report lands
+// on a declared name too and states no identity failure. Only the name site
+// itself is consulted, so a clean declaration that shares a name, an independent
+// valid declaration elsewhere and a shadowing parameter all stay usable. An
+// erroneous check leaves the map in place, empty when no variable is faulty, so
+// the closure can extend the one map every copy of the selection holds; only a
+// clean check leaves the field nil, which is the case no diagnostic runs this
+// for.
+func indexBrokenVariables(ev *evidence, diagnostics []error) {
+	broken := map[*types.Var]bool{}
+	ev.brokenVariables = broken
+	positions := diagnosticPositions(diagnostics, false)
+	if len(positions) == 0 {
+		// Every diagnostic is unlocated or soft, so no declared name is refused
+		// and this index would add nothing.
+		return
+	}
+	for ident, object := range ev.defs {
+		variable, ok := object.(*types.Var)
+		if !ok || !diagnosticAt(positions, ident.Pos(), ident.End()) {
+			continue
+		}
+		broken[variable] = true
 	}
 }
 
@@ -158,12 +195,15 @@ func faultyConstants(ev *evidence, files []*ast.File, positions []token.Pos) map
 // ranges of two token files never overlap, so one half-open containment test needs
 // no grouping by file. A diagnostic with no locatable position belongs to no
 // declaration; the file's own problem index already refuses every confident result
-// in such a file.
-func diagnosticPositions(diagnostics []error) []token.Pos {
+// in such a file. A soft report states no defect a declaration rests on — the
+// unused-variable report above all lands on a declared name while leaving the
+// declaration sound — so a caller that seeds a broken index from a name site
+// excludes them.
+func diagnosticPositions(diagnostics []error, includeSoft bool) []token.Pos {
 	var positions []token.Pos
 	for _, err := range diagnostics {
 		var checkerErr types.Error
-		if errors.As(err, &checkerErr) && checkerErr.Pos.IsValid() {
+		if errors.As(err, &checkerErr) && checkerErr.Pos.IsValid() && (includeSoft || !checkerErr.Soft) {
 			positions = append(positions, checkerErr.Pos)
 		}
 	}

@@ -1136,9 +1136,13 @@ func (a *analyzer) knownScalarConstant(ident *ast.Ident) bool {
 // operand rule above also requires a known value, and a constant the
 // broken-constant index reaches refuses the read whatever its recovered value
 // looks like: a duplicate declaration still leaves one usable, so the
-// recovered value alone does not show the source fixed it. A variable whose own
-// type is a name the broken-name index reaches is refused the same way: the
-// recovered type alone does not show the source declared it soundly.
+// recovered value alone does not show the source fixed it. A variable the
+// broken-variable index reaches — one the source declares twice, or an inferred
+// declaration derived from a rejected name — refuses the read by the checker's
+// own object, for the recovered type does not show which storage the name
+// names. A variable whose own type is a name the broken-name index reaches is
+// refused the same way: the recovered type alone does not show the source
+// declared it soundly.
 func (a *analyzer) classifyIdent(ident *ast.Ident) classification {
 	if !a.resolvedScalar(ident) {
 		return unknown(fmt.Sprintf("%s is not a resolved fixed-width scalar", describe(ident)))
@@ -1152,6 +1156,10 @@ func (a *analyzer) classifyIdent(ident *ast.Ident) classification {
 			[]string{"the scalar constant requires no runtime initialization or mutable storage"},
 			"use of a scalar constant",
 		)
+	}
+	if variable, ok := a.evidence.object(ident).(*types.Var); ok && a.evidence.brokenVariables[variable] {
+		return unknown(fmt.Sprintf("%s names a variable the type checker rejected or one that "+
+			"depends on a rejected declaration, so no cost is established for reading it", describe(ident)))
 	}
 	if a.typeRestsOnBrokenName(a.evidence.typeOf(ident)) {
 		return unknown(fmt.Sprintf("%s rests on a name the type checker rejected, so no cost is established "+
@@ -1267,6 +1275,17 @@ func (a *analyzer) classifySelector(selector *ast.SelectorExpr) classification {
 		return unknown(fmt.Sprintf("%s selects storage that is not a resolved fixed-width scalar",
 			describe(selector)))
 	}
+	// A duplicate field still leaves the selection resolving to one recovered
+	// field object, and the source declares the name twice, so no single checked
+	// field names the storage: the read, and a store through this same rule,
+	// refuses the exact field object the selection resolved. An unrelated field
+	// of the same struct is a different object and keeps its proof.
+	if selection := a.evidence.selections[selector]; selection != nil {
+		if field, ok := selection.Obj().(*types.Var); ok && a.evidence.brokenVariables[field] {
+			return unknown(fmt.Sprintf("%s selects a field the type checker rejected, so no cost is "+
+				"established for the field read", describe(selector)))
+		}
+	}
 	// The field's own type is an evidence input like the read itself: a rejected
 	// name still leaves go/types holding a usable scalar type, so the field read
 	// refuses the broken-name index the same way the identifier read does. A
@@ -1345,6 +1364,13 @@ func (a *analyzer) destination(target ast.Expr) classification {
 		variable, ok := a.evidence.object(node).(*types.Var)
 		if !ok || !isFixedWidthScalar(variable.Type()) {
 			return unknown(fmt.Sprintf("%s holds storage that is not fixed-width", describe(node)))
+		}
+		// The store writes the storage the name names, so a name the broken-variable
+		// index reaches refuses it by the checker's own object.
+		if a.evidence.brokenVariables[variable] {
+			return unknown(fmt.Sprintf("%s names a variable the type checker rejected or one that "+
+				"depends on a rejected declaration, so no cost is established for storing into it",
+				describe(node)))
 		}
 		if a.typeRestsOnBrokenName(variable.Type()) {
 			return unknown(fmt.Sprintf("%s holds storage that rests on a name the type checker rejected",

@@ -55,6 +55,19 @@ type evidence struct {
 	// so the broken-name closure extends the one map every copy of the selection
 	// holds. The readers of a count and the leaves that read one consult it.
 	brokenConstants map[*types.Const]bool
+	// brokenVariables marks the variables a checker hard diagnostic reaches at a
+	// declared name's own site — a name the source declares twice, a package
+	// variable or a struct field alike — and every inferred variable declaration
+	// whose matched initializer reads one. A duplicate declaration still leaves
+	// go/types holding a usable object for it, so the recovered type alone cannot
+	// show the declaration named one storage: the diagnostic at the name site
+	// does. One map is shared across a package selection: a reader in one file
+	// must see a faulty declaration in another, and an erroneous check leaves the
+	// map in place, empty when no variable is faulty, so the broken-name closure
+	// extends the one map every copy of the selection holds. Reads of a variable,
+	// stores into one, field reads through a selection and the variable-return
+	// proof consult it.
+	brokenVariables map[*types.Var]bool
 }
 
 // problem is one type error the checker reported, with the physical position it
@@ -138,17 +151,20 @@ func indexBrokenTypes(fset *token.FileSet, parsed *ast.File, ev evidence, index 
 
 // propagateBrokenDependencies closes the broken indexes over the declarations that
 // read a faulty one, in either direction. go/types holds a usable object for
-// `type Count Base` even when the checker rejects Base itself, and for a constant
-// whose declaration reads a rejected name, so a recovered type or count alone does
-// not show a derived declaration was sound: whatever a faulty declaration reaches
+// `type Count Base` even when the checker rejects Base itself, for a constant
+// whose declaration reads a rejected name, and for a variable whose matched
+// initializer reads one, so a recovered type, count or storage alone does not
+// show a derived declaration was sound: whatever a faulty declaration reaches
 // through the names the source reads is faulty as well. A constant states its count
 // over whatever its declaration names — an explicit type, a conversion, a nested
 // type expression — and a type declares itself over whatever its right-hand side
 // names — an array length or a type argument included — so the closure carries both
 // kinds of object on one graph and a chain that alternates between them settles the
-// same way.
+// same way. An inferred variable declaration states its width over the one value
+// its name maps to, by position, and the closure carries those objects on the
+// same graph.
 //
-// The walk reaches every type and constant declaration of the selection,
+// The walk reaches every type, constant and variable declaration of the selection,
 // including the ones a function body states, and builds the reverse edges from
 // the checker's own objects for every name a declaration reads, whatever that
 // shape is and with parentheses and aliases included, so no spelling, underlying
@@ -162,17 +178,17 @@ func indexBrokenTypes(fset *token.FileSet, parsed *ast.File, ev evidence, index 
 // loop. A struct is never marked broken because a name derived from it is
 // faulty, so a sound getter over a struct a broken chain reads keeps its proof.
 //
-// The constant index is extended in place. An erroneous check leaves the map in
-// place, empty when no constant is faulty, so every copy the selection holds
-// shares it and sees what the closure adds; a clean check leaves both indexes
-// empty and the closure builds no graph.
+// The constant and variable indexes are extended in place. An erroneous check
+// leaves the maps in place, empty when no constant or variable is faulty, so every
+// copy the selection holds shares them and sees what the closure adds; a clean
+// check leaves the indexes empty and the closure builds no graph.
 //
 // The caller must run this once every direct mark of the selection exists,
 // because the closure is only as wide as the marks it is seeded with, and before
 // any leaf, method or scan helper is indexed, because those proofs read the
 // closed indexes.
 func propagateBrokenDependencies(ev evidence, files []*ast.File) {
-	if len(ev.brokenTypeNames) == 0 && len(ev.brokenConstants) == 0 {
+	if len(ev.brokenTypeNames) == 0 && len(ev.brokenConstants) == 0 && len(ev.brokenVariables) == 0 {
 		return
 	}
 	// outputs holds each distinct declaration expression once, with every object
@@ -260,6 +276,31 @@ func propagateBrokenDependencies(ev evidence, files []*ast.File) {
 						}
 					}
 				}
+			case token.VAR:
+				// An inferred spec takes each name's width from the one value it
+				// maps to, by position, so each name reads what its own value
+				// reads. The one-value form that feeds several names — a
+				// multi-result call — feeds every name the same dependency, so
+				// none pairs to the first name alone. A spec that states its type
+				// states the width itself, independent of any value, so it links
+				// no dependency, and a list the names cannot map links no name.
+				for _, spec := range general.Specs {
+					value, ok := spec.(*ast.ValueSpec)
+					if !ok || value.Type != nil || len(value.Values) == 0 {
+						continue
+					}
+					for i, name := range value.Names {
+						variable, ok := ev.defs[name].(*types.Var)
+						if !ok {
+							continue
+						}
+						if len(value.Values) == len(value.Names) {
+							link(value.Values[i], variable, false)
+						} else if len(value.Values) == 1 {
+							link(value.Values[0], variable, false)
+						}
+					}
+				}
 			}
 			return true
 		})
@@ -270,6 +311,9 @@ func propagateBrokenDependencies(ev evidence, files []*ast.File) {
 	}
 	for konst := range ev.brokenConstants {
 		queue = append(queue, konst)
+	}
+	for variable := range ev.brokenVariables {
+		queue = append(queue, variable)
 	}
 	for len(queue) > 0 {
 		object := queue[len(queue)-1]
@@ -295,6 +339,12 @@ func propagateBrokenDependencies(ev evidence, files []*ast.File) {
 						continue
 					}
 					ev.brokenConstants[dependent] = true
+					queue = append(queue, dependent)
+				case *types.Var:
+					if ev.brokenVariables[dependent] {
+						continue
+					}
+					ev.brokenVariables[dependent] = true
 					queue = append(queue, dependent)
 				}
 			}
@@ -336,12 +386,13 @@ func typeObjectsRead(ev evidence, expr ast.Expr) []types.Object {
 	return objects
 }
 
-// valueObjectsRead lists the objects a constant value expression reads, by the
-// object the checker's own uses resolve each of them to: a constant derived from
-// another reads it, and a conversion or a nested type expression reads the type
-// names it spells. A function literal body is a scope of its own that the
-// declaration walk indexes separately, and the value it computes is not part of
-// this expression's count, so its reads are no dependency of it.
+// valueObjectsRead lists the objects a value expression reads, by the object the
+// checker's own uses resolve each of them to: a constant derived from another or a
+// variable whose matched initializer reads another reads it, and a conversion or a
+// nested type expression reads the type names it spells. A function literal body is
+// a scope of its own that the declaration walk indexes separately, and the value it
+// computes is not part of this expression's count, so its reads are no dependency
+// of it.
 func valueObjectsRead(ev evidence, expr ast.Expr) []types.Object {
 	var objects []types.Object
 	ast.Inspect(expr, func(node ast.Node) bool {
@@ -356,6 +407,8 @@ func valueObjectsRead(ev evidence, expr ast.Expr) []types.Object {
 		case *types.TypeName:
 			objects = append(objects, object)
 		case *types.Const:
+			objects = append(objects, object)
+		case *types.Var:
 			objects = append(objects, object)
 		}
 		return true
@@ -405,12 +458,12 @@ func newEvidence() evidence {
 // package result is not needed: the rules read individual expression types, not
 // the package as a whole.
 //
-// A check that reported anything also fills the evidence's broken-constant
-// index, from the same diagnostics and the same checked objects, before the
-// replay, and leaves the index in place — empty when no constant is faulty — so
-// the broken-name closure can extend the one map the selection shares. A clean
-// check reports nothing and leaves the index nil, so nothing is walked and
-// nothing is allocated for it.
+// A check that reported anything also fills the evidence's broken-constant and
+// broken-variable indexes, from the same diagnostics and the same checked
+// objects, before the replay, and leaves the indexes in place — empty when no
+// constant or variable is faulty — so the broken-name closure can extend the one
+// map the selection shares. A clean check reports nothing and leaves both indexes
+// nil, so nothing is walked and nothing is allocated for them.
 func typeCheck(fset *token.FileSet, ev *evidence, pkg string, files []*ast.File, report func(error)) {
 	info := &types.Info{
 		Types:      ev.types,
@@ -424,6 +477,7 @@ func typeCheck(fset *token.FileSet, ev *evidence, pkg string, files []*ast.File,
 	_, _ = conf.Check(pkg, fset, files, info)
 	if len(diagnostics) > 0 {
 		indexBrokenConstants(ev, files, diagnostics)
+		indexBrokenVariables(ev, diagnostics)
 	}
 	replayDiagnostics(info, files, diagnostics, report)
 }

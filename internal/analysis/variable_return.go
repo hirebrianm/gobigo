@@ -38,6 +38,11 @@ func (a *analyzer) variableReturnProof(node *syntax.Node, stmt ast.Stmt) (classi
 	if variable == nil || variable.IsField() {
 		return classification{}, false
 	}
+	// The proof reads the variable itself, so the broken-variable index decides it
+	// exactly as every read does.
+	if a.evidence.brokenVariables[variable] {
+		return classification{}, false
+	}
 	fields, ok := a.enclosingResults(stmt)
 	if !ok || fields == nil || len(fields.List) != 1 {
 		return classification{}, false

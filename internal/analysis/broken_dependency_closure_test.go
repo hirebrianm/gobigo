@@ -437,8 +437,10 @@ var scalarProofDeclares = []string{
 // scalarProofReadings is the expectation set the same fixture is read against:
 // each declaration in source order, and the reason it states when the rejected
 // name withholds its bound. An empty reason keeps the bound either way: the time
-// reads no width the name withholds, though Ignore, Store and Bump still lose the
-// leaf eligibility of a call to them and their scalar storage record.
+// reads no width the name withholds. Ignore, Store and Bump all lose the leaf
+// eligibility of a call to them, but only Ignore — a free function — carries a
+// scalar storage record to lose: the storage rules never admit a method, so
+// Store and Bump state no record even when healthy.
 var scalarProofReadings = []struct{ name, reason string }{
 	{"Field", "rests on a name the type checker rejected"},
 	{"Only", ""},
@@ -602,6 +604,247 @@ func TestRejectedLocalTypeNameDeclinesScalarEvidence(t *testing.T) {
 			}
 			if result := declarationOf(t, report, "Local"); describeBound(result) != want {
 				t.Errorf("Local reports %s, want %s\n  reason: %s", describeBound(result), want, result.Reason)
+			}
+		})
+	}
+}
+
+// variableIdentityDeclares is the M31 variable fixture the rows and the
+// cross-file case below read: a package variable, a declaration copying it, a
+// pair whose first name takes its value from it, a read of each by name, a
+// parameter shadowing the variable's name, an increment of the variable and two
+// field reads beside them.
+var variableIdentityDeclares = []string{
+	"var Global=1",
+	"var Copy=Global",
+	"var A,B=Global,2",
+	"func Read()bool{return Global==Global}",
+	"func Cmp()bool{return Copy==Copy}",
+	"func First()int{return A}",
+	"func Other()int{return B}",
+	"func Local(Global int)int{return Global}",
+	"func Update(){Global++}",
+	"type S struct{ X int; Y int }",
+	"func X(s S)int{return s.X}",
+	"func Y(s S)int{return s.Y}",
+}
+
+// TestBrokenVariableIdentityDeclinesScalarProofs holds the variable side of the
+// M31 correction: a package-level name declared twice still leaves go/types
+// holding a usable object for it, so the reads, the increment and the returns a
+// rejected variable feeds decline by the checker's own object, and a declaration
+// copied from it inherits the same fault through the closure. The shadowing
+// parameter, the independent initializer and the read of an unrelated field are
+// different objects and keep their bounds. A duplicate field faults the field
+// itself: a read of the duplicated field declines while the unrelated field
+// keeps its bound.
+func TestBrokenVariableIdentityDeclinesScalarProofs(t *testing.T) {
+	const (
+		variableRefusal = "names a variable the type checker rejected"
+		fieldRefusal    = "selects a field the type checker rejected"
+	)
+	for _, testCase := range []struct {
+		label    string
+		dupVar   bool
+		dupField bool
+		unknown  []struct{ name, reason string }
+		keep     []string
+	}{
+		{
+			label: "one valid declaration of every name keeps every proof",
+			keep:  []string{"Read", "Cmp", "First", "Other", "Local", "Update", "X", "Y"},
+		},
+		{
+			label:  "a duplicate variable declaration refuses the reads, the derived returns and the increment",
+			dupVar: true,
+			unknown: []struct{ name, reason string }{{"Read", variableRefusal}, {"Cmp", variableRefusal},
+				{"First", variableRefusal}, {"Update", variableRefusal}},
+			keep: []string{"Other", "Local", "X", "Y"},
+		},
+		{
+			label:    "a duplicate field declines the reads of that field and leaves every proof beside it",
+			dupField: true,
+			unknown:  []struct{ name, reason string }{{"X", fieldRefusal}},
+			keep:     []string{"Read", "Cmp", "First", "Other", "Local", "Update", "Y"},
+		},
+		{
+			label:    "the two duplicates beside each other refuse only what each reaches",
+			dupVar:   true,
+			dupField: true,
+			unknown: []struct{ name, reason string }{{"Read", variableRefusal}, {"Cmp", variableRefusal},
+				{"First", variableRefusal}, {"Update", variableRefusal}, {"X", fieldRefusal}},
+			keep: []string{"Other", "Local", "Y"},
+		},
+	} {
+		t.Run(testCase.label, func(t *testing.T) {
+			declares := slices.Clone(variableIdentityDeclares)
+			if testCase.dupField {
+				for i, d := range declares {
+					if d == "type S struct{ X int; Y int }" {
+						declares[i] = "type S struct{ X int; Y int; X string }"
+					}
+				}
+			}
+			if testCase.dupVar {
+				declares = append(declares, "var Global string")
+			}
+			src := decl(declares...)
+			report, _ := analyzeSource(t, src)
+			wantIllTyped := testCase.dupVar || testCase.dupField
+			if report.IllTyped != wantIllTyped {
+				t.Fatalf("IllTyped = %v, want %v: %v", report.IllTyped, wantIllTyped, report.TypeErrors)
+			}
+			for _, refusal := range testCase.unknown {
+				result := declarationOf(t, report, refusal.name)
+				if got := describeBound(result); got != boundUnknown {
+					t.Errorf("%s reports %s, want %s\n  reason: %s", refusal.name, got, boundUnknown, result.Reason)
+					continue
+				}
+				if !strings.Contains(result.Reason, refusal.reason) {
+					t.Errorf("%s does not refuse the rejected declaration: %s", refusal.name, result.Reason)
+				}
+			}
+			for _, name := range testCase.keep {
+				result := declarationOf(t, report, name)
+				if got := describeBound(result); got != establishedBound {
+					t.Errorf("%s reports %s, want %s\n  reason: %s", name, got, establishedBound, result.Reason)
+				}
+			}
+			// The increment declines on its own target and names the rejected
+			// variable, while the healthy fixture and the duplicate-field fault
+			// leave it proved.
+			increment := wantResult(t, report, src, analysis.TargetStatement, "Global++")
+			want := establishedBound
+			if testCase.dupVar {
+				want = boundUnknown
+			}
+			if got := describeBound(increment); got != want {
+				t.Errorf("Global++ reports %s, want %s\n  reason: %s", got, want, increment.Reason)
+			}
+			if want == boundUnknown && !strings.Contains(increment.Reason, variableRefusal) {
+				t.Errorf("Global++ does not name the rejected variable: %s", increment.Reason)
+			}
+		})
+	}
+}
+
+// TestBrokenVariableIdentityDeclinesAcrossFiles holds the shared-index boundary:
+// the duplicate declaration sits in x.go and every reading in m.go, so the
+// selection's index refuses the reads that depend on the name across the file
+// boundary, and the checker's "other declaration" diagnostic reaches the
+// surviving declaration's own file as well. One run states the case; the
+// selection is checked in path order.
+func TestBrokenVariableIdentityDeclinesAcrossFiles(t *testing.T) {
+	files, set := syntax.DiscoverTogether([]source.Snapshot{
+		packageInput("m.go", strings.Join(variableIdentityDeclares, "\n")),
+		packageInput("x.go", "var Global string"),
+	})
+	reports := packageReports(t, files, set)
+	byPath := map[string]analysis.Report{}
+	for _, report := range reports {
+		byPath[report.Path] = report
+	}
+	for _, path := range []string{"/fixtures/m.go", "/fixtures/x.go"} {
+		if !byPath[path].IllTyped {
+			t.Errorf("%s owns no declaration diagnostic: %v", path, byPath[path].TypeErrors)
+		}
+	}
+	m := byPath["/fixtures/m.go"]
+	for _, name := range []string{"Read", "Cmp", "First", "Update"} {
+		result := declarationOf(t, m, name)
+		if got := describeBound(result); got != boundUnknown {
+			t.Errorf("%s reports %s, want %s\n  reason: %s", name, got, boundUnknown, result.Reason)
+			continue
+		}
+		if !strings.Contains(result.Reason, "names a variable the type checker rejected") {
+			t.Errorf("%s does not refuse the rejected variable: %s", name, result.Reason)
+		}
+	}
+	for _, name := range []string{"Other", "Local", "X", "Y"} {
+		result := declarationOf(t, m, name)
+		if got := describeBound(result); got != establishedBound {
+			t.Errorf("%s reports %s, want %s\n  reason: %s", name, got, establishedBound, result.Reason)
+		}
+	}
+}
+
+// TestDuplicateFieldDeclinesReadsStoresAndGetters holds the M10 distinction of
+// the M31 correction: a duplicate field faults the field itself, never the whole
+// struct's proofs. A read, a store and a pointer-receiver getter over the
+// duplicated field decline, because the source declares that field twice and the
+// selection still resolves to one recovered field object, while the unrelated
+// field keeps its own time. The paired control removes only the duplicate and
+// keeps every proof.
+func TestDuplicateFieldDeclinesReadsStoresAndGetters(t *testing.T) {
+	const fieldRefusal = "selects a field the type checker rejected"
+	for _, testCase := range []struct {
+		label     string
+		duplicate bool
+	}{
+		{label: "the duplicated field declines its read, its store and its getter", duplicate: true},
+		{label: "the same shapes over one valid field keep every proof"},
+	} {
+		t.Run(testCase.label, func(t *testing.T) {
+			structDecl := "type S struct{ X int; Y int }"
+			if testCase.duplicate {
+				structDecl = "type S struct{ X int; X string; Y int }"
+			}
+			src := decl(structDecl,
+				"func Get(v S) int { return v.X }",
+				"func Y(v S) int { return v.Y }",
+				"func Store(v *S) { v.X = 1 }",
+				"func Save(v *S) { v.Y = 2 }",
+				"func (o *S) Getter() int { return o.X }",
+				"func (o *S) Reader() int { return o.Y }",
+			)
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped != testCase.duplicate {
+				t.Fatalf("IllTyped = %v, want %v: %v", report.IllTyped, testCase.duplicate, report.TypeErrors)
+			}
+			// The read of the duplicated field declines with the getter over it,
+			// while the unrelated field keeps its own bound either way.
+			duplicated := map[string]bool{"Get": true, "Getter": true}
+			for _, name := range []string{"Get", "Y", "Getter", "Reader"} {
+				result := declarationOf(t, report, name)
+				want := establishedBound
+				if testCase.duplicate && duplicated[name] {
+					want = boundUnknown
+				}
+				if got := describeBound(result); got != want {
+					t.Errorf("%s reports %s, want %s\n  reason: %s", name, got, want, result.Reason)
+					continue
+				}
+				if want == boundUnknown && !strings.Contains(result.Reason, fieldRefusal) {
+					t.Errorf("%s does not refuse the rejected field: %s", name, result.Reason)
+				}
+			}
+			// The store declines on its own target: the duplicated field refuses
+			// the storage the write names, and the unrelated field keeps its bound.
+			store := wantResult(t, report, src, analysis.TargetStatement, "v.X = 1")
+			save := wantResult(t, report, src, analysis.TargetStatement, "v.Y = 2")
+			wantStore := establishedBound
+			if testCase.duplicate {
+				wantStore = boundUnknown
+			}
+			if got := describeBound(store); got != wantStore {
+				t.Errorf("v.X = 1 reports %s, want %s\n  reason: %s", got, wantStore, store.Reason)
+			}
+			if wantStore == boundUnknown && !strings.Contains(store.Reason, fieldRefusal) {
+				t.Errorf("v.X = 1 does not refuse the rejected field: %s", store.Reason)
+			}
+			if got := describeBound(save); got != establishedBound {
+				t.Errorf("v.Y = 2 reports %s, want %s\n  reason: %s", got, establishedBound, save.Reason)
+			}
+			// The getter's storage record: the duplicated field declines it, and
+			// the sound struct keeps it for both getters.
+			getterSpace := declarationOf(t, report, "Getter").Space != nil
+			readerSpace := declarationOf(t, report, "Reader").Space != nil
+			if testCase.duplicate {
+				if getterSpace {
+					t.Errorf("the getter over the duplicated field states space")
+				}
+			} else if !getterSpace || !readerSpace {
+				t.Errorf("the sound getters state space = %v, %v", getterSpace, readerSpace)
 			}
 		})
 	}
