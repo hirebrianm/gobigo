@@ -179,26 +179,46 @@ checks whether an error falls within a node's half-open byte range. Unrelated
 declarations keep their results, and diagnostics retain their original order.
 If the checker cannot locate an error, GoBigO withholds bounds across the checked set.
 
-A redeclared name still leaves go/types holding a usable object for it, so a recovered type
-or count alone cannot show the declaration was sound. GoBigO marks the type specs and
-constant declarations a diagnostic reaches, then closes both indexes over every declaration
-that reads a faulty one — including the declarations a function body states — before any
-leaf, method or scan index is built, so every proof reads the closed indexes. One graph
-keyed by the checker's own objects carries both kinds of object: an edge runs from the
-object a spec reads to the object that spec declares, a constant reading its explicit type
-and value expressions — an implicit repetition inheriting the type that travels with its
-value list — and a type reading whatever its right-hand side names. Outputs group by the
-declaration expression, so an implicit repetition walks its inherited expression once, an
-expression that reads R objects and declares M of them costs R + M edges and not R × M, and
-each expression is spent once. A chain that alternates between the two kinds settles the
-same way, the worklist visits each object once and a cyclic declaration cannot loop, and a
-struct is never marked broken because a name derived from it is faulty.
+A redeclared name still leaves go/types holding a usable object for it. A recovered
+type, count or storage alone therefore cannot show the declaration was sound.
+
+GoBigO marks three sets. It marks the type specs and constant declarations a
+diagnostic reaches, and the declared variables a hard diagnostic reaches at the name's
+own site, struct fields included. The soft unused-variable report states no identity
+failure, so it marks nothing.
+
+It then closes those three sets over every declaration that reads a faulty one, in any
+file and inside any function body, before any leaf, method or scan index is built.
+Every proof reads the closed indexes, and a clean check leaves them empty.
+
+One graph carries the three kinds, keyed by the checker's own objects and never by
+spelling. An edge runs from an object a spec reads to the object that spec declares.
+The closure follows those edges and nothing else.
+
+A type reads whatever its right-hand side names. A constant states its count over its
+explicit type and value expressions, and an implicit repetition inherits the type that
+travels with its value list. An inferred variable takes its width from the one value
+its name maps to by position, and one value feeding several names gives every name the
+same dependency. A variable that states its type states its width itself and takes
+nothing from its initializer, but its own stated type still fixes its width, so a
+rejected type refuses it.
+
+The walk stops at a struct body. A field naming a faulty type marks no edge, so one
+faulty field taints no other field and the struct stays usable for the declarations
+whose proofs read sound fields of it. A problem the checker reports inside the struct
+spec still marks that struct.
+
+Outputs group by the declaration expression, so an implicit repetition walks its
+inherited expression once. An expression that reads R objects and declares M of them
+costs R + M edges and not R × M, and each expression is spent once.
+
+The worklist visits each object once, so a chain alternating between the kinds settles
+and a cyclic declaration cannot loop.
 
 When two files declare `Passes`, `go/types` may still supply a value. GoBigO rejects that
-count and any count derived from it — through a constant, a type or a chain alternating
-between the two, across files — and the indexes are keyed by the checker's object, never by
-spelling, so a separate local `Passes` keeps its own proof. A clean check leaves both
-indexes empty, and the closure builds no graph.
+count and any count derived from it, whether through a constant, a type, a variable or
+a chain alternating between the kinds, across files. A separate local `Passes` keeps its
+own proof.
 
 Before classifying callers, each file contributes [scalar leaves](analysis/functions.md#one-call-one-leaf)
 and [proven slice scans](analysis/functions.md#returning-the-result-of-a-slice-scan) to separate

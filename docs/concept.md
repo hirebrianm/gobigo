@@ -210,16 +210,16 @@ hashing assumptions the expected time requires. It leaves the implementation unc
 
 ## 7. Milestones
 
-**Completed through M30. Next is [M31](#m31--correctness-and-regression-review).**
-M30 repeated the usability review on the pinned projects and an independent sample.
-M31 remains, a correctness and regression review across the new rules. M10 at
-`e004d9b` remains the accepted engineering baseline. The [release decision](#release-decision)
-is separate. No candidate, date or version is assigned and the proposed benchmarks
-remain open.
+**Completed through M31.** M30 repeated the usability review on the pinned projects
+and an independent sample. [M31](#m31--correctness-and-regression-review) audited
+proof correctness and regressions across the new rules and landed four fixes.
+M10 at `e004d9b` remains the accepted engineering baseline. The [release
+decision](#release-decision) is separate. No candidate, date or version is assigned
+and the proposed benchmarks remain open.
 
 The table lists completed outcomes and planned work in order. The
 [historical records](#historical-milestone-records) hold the goals, measurements
-and corrections behind each M10 to M30 row.
+and corrections behind each M10 to M31 row.
 
 | Milestone | Outcome or planned work | Record |
 | --- | --- | --- |
@@ -258,7 +258,7 @@ and corrections behind each M10 to M30 row.
 | M28 | A trimming loop that drops one matching byte at a fixed end states two conditional per-invocation cases for the declaration and bounds its reslice update per execution, for three `strings` and `bytes` helpers. | [M28](#m28--loop-bodies-and-collection-traversals) |
 | M29 | A direct `fmt.Sprintf` return over one predeclared fixed-width primitive states a conditional Θ(1) for the declaration, its sole return and the call, for six named callers. | [M29](#m29--standard-library-operations) |
 | M30 | The repeated [M16 review](#m16--usability-on-real-projects) on groups 1 to 3 and group 4, with a clean-checkout rehearsal and findings for M31. | [M30](#m30--usability-on-real-projects) |
-| M31 | Review proof correctness and regressions across the new rules. | [M31](#m31--correctness-and-regression-review) |
+| M31 | An audit of proof correctness and regressions across the new rules, with four fixes and no evidence lost against M30. | [M31](#m31--correctness-and-regression-review) |
 
 The [analysis topics](analysis.md#the-supported-rules) group the supported patterns,
 among them [search](analysis/search.md), [guarded returns](analysis/branches.md) and
@@ -283,20 +283,6 @@ the affected reports, budgets and annotations against the same analyzer evidence
 following the [local quality assurance](development.md#local-quality-assurance) checks.
 Measuring two revisions is [supporting practice](development.md#reconcile-two-revisions)
 for that review rather than a milestone of its own.
-
-### Planned milestones
-
-#### M31 — Correctness and regression review
-
-- [ ] Independently review the new rules together. Trace input sizes, assumptions
-  and termination through callers, branches and loops. Reproduce any incorrect
-  bound, false budget pass or lost evidence and add a regression test for each fix.
-- [ ] Verify deterministic `gobigo.check/v1` reports, exit codes and violation
-  precedence alongside inconclusive results. Check repeated annotation refresh
-  and byte-exact removal, including CRLF input and existing user comments.
-- [ ] Repeat affected comparisons after corrections. Record the reviewed revision,
-  QA and coverage results, explained losses and unresolved blockers here. Use the
-  M30 findings and this review to recommend the next scope.
 
 ### Release decision
 
@@ -2389,6 +2375,150 @@ The M30 findings give M31 these concrete checks.
   proofs from the saved verdicts only. Attribute a difference by holding the
   binary fixed across source changes and the source fixed across analyzer
   changes.
+
+#### M31 — Correctness and regression review
+
+- [x] Independently review the new rules together. Trace input sizes, assumptions
+  and termination through callers, branches and loops. Reproduce any incorrect
+  bound, false budget pass or lost evidence and add a regression test for each fix.
+- [x] Verify deterministic `gobigo.check/v1` reports, exit codes and violation
+  precedence alongside inconclusive results. Check repeated annotation refresh
+  and byte-exact removal, including CRLF input and existing user comments.
+- [x] Repeat affected comparisons after corrections. Record the reviewed revision,
+  QA and coverage results, explained losses and unresolved blockers here. Use the
+  M30 findings and this review to recommend the next scope.
+
+The review ran against production revision `d4043d0` with the test-only commit
+`3f46a68` on top. It targeted the checklist above and set no coverage target. The
+method and the pinned corpora come from the
+[M30 record](#m30--usability-on-real-projects).
+
+**Fixes.** Four corrections landed, each with a regression test.
+
+`65f6510` closes alternating dependencies in the broken-name closure. Its fixture
+spreads the chain over three files. A types file declares `type A = int`, then a
+second `type A = string`, then `type B = A`. A constants file declares
+`const K = B(3)` and `const J = K + 1`. A caller file has `Read` returning `J`,
+`Total` looping to `J` and `Good` returning 1. At the M30 record commit `1033652`
+both `Read` and `Total` were falsely within budget, in both physical orders, the
+types file sorting before its readers as `a_types.go` or after them as
+`z_types.go`. M31 reports both inconclusive in both orders. `Good` stays within,
+and the control that drops the duplicate declaration stays within too. Both
+revisions exit 3 on the type gap, so those incorrect verdicts never became a
+global pass.
+
+`5201218` requires a unique receiver and method slot before a scalar call is
+proved, pointer and alias duplicates included. `ac3ac4d` rejects scalar widths
+resting on rejected types, including locals, a nested conversion, a leaf, `v++`
+and space. `d4043d0` withholds scalar reads and writes through exact duplicate
+variable and field identities, including inferred copies, while independent
+fields, a sibling right-hand side and shadows keep their time.
+
+**Verified probes.** The five checks the M30 record lists for M31 all repeat with
+the same results.
+
+- The package proofs of `hashLine` and `foldHash` hold. The hash pair shares one
+  traversal and sums nothing, so no count doubles.
+- `strings.trimLeftByte` states its conditional best and worst cases under an
+  unshadowed `len`. Both cases withdraw once a sibling shadows `len`. `bytes.Clone`
+  states conditional space only for the guarded fresh copy. An aliased destination
+  and a nonempty seed are unsupported.
+- The pflag formatting models hold. `%f` stays conditional and `%s` on
+  `time.Duration` stays unknown.
+- The compact owned-range diagnostics cover the expanded 2,193 positions. Preview
+  and generated bytes are byte-exact, and malformed and near-miss diagnostics are
+  unchanged. LF and CRLF refresh twice and strip exactly.
+- The `compare --protect-proven` exits and proof retention repeat.
+
+New probes prove the full slice `Sum` and direct forwarding linear in `len(a)`.
+`Id(Sum(a))` stays unknown, and mutual calls stay unknown.
+
+Halving a signed `n/2` toward a `== 0` base is logarithmic, because the value
+reaches zero in logarithmically many steps. A signed `n >> 1` is unknown, because
+it can stick at -1. The record keeps the two shapes apart. Doubling is logarithmic
+under `p <= n/2` and unknown under `p <= n`, and a `break` never proves the full
+range.
+
+A scratch that copies a fresh `m`-element buffer on each of `n` rounds states
+conditional peak additional space `Θ(1 + min(1, n)·m)` and cumulative allocation
+`Θ(n·m)`. Reusing one buffer states `Θ(1 + m)` and `Θ(m)` in the same notation.
+Retaining the buffers keeps the record unknown. A parse error or a bad skip exits
+1 with no JSON. A selection whose inputs are all excluded exits 3 from `check`, and
+a partial loop violation exits 2. No CLI contract changed.
+
+**QA and coverage.** `make qa` passed, `make build` succeeded and `make test-cover`
+reported 94.3 per cent overall and 94.6 per cent for the analysis package. The
+advisory `make complexity-check` printed `check`'s status 3, which states that no
+budget was applied and every inventoried declaration is inconclusive. It is
+neither a pass nor a violation.
+
+**Measurement.** The official `tools/measure` driver ran from the M30 record
+commit `1033652` and, against the audited M10 baseline, from `e004d9b` to `d4043d0`
+for groups 1 to 3, plus the separate M30 timing procedure on all four groups under
+Go 1.27.4 on darwin arm64 with the pinned `28de361` and recorded inputs.
+Fingerprints matched M30, each pass ran one warmup and three measured runs, the
+second pass reversed the binary order, and 192 executions were stable within each
+revision for every group and command.
+
+Groups 1 to 3 hold 3,515 declarations, 246 established, 132 conditional and 3,137
+unknown. Against M10 that is +19 established, +19 conditional, +1,269 bounded
+statements and +10 storage rows, with no evidence lost. `check` exits 2 on group
+1, with `hashLine` and `foldHash` over budget despite 1,629 inconclusive findings
+and `hashRun` unknown, and exits 3 on groups 2 and 3.
+
+Group 4 stays separate. It holds 25 established, 1 conditional and 278 unknown of
+304 declarations, and bounds 930 of 3,788 statements. That is +187 over M10 and
+5 declarations with storage, with no evidence lost. Its `check` run exits 3. Group
+4 remains the M16 and M30 purposive holdout, replayed only after the production
+fixes, never used during development, and not a fresh blind sample.
+
+The M30 `check` JSON and `explain` stdout, stderr and exit codes are byte-identical
+to M31 in every group, so those counts are M30's counts and there are no gains or
+losses against M30.
+
+The first-pass timing table follows, as M10 / M30 / M31 tuples. Each cell gives
+median wall time in milliseconds over the three timed runs and maximum child peak
+RSS in MiB across all four runs of the first pass.
+
+| Group | Command | M10 | M30 | M31 |
+| --- | --- | --- | --- | --- |
+| 1 | `check` | 118.8 / 125.78 | 119.0 / 114.75 | 121.0 / 123.67 |
+| 1 | `explain` | 201.9 / 117.55 | 217.0 / 126.83 | 211.6 / 123.30 |
+| 2 | `check` | 36.8 / 21.19 | 37.8 / 21.19 | 36.9 / 21.47 |
+| 2 | `explain` | 55.6 / 20.56 | 57.6 / 22.38 | 57.6 / 22.72 |
+| 3 | `check` | 63.5 / 36.33 | 64.7 / 38.38 | 64.8 / 38.95 |
+| 3 | `explain` | 105.0 / 36.36 | 108.5 / 38.70 | 115.9 / 38.89 |
+| 4 | `check` | 28.5 / 26.14 | 29.4 / 26.47 | 29.0 / 26.39 |
+| 4 | `explain` | 46.3 / 25.69 | 48.2 / 25.88 | 48.3 / 26.86 |
+
+The group 3 `explain` second pass recorded 109.2 ms for M30 and 108.9 ms for M31.
+The table records cost without claiming a trend.
+
+**Readiness.** No remaining blocker was observed in the audited paths, but a finite
+audit is no universal guarantee. Imports stay unloaded, one platform is measured
+and 89.2 per cent of the pinned declarations are still unknown. The recommendation
+stays focused review and advisory use. Broad release is deferred to the owner, and
+this record makes no release decision. No candidate, date or publication is
+designated.
+
+The next scope draws on groups 1 to 3 only. The M30 first-obstacle reasons were
+reconfirmed — 983 storage, 696 enclosing branch or loop and 516 `call through` —
+which are not gains. All 983 storage reasons carry further semicolon-separated
+detail, so no single blocker may be assumed and no gain is implied by the counts.
+Three items follow in priority order.
+
+1. Investigate general direct forwarding to an already bounded same-package method,
+   preserving identity, receiver, arguments, termination and assumptions. In pflag
+   the `Parsed` wrapper at `flag.go:1257` stays unknown beside the established
+   method at `:1232`. A synthetic control that replaces ONLY the method call
+   `CommandLine.Parsed()` with its body's field read `CommandLine.parsed` moves the
+   wrapper from unknown to established, which locates the cause in the call rather
+   than in the method. The `Arg` wrapper at `:825` stays unknown while its method at
+   `:816` is conditional, so that control preserves its assumptions instead.
+2. Isolate storage and branch candidates whose other costs are all proved.
+3. Keep the broad unresolved calls deferred. The 145 `VarP` first reasons lead to
+   the `VarPF` struct construction at `flag.go:852`, the `value.String()` dispatch
+   and `AddFlag`.
 
 #### M10 measurement and review record
 
