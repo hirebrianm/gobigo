@@ -435,19 +435,7 @@ func TestRenderIsDeterministicAndStatesEveryFigure(t *testing.T) {
 
 func TestRenderStatesMovementBehindEqualTotals(t *testing.T) {
 	root := captureRoot(t)
-	base := reportJSON(t, []complexityqa.Declaration{known(), unknown()}, fixtureFiles())
-	// The candidate proves the second declaration constant, and loses the proof of
-	// the first: every total is unchanged, so a report that read totals alone would
-	// call this no movement at all.
-	candidate := reportJSON(t, []complexityqa.Declaration{
-		{File: fileA, Name: "func Known", Line: 3},
-		{File: fileA, Name: "func Unknown", Line: 8, Bound: constantBound()},
-	}, fixtureFiles())
-	candidateExplain := strings.Replace(strings.Replace(realisticExplain,
-		"func Known, line 3: Θ(1)", "func Known, line 3: unknown", 1),
-		"func Unknown, line 8: unknown", "func Unknown, line 8: Θ(1)", 1)
-	writeCapture(t, root, []string{baseHash}, base, realisticExplain, "3", "0")
-	writeCapture(t, root, []string{candidateHash}, candidate, candidateExplain, "3", "0")
+	proofSwap(t, root)
 	text := render(mustReconciled(t, root))
 	if !strings.Contains(text, "| group1 | net | "+strings.Repeat("0 | ", 14)+"0 |") {
 		t.Errorf("the net row does not read as no change:\n%s", text)
@@ -499,28 +487,18 @@ func TestRenderCountsStorageTransitionsPerMeasure(t *testing.T) {
 func TestRenderStatesSimultaneousSwaps(t *testing.T) {
 	root := captureRoot(t)
 	check := reportJSON(t, []complexityqa.Declaration{known(), unknown()}, fixtureFiles())
-	candidateExplain := strings.Replace(realisticExplain,
-		"  func Known, line 3: Θ(1)\n"+
-			"    the body performs only supported constant-time operations\n"+
-			"    additional space: Θ(1) per invocation\n"+
-			"    output space: Θ(1) per invocation\n"+
-			"    space evidence:\n"+
-			"        a fixed logical call frame\n"+
-			"    statement, line 4:2: Θ(1)\n"+
-			"      return of supported scalar values\n"+
-			"  func Unknown, line 8: unknown\n"+
-			"    Unknown is not a supported constant-time function\n"+
-			"    statement, line 9:2: unknown\n",
-		"  func Known, line 3: Θ(1)\n"+
-			"    the body performs only supported constant-time operations\n"+
-			"    statement, line 4:2: unknown\n"+
-			"  func Unknown, line 8: unknown\n"+
-			"    Unknown is not a supported constant-time function\n"+
-			"    additional space: Θ(1) per invocation\n"+
-			"    output space: Θ(1) per invocation\n"+
-			"    space evidence:\n"+
-			"        a fixed logical call frame\n"+
-			"    statement, line 9:2: Θ(1)\n", 1)
+	// The block moves to the other declaration and the two statement bounds exchange.
+	const block = "    additional space: Θ(1) per invocation\n" +
+		"    output space: Θ(1) per invocation\n" +
+		"    space evidence:\n" +
+		"        a fixed logical call frame\n"
+	candidateExplain := strings.NewReplacer(
+		block, "",
+		"    statement, line 4:2: Θ(1)\n", "    statement, line 4:2: unknown\n",
+		"    Unknown is not a supported constant-time function\n",
+		"    Unknown is not a supported constant-time function\n"+block,
+		"    statement, line 9:2: unknown\n", "    statement, line 9:2: Θ(1)\n",
+	).Replace(realisticExplain)
 	if candidateExplain == realisticExplain {
 		t.Fatal("the fixture did not swap the statement bound or the storage pair")
 	}
@@ -558,23 +536,7 @@ func TestRenderStatesSimultaneousSwaps(t *testing.T) {
 // restated, so only the reported time states the movement.
 func TestRenderStatesARestatedReportedTime(t *testing.T) {
 	root := captureRoot(t)
-	conditional := func(assumption string) complexityqa.Declaration {
-		return complexityqa.Declaration{
-			File: fileA, Name: "func Known", Line: 3, Bound: conditionalBound(assumption),
-		}
-	}
-	// Both revisions render the same conditional bound and reach the same verdict;
-	// only the assumption the bound rests on is restated.
-	explain := strings.Replace(realisticExplain, "func Known, line 3: Θ(1)",
-		"func Known, line 3: Θ(1) (conditional)", 1)
-	writeCapture(t, root, []string{baseHash},
-		reportJSON(t, []complexityqa.Declaration{conditional("the caller keeps its slice"), unknown()},
-			fixtureFiles()),
-		explain, "3", "0")
-	writeCapture(t, root, []string{candidateHash},
-		reportJSON(t, []complexityqa.Declaration{conditional("the body never appends to it"), unknown()},
-			fixtureFiles()),
-		explain, "3", "0")
+	restatedTime(t, root)
 	text := render(mustReconciled(t, root))
 	for _, want := range []string{
 		"| declaration reported time | reported time changed | 1 | 1 | 1 | 3 |",

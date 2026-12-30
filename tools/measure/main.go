@@ -260,40 +260,24 @@ func load(root, hash string) ([]evidence, error) {
 	found := make([]evidence, 0, len(corpusGroups))
 	for _, group := range corpusGroups {
 		dir := filepath.Join(root, hash, group)
-		checkExit, err := readExit(filepath.Join(dir, "check.exit"))
+		check, checkExit, err := capture(dir, "check")
 		if err != nil {
 			return nil, err
 		}
-		explainExit, err := readExit(filepath.Join(dir, "explain.exit"))
+		explain, explainExit, err := capture(dir, "explain")
 		if err != nil {
 			return nil, err
 		}
-		checkStdout, err := readStream(filepath.Join(dir, "check.stdout"))
-		if err != nil {
-			return nil, err
-		}
-		checkStderr, err := readStream(filepath.Join(dir, "check.stderr"))
-		if err != nil {
-			return nil, err
-		}
-		report, err := checkreport.Decode(checkStdout)
+		report, err := checkreport.Decode([]byte(check.Stdout))
 		if err != nil {
 			return nil, fmt.Errorf("cannot read the check report: %w", err)
 		}
 		if err := validate(group, checkExit, explainExit, report); err != nil {
 			return nil, err
 		}
-		explainStdout, err := readStream(filepath.Join(dir, "explain.stdout"))
-		if err != nil {
-			return nil, err
-		}
-		explainStderr, err := readStream(filepath.Join(dir, "explain.stderr"))
-		if err != nil {
-			return nil, err
-		}
 		// The decoded report above is the only source of identity, so the explain
 		// output is read against it here and nothing is compared afterwards.
-		parsed, err := parseExplain(explainStdout, report)
+		parsed, err := parseExplain([]byte(explain.Stdout), report)
 		if err != nil {
 			return nil, err
 		}
@@ -307,35 +291,43 @@ func load(root, hash string) ([]evidence, error) {
 		}
 		found = append(found, evidence{
 			checkExit: checkExit, explainExit: explainExit,
-			check:   stream{Stdout: string(checkStdout), Stderr: string(checkStderr)},
-			explain: stream{Stdout: string(explainStdout), Stderr: string(explainStderr)},
-			report:  report, parsed: parsed,
+			check: check, explain: explain, report: report, parsed: parsed,
 		})
 	}
 	return found, nil
 }
 
-// readStream reads one captured stream.
-func readStream(path string) ([]byte, error) {
-	data, err := os.ReadFile(path) // #nosec G304 -- the capture tree is this tool's own input directory.
+// capture reads one command's two streams and its exit status from one group's
+// directory, so both commands of a group are read the same way and nothing is
+// read twice.
+func capture(dir, command string) (stream, int, error) {
+	stdout, err := readCapture(filepath.Join(dir, command+".stdout"), "a captured stream")
 	if err != nil {
-		return nil, fmt.Errorf("cannot read a captured stream: %w", err)
+		return stream{}, 0, err
 	}
-	return data, nil
+	stderr, err := readCapture(filepath.Join(dir, command+".stderr"), "a captured stream")
+	if err != nil {
+		return stream{}, 0, err
+	}
+	status, err := readCapture(filepath.Join(dir, command+".exit"), "an exit status")
+	if err != nil {
+		return stream{}, 0, err
+	}
+	text := strings.TrimSpace(string(status))
+	exit, err := strconv.Atoi(text)
+	if err != nil || exit < 0 {
+		return stream{}, 0, fmt.Errorf("%q is not an exit status", text)
+	}
+	return stream{Stdout: string(stdout), Stderr: string(stderr)}, exit, nil
 }
 
-// readExit reads one captured exit status.
-func readExit(path string) (int, error) {
+// readCapture reads one file of the capture tree.
+func readCapture(path, what string) ([]byte, error) {
 	data, err := os.ReadFile(path) // #nosec G304 -- the capture tree is this tool's own input directory.
 	if err != nil {
-		return 0, fmt.Errorf("cannot read an exit status: %w", err)
+		return nil, fmt.Errorf("cannot read %s: %w", what, err)
 	}
-	text := strings.TrimSpace(string(data))
-	status, err := strconv.Atoi(text)
-	if err != nil || status < 0 {
-		return 0, fmt.Errorf("%q is not an exit status", text)
-	}
-	return status, nil
+	return data, nil
 }
 
 // validate holds one side's evidence to the contract the measurement is made

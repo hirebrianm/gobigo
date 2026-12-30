@@ -2,6 +2,7 @@ package main
 
 import (
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -125,6 +126,25 @@ func TestParseExplainReadsMeasureShapedProseAsProse(t *testing.T) {
 	} else if !strings.Contains(err.Error(), "the analysis states no such measure") {
 		t.Errorf("parseExplain = %v, want a mention of %q", err, "the analysis states no such measure")
 	}
+	// Prose that merely opens with a storage label states no measure, so the label
+	// is compared whole and never as a prefix.
+	labelled := strings.Replace(realisticExplain,
+		"    the body performs only supported constant-time operations\n",
+		"    space evidence of the call frame is fixed\n", 1)
+	if _, err := parseExplain([]byte(labelled), decoded()); err != nil {
+		t.Errorf("parseExplain refused prose opening with a storage label: %v", err)
+	}
+}
+
+// sortedStrings returns a run's record keys in a stable order, so a failure never
+// depends on the order a map happened to be walked in.
+func sortedStrings(values map[string]record) []string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	return keys
 }
 
 func listed() []checkreport.File {
@@ -494,6 +514,33 @@ func TestParseExplainRefusesUnreadableEvidence(t *testing.T) {
 			text: strings.Replace(realisticExplain, "additional space: Θ(1) per invocation",
 				"working memory: Θ(1) per invocation", 1),
 			want: "the analysis states no such measure",
+		},
+		{
+			name: "a result header between a declaration and its storage block",
+			// A result of a target ends the storage eligibility of the declaration
+			// above it however shallowly the header is indented, so the block that
+			// follows it is credited to no declaration at all.
+			files: listed(),
+			text: strings.Replace(realisticExplain, "    additional space: Θ(1) per invocation\n",
+				"  statement, line 999:1: unknown\n    additional space: Θ(1) per invocation\n", 1),
+			want: "after the results of the body",
+		},
+		{
+			name: "a storage measure the analysis does not state, outside every section",
+			// The row stands before any package header, where no section can carry it,
+			// so a run that read sections alone would skip it and let the measure it
+			// names vanish without a word.
+			files: listed(),
+			text:  "    working memory: Θ(1) per invocation\n" + realisticExplain,
+			want:  "outside every selected section",
+		},
+		{
+			name: "a storage block outside every section",
+			// Neither row can be credited: the measure states a figure of no
+			// declaration, and the evidence row states the closure of no block.
+			files: listed(),
+			text:  "    additional space: Θ(1) per invocation\n    space evidence:\n" + realisticExplain,
+			want:  "outside every selected section",
 		},
 		{
 			name:  "storage rows with no evidence to close them",
@@ -1039,6 +1086,20 @@ func TestMovementsCountARestatedTimeUnderAStillBound(t *testing.T) {
 	}
 }
 
+// storageBlock states the working pair every storage block opens with. The parser
+// reads the pair as one unit and refuses either half alone, so a run states both
+// rows or neither, and a fixture holds one row states a block no run can produce.
+func storageBlock(bound string) map[string]string {
+	return map[string]string{additionalLabel: bound, outputLabel: bound}
+}
+
+// withOptional adds the one measure a block may hold apart from the working pair.
+func withOptional(pair map[string]string, measure, bound string) map[string]string {
+	found := maps.Clone(pair)
+	found[measure] = bound
+	return found
+}
+
 // TestMovementsKeepsAbsentStorageRowsVisible holds a storage measure the two
 // revisions do not both carry to its own row, and refuses to net a lost row
 // against a gained one.
@@ -1054,33 +1115,48 @@ func TestMovementsKeepsAbsentStorageRowsVisible(t *testing.T) {
 		wantGross gross
 	}{
 		{
-			name:      "a measure the candidate stopped stating",
-			before:    map[string]string{"additional space": "Θ(1)"},
-			after:     map[string]string{},
-			want:      map[movementKey]int{{Domain: "storage additional space", Movement: "lost"}: 1},
+			name:   "a block the candidate stopped stating",
+			before: storageBlock("Θ(1)"),
+			after:  nil,
+			want: map[movementKey]int{
+				{Domain: "storage additional space", Movement: "lost"}: 1,
+				{Domain: "storage output space", Movement: "lost"}:     1,
+			},
+			wantGross: gross{lost: 2},
+		},
+		{
+			name:   "a block only the candidate states",
+			before: nil,
+			after:  storageBlock("Θ(1)"),
+			want: map[movementKey]int{
+				{Domain: "storage additional space", Movement: "gained"}: 1,
+				{Domain: "storage output space", Movement: "gained"}:     1,
+			},
+			wantGross: gross{gained: 2},
+		},
+		{
+			name:   "the optional measure the candidate dropped",
+			before: withOptional(storageBlock("Θ(1)"), "total space", "Θ(1)"),
+			after:  storageBlock("Θ(1)"),
+			want: map[movementKey]int{
+				{Domain: "storage total space", Movement: "lost"}: 1,
+			},
 			wantGross: gross{lost: 1},
 		},
 		{
-			name:      "a measure only the candidate states",
-			before:    map[string]string{},
-			after:     map[string]string{"additional space": "Θ(1)"},
-			want:      map[movementKey]int{{Domain: "storage additional space", Movement: "gained"}: 1},
-			wantGross: gross{gained: 1},
-		},
-		{
-			name:   "the pair moves to the other measure",
-			before: map[string]string{"additional space": "Θ(1)"},
-			after:  map[string]string{"output space": "Θ(1)"},
+			name:   "the optional measure moves to another measure",
+			before: withOptional(storageBlock("Θ(1)"), "total space", "Θ(1)"),
+			after:  withOptional(storageBlock("Θ(1)"), "cumulative allocation", "Θ(1 + n)"),
 			want: map[movementKey]int{
-				{Domain: "storage additional space", Movement: "lost"}: 1,
-				{Domain: "storage output space", Movement: "gained"}:   1,
+				{Domain: "storage total space", Movement: "lost"}:             1,
+				{Domain: "storage cumulative allocation", Movement: "gained"}: 1,
 			},
 			wantGross: gross{gained: 1, lost: 1},
 		},
 		{
-			name:      "a measure neither revision carries",
-			before:    map[string]string{},
-			after:     map[string]string{},
+			name:      "a block neither revision carries",
+			before:    nil,
+			after:     nil,
 			want:      map[movementKey]int{},
 			wantGross: gross{},
 		},

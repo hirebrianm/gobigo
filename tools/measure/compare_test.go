@@ -19,6 +19,42 @@ import (
 // it and the two file lists differ.
 var contextFile = checkreport.File{Path: "/root/pkg/c.go", Selected: false}
 
+// proofSwap lays one capture where the two revisions exchange their proofs: the
+// candidate proves the declaration the base did not, and loses the proof of the
+// other, so every total stands still while both directions move.
+func proofSwap(t *testing.T, root string) {
+	t.Helper()
+	base := reportJSON(t, []complexityqa.Declaration{known(), unknown()}, fixtureFiles())
+	candidate := reportJSON(t, []complexityqa.Declaration{
+		{File: fileA, Name: "func Known", Line: 3},
+		{File: fileA, Name: "func Unknown", Line: 8, Bound: constantBound()},
+	}, fixtureFiles())
+	candidateExplain := strings.Replace(strings.Replace(realisticExplain,
+		"func Known, line 3: Θ(1)", "func Known, line 3: unknown", 1),
+		"func Unknown, line 8: unknown", "func Unknown, line 8: Θ(1)", 1)
+	writeCapture(t, root, []string{baseHash}, base, realisticExplain, "3", "0")
+	writeCapture(t, root, []string{candidateHash}, candidate, candidateExplain, "3", "0")
+}
+
+// restatedTime lays one capture where both revisions render the same conditional
+// bound and reach the same verdict, and only the assumption the bound rests on is
+// restated.
+func restatedTime(t *testing.T, root string) {
+	t.Helper()
+	explain := strings.Replace(realisticExplain, "func Known, line 3: Θ(1)",
+		"func Known, line 3: Θ(1) (conditional)", 1)
+	writeCapture(t, root, []string{baseHash},
+		reportJSON(t, []complexityqa.Declaration{
+			{File: fileA, Name: "func Known", Line: 3, Bound: conditionalBound("the caller keeps its slice")},
+			unknown(),
+		}, fixtureFiles()), explain, "3", "0")
+	writeCapture(t, root, []string{candidateHash},
+		reportJSON(t, []complexityqa.Declaration{
+			{File: fileA, Name: "func Known", Line: 3, Bound: conditionalBound("the body never appends to it")},
+			unknown(),
+		}, fixtureFiles()), explain, "3", "0")
+}
+
 // measurement states one group's counted figures for one side, or the net between
 // the two sides.
 func measurement(t *testing.T, doc comparison, group, side string) measurements {
@@ -51,16 +87,7 @@ func counted(t *testing.T, rows []countRow, domain, movement string) countRow {
 // are counted beside one another.
 func TestReconciliationCountsASwapWithoutNetting(t *testing.T) {
 	root := captureRoot(t)
-	check := reportJSON(t, []complexityqa.Declaration{known(), unknown()}, fixtureFiles())
-	candidate := reportJSON(t, []complexityqa.Declaration{
-		{File: fileA, Name: "func Known", Line: 3},
-		{File: fileA, Name: "func Unknown", Line: 8, Bound: constantBound()},
-	}, fixtureFiles())
-	candidateExplain := strings.Replace(strings.Replace(realisticExplain,
-		"func Known, line 3: Θ(1)", "func Known, line 3: unknown", 1),
-		"func Unknown, line 8: unknown", "func Unknown, line 8: Θ(1)", 1)
-	writeCapture(t, root, []string{baseHash}, check, realisticExplain, "3", "0")
-	writeCapture(t, root, []string{candidateHash}, candidate, candidateExplain, "3", "0")
+	proofSwap(t, root)
 	doc := mustReconciled(t, root)
 
 	for _, group := range append(slices.Clone(corpusGroups), "all groups") {
@@ -89,21 +116,7 @@ func TestReconciliationCountsASwapWithoutNetting(t *testing.T) {
 // that stands still: only the time movement is counted.
 func TestReconciliationCountsARestatedTimeUnderAStillBound(t *testing.T) {
 	root := captureRoot(t)
-	conditional := func(assumption string) complexityqa.Declaration {
-		return complexityqa.Declaration{
-			File: fileA, Name: "func Known", Line: 3, Bound: conditionalBound(assumption),
-		}
-	}
-	explain := strings.Replace(realisticExplain, "func Known, line 3: Θ(1)",
-		"func Known, line 3: Θ(1) (conditional)", 1)
-	writeCapture(t, root, []string{baseHash},
-		reportJSON(t, []complexityqa.Declaration{conditional("the caller keeps its slice"), unknown()},
-			fixtureFiles()),
-		explain, "3", "0")
-	writeCapture(t, root, []string{candidateHash},
-		reportJSON(t, []complexityqa.Declaration{conditional("the body never appends to it"), unknown()},
-			fixtureFiles()),
-		explain, "3", "0")
+	restatedTime(t, root)
 	doc := mustReconciled(t, root)
 
 	row := counted(t, doc.movements, "declaration reported time", "reported time changed")
