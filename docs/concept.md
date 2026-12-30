@@ -210,16 +210,16 @@ hashing assumptions the expected time requires. It leaves the implementation unc
 
 ## 7. Milestones
 
-**Completed through M29. Next is [M30](#m30--usability-on-real-projects).**
-M30 and M31 remain, and both are review milestones: a repeated usability review on
-the pinned projects and an independent sample, then a correctness and regression
-review across the new rules. M10 at `e004d9b` remains the accepted engineering
-baseline. The [release decision](#release-decision) is separate. No candidate, date
-or version is assigned and the proposed benchmarks remain open.
+**Completed through M30. Next is [M31](#m31--correctness-and-regression-review).**
+M30 repeated the usability review on the pinned projects and an independent sample.
+M31 remains, a correctness and regression review across the new rules. M10 at
+`e004d9b` remains the accepted engineering baseline. The [release decision](#release-decision)
+is separate. No candidate, date or version is assigned and the proposed benchmarks
+remain open.
 
 The table lists completed outcomes and planned work in order. The
 [historical records](#historical-milestone-records) hold the goals, measurements
-and corrections behind each M10 to M29 row.
+and corrections behind each M10 to M30 row.
 
 | Milestone | Outcome or planned work | Record |
 | --- | --- | --- |
@@ -257,7 +257,7 @@ and corrections behind each M10 to M29 row.
 | M27 | A direct call to a constant string table read proved the four `math/bits` leading-zero wrappers whole-declaration Θ(1), and a method forwarding to a direct string conversion proved `(tomlBaseType).String` conditional Θ(1). | [M27](#m27--function-and-method-calls) |
 | M28 | A trimming loop that drops one matching byte at a fixed end states two conditional per-invocation cases for the declaration and bounds its reslice update per execution, for three `strings` and `bytes` helpers. | [M28](#m28--loop-bodies-and-collection-traversals) |
 | M29 | A direct `fmt.Sprintf` return over one predeclared fixed-width primitive states a conditional Θ(1) for the declaration, its sole return and the call, for six named callers. | [M29](#m29--standard-library-operations) |
-| M30 | Repeat the usability review on the pinned projects and an independent sample. | [M30](#m30--usability-on-real-projects) |
+| M30 | The repeated [M16 review](#m16--usability-on-real-projects) on groups 1 to 3 and group 4, with a clean-checkout rehearsal and findings for M31. | [M30](#m30--usability-on-real-projects) |
 | M31 | Review proof correctness and regressions across the new rules. | [M31](#m31--correctness-and-regression-review) |
 
 The [analysis topics](analysis.md#the-supported-rules) group the supported patterns,
@@ -285,19 +285,6 @@ Measuring two revisions is [supporting practice](development.md#reconcile-two-re
 for that review rather than a milestone of its own.
 
 ### Planned milestones
-
-#### M30 — Usability on real projects
-
-- [ ] Repeat the [M16 review](#m16--usability-on-real-projects) on groups 1 to 3
-  and report group 4 separately. If group 4 guided rule development, retain it for
-  comparison and pin a fresh independent sample. Compare declaration, statement
-  and storage evidence, runtime, peak memory, report size and repeatability.
-- [ ] From a clean checkout, explain an unfamiliar function, identify a missing
-  proof, refresh and remove annotations byte for byte, and distinguish a proved
-  regression from a lost proof with `compare --protect-proven`.
-- [ ] Record which workflows improved, where results still mislead or fall short,
-  and whether further analysis work is warranted. Identify the findings to
-  investigate in M31.
 
 #### M31 — Correctness and regression review
 
@@ -2217,6 +2204,191 @@ result costs are stated in the caller's bound. The renamed import, the shadowed
 qualifier and the arguments outside the model were checked, established and
 conditional gains are counted separately at zero and six, and no conditional model
 certified a budget pass.
+
+#### M30 — Usability on real projects
+
+- [x] Repeat the [M16 review](#m16--usability-on-real-projects) on groups 1 to 3
+  and report group 4 separately. If group 4 guided rule development, retain it for
+  comparison and pin a fresh independent sample. Compare declaration, statement
+  and storage evidence, runtime, peak memory, report size and repeatability.
+- [x] From a clean checkout, explain an unfamiliar function, identify a missing
+  proof, refresh and remove annotations byte for byte, and distinguish a proved
+  regression from a lost proof with `compare --protect-proven`.
+- [x] Record which workflows improved, where results still mislead or fall short,
+  and whether further analysis work is warranted. Identify the findings to
+  investigate in M31.
+
+**Method and inputs.** The review repeats the [M16 review](#m16--usability-on-real-projects)
+and follows [reconciling two revisions](development.md#reconcile-two-revisions). Clean
+entry `ac95423` carried the guidance atop M29 `116ebf0`, and presentation fix
+`ed49225` followed it. Offline binaries came from clean `git archive` exports at
+`e004d9b`, `116ebf0`, `ac95423` and `ed49225`, built with `go build -trimpath`
+under Go 1.27.4 on Darwin arm64. The entry and M29 binaries were byte-identical.
+Only GoBigO was built. No analyzed project was built or run, and no import was loaded.
+
+`bash tools/measure/measure.sh BASE CANDIDATE` ran on groups 1 to 3 for each pair
+of the two baselines and the two candidates, and it records no timing. The driver
+runs each revision and command twice per group and requires the two runs to agree,
+so every capture holds identical stdout, stderr and exit status. Group 1 used the
+`28de361` export with its recorded relative patterns. Groups 2 and 3 used the
+absolute paths the baseline records, from a working directory outside every target
+tree. SHA-256 fingerprints of targeted `.go` inputs were stable around the runs.
+The driver assumes historical equivalence for local groups 2 and 3 only, and this
+review assumes group 4's equivalence as well.
+
+A separate timing series repeats the final version against both baselines with the
+M16 method and includes group 4, which the driver holds out. Each group and
+command received two timing passes. Each pass ran one warmup and three timed runs
+into files, and the second pass reversed revision order. For each revision, group
+and command, all eight runs had identical stdout, stderr and exit status. The
+timed commands are `gobigo check --package --json --max-time=constant` and
+`gobigo explain --package` over each group's targets. `--package` selects a
+directory's active non-test files and checks them together, instead of judging each
+selected file alone. Group 4 showed no indication that it guided rule development
+since M16. Its initial reports were captured before any edits, and it was never
+used to tune results.
+
+**Pinned evidence.** File selection, exclusions, import counts and type-gap files
+matched the [M16 record](#m16--usability-on-real-projects). Counting follows the
+[measurement baseline](#measurement-baseline), with declarations from `check` JSON
+and statements and storage from exactly four-space `explain` headers and rows.
+
+| Group | Declarations | Established | Conditional | Unknown single | Bounded statements | Declarations with storage | Gains over M10 `e004d9b` (established, conditional, statements, storage rows) | Change vs M29 |
+| --- | ---: | ---: | ---: | ---: | --- | ---: | --- | --- |
+| 1 | 1,694 | 65 | 92 | 1,537 | 2,427 of 14,370 | 1 | +5, +1, +724, +3 | none |
+| 2 | 476 | 64 | 4 | 408 | 980 of 3,268 | 8 | +11, +0, +139, +7 | none |
+| 3 | 1,345 | 117 | 36 | 1,192 | 1,461 of 8,096 | 10 | +3, +18, +406, +0 | none |
+| 1 to 3 | 3,515 | 246 | 132 | 3,137 | 4,868 of 25,734 | 19 | +19, +19, +1,269, +10 | none |
+
+The [M29 table](#m29--standard-library-operations) applies exactly to groups 1 to 3.
+Across the pinned declarations, 7.0 per cent are established, 10.8 per cent
+established or conditional and 89.2 per cent unknown single. The cumulative
+statement gains over M10 divide into 645 established and 624 conditional statements.
+The cumulative storage gain covers four more declarations, with 4 additional, 4
+output and 2 cumulative measures. Seventeen results became newly within budget, two
+newly over it, and three new case pairs remain unknown as a single bound. No
+evidence was lost in any population against either baseline, and no group gained
+anything over M29.
+
+`check` exits 2 on group 1, reporting 63 within, 2 over and 1,629 inconclusive
+findings, and exits 3 on the other groups. M10 exits 3 everywhere. Every `explain`
+run exits 0. Final reports and exits equal entry and M29 across all four groups.
+
+**Independent group 4.** Group 4 is the M16 sample, a small purposive set on one
+platform. The initial `ac95423` run reports 25 established and 1 conditional of 304
+declarations, 8.6 per cent established or conditional, 278 unknown and 279
+inconclusive findings. The final run preserves those declaration counts, and its
+`check` report is byte-identical even to M10. Bounded statements rise from M10's
+743 to 930 of 3,788, with matched file, line and column, 186 newly established and
+1 newly conditional statement. The 5 declarations with storage keep one additional
+and one output measure each, with no cumulative measure. No evidence is lost.
+
+The initial `ac95423` first pass for group 4 records `check` at 28.9 ms, 26.09 MiB
+and 157,016 B, and `explain` at 48.1 ms, 26.38 MiB and 1,588,372 B.
+
+| Group | Command | M10 | M29 | `ed49225` | stdout bytes, M10 → M29 = final |
+| --- | --- | --- | --- | --- | --- |
+| 1 | `check` | 117.7 / 125.08 | 121.0 / 121.31 | 119.8 / 118.25 | 980075→984232 |
+| 1 | `explain` | 204.9 / 132.81 | 210.3 / 126.31 | 204.8 / 135.94 | 7263230→8001124 |
+| 2 | `check` | 36.7 / 21.31 | 37.6 / 21.42 | 36.8 / 21.70 | 237362→239874 |
+| 2 | `explain` | 57.2 / 22.61 | 57.8 / 20.55 | 56.7 / 22.70 | 1630942→1719376 |
+| 3 | `check` | 63.0 / 36.81 | 64.7 / 39.12 | 64.9 / 38.14 | 693283→729290 |
+| 3 | `explain` | 104.4 / 36.12 | 109.0 / 38.66 | 109.3 / 40.67 | 3381338→3672023 |
+| 4 | `check` | 28.1 / 26.12 | 28.5 / 26.41 | 28.7 / 26.08 | 157016→157016 |
+| 4 | `explain` | 47.6 / 25.75 | 48.7 / 25.69 | 47.8 / 26.09 | 1482654→1588372 |
+
+The table is the first pass of that final series. Each timing cell gives the median
+wall time in milliseconds of three timed runs and the maximum child peak RSS
+across all four runs, reported per child in bytes on Darwin and converted here to
+MiB. stdout bytes are counted on Darwin. The table records cost and report size
+without claiming a speed trend. The largest absolute pass-to-pass shift across
+these 24 combinations is 4.5 ms and 17.04 MiB using displayed numbers. Report size
+grows with evidence. Group 1 explain grows from 7,263,230 to 8,001,124 bytes, and
+group 4 explain grows from 1,482,654 to 1,588,372 bytes. The group 1 report size
+motivates narrowing to a single file in the rehearsal below.
+
+**Clean-checkout rehearsal.** The [report navigation query](cli.md#finding-a-declaration-in-a-large-report)
+located `hashLine` in the 134,028-line group 1 `explain` report. The follow-up
+`explain --package internal/preview/diff.go` at `28de361` shows that line 510
+forwards a descriptor and constant seed to `foldHash` at line 524. That callee makes
+one fixed-width update per byte over a finite range, with setup even when empty.
+`hashLine` and `foldHash` are both Θ(1+n), where n is `len(line)`, over a constant
+budget, and their traversal is the same, so the counts must not be added. `hashRun`
+at line 514 remains unknown, and the total over varying line lengths is unproved
+despite bounded local steps.
+
+Default `check` on `internal/preview` evaluates 100 declarations, reports type gaps
+in 7 files and finds no over-budget declaration, exiting 3. Package mode evaluates
+33 declarations, reports no type gap, finds 2 over-budget declarations and exits 2.
+Both runs used `--max-time=constant`. Default mode includes test files and judges
+each file alone. Package mode checks the directory's active non-test files
+together, and that joint view is what proves `foldHash`.
+
+In group 2, `strings.trimLeftByte` at line 1,010 states conditional best Θ(1) and
+worst Θ(1+n) under an unshadowed `len`, because one byte is removed per matching
+step, where n is `len(s)` in bytes, while its single bound remains unknown.
+`bytes.Clone` at line 1,391 has unknown time but conditional Θ(1) additional
+storage, Θ(n) output storage and conditional Θ(n) cumulative allocation counting
+the same copied bytes, where n counts the slice in bytes, under built-in behavior
+and a representable successful copy. It makes no heap claim. In group 3, the pflag
+`float32_slice.go:64` `toString` uses `%f` on a fixed primitive and remains
+inconclusive under the conditional Θ(1) formatting model, while
+`duration_slice.go:58` uses `%s` on `time.Duration` and remains unknown.
+
+Educational `annotate --dry-run` planned the change before write. Applying it,
+refreshing twice and stripping on disposable LF and CRLF copies of pinned `diff.go`
+restored comments and original bytes, and repeated refresh was identical. File mode
+leaves `hashLine` unknown. The diagnostic listing exposed a presentation defect.
+Listing 2,193 owned positions buried notices. `ed49225` emits inclusive ranges
+while preserving positions, verified by expansion, with unchanged preview and
+generated bytes and unchanged malformed or near-miss diagnostics. On the LF `diff.go`
+copy, refresh stderr fell from 326 to 97 lines and strip lines fell from 282 to 53.
+The change is scoped to the diagnostic renderer.
+
+On the same binary and same file/name fixture, declaration `Cost` changed from a
+constant return to a full slice sum. `check` moved from exit 0 to 2, plain
+`compare` and `compare --protect-proven` both exited 2, and 1 of 1 baseline proof
+was retained. Replacing it with a call to a new unproved map helper moved `check`
+from exit 0 to 3, both compares exited 3, and the protected compare marked 1 proof
+lost. On an unchanged group 1 self-comparison, plain `compare` exited 3 and
+protected exited 0 despite 1,629 incomplete findings and 2 existing violations.
+Comparing M10 with entry on unchanged group 1 reports 2 new violations. The
+compare reads saved verdicts, so attributing those violations to stronger detection
+requires holding the binary fixed across source changes and the source fixed across
+analyzer changes.
+
+**Findings and M31 scope.** The M24 first-obstacle method bins each of the 3,137
+unknowns by its first reported obstacle, so the bins are disjoint while the
+underlying causes can coexist and no gain is promised. The bins record 983
+single-name non-fixed-width storage, 696 enclosing branch or loop and 516 reasons
+beginning with `call through`, including 145 for `VarP` in group 3. Inspect
+groups 1 to 3 for cases with only one remaining blocker before choosing a rule.
+Group 4 stays independent and separately records 67 enclosing branch or loop and
+65 single-name storage. The sampled workflows show analytic gaps and
+presentation shortfalls. No false budget pass or unsafe annotation write was
+observed. The recommendation is
+focused review and advisory use, with further scoped work selected from groups 1 to
+3. No candidate is designated and the proposed reference thresholds are not adopted.
+
+The acceptance set was met.
+
+The M30 findings give M31 these concrete checks.
+
+- Verify the package proofs of `hashLine` and `foldHash` over the constant budget,
+  the absence of double counting and the absence of a false budget pass. Verify
+  that the total across varying line lengths, which includes the unknown `hashRun`,
+  remains unproved. File mode leaves `hashLine` unknown.
+- Verify the `strings.trimLeftByte` best and worst cases under shadowed and
+  unshadowed `len`, and the `bytes.Clone` conditional storage boundaries, including
+  the absence of heap claims.
+- Verify that the pflag `%f` conditional formatting model remains inconclusive and
+  that `%s` on `time.Duration` remains unknown.
+- Verify that compact owned-range diagnostics preserve positions, preview bytes,
+  generated bytes, malformed and near-miss diagnostics, and LF and CRLF round trips.
+- Verify that `compare --protect-proven` reports retained proofs against lost
+  proofs from the saved verdicts only. Attribute a difference by holding the
+  binary fixed across source changes and the source fixed across analyzer
+  changes.
 
 #### M10 measurement and review record
 
