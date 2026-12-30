@@ -210,15 +210,15 @@ hashing assumptions the expected time requires. It leaves the implementation unc
 
 ## 7. Milestones
 
-**Completed through M24. Next is [M25](#m25--branches-and-early-returns).**
-M25 to M31 focus on proving the cost of whole functions and methods and checking
+**Completed through M25. Next is [M26](#m26--initializers-and-logical-storage).**
+M26 to M31 focus on proving the cost of whole functions and methods and checking
 how useful those results are on ordinary Go projects. M10 at `e004d9b` remains the
 accepted engineering baseline. The [release decision](#release-decision) is separate.
 No candidate, date or version is assigned and the proposed benchmarks remain open.
 
 The table lists completed outcomes and planned work in order. The
 [historical records](#historical-milestone-records) hold the goals, measurements
-and corrections behind each M10 to M24 row.
+and corrections behind each M10 to M25 row.
 
 | Milestone | Outcome or planned work | Record |
 | --- | --- | --- |
@@ -251,7 +251,7 @@ and corrections behind each M10 to M24 row.
 | M22 | One-hop forwarding of a seeded byte scan proved the whole declaration of `hashLine` at Θ(1 + n). | [M22](#m22--one-hop-forwarding-of-a-seeded-byte-scan) |
 | M23 | A direct unlabeled `break` or `continue` aimed at a supported loop states Θ(1) for that transfer alone, per execution. | [M23](#m23--the-cost-of-one-control-transfer) |
 | M24 | The remaining unknown declarations grouped by first obstacle, and an inspected shortlist ranking the plausible whole-declaration gains for M25 to M29. | [M24](#m24--remaining-unknown-declarations) |
-| M25 | Combine guards, early returns and fallback paths into whole-declaration bounds. | [M25](#m25--branches-and-early-returns) |
+| M25 | A nested guard and a guard chain of scalar stores with one shared return proved `terminatorAt` and the three `math/bits` `Len` functions whole-declaration Θ(1). | [M25](#m25--branches-and-early-returns) |
 | M26 | Account for variable-size values in initializers and measure their storage separately. | [M26](#m26--initializers-and-logical-storage) |
 | M27 | Carry proved costs through more direct function and method calls. | [M27](#m27--function-and-method-calls) |
 | M28 | Combine loop-body costs with traversal bounds for collections. | [M28](#m28--loop-bodies-and-collection-traversals) |
@@ -284,66 +284,6 @@ Measuring two revisions is [supporting practice](development.md#reconcile-two-re
 for that review rather than a milestone of its own.
 
 ### Planned milestones
-
-#### M25 — Branches and early returns
-
-- [ ] Extend [guarded returns](analysis/branches.md) for a measured family where
-  individual returns already have bounds. Account for each condition, work before
-  the branch and every reachable exit, including the fallback.
-- [ ] Count whole functions and methods gaining bounds. Check a chain of guards,
-  a costlier fallback and an unresolved call on one path. Preserve independent
-  statement bounds when a path still prevents a whole-declaration result.
-
-**Starting observation at `d8ed896`, with no rule changed.** The analyzer at
-`d8ed896` is the one measured at M24 `767ce51`, so the group 1 counts below are
-read at the pinned `28de361` sources without a new run: 64 established, 91
-conditional and 1,539 unknown declarations. The first rule of this milestone
-targets the second ranked family of the [M24 shortlist](#m24--remaining-unknown-declarations):
-`terminatorAt` (`internal/annotate/place.go:730`) reports `unknown` for the whole
-declaration although every condition and every return in it already carries a
-local bound. The body is a guard returning an existing string, a second guard
-holding an inner byte test that returns once beside the unconditional return that
-follows it, and a final return of that same string, so no current rule reads the
-nested shape.
-
-The goal for the first rule is at least one additional **established** whole
-declaration Θ(1) in group 1, moving 64 to 65 or more, with every bound the
-pinned sources already carry preserved. Its input sizes are `len(data)` in bytes,
-`len(dominant)` and a fixed-width `offset`; the source fixes how many byte reads
-and comparisons the chain can make and traverses neither input, and every return
-copies one fixed-size descriptor. The proof promises no bounds safety for either
-index. Excluded from this rule: an inner mutation or a second level of nesting,
-arbitrary control flow inside a guarded body, an inner initializer or `else`
-block, and any path whose cost the rules do not already prove.
-
-**The second rule of this milestone, recorded at `1b38013` before the rule
-changed.** The same shortlist family also names `Len16`, `Len32` and `Len64`
-(`math/bits/bits.go:315`, `:324`, `:337`). All three still report `unknown` for the
-whole declaration at `d8ed896`, with the reason the analyzer gives when it does not
-recognize the enclosing branch context, although each guard condition, each store
-and the closing return already carry a local bound. Each body is one to three
-consecutive guards that shift a fixed-width parameter and store into the named
-result, then one return that reads both and converts one element of a table.
-
-The goal for the second rule is three additional **established** whole-declaration
-Θ(1) bounds in group 2, moving 55 to 58 or more, with no bound the pinned sources
-already carry lost. Its input size is the fixed-width parameter alone: the source
-fixes how many guards the chain can test and how many values each one stores, and
-the body traverses no input and reads one element of a source-fixed-size table.
-The proof promises no bounds safety for that index, no value for the shifts and
-stores, and no storage record.
-
-Termination holds because the body holds no loop, no recursion and no call the
-rules cannot bound: every path runs the guards in source order and reaches the one
-return.
-
-Excluded from the second rule: a receiver, a second parameter or result, a
-generic, variadic, unnamed or blank parameter or result name, a non-scalar type on
-either side, a guard with an initializer or an `else` block, an empty guard body,
-any statement beside a single `=`, `>>=` or `+=` store, a target that is neither of
-the two named variables, a nested statement, a statement between guards, a body
-with no guard, and any condition, store or return the rules do not already prove
-constant per evaluation.
 
 #### M26 — Initializers and logical storage
 
@@ -1761,6 +1701,101 @@ The shortlist is a bounded inspection, not a rate over the population, and it cl
    method (`type_toml.go:26`) calls `typeString` at `:25`, conditional in the run. Each
    needs its identity resolved and its condition propagated; `LeadingZeros16` (`:31`) stays
    blocked by `Len16`.
+
+#### M25 — Branches and early returns
+
+- [x] Extend [guarded returns](analysis/branches.md) for a measured family where
+  individual returns already have bounds. Account for each condition, work before
+  the branch and every reachable exit, including the fallback.
+- [x] Count whole functions and methods gaining bounds. Check a chain of guards,
+  a costlier fallback and an unresolved call on one path. Preserve independent
+  statement bounds when a path still prevents a whole-declaration result.
+
+**Starting observation at `d8ed896`, with no rule changed.** The analyzer at
+`d8ed896` is the one measured at M24 `767ce51`, so the group 1 counts below are
+read at the pinned `28de361` sources without a new run: 64 established, 91
+conditional and 1,539 unknown declarations. The first rule of this milestone
+targets the second ranked family of the [M24 shortlist](#m24--remaining-unknown-declarations):
+`terminatorAt` (`internal/annotate/place.go:730`) reports `unknown` for the whole
+declaration although every condition and every return in it already carries a
+local bound. The body is a guard returning an existing string, a second guard
+holding an inner byte test that returns once beside the unconditional return that
+follows it, and a final return of that same string, so no current rule reads the
+nested shape.
+
+The goal for the first rule is at least one additional **established** whole
+declaration Θ(1) in group 1, moving 64 to 65 or more, with every bound the
+pinned sources already carry preserved. Its input sizes are `len(data)` in bytes,
+`len(dominant)` and a fixed-width `offset`; the source fixes how many byte reads
+and comparisons the chain can make and traverses neither input, and every return
+copies one fixed-size descriptor. The proof promises no bounds safety for either
+index. Excluded from this rule: an inner mutation or a second level of nesting,
+arbitrary control flow inside a guarded body, an inner initializer or `else`
+block, and any path whose cost the rules do not already prove. The rule landed as
+[a guard holding one inner test](analysis/branches.md#a-guard-holding-one-inner-test).
+
+**The second rule of this milestone, recorded at `1b38013` before the rule
+changed.** The same shortlist family also names `Len16`, `Len32` and `Len64`
+(`math/bits/bits.go:315`, `:324`, `:337`). All three still report `unknown` for the
+whole declaration at `d8ed896`, with the reason the analyzer gives when it does not
+recognize the enclosing branch context, although each guard condition, each store
+and the closing return already carry a local bound. Each body is one to three
+consecutive guards that shift a fixed-width parameter and store into the named
+result, then one return that reads both and converts one element of a table.
+
+The goal for the second rule is three additional **established** whole-declaration
+Θ(1) bounds in group 2, moving 55 to 58 or more, with no bound the pinned sources
+already carry lost. Its input size is the fixed-width parameter alone: the source
+fixes how many guards the chain can test and how many values each one stores, and
+the body traverses no input and reads one element of a source-fixed-size table.
+The proof promises no bounds safety for that index, no value for the shifts and
+stores, and no storage record.
+
+Termination holds because the body holds no loop, no recursion and no call the
+rules cannot bound: every path runs the guards in source order and reaches the one
+return.
+
+Excluded from the second rule: a receiver, a second parameter or result, a
+generic, variadic, unnamed or blank parameter or result name, a non-scalar type on
+either side, a guard with an initializer or an `else` block, an empty guard body,
+any statement beside a single `=`, `>>=` or `+=` store, a target that is neither of
+the two named variables, a nested statement, a statement between guards, a body
+with no guard, and any condition, store or return the rules do not already prove
+constant per evaluation. The rule landed as [a guard chain that accumulates a
+scalar](analysis/branches.md#a-guard-chain-that-accumulates-a-scalar).
+
+**Measurements at `4574425`.** The runs follow the
+[reconciling two revisions](development.md#reconcile-two-revisions) method: at
+clean `4574425`, `bash tools/measure/measure.sh BASE 4574425` ran separately with
+BASE `d8ed896` (M24) and `e004d9b` (audited M10) under Go 1.27.4 on Darwin arm64,
+each command repeated identically within each revision. Groups 1 to 3 use the same
+pinned targets as M24, and the equivalence of the local group 2 and 3 sources to
+the recorded M10 sources is assumed, as at M24. Group 4 is untouched and no timing
+was rerun. `check` exits `2`/`3`/`3` — group 1 exits `2` with `foldHash` and
+`hashLine` over the constant budget, as at M24 — and every `explain` run exits `0`.
+
+| Group | Declarations | Established | Conditional | Unknown | Bounded statements | Declarations with storage | Gains over M10 `e004d9b` (established, conditional, statements, storage rows) |
+| --- | ---: | ---: | ---: | ---: | --- | ---: | --- |
+| 1 | 1,694 | 65 | 91 | 1,538 | 2,426 of 14,370 | 1 | +5, +0, +723, +3 |
+| 2 | 476 | 58 | 4 | 414 | 971 of 3,268 | 6 | +5, +0, +130, +3 |
+| 3 | 1,345 | 117 | 30 | 1,198 | 1,455 of 8,096 | 10 | +3, +12, +400, +0 |
+| All | 3,515 | 240 | 125 | 3,150 | 4,852 of 25,734 | 17 | +13, +12, +1,253, +6 |
+
+Against M24, exactly four declarations moved, each from `unknown` to an
+**established** whole-declaration Θ(1) bound and from inconclusive to within in
+the budget check: `terminatorAt` in group 1 and `Len16`, `Len32` and `Len64` in
+group 2. No statement header, storage row or exit status changed against M24, and
+group 3 was byte-identical. No group lost evidence against either baseline. Both
+goals are met: group 1 moved from 64 to 65 established whole declarations and
+group 2 from 55 to 58, with no bound lost.
+
+The CLI verification confirmed the proof boundary. The real `math/bits` `Len16`,
+`Len32` and `Len64` are established in a complete package, while `bits.go` alone
+stays `unknown` for all three because the conversion table sits in a sibling
+file. The nested-guard and shared-return examples are established; a costlier
+concatenation fallback and an unresolved call on one path stay `unknown`. A
+repeated annotation refresh changed nothing and strip restored the original bytes
+on the combined fixture.
 
 #### M10 measurement and review record
 
