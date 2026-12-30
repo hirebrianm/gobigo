@@ -297,10 +297,53 @@ func Sign(x int) int {
 ```
 
 The source fixes the maximum number of tests. Each guard must return the
-declared results immediately. No other statements can come between guards. The last return can stand
+declared results immediately, with one exception: a guard body may hold
+[a single inner test](#a-guard-holding-one-inner-test). No other statements can
+come between guards. The last return can stand
 alone or end an `else if` chain in a final `else` block. Every test and return
 must have constant cost. Assumptions from any path apply to the declaration.
 A required [nil test](#comparisons-with-nil) may appear in any guard condition.
+
+### A guard holding one inner test
+
+A guard body can hold one test of its own. The body then holds an inner `if` that
+returns once, beside the unconditional return that follows it, so the arm the
+inner test takes and the return after it are the only two exits.
+
+```go
+package demo
+
+// Terminator reports the line ending at offset, or dominant when there is none.
+func Terminator(data []byte, offset int, dominant string) string {
+    if offset <= 0 {
+        return dominant
+    }
+    if data[offset-1] == '\n' {
+        if offset >= 2 && data[offset-2] == '\r' {
+            return "\r\n"
+        }
+        return "\n"
+    }
+    return dominant
+}
+```
+
+`Terminator` takes `Θ(1)` time per call. The source fixes the three conditions the
+chain can test, and all four returns copy one fixed-size value, a string descriptor
+in every case. The proof covers the whole function, and each `if` keeps its own
+`unknown` bound in isolation. The result states no assumption and promises no
+bounds safety for either index, which the source does not establish.
+
+Both conditions and every return go through the checks a plain chain uses, so an
+assumption one condition carries reaches the declaration and a
+[required nil test](#comparisons-with-nil) may sit in either condition. The nesting
+stays one level deep, each guard may hold its own nest, and it is read in a
+guard's own body only: the inner `if` takes
+no initializer and no `else` block, its body is exactly one return, and the return
+that follows it is the body's last statement. A final `else` block keeps the single
+return it has always had to hold. A second level of nesting, a mutation, another
+statement, and a call of unknown cost on any of those paths keep the declaration
+`unknown`.
 
 ### Guarded string returns
 

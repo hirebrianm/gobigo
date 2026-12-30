@@ -294,6 +294,28 @@ for that review rather than a milestone of its own.
   a costlier fallback and an unresolved call on one path. Preserve independent
   statement bounds when a path still prevents a whole-declaration result.
 
+**Starting observation at `d8ed896`, with no rule changed.** The analyzer at
+`d8ed896` is the one measured at M24 `767ce51`, so the group 1 counts below are
+read at the pinned `28de361` sources without a new run: 64 established, 91
+conditional and 1,539 unknown declarations. The first rule of this milestone
+targets the second ranked family of the [M24 shortlist](#m24--remaining-unknown-declarations):
+`terminatorAt` (`internal/annotate/place.go:730`) reports `unknown` for the whole
+declaration although every condition and every return in it already carries a
+local bound. The body is a guard returning an existing string, a second guard
+holding an inner byte test that returns once beside the unconditional return that
+follows it, and a final return of that same string, so no current rule reads the
+nested shape.
+
+The goal for the first rule is at least one additional **established** whole
+declaration Θ(1) in group 1, moving 64 to 65 or more, with every bound the
+pinned sources already carry preserved. Its input sizes are `len(data)` in bytes,
+`len(dominant)` and a fixed-width `offset`; the source fixes how many byte reads
+and comparisons the chain can make and traverses neither input, and every return
+copies one fixed-size descriptor. The proof promises no bounds safety for either
+index. Excluded from this rule: an inner mutation or a second level of nesting,
+arbitrary control flow inside a guarded body, an inner initializer or `else`
+block, and any path whose cost the rules do not already prove.
+
 #### M26 — Initializers and logical storage
 
 - [ ] Extend [value initialization](analysis/values.md) for a measured family of

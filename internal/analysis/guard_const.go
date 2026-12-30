@@ -10,6 +10,9 @@ import (
 // The body may start with short declarations and each guard may declare
 // its own variables. A sequence of early returns may end with an
 // else-if chain. Once an else appears, no statements may follow the chain.
+// One guarded body may instead hold an inner if with no initializer and no
+// else block returning once, beside the unconditional return that follows it;
+// only that one level is read.
 // Each unnamed result must be a fixed-width scalar, a string, a slice, an
 // existing reference or a fixed-cost struct, alone or beside the other kinds.
 // A string result is the built-in string or one locally defined type whose
@@ -68,11 +71,17 @@ func (a *analyzer) composeGuard(declaration *ast.FuncDecl) (classification, bool
 			}
 			declared = true
 		}
-		guarded := guardReturn(branch.Body)
+		inner, innerReturn, guarded := nestedArm(branch.Body)
 		if guarded == nil || !proof.accept(a.classifyExpr(branch.Cond)) {
 			return classification{}, false
 		}
 		a.dischargeNilTests(&proof, branch.Cond)
+		if inner != nil {
+			guards++
+			if !a.guardInnerArm(&proof, slots, inner, innerReturn) {
+				return classification{}, false
+			}
+		}
 		if !a.guardReturnResults(&proof, slots, guarded) {
 			return classification{}, false
 		}
@@ -157,6 +166,46 @@ func guardReturn(statement ast.Stmt) *ast.ReturnStmt {
 	}
 	closing, _ := block.List[0].(*ast.ReturnStmt)
 	return closing
+}
+
+// nestedArm reports the returns one guarded body holds: the one return of a
+// plain body, or the inner guard with its own return and the unconditional
+// return that follows a nested body. A nested body that holds anything else
+// reports nothing.
+func nestedArm(block *ast.BlockStmt) (inner *ast.IfStmt, innerReturn, guarded *ast.ReturnStmt) {
+	if block == nil {
+		return nil, nil, nil
+	}
+	if ret := guardReturn(block); ret != nil {
+		return nil, nil, ret
+	}
+	if len(block.List) != 2 {
+		return nil, nil, nil
+	}
+	candidate, ok := block.List[0].(*ast.IfStmt)
+	if !ok || candidate.Init != nil || candidate.Else != nil {
+		return nil, nil, nil
+	}
+	innerReturn = guardReturn(candidate.Body)
+	if innerReturn == nil {
+		return nil, nil, nil
+	}
+	fallback, ok := block.List[1].(*ast.ReturnStmt)
+	if !ok {
+		return nil, nil, nil
+	}
+	return candidate, innerReturn, fallback
+}
+
+// guardInnerArm proves the one inner guard a guarded body may hold. Its
+// condition takes the checks an outer condition takes and leaves its assumptions
+// on the declaration proof.
+func (a *analyzer) guardInnerArm(proof *guardProof, slots []guardSlot, inner *ast.IfStmt, innerReturn *ast.ReturnStmt) bool {
+	if !isBooleanType(a.evidence.typeOf(inner.Cond)) || !proof.accept(a.classifyExpr(inner.Cond)) {
+		return false
+	}
+	a.dischargeNilTests(proof, inner.Cond)
+	return a.guardReturnResults(proof, slots, innerReturn)
 }
 
 // guardReceiverEligible checks that the declaration and the signature agree on
