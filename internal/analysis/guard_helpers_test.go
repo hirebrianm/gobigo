@@ -24,8 +24,8 @@ func checkGuardResult(t *testing.T, report analysis.Report, function, want strin
 // checkGuardReturn is the positive check the guard tables share: the fixture
 // is well typed, the named declaration reports the exact bound want with the
 // expected assumption count, the bound carries evidence, and the result claims
-// no space.
-func checkGuardReturn(t *testing.T, src, function, want string, assumptions int) {
+// no space. It returns the result for the caller's own checks.
+func checkGuardReturn(t *testing.T, src, function, want string, assumptions int) analysis.Result {
 	t.Helper()
 	report, _ := analyzeSource(t, src)
 	if report.IllTyped {
@@ -38,6 +38,7 @@ func checkGuardReturn(t *testing.T, src, function, want string, assumptions int)
 	if result.Space != nil {
 		t.Error("unexpected space measure")
 	}
+	return result
 }
 
 // checkGuardRefusal asserts a well-typed fixture the rule turns away: the

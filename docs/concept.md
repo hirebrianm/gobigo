@@ -316,6 +316,35 @@ index. Excluded from this rule: an inner mutation or a second level of nesting,
 arbitrary control flow inside a guarded body, an inner initializer or `else`
 block, and any path whose cost the rules do not already prove.
 
+**The second rule of this milestone, recorded at `1b38013` before the rule
+changed.** The same shortlist family also names `Len16`, `Len32` and `Len64`
+(`math/bits/bits.go:315`, `:324`, `:337`). All three still report `unknown` for the
+whole declaration at `d8ed896`, with the reason the analyzer gives when it does not
+recognize the enclosing branch context, although each guard condition, each store
+and the closing return already carry a local bound. Each body is one to three
+consecutive guards that shift a fixed-width parameter and store into the named
+result, then one return that reads both and converts one element of a table.
+
+The goal for the second rule is three additional **established** whole-declaration
+Θ(1) bounds in group 2, moving 55 to 58 or more, with no bound the pinned sources
+already carry lost. Its input size is the fixed-width parameter alone: the source
+fixes how many guards the chain can test and how many values each one stores, and
+the body traverses no input and reads one element of a source-fixed-size table.
+The proof promises no bounds safety for that index, no value for the shifts and
+stores, and no storage record.
+
+Termination holds because the body holds no loop, no recursion and no call the
+rules cannot bound: every path runs the guards in source order and reaches the one
+return.
+
+Excluded from the second rule: a receiver, a second parameter or result, a
+generic, variadic, unnamed or blank parameter or result name, a non-scalar type on
+either side, a guard with an initializer or an `else` block, an empty guard body,
+any statement beside a single `=`, `>>=` or `+=` store, a target that is neither of
+the two named variables, a nested statement, a statement between guards, a body
+with no guard, and any condition, store or return the rules do not already prove
+constant per evaluation.
+
 #### M26 — Initializers and logical storage
 
 - [ ] Extend [value initialization](analysis/values.md) for a measured family of

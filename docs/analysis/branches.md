@@ -345,6 +345,54 @@ return it has always had to hold. A second level of nesting, a mutation, another
 statement, and a call of unknown cost on any of those paths keep the declaration
 `unknown`.
 
+### A guard chain that accumulates a scalar
+
+An [early return](#several-early-returns) leaves the function. The guards of this
+family do not: each one stores into the named parameter or the named result,
+control falls through to the next guard, and all paths reach one explicit return.
+
+```go
+package demo
+
+// Fold accumulates through two guards that fall through to one return.
+func Fold(x uint32) (n int) {
+    if x >= 1<<16 {
+        x >>= 16
+        n += 16
+    }
+    if x >= 1<<8 {
+        x >>= 8
+        n += 8
+    }
+    return n
+}
+```
+
+`Fold` takes `Θ(1)` time per call: the source fixes how many conditions the chain
+tests and what each guard stores, and every condition and store is constant per
+evaluation. Each `if`, each store and the return keep the bound the ordinary rules
+give them in isolation.
+
+The rule covers a free non-generic non-variadic function with one named nonblank
+fixed-width scalar parameter and one named nonblank fixed-width scalar result. A
+named or aliased scalar type qualifies on either side. Every guard is an `if`
+with no initializer and no `else` block whose body is a nonempty list of single
+assignments using `=`, `>>=` or `+=`. Each assignment aims at one of the two named
+variables, matched by the checker's own object, so a package-level name that
+happens to share a spelling is not this declaration's storage; one or both
+variables may change, no guard is required to shift, and the return is not
+required to read both. The body then ends with one explicit return.
+
+No other shape is read. A receiver, a second parameter or result, an unnamed or
+blank name, a non-scalar type, a nested statement, a statement between guards, an
+empty guard body, a compound target, another operator, a body with no guard, and
+a condition, a store or the return the ordinary rules do not already prove
+constant per evaluation each keep the declaration out of this rule, though
+another rule may still bound it.
+
+The proof claims no bounds safety for an index the return reads, no value for the
+arithmetic the guards perform, and no storage record or caller claim.
+
 ### Guarded string returns
 
 A guard can return one unnamed result of the built-in string type. Every
