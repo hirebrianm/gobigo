@@ -19,6 +19,10 @@ GoBigO explains the time and space costs of Go code. Prefer an honest
 - State the input size, assumptions and termination argument for each new
   proof. Check Go types and object identity, including aliases, shadowing,
   mutation and integer boundaries. Identifier spelling alone proves nothing.
+  Establish every premise the participating expressions and their
+  dependencies require before granting evidence. Recovered `go/types` values
+  can survive rejected declarations. See
+  [supporting a new proof rule](docs/development.md#support-a-new-proof-rule).
 - Keep established, conditional and unknown results distinct. Missing
   evidence cannot justify a budget pass. Preserve independently proven
   violations when other results are inconclusive.
@@ -54,8 +58,10 @@ GoBigO explains the time and space costs of Go code. Prefer an honest
   what remains blocked.
 - When using Qwen Handoff, Qwen owns implementation and routine QA.
   Codex reviews the diff and proof independently, handles authorized
-  local Git operations and decides acceptance. Report access refusals
-  promptly. Avoid duplicate QA for unchanged work.
+  local Git operations and decides acceptance. Carry verified
+  architectural findings and fixture controls into related assignments
+  and corrections. Report access refusals promptly. Avoid duplicate QA
+  for unchanged work.
 - At final session acceptance, Codex may run `make qa` once on the
   combined result. Run `make build` and check CLI behavior when affected.
   Use `make test-cover` for analyzer changes. Keep `make complexity-check`

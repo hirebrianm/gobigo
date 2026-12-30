@@ -201,9 +201,12 @@ Driver success means it produced a report. Each captured command has its own sta
   identically, the report flags changes to the underlying time record, including
   assumptions.
 - `check` counts established, conditional and unknown time bounds over **all
-  evaluated declarations**. Only established bounds can certify compliance. Under
-  the constant budget a proven violation exits `2` even with inconclusive results.
-  Without a violation, unresolved work exits `3`.
+  evaluated declarations**, one count per declaration. A best and worst case
+  pair in explain counts once in check, as the unknown single time. These time
+  counts are separate from statement gains. Only an established bound can
+  certify compliance, and a move to conditional never does. Under the constant
+  budget a proven violation exits `2` even with inconclusive results. Without
+  a violation, unresolved work exits `3`.
 - Statements are the rows at exactly four leading spaces, the depth of a statement of a
   declaration body, and match by file, line and column. Bounded includes conditional
   results. A local statement bound alone cannot establish a whole declaration.
@@ -211,7 +214,8 @@ Driver success means it produced a report. Each captured command has its own sta
   `output space`), may carry one measure that excludes the others, and closes with the
   evidence rows. A measure a proof does not state is absent rather than `unknown`, and
   storage rows match by declaration and measure, so a measure that appears cannot cancel
-  a measure that disappears.
+  a measure that disappears. One declaration contributes several rows, so storage-row
+  counts are not declaration counts.
 - The statement and storage comparisons use rendered bounds only, so the reconciliation
   validates the shape of the evidence, never the proofs behind it. Incompatible or invalid
   measured input, such as two revisions that selected different files, a missing digest or
@@ -222,23 +226,42 @@ Driver success means it produced a report. Each captured command has its own sta
 
 Review gains, losses and transitions even when net change is zero. The same totals
 can hide a lost proof and a new one elsewhere. Measure elapsed time, runtime memory and
-report size separately.
+report size separately. Name the measured population and denominator for every
+figure. Do not extrapolate a shortlist to the corpus.
 
 ### Support a new proof rule
 
-Test the rule against the cases that would invalidate its own premise, in proportion
-to what it claims. Which of these apply follows from the rule's stated scope.
+Establish every premise the rule claims before granting evidence. For each
+participating expression, and each declaration, object and constant it depends
+on, confirm the claimed condition holds in the source. Then test the rule
+against the cases that would invalidate its own premise, in proportion to what
+it claims. Which of these apply follows from the rule's stated scope.
 
-- Object identity, not spelling. Cover an alias and a shadowed predeclared name.
-- Trace an inferred constant back to its declaration, and check a broken or unresolved
-  dependency even where `go/types` recovers a value or type.
-- Check a nested type or expression inside the initializer.
-- Compare package analysis against isolated analysis when siblings matter, and keep an
-  unaffected valid neighbour in the fixture.
+- Object identity, not spelling. Cover an alias and a shadowed predeclared
+  name. A value, type or object `go/types` recovers can survive a rejected
+  declaration, so resolve the unique object behind every name the proof uses,
+  for both the caller and the callee, across files and receiver and alias
+  conflicts, and for referenced declarations such as fields and constants.
+  Trace an inferred constant back to its declaration and inspect the original
+  source when alias identity matters, without ruling out supported aliases.
+  Reuse the applicable helpers and the existing broken type and constant
+  indexes.
+- Check each guard, store and return the claimed shape rests on, not only the
+  shape, and check a nested type or expression inside the initializer.
+- Compare package analysis against isolated analysis when siblings matter, keep an
+  unaffected valid neighbour in the fixture, and assert the neighbour keeps its
+  expected result.
+- Start each negative fixture from a verified supported control and change one
+  condition, then check that the intended dependency or ambiguity causes the
+  refusal. Drop an extra duplicate that could mask the conflict, as the
+  pointer-alias slot fixture in `internal/analysis/method_wrapper_test.go`
+  drops its third claimant.
 - Check that local evidence cannot promote a whole declaration, and that violation
   precedence still holds beside inconclusive work.
 - If a fixture now qualifies, keep its original refusal case alive with a near miss
   that still invalidates the proof.
+- Probe the directly related cases of a shared bad assumption, reusing the
+  existing fixtures and helpers, and keep coverage proportionate.
 
 ## Branch management
 
