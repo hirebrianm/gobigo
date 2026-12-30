@@ -210,15 +210,17 @@ hashing assumptions the expected time requires. It leaves the implementation unc
 
 ## 7. Milestones
 
-**Completed through M23.** M10 at `e004d9b` is the accepted engineering baseline. No
-milestone after M23 is assigned, and no release candidate, release date or version is
-assigned. [Release](#release-decision) is a separate decision that no milestone has
-started, and the benchmarks proposed there are not adopted.
+**Completed through M23. Next is [M24](#m24--remaining-unknown-declarations).**
+M24 to M31 focus on proving the cost of whole functions and methods and checking
+how useful those results are on ordinary Go projects. M10 at `e004d9b` remains the
+accepted engineering baseline. The [release decision](#release-decision) is separate.
+No candidate, date or version is assigned and the proposed benchmarks remain open.
 
-The table states every milestone in order. The [historical records](#historical-milestone-records)
-below hold the goals, measurements and corrections behind each M10 to M23 row.
+The table lists completed outcomes and planned work in order. The
+[historical records](#historical-milestone-records) hold the goals, measurements
+and corrections behind each M10 to M23 row.
 
-| Milestone | Outcome | Record |
+| Milestone | Outcome or planned work | Record |
 | --- | --- | --- |
 | M1 | [Reversible complexity annotations](annotations/examples.md#71-round-trip-before-annotated-stripped) that round trip byte for byte. | — |
 | M1.5 | The [public CLI](cli.md) for running the analysis on Go source. | — |
@@ -248,6 +250,14 @@ below hold the goals, measurements and corrections behind each M10 to M23 row.
 | M21 | A `return T{}, false` of one plain defined struct states a conditional Θ(1) for that statement alone. | [M21](#m21--empty-struct-returns-beside-the-predeclared-false) |
 | M22 | One-hop forwarding of a seeded byte scan proved the whole declaration of `hashLine` at Θ(1 + n). | [M22](#m22--one-hop-forwarding-of-a-seeded-byte-scan) |
 | M23 | A direct unlabeled `break` or `continue` aimed at a supported loop states Θ(1) for that transfer alone, per execution. | [M23](#m23--the-cost-of-one-control-transfer) |
+| M24 | Rank the obstacles that still prevent whole-declaration bounds on the pinned inputs. | [M24](#m24--remaining-unknown-declarations) |
+| M25 | Combine guards, early returns and fallback paths into whole-declaration bounds. | [M25](#m25--branches-and-early-returns) |
+| M26 | Account for variable-size values in initializers and measure their storage separately. | [M26](#m26--initializers-and-logical-storage) |
+| M27 | Carry proved costs through more direct function and method calls. | [M27](#m27--function-and-method-calls) |
+| M28 | Combine loop-body costs with traversal bounds for collections. | [M28](#m28--loop-bodies-and-collection-traversals) |
+| M29 | Model common standard library operations that prevent bounds for their callers. | [M29](#m29--standard-library-operations) |
+| M30 | Repeat the usability review on the pinned projects and an independent sample. | [M30](#m30--usability-on-real-projects) |
+| M31 | Review proof correctness and regressions across the new rules. | [M31](#m31--correctness-and-regression-review) |
 
 The [analysis topics](analysis.md#the-supported-rules) group the supported patterns,
 among them [search](analysis/search.md), [guarded returns](analysis/branches.md) and
@@ -272,6 +282,91 @@ the affected reports, budgets and annotations against the same analyzer evidence
 following the [local quality assurance](development.md#local-quality-assurance) checks.
 Measuring two revisions is [supporting practice](development.md#reconcile-two-revisions)
 for that review rather than a milestone of its own.
+
+### Planned milestones
+
+#### M24 — Remaining unknown declarations
+
+- [ ] Repeat the [pinned measurements](#measurement-baseline) for groups 1 to 3.
+  Reconcile the current results with [M23](#m23--the-cost-of-one-control-transfer)
+  and audited M10. At M23, 236 of 3,515 declarations had established time bounds,
+  125 had conditional bounds and 3,154 were unknown. Explain any differences by group.
+- [ ] Group unknown declarations by their first reported obstacle. Inspect the source
+  for other missing proofs on the same paths. Rank the families in M25 to M29 by how
+  many whole declarations each could resolve. Record representative files, names
+  and lines, remaining obstacles and cases that must stay unknown. Keep group 4
+  independent for M30.
+
+#### M25 — Branches and early returns
+
+- [ ] Extend [guarded returns](analysis/branches.md) for a measured family where
+  individual returns already have bounds. Account for each condition, work before
+  the branch and every reachable exit, including the fallback.
+- [ ] Count whole functions and methods gaining bounds. Check a chain of guards,
+  a costlier fallback and an unresolved call on one path. Preserve independent
+  statement bounds when a path still prevents a whole-declaration result.
+
+#### M26 — Initializers and logical storage
+
+- [ ] Extend [value initialization](analysis/values.md) for a measured family of
+  string or slice values. Distinguish copying a descriptor from constructing or
+  copying its contents. State which input length governs the work.
+- [ ] Check empty values, aliases and shared backing storage. Count time gains
+  separately from [peak working storage, output and cumulative allocation](analysis/storage.md).
+  Leave any measure that depends on an uncertain lifetime unknown.
+
+#### M27 — Function and method calls
+
+- [ ] Extend [direct calls](analysis/functions.md#calls-with-a-known-cost) where a
+  local helper has a proved bound but its caller remains unknown. Resolve the callee
+  and receiver by Go object identity, account for argument evaluation and repeated
+  calls, and express the result in the caller's input sizes.
+- [ ] Compare file and package analysis. Change the callee and check the unchanged
+  caller's budget verdict. Test shadowing, ambiguous dispatch and a cycle without
+  a termination proof. Count caller gains separately from callee gains.
+
+#### M28 — Loop bodies and collection traversals
+
+- [ ] Extend [traversal analysis](analysis/loops.md) where a missing body or loop
+  bound prevents a whole-function result. State the collection size, prove
+  termination and distinguish work per visit from work over the traversal.
+- [ ] Check an empty collection, a complete traversal and a path that skips work
+  or exits early. A local bound for `break` or `continue` gives no execution count.
+  Report gains for enclosing declarations separately from gains inside the loop.
+
+#### M29 — Standard library operations
+
+- [ ] Select a recurring library call from the M24 findings. Identify the imported
+  operation, state its cost model and assumptions, and include argument and result
+  costs in the caller's bound.
+- [ ] Test a renamed import, a shadowed package name and an argument outside the
+  model. Count established and conditional caller gains separately. Verify that
+  a conditional model alone cannot certify a budget pass.
+
+#### M30 — Usability on real projects
+
+- [ ] Repeat the [M16 review](#m16--usability-on-real-projects) on groups 1 to 3
+  and report group 4 separately. If group 4 guided rule development, retain it for
+  comparison and pin a fresh independent sample. Compare declaration, statement
+  and storage evidence, runtime, peak memory, report size and repeatability.
+- [ ] From a clean checkout, explain an unfamiliar function, identify a missing
+  proof, refresh and remove annotations byte for byte, and distinguish a proved
+  regression from a lost proof with `compare --protect-proven`.
+- [ ] Record which workflows improved, where results still mislead or fall short,
+  and whether further analysis work is warranted. Identify the findings to
+  investigate in M31.
+
+#### M31 — Correctness and regression review
+
+- [ ] Independently review the new rules together. Trace input sizes, assumptions
+  and termination through callers, branches and loops. Reproduce any incorrect
+  bound, false budget pass or lost evidence and add a regression test for each fix.
+- [ ] Verify deterministic `gobigo.check/v1` reports, exit codes and violation
+  precedence alongside inconclusive results. Check repeated annotation refresh
+  and byte-exact removal, including CRLF input and existing user comments.
+- [ ] Repeat affected comparisons after corrections. Record the reviewed revision,
+  QA and coverage results, explained losses and unresolved blockers here. Use the
+  M30 findings and this review to recommend the next scope.
 
 ### Release decision
 
