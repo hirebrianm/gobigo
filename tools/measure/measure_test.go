@@ -378,18 +378,9 @@ func TestRenderIsDeterministicAndStatesEveryFigure(t *testing.T) {
 	root := captureRoot(t)
 	check := reportJSON(t, []complexityqa.Declaration{known(), unknown()}, fixtureFiles())
 	writeCapture(t, root, []string{baseHash, candidateHash}, check, realisticExplain, "3", "0")
-	doc, err := reconciled(root)
-	if err != nil {
-		t.Fatalf("reconciled: %v", err)
-	}
-	first, err := render(doc)
-	if err != nil {
-		t.Fatalf("render: %v", err)
-	}
-	second, err := render(doc)
-	if err != nil {
-		t.Fatalf("render: %v", err)
-	}
+	doc := mustReconciled(t, root)
+	first := render(doc)
+	second := render(doc)
 	if first != second {
 		t.Errorf("two renders of one capture differ")
 	}
@@ -436,7 +427,8 @@ func TestRenderIsDeterministicAndStatesEveryFigure(t *testing.T) {
 			t.Errorf("the report states the private path %q", unwanted)
 		}
 	}
-	if want := len(spaceMeasures) + 10; len(columnHeadings) != want || len(measure(doc.base[0])) != len(columnHeadings) {
+	if want := len(spaceMeasures) + 10; len(columnHeadings) != want ||
+		len(doc.rows[0].figures) != len(columnHeadings) {
 		t.Errorf("the measurement columns and the counted figures disagree")
 	}
 }
@@ -456,14 +448,7 @@ func TestRenderStatesMovementBehindEqualTotals(t *testing.T) {
 		"func Unknown, line 8: unknown", "func Unknown, line 8: Θ(1)", 1)
 	writeCapture(t, root, []string{baseHash}, base, realisticExplain, "3", "0")
 	writeCapture(t, root, []string{candidateHash}, candidate, candidateExplain, "3", "0")
-	doc, err := reconciled(root)
-	if err != nil {
-		t.Fatalf("reconciled: %v", err)
-	}
-	text, err := render(doc)
-	if err != nil {
-		t.Fatalf("render: %v", err)
-	}
+	text := render(mustReconciled(t, root))
 	if !strings.Contains(text, "| group1 | net | "+strings.Repeat("0 | ", 14)+"0 |") {
 		t.Errorf("the net row does not read as no change:\n%s", text)
 	}
@@ -496,14 +481,7 @@ func TestRenderCountsStorageTransitionsPerMeasure(t *testing.T) {
 	candidateExplain := strings.Replace(realisticExplain,
 		"additional space: Θ(1) per invocation", "additional space: Θ(1 + n) (conditional) per invocation", 1)
 	writeCapture(t, root, []string{candidateHash}, check, candidateExplain, "3", "0")
-	doc, err := reconciled(root)
-	if err != nil {
-		t.Fatalf("reconciled: %v", err)
-	}
-	text, err := render(doc)
-	if err != nil {
-		t.Fatalf("render: %v", err)
-	}
+	text := render(mustReconciled(t, root))
 	if !strings.Contains(text, "| storage additional space | established to conditional | 1 | 1 | 1 | 3 |") {
 		t.Errorf("the report does not count the changed additional space row:\n%s", text)
 	}
@@ -548,14 +526,7 @@ func TestRenderStatesSimultaneousSwaps(t *testing.T) {
 	}
 	writeCapture(t, root, []string{baseHash}, check, realisticExplain, "3", "0")
 	writeCapture(t, root, []string{candidateHash}, check, candidateExplain, "3", "0")
-	doc, err := reconciled(root)
-	if err != nil {
-		t.Fatalf("reconciled: %v", err)
-	}
-	text, err := render(doc)
-	if err != nil {
-		t.Fatalf("render: %v", err)
-	}
+	text := render(mustReconciled(t, root))
 	if !strings.Contains(text, "| group1 | net | "+strings.Repeat("0 | ", 14)+"0 |") {
 		t.Errorf("every figure of the measurement table stands still:\n%s", text)
 	}
@@ -604,14 +575,7 @@ func TestRenderStatesARestatedReportedTime(t *testing.T) {
 		reportJSON(t, []complexityqa.Declaration{conditional("the body never appends to it"), unknown()},
 			fixtureFiles()),
 		explain, "3", "0")
-	doc, err := reconciled(root)
-	if err != nil {
-		t.Fatalf("reconciled: %v", err)
-	}
-	text, err := render(doc)
-	if err != nil {
-		t.Fatalf("render: %v", err)
-	}
+	text := render(mustReconciled(t, root))
 	for _, want := range []string{
 		"| declaration reported time | reported time changed | 1 | 1 | 1 | 3 |",
 		"| group1 | net | " + strings.Repeat("0 | ", 14) + "0 |",
@@ -697,10 +661,7 @@ func TestRenderQualifiesADirtyToolRun(t *testing.T) {
 	root := captureRoot(t)
 	check := reportJSON(t, []complexityqa.Declaration{known(), unknown()}, fixtureFiles())
 	writeCapture(t, root, []string{baseHash, candidateHash}, check, realisticExplain, "3", "0")
-	clean, err := render(mustReconciled(t, root))
-	if err != nil {
-		t.Fatalf("render: %v", err)
-	}
+	clean := render(mustReconciled(t, root))
 	if want := "clean over tools/measure, internal, go.mod and go.sum"; !strings.Contains(clean, want) {
 		t.Errorf("the report does not state %q:\n%s", want, clean)
 	}
@@ -710,14 +671,11 @@ func TestRenderQualifiesADirtyToolRun(t *testing.T) {
 
 	writeToolState(t, root, "head\t"+headHash+"\nstate\tdirty\nscript\t"+scriptBlob+
 		"\nreconciler\t"+toolBlob+"\n")
-	dirty, err := render(mustReconciled(t, root))
-	if err != nil {
-		t.Fatalf("render: %v", err)
-	}
+	dirty := render(mustReconciled(t, root))
 	for _, want := range []string{
 		"dirty over tools/measure, internal, go.mod and go.sum",
 		"Git reported changes over tools/measure, internal, go.mod and go.sum",
-		"Local sources\nare retained to reproduce this run",
+		"Retain local\nsources to reproduce this run",
 		"the changes may not affect either",
 	} {
 		if !strings.Contains(dirty, want) {
@@ -729,14 +687,24 @@ func TestRenderQualifiesADirtyToolRun(t *testing.T) {
 	}
 }
 
-// mustReconciled loads and validates one capture, failing the test when it does.
-func mustReconciled(t *testing.T, root string) document {
+// mustReconciled reconciles one capture through the same path the command takes,
+// failing the test when the capture is not a measurement.
+func mustReconciled(t *testing.T, root string) comparison {
 	t.Helper()
-	doc, err := reconciled(root)
+	doc, err := reconcile(fixtureSettings(root))
 	if err != nil {
-		t.Fatalf("reconciled: %v", err)
+		t.Fatalf("reconcile: %v", err)
 	}
 	return doc
+}
+
+// fixtureSettings states the arguments a capture directory is reconciled under,
+// with the toolchain and platform the baseline names.
+func fixtureSettings(root string) settings {
+	return settings{
+		capture: root, base: baseHash, candidate: candidateHash, corpus: corpusHash,
+		goVersion: baselineGo, platform: baselinePlatform,
+	}
 }
 
 // TestLoadToolStateRefusesAnUnnamedTool holds the capture's provenance to its
@@ -809,48 +777,19 @@ func TestRenderQualifiesAnUnpinnedEnvironment(t *testing.T) {
 	root := captureRoot(t)
 	check := reportJSON(t, []complexityqa.Declaration{known(), unknown()}, fixtureFiles())
 	writeCapture(t, root, []string{baseHash, candidateHash}, check, realisticExplain, "3", "0")
-	doc, err := reconciled(root)
+	unpinned := fixtureSettings(root)
+	unpinned.goVersion = "go1.28.0"
+	unpinned.platform = "Linux/amd64"
+	doc, err := reconcile(unpinned)
 	if err != nil {
-		t.Fatalf("reconciled: %v", err)
+		t.Fatalf("reconcile: %v", err)
 	}
-	doc.settings.goVersion = "go1.28.0"
-	doc.settings.platform = "Linux/amd64"
-	text, err := render(doc)
-	if err != nil {
-		t.Fatalf("render: %v", err)
+	if doc.pinned {
+		t.Errorf("the reconciliation states the pinned baseline for %s on %s",
+			unpinned.goVersion, unpinned.platform)
 	}
+	text := render(doc)
 	if !strings.Contains(text, "differs from the pinned baseline") {
 		t.Errorf("the report does not qualify the environment:\n%s", text)
 	}
-}
-
-// reconciled loads and validates both sides of one capture the way run does,
-// without writing.
-func reconciled(root string) (document, error) {
-	base, err := load(root, baseHash)
-	if err != nil {
-		return document{}, err
-	}
-	candidate, err := load(root, candidateHash)
-	if err != nil {
-		return document{}, err
-	}
-	if err := sameCorpus(base, candidate); err != nil {
-		return document{}, err
-	}
-	fingerprints, err := loadFingerprints(root)
-	if err != nil {
-		return document{}, err
-	}
-	tool, err := loadToolState(filepath.Join(root, toolStateFile))
-	if err != nil {
-		return document{}, err
-	}
-	return document{
-		settings: settings{
-			capture: root, base: baseHash, candidate: candidateHash, corpus: corpusHash,
-			goVersion: baselineGo, platform: baselinePlatform,
-		},
-		base: base, candidate: candidate, fingerprints: fingerprints, tool: tool,
-	}, nil
 }

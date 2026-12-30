@@ -169,31 +169,11 @@ func run(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	base, err := load(settings.capture, settings.base)
-	if err != nil {
-		return fmt.Errorf("base %s: %w", settings.base, err)
-	}
-	candidate, err := load(settings.capture, settings.candidate)
-	if err != nil {
-		return fmt.Errorf("candidate %s: %w", settings.candidate, err)
-	}
-	if err := sameCorpus(base, candidate); err != nil {
-		return err
-	}
-	fingerprints, err := loadFingerprints(settings.capture)
+	doc, err := reconcile(settings)
 	if err != nil {
 		return err
 	}
-	tool, err := loadToolState(filepath.Join(settings.capture, toolStateFile))
-	if err != nil {
-		return err
-	}
-	text, err := render(document{settings: settings, base: base, candidate: candidate,
-		fingerprints: fingerprints, tool: tool})
-	if err != nil {
-		return err
-	}
-	if _, err := io.WriteString(stdout, text); err != nil {
+	if _, err := io.WriteString(stdout, render(doc)); err != nil {
 		return fmt.Errorf("cannot write the report: %w", err)
 	}
 	return nil
