@@ -210,15 +210,15 @@ hashing assumptions the expected time requires. It leaves the implementation unc
 
 ## 7. Milestones
 
-**Completed through M23. Next is [M24](#m24--remaining-unknown-declarations).**
-M24 to M31 focus on proving the cost of whole functions and methods and checking
+**Completed through M24. Next is [M25](#m25--branches-and-early-returns).**
+M25 to M31 focus on proving the cost of whole functions and methods and checking
 how useful those results are on ordinary Go projects. M10 at `e004d9b` remains the
 accepted engineering baseline. The [release decision](#release-decision) is separate.
 No candidate, date or version is assigned and the proposed benchmarks remain open.
 
 The table lists completed outcomes and planned work in order. The
 [historical records](#historical-milestone-records) hold the goals, measurements
-and corrections behind each M10 to M23 row.
+and corrections behind each M10 to M24 row.
 
 | Milestone | Outcome or planned work | Record |
 | --- | --- | --- |
@@ -250,7 +250,7 @@ and corrections behind each M10 to M23 row.
 | M21 | A `return T{}, false` of one plain defined struct states a conditional Θ(1) for that statement alone. | [M21](#m21--empty-struct-returns-beside-the-predeclared-false) |
 | M22 | One-hop forwarding of a seeded byte scan proved the whole declaration of `hashLine` at Θ(1 + n). | [M22](#m22--one-hop-forwarding-of-a-seeded-byte-scan) |
 | M23 | A direct unlabeled `break` or `continue` aimed at a supported loop states Θ(1) for that transfer alone, per execution. | [M23](#m23--the-cost-of-one-control-transfer) |
-| M24 | Rank the obstacles that still prevent whole-declaration bounds on the pinned inputs. | [M24](#m24--remaining-unknown-declarations) |
+| M24 | The remaining unknown declarations grouped by first obstacle, and an inspected shortlist ranking the plausible whole-declaration gains for M25 to M29. | [M24](#m24--remaining-unknown-declarations) |
 | M25 | Combine guards, early returns and fallback paths into whole-declaration bounds. | [M25](#m25--branches-and-early-returns) |
 | M26 | Account for variable-size values in initializers and measure their storage separately. | [M26](#m26--initializers-and-logical-storage) |
 | M27 | Carry proved costs through more direct function and method calls. | [M27](#m27--function-and-method-calls) |
@@ -284,40 +284,6 @@ Measuring two revisions is [supporting practice](development.md#reconcile-two-re
 for that review rather than a milestone of its own.
 
 ### Planned milestones
-
-#### M24 — Remaining unknown declarations
-
-- [x] Repeat the [pinned measurements](#measurement-baseline) for groups 1 to 3.
-  Reconcile the current results with [M23](#m23--the-cost-of-one-control-transfer)
-  and audited M10. At M23, 236 of 3,515 declarations had established time bounds,
-  125 had conditional bounds and 3,154 were unknown. Explain any differences by group.
-- [ ] Group unknown declarations by their first reported obstacle. Inspect the source
-  for other missing proofs on the same paths. Rank the families in M25 to M29 by how
-  many whole declarations each could resolve. Record representative files, names
-  and lines, remaining obstacles and cases that must stay unknown. Keep group 4
-  independent for M30.
-
-**Measurements at `767ce51`.** The runs follow the [reconciling two revisions](development.md#reconcile-two-revisions)
-method: at clean `767ce51`, `bash tools/measure/measure.sh BASE 767ce51` ran separately
-with BASE `39c4bcd` (M23) and `e004d9b` (audited M10) under Go 1.27.4 on Darwin arm64,
-each command repeated identically within each revision. Group 1 stays pinned at
-`28de361`; groups 2 and 3 use the current local sources, whose fingerprints match in
-both comparisons, though their equivalence to the recorded M10 sources is assumed.
-Group 4 is untouched and no timing was rerun. Against M23, all six commands produced
-byte-identical stdout and stderr with the same exit statuses, so nothing moved there.
-Against audited M10, `check` exits moved from `3`/`3`/`3` to `2`/`3`/`3` — group 1 still
-exits `2` with `foldHash` and `hashLine` over the constant budget — leaving 7 declarations
-newly within and 2 newly over budget, and every `explain` run exits `0`.
-
-| Group | Declarations | Established | Conditional | Unknown | Bounded statements | Declarations with storage | Gains over M10 `e004d9b` (established, conditional, statements, storage rows) |
-| --- | ---: | ---: | ---: | ---: | --- | ---: | --- |
-| 1 | 1,694 | 64 | 91 | 1,539 | 2,426 of 14,370 | 1 | +4, +0, +723, +3 |
-| 2 | 476 | 55 | 4 | 417 | 971 of 3,268 | 6 | +2, +0, +130, +3 |
-| 3 | 1,345 | 117 | 30 | 1,198 | 1,455 of 8,096 | 10 | +3, +12, +400, +0 |
-| All | 3,515 | 236 | 125 | 3,154 | 4,852 of 25,734 | 17 | +9, +12, +1,253, +6 |
-
-No group lost evidence. The 6 new storage rows are the additional, output and cumulative
-rows of one declaration each in groups 1 and 2.
 
 #### M25 — Branches and early returns
 
@@ -1661,6 +1627,89 @@ across all three, so M23 is complete. The CLI verification confirmed that an ord
 loop's direct `break` or `continue` is locally bounded, while a `break` at a `switch`
 or `select` and a transfer out of a range over a function stay unknown; a repeated
 annotation refresh changed nothing and strip restored the original bytes.
+
+#### M24 — Remaining unknown declarations
+
+- [x] Repeat the [pinned measurements](#measurement-baseline) for groups 1 to 3.
+  Reconcile the current results with [M23](#m23--the-cost-of-one-control-transfer)
+  and audited M10. At M23, 236 of 3,515 declarations had established time bounds,
+  125 had conditional bounds and 3,154 were unknown. Explain any differences by group.
+- [x] Group unknown declarations by their first reported obstacle. Inspect the source
+  for other missing proofs on the same paths. Rank the families in M25 to M29 by how
+  many whole declarations each could resolve. Record representative files, names
+  and lines, remaining obstacles and cases that must stay unknown. Keep group 4
+  independent for M30.
+
+**Measurements at `767ce51`.** The runs follow the [reconciling two revisions](development.md#reconcile-two-revisions)
+method: at clean `767ce51`, `bash tools/measure/measure.sh BASE 767ce51` ran separately
+with BASE `39c4bcd` (M23) and `e004d9b` (audited M10) under Go 1.27.4 on Darwin arm64,
+each command repeated identically within each revision. Group 1 stays pinned at
+`28de361`; groups 2 and 3 use the current local sources, whose fingerprints match in
+both comparisons, though their equivalence to the recorded M10 sources is assumed.
+Group 4 is untouched and no timing was rerun. Against M23, all six commands produced
+byte-identical stdout and stderr with the same exit statuses, so nothing moved there.
+Against audited M10, `check` exits moved from `3`/`3`/`3` to `2`/`3`/`3` — group 1 still
+exits `2` with `foldHash` and `hashLine` over the constant budget — leaving 7 declarations
+newly within and 2 newly over budget, and every `explain` run exits `0`.
+
+| Group | Declarations | Established | Conditional | Unknown | Bounded statements | Declarations with storage | Gains over M10 `e004d9b` (established, conditional, statements, storage rows) |
+| --- | ---: | ---: | ---: | ---: | --- | ---: | --- |
+| 1 | 1,694 | 64 | 91 | 1,539 | 2,426 of 14,370 | 1 | +4, +0, +723, +3 |
+| 2 | 476 | 55 | 4 | 417 | 971 of 3,268 | 6 | +2, +0, +130, +3 |
+| 3 | 1,345 | 117 | 30 | 1,198 | 1,455 of 8,096 | 10 | +3, +12, +400, +0 |
+| All | 3,515 | 236 | 125 | 3,154 | 4,852 of 25,734 | 17 | +9, +12, +1,253, +6 |
+
+No group lost evidence. The 6 new storage rows are the additional, output and cumulative
+rows of one declaration each in groups 1 and 2.
+
+**Item 2, obstacle ranking at `767ce51`, with no rule changed.** Each unknown finding was
+grouped by its first reported obstacle: the reason after `constant-time function:` up to
+the first semicolon, matched by prefix with identifier names ignored and `the declared ...`
+kept distinct from a leading single variable. A finding that carries no such marker falls
+to the remainder. Group 4 was not opened.
+
+| First reported obstacle | Group 1 | Group 2 | Group 3 | Total |
+| --- | ---: | ---: | ---: | ---: |
+| `<name>` holds storage that is not fixed-width, one name | 577 | 39 | 367 | 983 |
+| GoBigO combines branch costs | 439 | 106 | 155 | 700 |
+| `call through <name>` | 54 | 59 | 410 | 523 |
+| `[the ]call to <name> is not a supported operation` | 77 | 78 | 84 | 239 |
+| the total cost of this range | 48 | 4 | 24 | 76 |
+| the analysis could not prove this loop | 14 | 31 | 17 | 62 |
+| All other first obstacles and findings without the marker | 330 | 100 | 141 | 571 |
+| Total unknown | 1,539 | 417 | 1,198 | 3,154 |
+
+**Ranked shortlist of whole-declaration candidates.** For groups 1 to 3, the same package-mode
+check and explain commands were run separately with the analyzer at `767ce51` to inspect
+findings alongside the pinned sources. Each case carries several proof obligations.
+The shortlist is a bounded inspection, not a rate over the population, and it claims no gain.
+
+1. **M29, six.** `fmt.Sprintf` returns taking a single primitive argument: `escaped`
+   (`internal/report/report.go:157`), one byte in fixed hexadecimal, and the pflag
+   `toString` methods in `float32_slice.go:64`, `float64_slice.go:58`, `int32_slice.go:64`,
+   `int64_slice.go:58` and `uint_slice.go:61`, each with a fixed `%f` or `%d`. Each needs
+   the operation's identity under the existing import limits and a conditional cost model.
+   Arbitrary formatters stay out, including `duration_slice.go:58`, which formats a
+   `time.Duration` with `%s`.
+2. **M25, four.** `terminatorAt` (`internal/annotate/place.go:730`) nests byte checks and
+   returns a literal or an existing string, so a per-statement return bound does not
+   compose across it; `Len16`, `Len32` and `Len64` (`math/bits/bits.go:315`, `:324`,
+   `:337`) guard on a fixed-width value and store a scalar before a common return. Each
+   needs every guard, exit and fallback, and unresolved calls stay out.
+3. **M28, three.** `trimLeftByte` (`strings/strings.go:1010`), `trimRightByte`
+   (`strings/strings.go:1055`) and `trimRightByte` (`bytes/bytes.go:1078`) shrink by one
+   matching byte and need termination, reslicing and the descriptor return, distinguishing
+   an immediate mismatch from a full traversal. `trimLeftByte` (`bytes/bytes.go:1023`)
+   carries an extra nil guard outside this shortlist.
+4. **M26, two.** `(*bytes.Reader).Reset` (`bytes/reader.go:156`) and
+   `(*strings.Reader).Reset` (`strings/reader.go:152`) store a fixed literal through a
+   pointer, leaving both the literal cost and the store unknown, and the record must be
+   accounted as a descriptor rather than copied contents.
+5. **M27, two.** `LeadingZeros8` (`math/bits/bits.go:28`) is arithmetic over the `Len8`
+   call at `:310`, established Θ(1) in the same run, and the `tomlBaseType` `String`
+   method (`type_toml.go:26`) calls `typeString` at `:25`, conditional in the run. Each
+   needs its identity resolved and its condition propagated; `LeadingZeros16` (`:31`) stays
+   blocked by `Len16`.
 
 #### M10 measurement and review record
 
