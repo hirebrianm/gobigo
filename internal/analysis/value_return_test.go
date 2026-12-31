@@ -42,6 +42,10 @@ func Parened(v *Box) string                  { return (v.Name) }
 // TestValueReturnEstablished pins the supported shapes and what their proof claims.
 func TestValueReturnEstablished(t *testing.T) {
 	report, _ := analyzeSource(t, valueReturnFile)
+	// The one-parameter transfers that return the parameter itself — a slice, a
+	// named slice and a pointer — state the value transfer record beside their
+	// bound; every other shape states no storage.
+	transfers := map[string]bool{"func Slotted": true, "func Named": true, "func Pointed": true}
 	for _, anchor := range []string{"func Plain", "func Slotted", "func Named", "func Mapped", "func Aliased",
 		"func Streamed", "func Pointed", "func Interfaced", "func Held", "func Field", "func Chain",
 		"func Wrapped", "func Parened"} {
@@ -53,10 +57,17 @@ func TestValueReturnEstablished(t *testing.T) {
 			t.Errorf("%s: bound = %s, want %s\n  reason: %s", anchor, got, establishedBound, result.Reason)
 			continue
 		}
-		// The claim is about traversal only: no storage measure, no assumption, and
-		// no word about allocation or about what a caller does with the result.
-		if result.Space != nil || len(result.Time.Assumptions) != 0 {
-			t.Errorf("%s: carried storage or assumptions: %+v", anchor, result)
+		// The claim is about traversal only: no assumption, and no word about
+		// allocation or about what a caller does with the result.
+		if len(result.Time.Assumptions) != 0 {
+			t.Errorf("%s: carried assumptions: %+v", anchor, result)
+		}
+		if transfers[anchor] {
+			if result.Space == nil || !result.Space.Supported() {
+				t.Errorf("%s: the transfer states no supported storage:\n%s", anchor, dumpResults(report))
+			}
+		} else if result.Space != nil {
+			t.Errorf("%s: carried storage: %+v", anchor, result)
 		}
 		joined := strings.Join(result.Time.Evidence, " ")
 		if !strings.Contains(joined, "fixed-size reference or descriptor") || !strings.Contains(joined, "does not traverse") {

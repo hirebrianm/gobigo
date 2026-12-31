@@ -1580,8 +1580,9 @@ must match the single unnamed result exactly. The function must be non-generic a
 non-variadic. Each parameter must have fixed scalar or descriptor cost. Methods follow
 the [same receiver restrictions](#constant-string-returns) as constant-string returns.
 
-A method that returns one direct field of its pointer receiver, and whose field and result
-are each a predeclared scalar or `string`, also states a storage record: see
+A method that returns one direct field of its pointer receiver also states a storage
+record when the field and result are each a predeclared scalar or `string`, or one
+slice type: see
 [the field getter's declaration storage](storage.md#declaration-storage-for-a-pointer-receiver-field-getter).
 
 A local, non-generic named struct with fixed-cost fields can also be the single
@@ -1589,6 +1590,14 @@ result. Return a variable or a field reached from one, as in
 `return b.inner.val`. Its type must match exactly after alias resolution.
 Copying the fields does not traverse the data they refer to. A call,
 explicit dereference or index inside the field path falls outside this rule.
+
+Such a struct can also be a single parameter when the result holds the same struct
+type, as in `func CopyDesc(d Desc) Desc { return d }`, which states the established
+Θ(1). The copy covers the declared fields and traverses none of the data they refer
+to, and a declaration that spells a name a checker diagnostic reached states no
+bound. The three one-parameter transfers — a struct value, a pointer and a slice —
+also state two constant storage measures beside this bound: see
+[the direct value transfer's declaration storage](storage.md#declaration-storage-for-a-direct-value-transfer).
 
 A bidirectional channel can also supply a send-only or receive-only result.
 Save this as `worker.go` and run `gobigo explain worker.go`.

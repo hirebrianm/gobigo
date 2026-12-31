@@ -940,11 +940,13 @@ func TestScratchBufferRefusals(t *testing.T) {
 	}
 }
 
-// TestScratchBufferLeavesAnIdentityReturnUnproved checks the borrow near miss: a
-// declaration that hands its own input back keeps the established Θ(1) time the
-// return rules prove and states no storage, because nothing here allocates and the
-// reused buffer rule reads a fresh destination of its own.
-func TestScratchBufferLeavesAnIdentityReturnUnproved(t *testing.T) {
+// TestScratchBufferLeavesAnIdentityReturnToTheTransferRecord checks the borrow
+// near miss: a declaration that hands its own input back keeps the established
+// Θ(1) time the return rules prove, and the only storage it states is the value
+// transfer record — the call frame and the one copied slice descriptor, with the
+// backing array staying shared — because the reused buffer rule reads a fresh
+// destination of its own and claims no allocation, total or physical measure here.
+func TestScratchBufferLeavesAnIdentityReturnToTheTransferRecord(t *testing.T) {
 	const source = "package demo\n\nfunc Shared(values []byte) []byte { return values }\n"
 	report, _ := analyzeSource(t, source)
 	result := declarationOf(t, report, "Shared")
@@ -952,8 +954,20 @@ func TestScratchBufferLeavesAnIdentityReturnUnproved(t *testing.T) {
 		result.Time.Certainty != analysis.CertaintyEstablished {
 		t.Errorf("time = %s, want an established Θ(1)", describeBound(result))
 	}
-	if result.Space != nil {
-		t.Errorf("the declaration states storage:\n%s", dumpResults(report))
+	space := result.Space
+	if space == nil {
+		t.Fatalf("the declaration states no storage:\n%s", dumpResults(report))
+	}
+	if space.Total != nil || space.Stack != nil || space.CumulativeAllocation != nil {
+		t.Errorf("the identity return states a measure the transfer record does not claim: %+v", space)
+	}
+	joined := strings.Join(space.Evidence, " ")
+	if !strings.Contains(joined, "the one slice descriptor copied into the result") ||
+		!strings.Contains(joined, "stays shared and is not copied") {
+		t.Errorf("the record is not the value transfer record: %s", joined)
+	}
+	if strings.Contains(joined, "allocat") {
+		t.Errorf("the record claims something about allocation: %s", joined)
 	}
 }
 

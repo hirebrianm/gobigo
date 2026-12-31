@@ -391,6 +391,46 @@ proofs over bespoke patterns.
   shares the input's backing array and retains that storage instead of
   allocating new storage.
 
+**First change, recorded before any rule edit; completion and results stay
+pending.** M34 opens with the transfer of an existing value and its logical
+storage. A direct return of one parameter or of a receiver's own field copies
+the one descriptor, pointer or fixed-size value and traverses nothing the value
+names, so the rule separates that transfer from an element copy and from new
+storage, states additional and output storage over one invocation, and claims
+no total, cumulative, physical or garbage-collection measure. A slice result
+copies one descriptor: the backing array is not copied, and the shared backing
+can remain live if present, even at zero length, while a nil slice need not
+have one at all.
+
+The controls are the M32 small-control pair and the verified group-3 getters.
+Over `type Desc struct{ a, b int }`, `func CopyDesc(d Desc) Desc { return d }`
+is unknown today and `func TransferDesc(d *Desc) *Desc { return d }` is
+established Θ(1); `Identity(d []int) []int` transfers one slice descriptor.
+`(*FlagSet).Args` at `flag.go:836` returns `f.args []string`,
+`(*MetaData).Keys` at `meta.go:67` returns `md.keys []Key` and
+`(*Command).Groups` at `command.go:1371` returns `c.commandgroups []*Group`;
+all three are established Θ(1) with no storage. The pinned gap is the missing
+storage: no rule states additional and output storage for a direct transfer of
+an existing value, and the direct slice field getter states none. The
+`CopyDesc` form also lacks the established time the other two carry.
+
+A redeclared name stays the boundary, and the concrete case is pinned: under
+`type Bad = int` beside `type Bad = string` and `type Wrap = Bad`, with
+`type Desc struct{ x Wrap }` and `type Holder struct{ data []Wrap }`, only the
+duplicate reports its diagnostics. The proof claims the declared type, and the
+checker's own comparison erases the alias a rejected chain leaves, so both
+sides of a direct transfer owe the broken-name walk: the getter
+`func (h *Holder) Faulty() []int { return h.data }` and the transfer
+`func Broken(data []Wrap) []int { return data }` state no bound on their
+declaration or sole return and no storage, and the faulty copy over this
+`Desc` takes one parameter — the same transfer shape as the healthy copy —
+and states nothing either. The healthy getter, `[]int` transfer and struct
+copies beside them keep their proofs, and the healthy field of a struct that
+also holds the faulty one keeps its own. No claim about a package-level `Args`
+or a global root follows from the getters. Clone behavior is unchanged.
+Reslicing, extra statements, globals, nested field paths, `make` and `copy`
+costs and measurements stay outside this change.
+
 #### M35 — Branches and control flow
 
 - [ ] Compose guards, branches, exits, assignments, returns and bounded helpers

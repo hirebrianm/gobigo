@@ -118,11 +118,12 @@ package demo
 type Options struct {
     label string
     count int
+    tags  []string
 }
 
-func (o *Options) Label() string { return o.label }
-
-func (o *Options) Count() int { return o.count }
+func (o *Options) Label() string  { return o.label }
+func (o *Options) Count() int     { return o.count }
+func (o *Options) Tags() []string { return o.tags }
 ```
 
 `analyze`, `explain` and the annotation summary show two measures for each method, both `Θ(1)`.
@@ -130,7 +131,8 @@ func (o *Options) Count() int { return o.count }
 - **Additional space** is Θ(1): one logical call frame holding the pointer receiver and the
   bounded temporaries of the one field read, excluding the inputs and the result.
 - **Output space** is Θ(1): the one value the result holds, which is the copied fixed-width
-  scalar for `Count` and the copied string descriptor for `Label`.
+  scalar for `Count`, the copied string descriptor for `Label` and the copied slice
+  descriptor for `Tags`.
 
 Both measures are established and unconditional, and this rule proves them from the
 declaration shape independently of the [time bound](functions.md#direct-returns-of-existing-values)
@@ -140,7 +142,10 @@ and no statement inside the declaration carries a storage measure.
 A string field copies one descriptor, and the bytes that descriptor names are the field's own
 existing bytes. They are shared with the receiver and are not copied, so nothing here says how
 long they live, who else can reach them, or how much memory the returned value retains. A
-numeric field copies the value itself, and no data behind either value is traversed.
+numeric field copies the value itself, and no data behind either value is traversed. A slice
+field copies one descriptor, and the backing array the descriptor names stays shared and is
+not copied. The shared backing can remain live if present, even at zero length, and a nil
+slice need not have one at all; the record names no element count and states no lifetime.
 
 The measure covers an execution that completes the read, because the read follows the
 receiver. Nothing here proves the receiver is nonnil, and a caller that keeps the result keeps
@@ -149,23 +154,96 @@ whatever the result names.
 The method must carry a non-blank name, take no parameters and declare one unnamed result on
 a named, nonblank pointer receiver of a local, non-generic named struct whose spec the checker
 accepted. The whole body must be one return of one direct, named, non-embedded field selected
-on the receiver itself. The field and the result must be the same predeclared type — one of
-the fixed-width numeric and boolean types or the built-in `string`. A user alias of a
-predeclared type is not itself predeclared, so it fails on either side.
+on the receiver itself. For a scalar or string field, the field and the result must be the
+same predeclared type — one of the fixed-width numeric and boolean types or the built-in
+`string`. A user alias of a predeclared type is not itself predeclared, so it fails on either
+side. A slice field instead requires the field and the result to be one slice type by the
+checker's own comparison, which erases a sound alias on either side, so an aliased result
+over the field states the same record. A field of any other type states no record.
 
 A value or generic receiver, a parameter, a named result, a promoted or nested field, another
 variable, a constant, a method value, a conversion, a defined or user-aliased scalar or string
 type, a blank method name, a body with any other statement, or a declaration or receiver spec
 the checker rejected each states no storage; the time rules may still bound the same
-declaration. A receiver declared over a name the checker rejected is refused the same way, and
-so is one declared over a name derived from it: the fault follows the declaration graph through
-any number of intermediate names, an alias, a parenthesized name or a type argument of a generic
-base, and in either declaration order. The name the receiver itself spells is read as well as the
-type it unaliases to, so a faulty alias over a sound struct refuses the receiver too. A faulty chain
-reaches only what reads the faulty name, so the sound underlying struct it reads and any type derived
-independently from that same struct keep their proofs, and so does a getter over either. Under a
-package selection a faulty sibling spec is read the same way, and a sound getter beside a faulty one
-keeps its record.
+declaration. A slice getter whose field or result reads a component the broken-name index
+reaches states no record either, and a slice getter owes its method slot the uniqueness the
+forwarding rules owe, so neither copy of a getter the source states twice over states a bound
+or storage. A receiver declared over a name the checker rejected is refused the same way, and
+so is one declared over a name derived from it: the fault follows
+the declaration graph through any number of intermediate names, an alias, a parenthesized
+name or a type argument of a generic base, and in either declaration order. The name the
+receiver itself spells is read as well as the type it unaliases to, so a faulty alias over a
+sound struct refuses the receiver too. A faulty chain reaches only what reads the faulty
+name, so the sound underlying struct it reads and any type derived independently from that
+same struct keep their proofs, and so does a getter over either. Under a package selection a
+faulty sibling spec is read the same way, and a sound getter beside a faulty one keeps its
+record.
+
+## Declaration storage for a direct value transfer
+
+A free function can hand back the value it was given without copying what the value names.
+Save this as `transfer.go`.
+
+```go
+package demo
+
+type Desc struct{ a, b int }
+
+func CopyDesc(d Desc) Desc { return d }
+
+func TransferDesc(d *Desc) *Desc { return d }
+
+func Identity(d []int) []int { return d }
+```
+
+Each declaration keeps the established Θ(1) time the direct-return rules prove, and each
+now states two storage measures, both `Θ(1)`.
+
+- **Additional space** is Θ(1): one logical call frame holding the one parameter and the
+  bounded temporaries of the return, excluding the inputs and the result.
+- **Output space** is Θ(1): the one copied form — the one fixed-size struct value for
+  `CopyDesc`, copied over its declared fields and traversing none of the data those fields
+  refer to; the one fixed-size pointer for `TransferDesc`, while the storage the pointer
+  names stays shared and is not copied; the one slice descriptor for `Identity`, while the
+  backing array the descriptor names stays shared and is not copied.
+
+A transfer traverses nothing the value names. A struct value copy covers its declared fields
+and stops there; a pointer copy carries the pointer alone; a slice copy carries one descriptor.
+The shared backing can remain live if present, even at zero length, and a nil slice need not
+have one at all. An empty input copies no element and states the same two figures: the record
+names no element count, and neither measure states an input size.
+
+Both measures are established and unconditional, and this rule proves them from the
+declaration shape independently of the time bound. The record claims no total, cumulative
+allocation, physical byte, lifetime, retention or garbage-collection measure, and no
+statement inside the declaration carries a storage measure. A near miss states no storage
+figure from this rule, which gives no proof for it; an independent rule may still bound the
+same declaration, so a struct parameter outside the transfer shape states no storage from this
+rule and states no time bound only where no other rule applies — a guarded two-statement body
+bounds the same parameter on its own.
+
+The shape is one named, non-blank, non-generic free function taking exactly one parameter and
+one unnamed result of the same type, whose whole body is one return of that parameter itself,
+matched by the checker's own object, so no clone, another root, mutation or call is in play
+and no package-level variable is the source of the result. The parameter type must be one
+fixed-cost struct this package declares, one pointer or one slice, and the parameter and
+result must be one type after alias resolution, so sound aliases state the same record. The
+struct form owes the fixed-cost field check and the walk every by-value copy carries; the
+pointer and slice forms owe both spellings — the parameter the return reads and the declared
+result — the walk over a component's structure, which never descends into the data the value
+names. That check matters because the checker still holds a usable type for a rejected name
+and `types.Identical` erases the alias a rejected chain leaves behind: over
+`type Bad = int`, `type Bad = string` and `type Wrap = Bad`, the pointer transfer
+`func Ptr(v *Wrap) *int { return v }` and the one over a rejected result spelling,
+`func Ret(w *int) *Wrap { return w }`, state no bound on the declaration or the return and no
+storage, while the sound `func Pass(p *int) *int { return p }` keeps both.
+
+A method with a receiver, a second parameter, a named result, a variadic or generic
+signature, a clone, a wrong root, a mutation, an extra call, a nested or otherwise
+unsupported field, and any name a checker diagnostic reached state no storage. Under a
+package selection the struct may live in a sibling file and the record is the same in either
+order, while the single-file analysis cannot resolve the sibling type and states no record.
+No claim about a package-level variable or a global root follows from these records.
 
 ## Declaration storage for a paired positional descriptor constructor
 

@@ -108,6 +108,12 @@ func (a *analyzer) composeValueReturn(declaration *ast.FuncDecl) (classification
 		a.statements[closing] = proof
 		return proof, true
 	}
+	// A direct transfer the resolved signature cannot vouch for states no bound,
+	// so both sides and a getter's receiver owe the soundness checks
+	// directTransferSound reads before any proof is recorded.
+	if !a.directTransferSound(declaration, function, closing) {
+		return classification{}, false
+	}
 	proof, ok := a.valueReturnProof(function.Signature(), closing.Results[0])
 	if !ok {
 		return classification{}, false
@@ -280,7 +286,13 @@ func (a *analyzer) structValueReturnProof(declaration *ast.FuncDecl, function *t
 	if _, isStruct := underlyingOf(results.At(0).Type()).(*types.Struct); !isStruct {
 		return classification{}, false
 	}
-	if a.rootedVariable(closing.Results[0]) == nil || !a.directReturnInputs(declaration, function) {
+	if a.rootedVariable(closing.Results[0]) == nil || !a.structValueReturnInputs(declaration, function) {
+		return classification{}, false
+	}
+	// A value parameter is copied field by field, so the proof rests on every
+	// field the copy carries, and a redeclared name still leaves the checker a
+	// usable type: a declaration that spells a rejected name states no bound.
+	if len(a.evidence.brokenTypeNames) != 0 && a.usesBrokenTypeName(declaration) {
 		return classification{}, false
 	}
 	slots := a.resultSlots(declaration, function)
@@ -369,6 +381,135 @@ func (a *analyzer) directReturnInputs(declaration *ast.FuncDecl, function *types
 		return false
 	}
 	return true
+}
+
+// structValueReturnInputs keeps the input restrictions the struct value rule
+// needs: the restrictions directReturnInputs states, and for a struct parameter
+// the direct single-parameter transfer the storage rule states — one parameter,
+// no receiver, and the sole return reading the parameter itself, which owes the
+// field walk every value parameter owes. A declaration that returns another root
+// beside its struct parameter states no bound.
+func (a *analyzer) structValueReturnInputs(declaration *ast.FuncDecl, function *types.Func) bool {
+	if a.directReturnInputs(declaration, function) {
+		return true
+	}
+	parameter, ok := a.directTransferParameter(declaration, function)
+	if !ok {
+		return false
+	}
+	return a.fixedCostStructParameter(parameter.Type(), function) && a.copiedFieldsSound(parameter.Type())
+}
+
+// directTransferParameter reports the one parameter a direct value transfer
+// copies, by the checker's own object: the declaration is a free function whose
+// whole body is one return of its single parameter, with one unnamed result.
+// The storage rule states its record on this shape alone, and the struct
+// parameter the single-result return rule admits rests on the same identity, so
+// the check lives here once and the two rules cannot diverge.
+func (a *analyzer) directTransferParameter(declaration *ast.FuncDecl, function *types.Func) (*types.Var, bool) {
+	if declaration.Body == nil || declaration.Recv != nil || len(declaration.Body.List) != 1 ||
+		declaration.Name.Name == "_" {
+		return nil, false
+	}
+	signature := function.Signature()
+	if signature.Variadic() || signature.TypeParams().Len() != 0 || signature.Params().Len() != 1 ||
+		signature.Results().Len() != 1 || signature.Results().At(0).Name() != "" {
+		return nil, false
+	}
+	closing, ok := declaration.Body.List[0].(*ast.ReturnStmt)
+	if !ok || len(closing.Results) != 1 {
+		return nil, false
+	}
+	parameter := signature.Params().At(0)
+	rooted, ok := ast.Unparen(closing.Results[0]).(*ast.Ident)
+	if !ok || a.objectOf(rooted) != parameter {
+		return nil, false
+	}
+	return parameter, true
+}
+
+// directTransferSides reports whether one direct transfer reads no name the
+// broken-name index reaches on either side of the copy: the source the return
+// reads — the transfer's own parameter or the receiver's own field — and the
+// declared result. types.Identical erases the alias a rejected declaration
+// leaves behind, so the identity the transfer rests on cannot show either side
+// was sound: both spellings owe the walk the broken-name index runs over a
+// component's structure, a rejected result spelling and a faulty field read the
+// same as a faulty parameter, and the healthy field of a struct whose other
+// field is faulty keeps its own proof.
+func (a *analyzer) directTransferSides(source, result types.Type) bool {
+	walk := &descriptorWalk{seen: map[types.Type]struct{}{}, broken: a.evidence.brokenTypeNames}
+	return walk.valid(source) && walk.valid(result)
+}
+
+// directTransferSound vetoes the fallback return of one direct transfer the
+// resolved signature alone cannot vouch for. The shapes are the ones the value
+// transfer record states: the return of the one parameter itself, over a slice
+// or a pointer result, and the return of the receiver's own field, over a slice
+// result. The checker reports a duplicate declaration at its second copy only,
+// so the copy it resolved leaves no diagnostic of its own to read, and the
+// identity the fallback rests on erases the alias a rejected chain leaves
+// behind: both sides owe the broken-name walk, and a getter's receiver owes the
+// slot and the receiver soundness sliceGetterReceiverSound states. A pointer
+// result owes no getter form here, because the pointer the transfer records is
+// the one parameter handed straight back.
+func (a *analyzer) directTransferSound(declaration *ast.FuncDecl, function *types.Func,
+	closing *ast.ReturnStmt) bool {
+	declared := function.Signature().Results().At(0).Type()
+	if _, isPointer := underlyingOf(declared).(*types.Pointer); isPointer {
+		parameter, ok := a.directTransferParameter(declaration, function)
+		if !ok {
+			return true
+		}
+		return a.directTransferSides(parameter.Type(), declared)
+	}
+	if _, isSlice := underlyingOf(declared).(*types.Slice); !isSlice {
+		return true
+	}
+	returned := closing.Results[0]
+	switch node := ast.Unparen(returned).(type) {
+	case *ast.Ident:
+		parameters := function.Signature().Params()
+		if parameters.Len() != 1 || a.objectOf(node) != parameters.At(0) {
+			return true
+		}
+	case *ast.SelectorExpr:
+		receiver := function.Signature().Recv()
+		base, ok := ast.Unparen(node.X).(*ast.Ident)
+		if receiver == nil || !ok || a.objectOf(base) != receiver {
+			return true
+		}
+		if !a.sliceGetterReceiverSound(declaration, function, receiver) {
+			return false
+		}
+	default:
+		return true
+	}
+	return a.directTransferSides(a.evidence.typeOf(returned), declared)
+}
+
+// sliceGetterReceiverSound holds the two premises a slice field getter's receiver
+// owes the bound its field read states, which neither the resolved signature nor
+// the field read shows: the method slot the source states once, because the
+// checker reports a redeclared method at its second declaration only, and a
+// receiver the checker accepted, because a recovered type survives a rejected
+// declaration. The name the receiver spells is read as well as the type it
+// unaliases to, so a faulty alias over a sound struct refuses the getter too.
+func (a *analyzer) sliceGetterReceiverSound(declaration *ast.FuncDecl, function *types.Func,
+	receiver *types.Var) bool {
+	if _, unique := a.indexedMethod(receiver, function.Name()); !unique {
+		return false
+	}
+	if len(declaration.Recv.List) != 1 || len(declaration.Recv.List[0].Names) != 1 ||
+		a.receiverTypeIsBroken(declaration.Recv.List[0].Type) {
+		return false
+	}
+	named := receiverNamedType(receiver.Type())
+	if named == nil || a.evidence.brokenTypeNames[named.Obj()] {
+		return false
+	}
+	structure, ok := named.Underlying().(*types.Struct)
+	return !ok || !a.evidence.brokenStructs[structure]
 }
 
 // Taking an address requires existing storage. Reject the address of a

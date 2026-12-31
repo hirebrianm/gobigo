@@ -293,6 +293,9 @@ func (a *analyzer) spaceFacts(declaration *ast.FuncDecl) *Space {
 	if space, ok := a.fieldGetterSpace(declaration); ok {
 		return space
 	}
+	if space, ok := a.valueTransferSpace(declaration); ok {
+		return space
+	}
 	if space, ok := a.appendCloneSpace(declaration); ok {
 		return space
 	}
@@ -352,7 +355,9 @@ const (
 // receiver is nonnil.
 //
 // A string field states the descriptor alone: the bytes it names stay shared input
-// and are not copied.
+// and are not copied. A slice field states the one descriptor the getter copies:
+// the backing array stays shared input storage and is not copied, and the record
+// claims nothing about what keeps it live.
 func (a *analyzer) fieldGetterSpace(declaration *ast.FuncDecl) (*Space, bool) {
 	if declaration.Body == nil || len(declaration.Body.List) != 1 || declaration.Recv == nil ||
 		declaration.Name.Name == "_" {
@@ -381,7 +386,19 @@ func (a *analyzer) fieldGetterSpace(declaration *ast.FuncDecl) (*Space, bool) {
 	}
 	value, ok := fieldGetterValue(field.Type(), signature.Results().At(0).Type())
 	if !ok {
-		return nil, false
+		// A slice field states the one descriptor the getter copies and nothing
+		// else. The shape owes the method slot the uniqueness every forwarding
+		// rule owes, because the checker reports a redeclared method at its
+		// second declaration only and the first copy would otherwise state a
+		// record for a name the source states twice over.
+		if _, unique := a.indexedMethod(signature.Recv(), function.Name()); !unique {
+			return nil, false
+		}
+		var sliceOK bool
+		value, sliceOK = a.sliceFieldGetterValue(field.Type(), signature.Results().At(0).Type())
+		if !sliceOK {
+			return nil, false
+		}
 	}
 	return &Space{
 		Additional: spaceMeasure([]string{fieldGetterFrameFact}),
@@ -481,6 +498,123 @@ func fieldGetterValue(field, result types.Type) (string, bool) {
 		return fieldGetterValueFact, true
 	case field == types.Typ[types.String] && result == types.Typ[types.String]:
 		return fieldGetterTextFact, true
+	default:
+		return "", false
+	}
+}
+
+// sliceFieldGetterFact states the one slice descriptor a slice field getter copies:
+// the backing array the descriptor names stays shared input storage and is not
+// copied, so the result earns the descriptor alone. The record claims nothing
+// about what keeps the shared storage live, and no element is traversed.
+const sliceFieldGetterFact = "the one slice descriptor copied into the result, while the " +
+	"field's existing backing array stays shared and is not copied"
+
+// sliceFieldGetterValue returns the fact a slice field getter's returned value
+// earns. The field and the result must be one type by the checker's own
+// comparison, which erases a sound alias on either side, and both sides owe the
+// walk the broken-name index runs over a component's structure: a recovered
+// value survives a rejected declaration, so a field or a result spelling reading
+// a name the checker rejected states no record.
+func (a *analyzer) sliceFieldGetterValue(field, result types.Type) (string, bool) {
+	if !types.Identical(field, result) {
+		return "", false
+	}
+	if _, ok := underlyingOf(field).(*types.Slice); !ok {
+		return "", false
+	}
+	if !a.directTransferSides(field, result) {
+		return "", false
+	}
+	return sliceFieldGetterFact, true
+}
+
+// The facts the value transfer record states: one frame fact, and one
+// returned-form fact per shape, because a copied struct value, a copied pointer
+// and a copied slice descriptor state different things.
+const (
+	transferFrameFact = "one logical call frame holding the one parameter and the bounded " +
+		"temporaries of the return, excluding the inputs and the result"
+	transferStructFact = "the one fixed-size struct value copied into the result over its " +
+		"declared fields, traversing none of the data those fields refer to"
+	transferPointerFact = "the one fixed-size pointer copied into the result, while the " +
+		"storage the pointer names stays shared and is not copied"
+	transferSliceFact = "the one slice descriptor copied into the result, while the backing " +
+		"array the descriptor names stays shared and is not copied"
+)
+
+// valueTransferSpace proves the storage of one direct transfer of an existing
+// value: a free function whose whole body is one return of its one parameter,
+// over one fixed-cost struct, one pointer or one slice type:
+//
+//	type Desc struct{ a, b int }
+//	func CopyDesc(d Desc) Desc { return d }
+//	func TransferDesc(d *Desc) *Desc { return d }
+//	func Identity(d []int) []int { return d }
+//
+// The parameter and the result are one type by the checker's own comparison, so
+// the return copies the parameter into the result without traversing what the
+// value names: a struct value copies one value per declared field, a pointer
+// copies the pointer alone, and a slice copies one descriptor while its backing
+// array stays shared input storage, which can remain live even at zero length
+// and which a nil slice need not have at all. The invocation sets aside one
+// logical call frame beyond its inputs and its result, and the record claims no
+// total, cumulative, physical or garbage-collection measure.
+func (a *analyzer) valueTransferSpace(declaration *ast.FuncDecl) (*Space, bool) {
+	function, ok := a.evidence.defs[declaration.Name].(*types.Func)
+	if !ok || a.declarationHasProblems(declaration) {
+		return nil, false
+	}
+	// The returned expression is the one parameter itself, by the checker's own
+	// object, so no clone, another root, mutation or call is in play, and no
+	// package-level variable or global root is the source of the result.
+	parameter, ok := a.directTransferParameter(declaration, function)
+	if !ok {
+		return nil, false
+	}
+	// A recovered type survives a rejected declaration, so a declaration that
+	// spells a name the checker rejected states no record.
+	if len(a.evidence.brokenTypeNames) != 0 && a.usesBrokenTypeName(declaration) {
+		return nil, false
+	}
+	fact, ok := a.transferForm(parameter.Type(), function.Signature().Results().At(0).Type(), function)
+	if !ok {
+		return nil, false
+	}
+	return &Space{
+		Additional: spaceMeasure([]string{transferFrameFact}),
+		Output:     spaceMeasure([]string{fact}),
+		Scope:      SpaceScope,
+		Evidence:   []string{transferFrameFact, fact},
+	}, true
+}
+
+// transferForm reports the fact one transfer shape earns. The parameter and the
+// result must be one type, and each shape owes the check its copy owes: a
+// struct value owes the fixed-cost field check and the walk every by-value copy
+// carries, and a pointer or a slice owes both spellings the walk
+// directTransferSides runs over a component's structure, which never descends
+// into the data the value names.
+func (a *analyzer) transferForm(parameter, result types.Type, owner *types.Func) (string, bool) {
+	if !types.Identical(types.Unalias(parameter), types.Unalias(result)) {
+		return "", false
+	}
+	switch underlyingOf(parameter).(type) {
+	case *types.Struct:
+		if !a.fixedCostStructParameter(parameter, owner) || !a.copiedFieldsSound(parameter) {
+			return "", false
+		}
+		return transferStructFact, true
+	case *types.Pointer:
+		if !a.directTransferSides(parameter, result) {
+			return "", false
+		}
+		return transferPointerFact, true
+	case *types.Slice:
+		if !a.directTransferSides(parameter, result) {
+			return "", false
+		}
+		return transferSliceFact, true
 	default:
 		return "", false
 	}
