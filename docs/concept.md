@@ -431,6 +431,22 @@ or a global root follows from the getters. Clone behavior is unchanged.
 Reslicing, extra statements, globals, nested field paths, `make` and `copy`
 costs and measurements stay outside this change.
 
+**Second change, recorded before any rule edit; completion and results stay
+pending.** M34's second change is the missing whole-declaration time of the
+canonical slice clone: the plain `[]int` three-statement shape of
+[storage.md](analysis/storage.md#cumulative-allocation-for-a-slice-clone).
+Reproduced today, `Clone`'s time is unknown while its record is conditional —
+`Θ(1)` additional, `Θ(n)` output and `Θ(n)` cumulative allocation — and the
+variant whose parameter is itself named `n` states the same figures in
+`m = len(n)`. The goal is the conditional `Θ(1 + n)` from that same proof: one
+recognition, the same two assumptions, and an explicit logical per-element cost
+model — fixed setup even when empty, one fresh destination of length `n`, make
+initialization at most linear in `n`, exactly `n` fixed-cost element copies
+because the two lengths are equal, the fixed descriptor the return hands back,
+and no physical run-time or allocation promise. No projected pinned gain is
+stated; measurement and completion stay pending, and the conditional budget
+remains inconclusive.
+
 #### M35 — Branches and control flow
 
 - [ ] Compose guards, branches, exits, assignments, returns and bounded helpers

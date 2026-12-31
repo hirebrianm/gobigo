@@ -368,10 +368,10 @@ func (r *runner) reason(res analysis.Result) string {
 	return res.Reason
 }
 
-// space renders the declaration's storage measures. A conditional proof, the
-// slice clone or the frequency map, has an unknown time, so the size its
-// measures are stated in and the condition they share come from the proof
-// itself rather than from a bound. The analysis names the one measure carrying
+// space renders the declaration's storage measures. A conditional proof whose
+// declaration has an unknown time, as the frequency map does, states the size its
+// measures are stated in and the condition they share from the proof itself rather
+// than from a bound. The analysis names the one measure carrying
 // that size, and the cumulative allocation label belongs to the rules that count
 // allocation over a whole invocation.
 //

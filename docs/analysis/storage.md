@@ -213,6 +213,11 @@ The shared backing can remain live if present, even at zero length, and a nil sl
 have one at all. An empty input copies no element and states the same two figures: the record
 names no element count, and neither measure states an input size.
 
+A zero-length slice can still carry a backing. With `backing := []int{7}` and
+`empty := backing[:0]`, `Identity(empty)` hands back a descriptor that shares `backing` and
+keeps its capacity, while `Clone(empty)` copies zero elements and its result is a fresh slice
+of zero capacity. Neither record claims a physical allocation.
+
 Both measures are established and unconditional, and this rule proves them from the
 declaration shape independently of the time bound. The record claims no total, cumulative
 allocation, physical byte, lifetime, retention or garbage-collection measure, and no
@@ -364,29 +369,33 @@ and `copy` fills it. Output space and cumulative allocation describe the same ba
 Adding them would count it twice. An empty input produces zero output elements while the call
 frame and slice descriptors still take constant space.
 
-A sibling file could shadow any of the three built-ins. The space estimates assume the built-ins
-are available and the allocation succeeds. Time and total space remain unknown. The following
-excerpt comes from `gobigo analyze clone.go`.
+The declaration also earns a conditional whole-declaration time bound, Θ(1 + n), under the
+logical per-element cost model: the fixed setup an empty input still pays, one fresh destination
+of `n` elements, `make` initializing it at most linearly in `n`, exactly `n` fixed-cost element
+copies because the destination and the source have equal length `n`, and the fixed-width
+descriptor the return hands back. The model claims no promise about the Go run-time, its
+allocation behavior or an exact instruction count, and it states the inclusive Θ(1 + n), never a
+sum of the setup, the initialization and the copies into a second cost.
+
+A sibling file could shadow any of the three built-ins. The time bound and the space estimates
+assume the built-ins are available and the allocation succeeds. Total space remains unknown. The
+following excerpt comes from `gobigo analyze clone.go`.
 
 ```text
 clone.go
-  func Clone, line 4: unknown
-    Clone is not a supported constant-time function: out holds storage that is not
-    fixed-width; call to make is not a supported operation; the cost of a call belongs
-    to its callee, which this analysis does not read; call to copy is not a supported
-    operation; the cost of a call belongs to its callee, which this analysis does not
-    read; and 1 more unsupported part
+  func Clone, line 4: Θ(1 + n) (conditional)
     size: n = len(values), measured over one invocation of the declaration
-    additional space: Θ(1) (conditional) per invocation
-    output space: Θ(n) (conditional) per invocation
-    cumulative allocation: Θ(n) (conditional) per invocation
     conditional on:
         make, len and copy resolve to the built-ins
         allocation succeeds
+    additional space: Θ(1) (conditional) per invocation
+    output space: Θ(n) (conditional) per invocation
+    cumulative allocation: Θ(n) (conditional) per invocation
 ```
 
-The [generated summary](../annotations/examples.md#76-slice-allocation-and-copying) includes the input size,
-all three conditional measures and both assumptions. It leaves time unknown and omits total space.
+The [generated summary](../annotations/examples.md#76-slice-allocation-and-copying) includes the
+conditional time bound, the input size, all three conditional measures and both assumptions. It
+omits total space.
 
 ## Conditional storage for the frequency map
 

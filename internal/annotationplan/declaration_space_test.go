@@ -17,8 +17,9 @@ import (
 // classified by the same analysis the CLI runs. Only the time bound is supplied
 // here, and only to state the collision the rule refuses.
 
-// A slice clone: the analysis proves its storage and states no time, so its record
-// is the conditional one the rule must refuse beside a supported time.
+// A slice clone: the analysis proves its storage and states a conditional time
+// bound over the very size and conditions the record rests on, so the two claims
+// agree and the record is kept beside the bound.
 const cloneDecl = `package demo
 
 func Clone(values []int) []int {
@@ -47,27 +48,33 @@ var supportedTime = analysis.Bound{
 	Certainty:  analysis.CertaintyEstablished,
 }
 
-// TestDeclarationSpaceRefusesConditionalMeasureBesideSupportedTime checks the one
+// TestDeclarationSpaceRefusesAConditionalMeasureTheTimeDoesNotShare checks the one
 // guard declarationSpace holds. A storage proof carrying a conditional measure is
-// refused whole when the declaration also states a supported time, because that
-// bound already states the size and the condition the measures rest on and the
-// storage fields would otherwise print without them. The unknown time keeps both
-// the record and its measure, and an unconditional record renders beside any
+// refused whole when the declaration's supported time bound states a size or rests
+// on conditions the measure does not share, because the storage fields would
+// otherwise print without them. The clone's own conditional time agrees with its
+// record on the very size and the very conditions, so it keeps both, and an
+// unknown time keeps them too; an unconditional record renders beside any
 // supported time.
-func TestDeclarationSpaceRefusesConditionalMeasureBesideSupportedTime(t *testing.T) {
+func TestDeclarationSpaceRefusesAConditionalMeasureTheTimeDoesNotShare(t *testing.T) {
 	clone := analyzeFunctionWithSpace(t, cloneDecl)
 	if clone.Space == nil || !clone.Space.Supported() {
 		t.Fatal("the clone states no supported storage record")
 	}
-	if clone.Time.Supported() {
-		t.Fatal("the analyzed clone states a time bound, so the collision is not the one under test")
+	if !clone.Time.Supported() {
+		t.Fatal("the clone states no time bound, so the agreement under test is not this one")
 	}
 	conditional := clone.Space.ConditionalMeasure()
 	if conditional == nil {
-		t.Fatal("the clone states no conditional measure, so the collision is not the one under test")
+		t.Fatal("the clone states no conditional measure, so the agreement is not the one under test")
+	}
+	if clone.Time.Dimension != conditional.Dimension ||
+		!slices.Equal(clone.Time.Assumptions, conditional.Assumptions) {
+		t.Fatalf("the analyzed clone's time %+v and measure %+v disagree, so the agreement is not the one under test",
+			clone.Time, conditional)
 	}
 
-	t.Run("unknown time keeps record and measure", func(t *testing.T) {
+	t.Run("the clone's own conditional time keeps record and measure", func(t *testing.T) {
 		space, measure := declarationSpace(clone)
 		if space != clone.Space {
 			t.Errorf("space = %p, want the record itself at %p", space, clone.Space)
@@ -77,11 +84,45 @@ func TestDeclarationSpaceRefusesConditionalMeasureBesideSupportedTime(t *testing
 		}
 	})
 
-	t.Run("supported time refuses the record", func(t *testing.T) {
+	t.Run("unknown time keeps record and measure", func(t *testing.T) {
+		unknown := clone
+		unknown.Time = analysis.Bound{}
+		space, measure := declarationSpace(unknown)
+		if space != clone.Space {
+			t.Errorf("space = %p, want the record itself at %p", space, clone.Space)
+		}
+		if measure != conditional {
+			t.Fatalf("measure = %p, want the record's own conditional measure at %p", measure, conditional)
+		}
+	})
+
+	t.Run("a time of another condition refuses the record", func(t *testing.T) {
+		colliding := clone
+		colliding.Time = clone.Time
+		colliding.Time.Assumptions = append(slices.Clone(clone.Time.Assumptions), "the result is retained")
+		if space, measure := declarationSpace(colliding); space != nil || measure != nil {
+			t.Errorf("declarationSpace = (%v, %v), want neither a record nor a measure: "+
+				"a conditional storage claim would render without its preconditions", space, measure)
+		}
+	})
+
+	t.Run("a time of another size refuses the record", func(t *testing.T) {
+		colliding := clone
+		colliding.Time = clone.Time
+		colliding.Time.Dimension = analysis.Dimension{
+			Name: "other", Symbol: "m", Definition: "m = len(other)",
+		}
+		colliding.Time.Expression = "1 + m"
+		if space, measure := declarationSpace(colliding); space != nil || measure != nil {
+			t.Errorf("declarationSpace = (%v, %v), want neither a record nor a measure: "+
+				"a conditional storage claim would render without its preconditions", space, measure)
+		}
+	})
+
+	t.Run("an unconditional supported time refuses the record", func(t *testing.T) {
 		colliding := clone
 		colliding.Time = supportedTime
-		space, measure := declarationSpace(colliding)
-		if space != nil || measure != nil {
+		if space, measure := declarationSpace(colliding); space != nil || measure != nil {
 			t.Errorf("declarationSpace = (%v, %v), want neither a record nor a measure: "+
 				"a conditional storage claim would render without its preconditions", space, measure)
 		}

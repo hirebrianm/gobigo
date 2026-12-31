@@ -471,26 +471,29 @@ constant-time budget inconclusive.
 
 ## 7.6 Slice allocation and copying
 
-For the slice clone below, `analyze` and `explain` report three conditional measures per invocation.
-The frame and slice descriptors require `Θ(1)` additional space. The result contains `n` elements,
-giving `Θ(n)` output space. The destination accounts for `Θ(n)` cumulative allocation because
-`make` creates one backing store and `copy` writes into it. At zero length both element counts are zero.
+For the slice clone below, `analyze` and `explain` report a conditional Θ(1 + n) time bound and
+three conditional measures per invocation. The bound is the inclusive Θ(1 + n) of the logical
+per-element cost model: the fixed setup an empty input still pays, one fresh destination of `n`
+elements, `make` initializing it at most linearly in `n`, exactly `n` fixed-cost element copies
+because the destination and the source have equal length `n`, and the fixed-width descriptor
+the return hands back. The model claims no promise about the Go run-time, its allocation behavior
+or an exact instruction count. The frame and slice descriptors require `Θ(1)` additional space.
+The result contains `n` elements, giving `Θ(n)` output space. The destination accounts for
+`Θ(n)` cumulative allocation because `make` creates one backing store and `copy` writes into it.
+At zero length both element counts are zero.
 
 The proof assumes that `make`, `len` and `copy` resolve to the built-ins and allocation succeeds.
-Time and total space remain unknown.
+The time bound and the measures rest on that one condition and state the one size `n = len(values)`
+names, so the summary states each of them once. Total space remains unknown.
 
-At every detail level, `annotate` emits this declaration summary. The storage proof supplies
-the input size and both assumptions independently of the unknown time bound.
+At every detail level, `annotate` emits this declaration summary. The educational level alone
+adds the bound's own evidence beside the fields.
 
 ```go
 // gobigo:begin
 // gobigo| Function: Clone
 // gobigo| Input size: n = len(values)
-// gobigo| Time: unknown (Clone is not a supported constant-time function: out holds storage that is
-// gobigo+ not fixed-width; call to make is not a supported operation; the cost of a call belongs to
-// gobigo+ its callee, which this analysis does not read; call to copy is not a supported operation;
-// gobigo+ the cost of a call belongs to its callee, which this analysis does not read; and 1 more
-// gobigo+ unsupported part)
+// gobigo| Time: Θ(1 + n) (conditional)
 // gobigo| Additional space: Θ(1) (conditional)
 // gobigo| Output space: Θ(n) (conditional)
 // gobigo| Cumulative allocation: Θ(n) (conditional)
@@ -498,9 +501,10 @@ the input size and both assumptions independently of the unknown time bound.
 // gobigo:end:sep
 ```
 
-Statement-level space annotations remain **proposed output** and are not generated. No statement of this
-declaration carries a space field today, and a `Θ(n)` time bound for this shape is a future target rather
-than a claim the analyzer makes.
+Statement-level space annotations remain **proposed output** and are not generated. No statement of
+this declaration carries a space field today, and the declaration's bound composes nothing below
+it: the `make` and `copy` statements keep their own unknown outcomes and the return keeps its own
+Θ(1).
 
 ```go
 // proposed statement-level annotations for the same declaration

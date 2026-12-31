@@ -414,8 +414,8 @@ func TestKeySumKeepsTimeAndGainsTheThreeMeasures(t *testing.T) {
 
 // cloneFixture pairs the slice clone with the scalar function, so the three
 // conditional measures are checked on one declaration and the two constants on
-// the other. Clone states no time bound, so its size comes from the storage proof
-// rather than from a bound.
+// the other. Clone states a conditional Θ(1 + n) time bound whose size and
+// conditions are the storage proof's own, so the summary states each once.
 const cloneFixture = `package demo
 
 // Twice doubles a scalar.
@@ -508,13 +508,15 @@ func TestExplainReportsCloneSpaceEvidence(t *testing.T) {
 }
 
 // TestCheckIsInconclusiveForClone keeps the budget command out of the conditional
-// storage fact. Clone's time bound is unknown, so check evaluates it as
-// inconclusive, and no space label reaches the report.
+// facts. Clone's time is a conditional Θ(1 + n) and its storage measures are
+// conditional too, and a conditional bound decides nothing against a budget, so
+// check evaluates Clone as inconclusive, and no space label reaches the report.
 func TestCheckIsInconclusiveForClone(t *testing.T) {
 	workspace(t, map[string]string{"demo.go": cloneFixture})
 	stdout, stderr, code := execute(t, "check", "--max-time=constant", "demo.go")
 
-	// Twice meets the constant budget. Clone's time is unknown, so it is inconclusive.
+	// Twice meets the constant budget. Clone's conditional time is no established
+	// bound, so it is inconclusive.
 	if code != checkInconclusive || !strings.Contains(stdout, "1 within, 0 over, 1 inconclusive") {
 		t.Fatalf("check returned %d, want partial evidence and exit 3: %s %s", code, stdout, stderr)
 	}
@@ -526,15 +528,17 @@ func TestCheckIsInconclusiveForClone(t *testing.T) {
 }
 
 // TestAnnotateCarriesCloneSpaceAtEveryDetail covers the generated summary of the
-// slice clone at each of the five detail levels: the size the proof states its
-// measures in, the three conditional measures, and the one condition they share,
-// each stated once, in canonical order, and removed exactly by strip.
+// slice clone at each of the five detail levels: the conditional Θ(1 + n) time,
+// the size the proof states its measures in, the three conditional measures, and
+// the one condition they share, each stated once, in canonical order, and removed
+// exactly by strip.
 //
-// Reasoning: Clone's time is unknown, so its summary carries the analysis's own
-// explanation beside the storage proof's fields. The size, the measures, and the
-// condition belong to that declaration alone, and the scalar sibling keeps its two
-// constant measures and gains none of them. Widening the level adds targets
-// elsewhere and never touches this block.
+// Reasoning: Clone's time and its three measures are conditional and agree on the
+// one size and the one condition, so the summary states each of them once. The
+// size, the measures, and the condition belong to that declaration alone, and the
+// scalar sibling keeps its two constant measures and gains none of them. Widening
+// the level adds targets elsewhere; this block itself only ever gains the
+// educational level's own Reason field beside the fields above.
 func TestAnnotateCarriesCloneSpaceAtEveryDetail(t *testing.T) {
 	want := "Function,Input size,Time,Additional space,Output space,Cumulative allocation,Assumptions"
 	for _, detail := range []string{"summary", "blocks", "statements", "expressions", "educational"} {
@@ -547,11 +551,16 @@ func TestAnnotateCarriesCloneSpaceAtEveryDetail(t *testing.T) {
 			}
 			annotated := readFileString(t, path)
 			block := summaryBlock(t, annotated, "// gobigo| Function: Clone\n")
-			if got := fieldLabels(block); got != want {
-				t.Errorf("Clone's summary states %s, want %s:\n%s", got, want, block)
+			wantLabels := want
+			if detail == "educational" {
+				wantLabels += ",Reason"
+			}
+			if got := fieldLabels(block); got != wantLabels {
+				t.Errorf("Clone's summary states %s, want %s:\n%s", got, wantLabels, block)
 			}
 			for _, line := range []string{
 				"// gobigo| Input size: n = len(values)",
+				"// gobigo| Time: Θ(1 + n) (conditional)",
 				"// gobigo| Additional space: Θ(1) (conditional)",
 				"// gobigo| Output space: Θ(n) (conditional)",
 				"// gobigo| Cumulative allocation: Θ(n) (conditional)",

@@ -131,9 +131,9 @@ func TestScalarSummaryCarriesSpaceAtEveryLevel(t *testing.T) {
 }
 
 // cloneFixture pairs the slice allocation and copying proof with the one declaration
-// the scalar storage rules prove. Clone states no time bound, so the size its three
-// conditional measures are stated in comes from the storage proof and not from a
-// bound, and the condition they rest on is stated once beside them.
+// the scalar storage rules prove. Clone states a conditional Θ(1 + n) time bound and
+// the three conditional measures in the one size the bound names, over the one
+// condition they share, so the summary states each of them once.
 const cloneFixture = "package demo\n" +
 	"\n" +
 	"// Twice doubles a scalar.\n" +
@@ -149,26 +149,35 @@ const cloneFixture = "package demo\n" +
 	"\treturn out\n" +
 	"}\n"
 
-// reasonClone is the analysis's explanation of the clone's unknown time, which its
-// summary states unchanged beside the three conditional measures.
-const reasonClone = "Clone is not a supported constant-time function: out holds storage that is " +
-	"not fixed-width; call to make is not a supported operation; the cost of a call belongs to its " +
-	"callee, which this analysis does not read; call to copy is not a supported operation; the cost " +
-	"of a call belongs to its callee, which this analysis does not read; and 1 more unsupported part"
+// reasonClone is the analysis's explanation of the clone's conditional time bound,
+// which the educational level states beside the summary's fields. It is the bound's
+// own evidence, joined in order: the source-fixed shape, the cost model's charge and
+// its one refusal, the three charges the model makes for the body's work, and the
+// fixed setup an empty input still pays.
+const reasonClone = "the source is one make of a fresh []int destination of n elements, one copy of " +
+	"the parameter into that destination, and the return of the destination; the logical per-element " +
+	"cost model charges the work below and claims no promise about the Go run-time, its allocation " +
+	"behavior or an exact instruction count; make initializes the fresh destination at most linearly " +
+	"in its length n; the destination and the source have equal length n, so copy performs exactly " +
+	"n fixed-cost element copies and no others, whatever the elements hold; the return hands back " +
+	"the destination's one fixed-width descriptor; an empty input copies no element but still pays " +
+	"the fixed setup of the three statements"
 
 // storageLabels are the fields a proved storage record and the size it names put on
 // an annotation, and no other result does.
 var storageLabels = []string{"Input size", "Additional space", "Output space", "Cumulative allocation"}
 
-// TestCloneSummaryCarriesConditionalSpaceAtEveryLevel asserts the size, the three
-// conditional measures, and the one shared condition on the summary of the slice
-// allocation and copying proof, at each of the five detail levels.
+// TestCloneSummaryCarriesConditionalSpaceAtEveryLevel asserts the conditional
+// Θ(1 + n) time, the size, the three conditional measures, and the one shared
+// condition on the summary of the slice allocation and copying proof, at each of
+// the five detail levels.
 //
-// Reasoning: Clone's inclusive time is unknown, so its `Input size` is the size the
-// storage proof defines and each of its three measures renders conditional through
-// the same rendering a bound uses. Nothing is read across from the bound: no size
-// and no measure is inferred from a time, and no total is stated, because output
-// space and cumulative allocation are two measures of the one backing store.
+// Reasoning: Clone's time and its three measures are conditional and state the one
+// size and the one condition, so the summary renders them once each through the
+// rendering a conditional bound uses. The size and the condition belong to the
+// declaration alone: no total is stated, because output space and cumulative
+// allocation are two measures of the one backing store. The educational level adds
+// the bound's own evidence beside the fields.
 //
 // The scalar sibling is proved storage too and keeps its two established constants.
 // Every conditional label belongs to Clone alone, stated once over the whole file,
@@ -177,7 +186,7 @@ func TestCloneSummaryCarriesConditionalSpaceAtEveryLevel(t *testing.T) {
 	summary := [][2]string{
 		{"Function", "Clone"},
 		{"Input size", "n = len(values)"},
-		{"Time", "unknown (" + reasonClone + ")"},
+		{"Time", "Θ(1 + n) (conditional)"},
 		{"Additional space", "Θ(1) (conditional)"},
 		{"Output space", "Θ(n) (conditional)"},
 		{"Cumulative allocation", "Θ(n) (conditional)"},
@@ -187,6 +196,7 @@ func TestCloneSummaryCarriesConditionalSpaceAtEveryLevel(t *testing.T) {
 		{"Function", "Twice"}, {"Time", "Θ(1)"},
 		{"Additional space", "Θ(1)"}, {"Output space", "Θ(1)"},
 	}
+	educationalClone := append(append([][2]string{}, summary...), [2]string{"Reason", reasonClone})
 	educationalScalar := append(append([][2]string{}, scalar...),
 		[2]string{"Reason", "every statement in the body is a supported constant-time operation"})
 	_, file := load(t, "clone.go", cloneFixture)
@@ -199,7 +209,7 @@ func TestCloneSummaryCarriesConditionalSpaceAtEveryLevel(t *testing.T) {
 		{annotationplan.Blocks, summary, scalar},
 		{annotationplan.Statements, summary, scalar},
 		{annotationplan.Expressions, summary, scalar},
-		{annotationplan.Educational, summary, educationalScalar},
+		{annotationplan.Educational, educationalClone, educationalScalar},
 	} {
 		t.Run(string(tc.level), func(t *testing.T) {
 			result := plan(t, file, tc.level)
@@ -227,8 +237,8 @@ func TestCloneSummaryCarriesConditionalSpaceAtEveryLevel(t *testing.T) {
 // chose when the source already uses it.
 //
 // Reasoning: the parameter is itself named n, so the proof states its size in m and
-// defines it as m = len(n). The definition and the two linear measures move together;
-// the shared condition does not.
+// defines it as m = len(n). The definition, the conditional time bound and the two
+// linear measures move together; the shared condition does not.
 func TestCloneSizeFollowsTheOccupiedSymbol(t *testing.T) {
 	const source = "package demo\n" +
 		"\n" +
@@ -243,7 +253,7 @@ func TestCloneSizeFollowsTheOccupiedSymbol(t *testing.T) {
 		[][2]string{
 			{"Function", "Clone"},
 			{"Input size", "m = len(n)"},
-			{"Time", "unknown (" + reasonClone + ")"},
+			{"Time", "Θ(1 + m) (conditional)"},
 			{"Additional space", "Θ(1) (conditional)"},
 			{"Output space", "Θ(m) (conditional)"},
 			{"Cumulative allocation", "Θ(m) (conditional)"},

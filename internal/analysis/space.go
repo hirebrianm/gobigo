@@ -299,8 +299,7 @@ func (a *analyzer) spaceFacts(declaration *ast.FuncDecl) *Space {
 	if space, ok := a.appendCloneSpace(declaration); ok {
 		return space
 	}
-	space, _ := a.cloneSpace(declaration)
-	return space
+	return nil
 }
 
 // scalarSpace checks local scalar operations and the final return separately.
@@ -892,15 +891,22 @@ func (a *analyzer) copyIntoIntSlice(expr ast.Expr, destination, source *types.Va
 	return a.objectOf(call.Args[0]) == destination && a.objectOf(call.Args[1]) == source
 }
 
-// cloneSpace checks the slice allocation and copying pattern.
+// cloneSpace checks the slice allocation and copying pattern:
 //
-// The proof is conditional, and its shape proof is a precondition of every
-// measure it states. The parameter, the destination, and the three built-in
-// calls are matched by the checker's own object identity and never by name, so a
-// well-typed function that reads a different slice, or binds its result to the
-// parameter itself, states nothing. A declaration the checker reported a problem
-// in, or a built-in call spelled with an ellipsis, is refused before any measure
-// is built.
+//	func Clone(values []int) []int {
+//	    out := make([]int, len(values))
+//	    copy(out, values)
+//	    return out
+//	}
+//
+// The proof is conditional, and this is the family's one recognition: the
+// whole-declaration time rule reads it too, so the two records state one size
+// and rest on one set of conditions. The parameter, the destination, and the
+// three built-in calls are matched by the checker's own object identity and
+// never by name, so a well-typed function that reads a different slice, or
+// binds its result to the parameter itself, states nothing. A declaration the
+// checker reported a problem in, or a built-in call spelled with an ellipsis,
+// is refused before any measure or bound is built.
 func (a *analyzer) cloneSpace(declaration *ast.FuncDecl) (*Space, bool) {
 	if declaration.Recv != nil || declaration.Type.TypeParams != nil {
 		return nil, false
@@ -959,6 +965,52 @@ func (a *analyzer) cloneSpace(declaration *ast.FuncDecl) (*Space, bool) {
 			"make allocates the result backing store, copy writes into it without allocating",
 		},
 	}, true
+}
+
+// composeClone proves the conditional whole-declaration time of the slice
+// allocation and copying family on the one recognition the storage rule states:
+// the conditional Θ(1 + n) of the logical per-element cost model. The bound and
+// the storage record come from the one cloneSpace call, so they state one size
+// and rest on one set of conditions, and the declaration keeps its storage
+// record even though its time is conditional. The model claims no promise about
+// the Go run-time, its allocation behavior or an exact instruction count, and
+// it never sums the setup and the element work into a second size: the bound is
+// the inclusive Θ(1 + n). The statements and expressions of the body keep their
+// own independent judgments, and the conditional budget stays inconclusive,
+// because a conditional bound decides nothing.
+func (a *analyzer) composeClone(declaration *ast.FuncDecl) (classification, bool) {
+	space, ok := a.cloneSpace(declaration)
+	if !ok {
+		return classification{}, false
+	}
+	dimension := space.Output.Dimension
+	class := conditionalLinear(cloneTimeEvidence(dimension), sliceAssumptions(), dimension,
+		"the declaration allocates one fresh slice of "+dimension.Symbol+" elements, copies every "+
+			"element once into it and returns the fresh slice, so each invocation takes Θ(1 + "+
+			dimension.Symbol+") under the logical per-element cost model")
+	class.space = space
+	return class, true
+}
+
+// cloneTimeEvidence names the facts the conditional time bound rests on: the
+// source-fixed shape, the charge the logical per-element cost model makes for
+// each piece of work, and the fixed setup an empty input still pays. It states
+// no storage figure of its own, and the copy charge counts the one element set
+// once: the bound is the inclusive Θ(1 + n), never a sum of the setup, the
+// initialization and the copies into a second cost.
+func cloneTimeEvidence(dimension Dimension) []string {
+	return []string{
+		"the source is one make of a fresh []int destination of " + dimension.Symbol +
+			" elements, one copy of the parameter into that destination, and the return of the destination",
+		"the logical per-element cost model charges the work below and claims no promise about the " +
+			"Go run-time, its allocation behavior or an exact instruction count",
+		"make initializes the fresh destination at most linearly in its length " + dimension.Symbol,
+		"the destination and the source have equal length " + dimension.Symbol +
+			", so copy performs exactly " + dimension.Symbol +
+			" fixed-cost element copies and no others, whatever the elements hold",
+		"the return hands back the destination's one fixed-width descriptor",
+		"an empty input copies no element but still pays the fixed setup of the three statements",
+	}
 }
 
 func cloneDimension(parameterName string) Dimension {
