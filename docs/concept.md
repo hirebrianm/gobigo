@@ -239,19 +239,21 @@ hashing assumptions the expected time requires. It leaves the implementation unc
 
 ## 7. Milestones
 
-**Completed through M32.** M30 repeated the usability review on the pinned projects
+**Completed through M33.** M30 repeated the usability review on the pinned projects
 and an independent sample. [M31](#m31--correctness-and-regression-review) audited
 proof correctness and regressions across the new rules and landed four fixes.
 [M32](#m32--analytical-effectiveness-baseline) measured the frozen revision-pair
 corpus against expectations written before any analyzer ran on it, and recorded
-the misses beside the hits. M10 at `e004d9b` remains the accepted engineering
+the misses beside the hits. [M33](#m33--function-and-method-composition) proved
+direct one-hop forwarding to a same-package struct method and measured the gain
+on the pinned groups. M10 at `e004d9b` remains the accepted engineering
 baseline. The [release decision](#release-decision) is separate. No candidate,
 date or version is assigned and the proposed benchmarks remain open.
 
 The table lists completed outcomes and planned work in order. The
 [historical records](#historical-milestone-records) hold the goals, measurements
-and corrections behind each M10 to M32 row, and the
-[planned milestones](#planned-milestones) detail M33 to M40. M33 to M36 is the
+and corrections behind each M10 to M33 row, and the
+[planned milestones](#planned-milestones) detail M34 to M40. M34 to M36 is the
 approved initial direction. M37 to M40 depend on the mandatory reassessment
 after M36. Approving the direction starts no work automatically and authorizes
 no candidate or release.
@@ -295,7 +297,7 @@ no candidate or release.
 | M30 | The repeated [M16 review](#m16--usability-on-real-projects) on groups 1 to 3 and group 4, with a clean-checkout rehearsal and findings for M31. | [M30](#m30--usability-on-real-projects) |
 | M31 | An audit of proof correctness and regressions across the new rules, with four fixes and no evidence lost against M30. | [M31](#m31--correctness-and-regression-review) |
 | M32 | An [analytical effectiveness baseline](#m32--analytical-effectiveness-baseline) on the pinned groups, with independent expectations for reviewed revision pairs. | [M32](#m32--analytical-effectiveness-baseline) |
-| M33 | [Function and method composition](#m33--function-and-method-composition), starting with direct same-package forwarding. | — |
+| M33 | [Function and method composition](#m33--function-and-method-composition): direct same-package forwarding made the `pflag` `Parsed` wrapper established Θ(1) and the `Arg` wrapper conditional Θ(1). | [M33](#m33--function-and-method-composition) |
 | M34 | [Values, storage and copying](#m34--values-storage-and-copying), separating transfer from copying and new storage. | — |
 | M35 | [Branches and control flow](#m35--branches-and-control-flow) composed with bounded helpers. | — |
 | M36 | [Loops, searches and traversals](#m36--loops-searches-and-traversals), followed by a mandatory reassessment before M37 to M40. | — |
@@ -376,37 +378,6 @@ in CI remains advisory.
 Each item follows the [milestone review procedure](#selecting-the-next-scope),
 which supplies the shared review, evidence and controls, and prefers composable
 proofs over bespoke patterns.
-
-#### M33 — Function and method composition
-
-The first production assignment of M33, from the M32 baseline revision `531d666`,
-implements direct one-hop forwarding: a wrapper whose entire body is one return of
-one direct call to an already-proved same-package struct method mirrors that
-method's whole-declaration bound. The goal is the M31 pflag evidence — the `Parsed`
-wrapper becomes an established Θ(1) beside the established `(*FlagSet).Parsed`, and
-the `Arg` wrapper becomes a conditional Θ(1) keeping exactly the built-in
-slice-length assumption `(*FlagSet).Arg` carries. A value struct getter such as
-`func Read(s S) int { return s.N() }` is established on its own terms and borrows
-no assumption.
-
-The controls: the callee is one canonical shared-slot method whose body holds no
-call but a resolved built-in, or one direct read of its own receiver field, so the
-hop is one step and terminates on its own. Promoted field paths, cycles, wrappers
-of wrappers, duplicate callee identity on either side, broken fields and
-dependencies, and unresolved dispatch keep the wrapper unknown without vetoing
-anything else. Measurements, results and checkoffs belong to the follow-up.
-
-- [ ] Compose direct same-package forwarding first. The M31 pflag evidence gives
-  concrete expectations. The `Parsed` wrapper stays unknown beside an established
-  method, so forwarding should make the wrapper established once its premises
-  hold. The `Arg` wrapper stays unknown beside a conditional method, so
-  forwarding should make it conditional and keep every assumption the callee
-  carries.
-- [ ] Account for receiver, argument, evaluation, result and dependency costs,
-  object identity, termination and assumptions.
-- [ ] Refuse calls with unresolved dispatch, cycles that lack a termination
-  argument and ambiguous callee identity. Verify the result in both physical
-  file orders of the package.
 
 #### M34 — Values, storage and copying
 
@@ -3144,6 +3115,96 @@ unproven, and no payoff share or estimate follows from these cases.
 **Reserved sets.** These 40 pairs are development data. M40 will select a
 disjoint unseen pair set and fresh independent projects, and no such input was
 read or searched for this measurement.
+
+#### M33 — Function and method composition
+
+- [x] Compose direct same-package forwarding first. The `Parsed` wrapper is
+  established beside the established method, and the `Arg` wrapper is conditional
+  and keeps every assumption its callee carries.
+- [x] Account for receiver, argument, evaluation, result and dependency costs,
+  object identity, termination and assumptions.
+- [x] Refuse calls with unresolved dispatch, cycles that lack a termination
+  argument and ambiguous callee identity, verified in both physical file orders.
+
+The rule is [forwarding to a proved method](analysis/functions.md#forwarding-to-a-proved-method)
+on production `81f7aed`, measured from the accepted M32 baseline `531d666` and
+against the accepted M10 `e004d9b`. A wrapper whose whole body is one return of one
+direct call mirrors the callee's whole-declaration bound. Only two callee shapes
+are eligible: a bounded guard whose body holds no call but a resolved built-in, and
+one direct read of the receiver's own field. Both are single-step and terminate on
+their own, so no chain, cycle, promoted path or dynamic dispatch is in play. A
+value struct getter is established on its own terms and borrows no assumption.
+
+**Counts.** Per group the established, conditional and unknown single counts are
+65, 92 and 1,537 in group 1, 64, 4 and 408 in group 2 and 118, 37 and 1,190 in
+group 3, with 2,427 of 14,370, 980 of 3,268 and 1,463 of 8,096 statements bounded,
+conditional included. Group 2 is unchanged from the M32 record. Combined the
+populations are 247 established, 133 conditional and 3,135 unknown of 3,515
+declarations and 4,870 of 25,734 bounded statements, with 245 within, 2 over and
+3,268 inconclusive findings. The three group checks exit 2, 3 and 3 and the
+explanations exit 0, as in the M32 record. Storage is unchanged at 19
+declarations and 40 rows.
+
+**Increment.** Only group 3 moves, in the two free `pflag` wrapper returns:
+`flag.go:1258` for `Parsed` and `flag.go:826` for `Arg`. The `Parsed` wrapper goes
+from unknown to an established Θ(1) and therefore within budget, and the `Arg`
+wrapper goes from unknown to a conditional Θ(1) that stays inconclusive while
+carrying its sole `len` assumption, which the `errors.go` type gap still refuses to
+settle. Both original `FlagSet` methods and their returns are unchanged. No
+declaration, statement or storage row is lost.
+
+**Against M10.** The net gains per group of established, conditional, bounded
+statements and storage rows are +5, +1, +724 and +3 in group 1, +11, +0, +139 and
++7 in group 2, +4, +19, +408 and +0 in group 3, and +20, +20, +1,271 and +10
+overall, holding 646 newly established and 625 newly conditional statement bounds
+and storage gains of 4 additional, 4 output and 2 cumulative rows. Three case-only
+results in group 2 state no single bound and stay separate. Eighteen verdicts move
+to within budget and two to over, with no evidence lost.
+
+**Frozen corpus replay.** The 40 pairs frozen at `7b30583` ran again against this
+analyzer, each side and each comparison repeated twice, covering the package
+check, package and file explanation, package analysis and both comparison
+variants. Repeated runs matched in stdout, stderr and exit status. After
+accounting for the displayed report paths only pair 21 changes:
+both `Work` sides are now established constant, so the predicted loss is absent
+because the analysis is stronger, not because the source improved, and the frozen
+prediction stands. Of the five predicted losses M32 observed all five, and M33
+observes four, since pair 21 is now retained. Both analyzers observe four of
+the five predicted gains. All focal established losses fall from 10 to 9. The
+Work-only split stays 22 established, 3 conditional and 15 unknown before and
+moves from 20, 2 and 18 to
+21, 2 and 17 after. Both comparison variants exit 0, 2 and 3 on 10, 6 and 24
+pairs, with pair 21 switching from 3 to 0. No explicit growth direction is detected and
+the budget proxies stay 2 of 8 in each direction. No claim of source improvement
+follows from this replay.
+
+**Tool cost.** The paired corpus-reconciliation runs come from
+`bash tools/measure/measure.sh BASE CANDIDATE` on a clean checkout under Go 1.27.4
+on Darwin arm64, the same toolchain and the same `28de361` group 1 pin as
+[M32](#m32--analytical-effectiveness-baseline), with every group fingerprint
+identical to that record and the same historical caveat: groups 2 and 3 read local
+directories that carry no historical digest, so their equivalence with the baseline
+stays the assumption the driver states. `measure.sh` does not measure runtime or
+RSS, and timed stderr was not compared. The rule reuses the canonical method index
+and one traversal for dependencies.
+
+In a separate timing series on the group 3 targets, with one warmup and
+three timed runs per command, elapsed medians and maximum RSS across all four runs
+from `/usr/bin/time -l`, the M32 to M33 figures are `check` 60 to 60 ms, 38.92 to
+39.12 MiB and 729,290 to 731,634 stdout bytes, and `explain` 90 to 90 ms, 36.98 to
+40.97 MiB and 3,672,023 to 3,680,643 bytes. No trend is claimed. These paired runs
+are a separate series from the M32 tool cost table and are not comparable across
+the two records.
+
+**Burden.** The change adds 1,376 lines and removes 6, including a 464-line
+production file and a 787-line test file, which is substantial for the narrow gains
+above.
+
+**Controls.** Both physical file orders were verified, including the guard against
+a premature cache lookup, alongside bodyless callees, a duplicate caller or callee
+method, broken alias and field dependencies, cycles, a sibling shadow, a healthy
+control, violation precedence, deterministic output and CRLF refresh and strip. No
+group 4 or reserved input was read, and no analyzed source was compiled.
 
 #### M10 measurement and review record
 
