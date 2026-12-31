@@ -248,7 +248,11 @@ and the proposed benchmarks remain open.
 
 The table lists completed outcomes and planned work in order. The
 [historical records](#historical-milestone-records) hold the goals, measurements
-and corrections behind each M10 to M31 row.
+and corrections behind each M10 to M31 row, and the
+[planned milestones](#planned-milestones) detail M32 to M40. M32 to M36 is the
+approved initial direction. M37 to M40 depend on the mandatory reassessment
+after M36. Approving the direction starts no work automatically and authorizes
+no candidate or release.
 
 | Milestone | Outcome or planned work | Record |
 | --- | --- | --- |
@@ -288,6 +292,15 @@ and corrections behind each M10 to M31 row.
 | M29 | A direct `fmt.Sprintf` return over one predeclared fixed-width primitive states a conditional Θ(1) for the declaration, its sole return and the call, for six named callers. | [M29](#m29--standard-library-operations) |
 | M30 | The repeated [M16 review](#m16--usability-on-real-projects) on groups 1 to 3 and group 4, with a clean-checkout rehearsal and findings for M31. | [M30](#m30--usability-on-real-projects) |
 | M31 | An audit of proof correctness and regressions across the new rules, with four fixes and no evidence lost against M30. | [M31](#m31--correctness-and-regression-review) |
+| M32 | An [analytical effectiveness baseline](#m32--analytical-effectiveness-baseline) on the pinned groups, with independent expectations for reviewed revision pairs. | — |
+| M33 | [Function and method composition](#m33--function-and-method-composition), starting with direct same-package forwarding. | — |
+| M34 | [Values, storage and copying](#m34--values-storage-and-copying), separating transfer from copying and new storage. | — |
+| M35 | [Branches and control flow](#m35--branches-and-control-flow) composed with bounded helpers. | — |
+| M36 | [Loops, searches and traversals](#m36--loops-searches-and-traversals), followed by a mandatory reassessment before M37 to M40. | — |
+| M37 | [Package evidence and common operations](#m37--package-evidence-and-common-operations), pending the mandatory reassessment after M36. | — |
+| M38 | [Complexity change detection](#m38--complexity-change-detection) from the M32 outcomes. | — |
+| M39 | [Explanations and optimization guidance](#m39--explanations-and-optimization-guidance) with defensible alternatives. | — |
+| M40 | [Independent validation and release readiness](#m40--independent-validation-and-release-readiness) on fresh unseen inputs. | — |
 
 The [analysis topics](analysis.md#the-supported-rules) group the supported patterns,
 among them [search](analysis/search.md), [guarded returns](analysis/branches.md) and
@@ -355,6 +368,211 @@ Possible later work includes dependency-aware analysis, additional budgets and
 repository-wide enforcement. Each needs a separate scope and compatibility review.
 Today analysis stays local, the only budget is constant time, and the inventory
 in CI remains advisory.
+
+### Planned milestones
+
+Each item follows the [milestone review procedure](#selecting-the-next-scope),
+which supplies the shared review, evidence and controls, and prefers composable
+proofs over bespoke patterns.
+
+#### M32 — Analytical effectiveness baseline
+
+- [ ] Compare pinned groups 1 to 3 with the accepted M10 `e004d9b` and the M31
+  records, production `d4043d0`, tests `3f46a68` and record `bc61e8d`, retaining
+  the incremental comparisons against the previous tip. Use the existing
+  `tools/measure` reconciliation and `check` and `explain` output, with no new
+  framework.
+- [ ] Rank the remaining obstacles from the M30 and M31 first-reason bins, which
+  are disjoint as first reasons while the underlying blockers overlap. Look for
+  recurring dependencies and other obstacles the first reason hides. The bins
+  hold 983 single-name non-fixed-width storage, 696 enclosing branch or loop and
+  516 first reasons beginning with `call through`, including 145 `VarP` first
+  reasons in group 3. That count tallies the first reason recorded for a
+  declaration, not a census of methods. The bin covers selector calls and cases
+  where a returned function is invoked, such as `c.UsageFunc()(c)` in Cobra
+  v1.10.2 at `command.go:479`. The example shows the call form only and
+  attributes no count to it. Assume no gain from the counts. Separate cases with
+  a single remaining obstacle from combinations, hidden dependencies and
+  reusable evidence, and identify opportunities for simplification, reuse and
+  composition in overlapping proofs. Identify the conditional assumptions that
+  package evidence could settle, to guide priority only, and defer the
+  implementation. Rank achievable whole-function benefit and separate
+  demonstrated from estimated.
+- [ ] Before any rule work, independently predict one outcome for each of about
+  40 reviewed before-and-after source revision pairs that cover realistic
+  variations and hard near misses. Predictions describe source changes, derived
+  by reading the sources before observing the tool and never from analyzer
+  output, and each pair gets one focal comparison and one of the six expected
+  outcomes below. Compare the tight asymptotic growth of the same work over
+  corresponding input sizes under comparable assumptions and execution cases,
+  since a higher bound alone does not prove worse growth. Keep the same
+  analyzer, targets and mode on both sides and separate source-revision
+  expectations from analyzer-revision comparisons. Run one fixed analyzer build
+  across every pair, start the baseline measurement in M32 and repeat it as
+  rules change.
+  - Increased. The growth of the same work is higher over corresponding sizes.
+  - Reduced. It is lower over corresponding sizes.
+  - Equivalent asymptotic growth. A restructuring keeps the same tight
+    asymptotic growth for the same work.
+  - Lost established evidence. A bound the earlier revision established is no
+    longer established, including when it becomes conditional.
+  - Newly established evidence. A declaration the earlier revision left unknown
+    or conditional gains a bound. Reporting it adds coverage and does not claim
+    the cost improved.
+  - Ambiguous or incomparable. The evidence cannot relate the two revisions,
+    for example because the input quantity or the object identity differs.
+- [ ] Count results against the predictions. For each direction, the denominator
+  for correct detections is the expected changes of that direction, and a miss is
+  an expected change the analyzer did not report in that direction. The
+  denominator for false claims is every claim the analyzer makes in that
+  direction. For pairs expected ambiguous or incomparable, count the results
+  that correctly stay inconclusive over those pairs. Tally evidence gains and
+  losses against the newly established and lost evidence predictions, and tally
+  equivalent cases against the equivalent-growth prediction. Report each figure
+  raw and keep the measured execution-time and peak-memory overheads, analytical
+  coverage, case-specific bounds, storage and correctness as separate results,
+  never as one aggregate accuracy. These overheads are the tool's own cost,
+  distinct from time complexity change detection. `gobigo.check/v1` reports carry
+  time evidence and no storage measure, and the separate `compare` command
+  performs the comparisons. Mark a direction N/A when its base is zero. Reserve extra
+  unseen pairs and fresh independent projects for M40. Group 4 remains the
+  previously evaluated purposive holdout, separate, with no tuning.
+
+The interim stretch goals are nonbinding. They are not quotas and never justify
+relaxing proof, selecting easier inputs or making work. The M31 record splits
+the 3,515 pinned declarations into 246 established, 132 conditional and 3,137
+unknown single bounds. A declaration analyzed under several cases without a
+single proved bound counts as unknown once.
+
+| Measure | M31 baseline | Interim stretch goal |
+| --- | --- | --- |
+| Established whole-declaration bounds | 246 of 3,515 (7.0%) | About 10% |
+| Established or conditional bounds | 378 of 3,515 (10.8%) | About 15% |
+| Unknown single bounds | 3,137 of 3,515 (89.2%) | At most about 85% |
+| Bounded statements including conditional | 4,868 of 25,734 (18.9%) | About 25% |
+
+Keep these goals separate from Go test coverage and the long-term reference
+points in the [release decision](#release-decision).
+
+#### M33 — Function and method composition
+
+- [ ] Compose direct same-package forwarding first. The M31 pflag evidence gives
+  concrete expectations. The `Parsed` wrapper stays unknown beside an established
+  method, so forwarding should make the wrapper established once its premises
+  hold. The `Arg` wrapper stays unknown beside a conditional method, so
+  forwarding should make it conditional and keep every assumption the callee
+  carries.
+- [ ] Account for receiver, argument, evaluation, result and dependency costs,
+  object identity, termination and assumptions.
+- [ ] Refuse calls with unresolved dispatch, cycles that lack a termination
+  argument and ambiguous callee identity. Verify the result in both physical
+  file orders of the package.
+
+#### M34 — Values, storage and copying
+
+- [ ] Distinguish transfer of an existing descriptor, reference or value from an
+  element copy and new storage, covering aliases and lifetimes.
+- [ ] Contrast returning a slice with allocating and copying n elements, and
+  separate additional space, output space and cumulative allocation from
+  physical allocation.
+- [ ] Cover an empty slice, where the control copies zero elements on empty input
+  and may still keep a backing array, and an alias control where a returned slice
+  shares the input's backing array and retains that storage instead of
+  allocating new storage.
+
+#### M35 — Branches and control flow
+
+- [ ] Compose guards, branches, exits, assignments, returns and bounded helpers
+  and state best and worst cases. A flag that skips an n-element scan costs
+  Θ(1) on the skipping path and Θ(1 + n) on the path that runs it, so the two
+  paths give the best and worst cases.
+- [ ] Cover all reachable work and unsupported paths. Unsupported reachable work
+  prevents establishing a whole-function time bound, so the declaration keeps an
+  unknown or conditional result until every reachable path is proved. Unknown
+  work alone does not permit a conditional bound.
+
+#### M36 — Loops, searches and traversals
+
+- [ ] Compare one full pass over each of two independent slices, which costs
+  Θ(1 + n + m), against scanning the second slice on every outer visit, which
+  costs Θ(1 + n·(m + 1)) and leaves Θ(1 + n) when the inner slice is empty.
+  Explicitly assume fixed work per visit in both formulas and identify n and m
+  as the two slice lengths. Report the work per visit separately from the
+  cumulative work.
+- [ ] Test searches with early exits, loops whose termination needs a progress
+  argument and index arithmetic near integer overflow, and include a proved
+  constant-cost helper and an unsupported helper as controls.
+- [ ] Complete the mandatory reassessment after M36 before any M37 to M40 work.
+  Review whole-declaration gains and losses and whether change detection works
+  in practice. Check that the results generalize beyond the specific comparisons
+  above while the final unseen sample stays preserved. Review the remaining
+  combinations, correctness and evidence preservation, the architecture, the
+  growth and maintenance cost of the code, the runtime, memory and output size,
+  and the feasibility and priority of M37 to M40 or of alternative and
+  additional work. Reassess when gains are narrow or complexity is
+  disproportionate, and skip work without practical value.
+  Refer material direction changes to the owner.
+
+#### M37 — Package evidence and common operations
+
+- [ ] Subject to the M36 reassessment and using the M32 evidence, investigate
+  extending what package mode settles today. Only the intact active non-test set
+  for the build context, under the existing safeguards, can settle supported
+  shadowing premises, and it claims nothing about files outside that set.
+  Settlement replaces every supported shadow assumption it resolves, and every
+  other assumption stays. A supported conditional Θ(1) becomes established only
+  when no assumption of any kind remains, and it stays conditional as long as
+  even one assumption remains. Investigate a resolvable `len` in
+  the triangular equal-pair scan as a candidate, since its time rule is
+  conditional today. Ordinary nested slice ranges need no `len`.
+- [ ] Keep a result conditional or unknown wherever shadowing remains, the
+  checked set is incomplete or not the ordered set the loader returned, a type
+  gap refuses settlement, or a runtime premise such as allocation success
+  stands. An independent proof stays valid even when settlement is refused
+  elsewhere. Prioritize recurring common operations and build no broad import
+  machinery.
+
+#### M38 — Complexity change detection
+
+- [ ] Detect demonstrated growth changes without per-function budgets. A bound
+  rising from linear to quadratic in the same input quantity matters even
+  though both bounds exceed the constant budget, because the verdict stays over
+  budget on both sides and gives no signal. The current `compare` reports
+  growth-class and constant-verdict changes and does not rank growth formulas.
+  Change detection must establish the worsening inside those limits.
+- [ ] Test all six M32 outcomes. Justify each match from structured evidence for
+  the declaration, input quantity, assumption and execution case, because
+  spelling and display alone cannot establish correspondence. Keep uncertain
+  evidence inconclusive and report a lost proof as incomplete coverage, never
+  as a demonstrated slowdown.
+- [ ] Change no public contract including `gobigo.check/v1`, exit codes or
+  `--protect-proven` unless the owner explicitly approves.
+
+#### M39 — Explanations and optimization guidance
+
+- [ ] Explain the dominant cost or the unresolved dependency, then offer one
+  defensible alternative only when a concrete case justifies it. In the
+  [equal-pair example](analysis.md#equal-pair-scan) the nested scan makes
+  exactly n·(n - 1)/2 pair comparisons for n elements, zero when n is 0 or 1,
+  assuming the built-in `len`, and Θ(1 + n²) total time including setup. A
+  frequency map over the same input gives expected O(1 + n) time under uniform
+  hashing and expected amortized constant-time map operations, stated as an
+  expectation and not a guarantee. It needs Θ(1 + d) additional space for d
+  distinct values, assuming the built-in `make` and successful allocation. State
+  the conditions, limitations and behavioral trade-offs with the suggestion.
+- [ ] Preserve order, mutation, ownership, aliases, effects, input
+  characteristics and Go semantics, reuse that example, withhold unsupported
+  advice and rewrite no source automatically.
+
+#### M40 — Independent validation and release readiness
+
+- [ ] Audit the exact revision under review. Run the fresh unseen evaluation on
+  both reserved sets, the extra unseen pairs held from M32 and the fresh
+  independent projects, and repeat the pinned comparisons. Review false claims,
+  costs, QA and CI, contracts, annotation safety, installation and practical
+  workflows.
+- [ ] Follow the existing [release procedure](#release-decision). The owner
+  retains the decision.
 
 ### Historical milestone records
 
