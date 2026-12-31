@@ -168,13 +168,23 @@ type methodSlot struct {
 	name     string
 }
 
-// What one slot states: the single declaration that claims it, and whether that
+// What one slot states: the single declaration that claims it, whether that
 // declaration is one direct conversion of its own receiver the string conversion
-// rule proves. The zero value states no method at all, which is what a slot two
-// distinct declarations claim holds from then on.
+// rule proves, and the whole-declaration bound a direct one-hop method forward
+// may mirror for it. The zero value states no method at all, which is what a slot
+// two distinct declarations claim holds from then on.
 type methodEntry struct {
 	function   *types.Func
 	conversion bool
+	// forward is the callee's own whole-declaration Θ(1) bound when the slot's one
+	// declaration is one of the two shapes the forwarding gate admits — a bounded
+	// guard whose body performs no call but a resolved built-in, or one return of
+	// one direct read of the callee's own receiver field — over a fixed-cost
+	// receiver and one cheap scalar or string result. A direct one-hop method
+	// forward reads it and mirrors the bound, the certainty and the assumptions it
+	// carries, and never re-proves the callee. A nil pointer states no forwardable
+	// proof.
+	forward *classification
 }
 
 // methodSlotOf names the slot one resolved method declaration claims.
@@ -253,6 +263,14 @@ func (a *analyzer) indexMethods(parsed *ast.File) {
 			if _, proved := a.composeStringConversion(funcDecl); proved {
 				entry.conversion = true
 			}
+		}
+		// The forward proof settles on the declaring file's own analyzer here too,
+		// after the broken-name index has closed and the scalar leaves are indexed,
+		// so a caller in any file reads one resolution of the callee whatever the
+		// order, and the classification a forward mirrors is the one the rules
+		// already prove for the declaration.
+		if accepted {
+			entry.forward = a.forwardedCallee(funcDecl, function)
 		}
 		a.methods[slot] = entry
 	}

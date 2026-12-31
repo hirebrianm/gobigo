@@ -238,11 +238,13 @@ func TestGuardedMethods(t *testing.T) {
 			"func apply(f func() int) int { return f() }",
 			"func (a *Row) Choose() int { if a.Active { return apply(func() int { return a.Count }) }; return 0 }",
 		), boundUnknown},
+		// A pointer parameter held by the caller forwards to the bounded guard
+		// through the one-hop method rule, which mirrors the callee's bound.
 		{"free function call", decl(
 			"type Row struct{ Count int }",
 			"func (a *Row) Value() int {if a.Count<0{return 0};return a.Count}",
 			"func Choose(a *Row) int { return a.Value() }",
-		), boundUnknown},
+		), establishedBound},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

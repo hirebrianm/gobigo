@@ -1131,6 +1131,84 @@ type name the checker rejected and a malformed declaration. A caller whose helpe
 the source changed away from the direct conversion keeps its own unknown bound. The
 callee's own bound never changes here.
 
+### Forwarding to a proved method
+
+A declaration whose entire body is one return of one direct call to a method the
+ordinary rules already proved for its whole declaration mirrors that bound.
+
+```go
+package demo
+
+type FlagSet struct {
+    parsed bool
+    args   []string
+}
+
+func (f *FlagSet) Parsed() bool { return f.parsed }
+
+func (f *FlagSet) Arg(i int) string {
+    if i < 0 || i >= len(f.args) {
+        return ""
+    }
+    return f.args[i]
+}
+
+var CommandLine = &FlagSet{}
+
+func Parsed() bool     { return CommandLine.Parsed() }
+func Arg(i int) string { return CommandLine.Arg(i) }
+```
+
+Save this as `forward.go` and run `gobigo explain forward.go`. `Parsed` reports
+**established Θ(1)**: its callee is one direct read of the receiver's own field.
+`Arg` reports **conditional Θ(1)** carrying exactly the one assumption its callee
+carries — that no unchecked source shadows the built-in slice length. A clean
+directory settles that assumption, and `Parsed` carries none to settle; the pflag
+selection this rule was built against does not settle it, because the type gaps in
+its `errors.go` refuse directory settlement. The callee over a value struct —
+`func (s S) N() int` returning `s.n` under `func Read(s S) int { return s.N() }` —
+is established on its own terms and borrows no assumption from `Arg`.
+
+The rule covers a same-package, non-generic method call that is the sole returned
+expression of the caller. The callee's whole-declaration bound must already be
+proved by the ordinary rules and must be one of two shapes: a bounded guard using
+only built-in calls, or one direct field getter. Its parameters must be scalars,
+its constant arguments must have an established constant cost, and it must return
+one unnamed scalar or string.
+
+The caller's receiver must be a variable of a type identical to the callee's, and
+its parameters must be fixed-cost values it holds. Arguments are resolved scalars.
+The result is one fixed-width scalar or one string.
+
+Cost follows the signature. A pointer parameter passes one pointer and copies
+nothing behind it. A by-value fixed-cost struct parameter copies each of its
+fields, each field a scalar or a fixed-size descriptor. The caller's own
+parameters, its receiver and any package variable it reads are charged the same
+way; a package variable's initialization happens during package initialization,
+outside the invocation.
+
+The hop is one step and terminates: the callee follows no call of its own, so no
+chain, cycle, dynamic dispatch, ambiguous selection or broken dependency is in
+play. One walk over the callee body and the caller's arguments refuses a call that
+is not a built-in, a field the checker reached a diagnostic through, a field whose
+type spells a rejected name, and any promoted field path — a promoted selection
+reaches its field through embedded types of its own, and checking the final field
+alone can hide an invalid intermediate one. Only that one forward is refused.
+
+In a package selection the shared index settles over every checked file, so the
+bound depends on no declaration or file order. A selection without the file that
+declares the callee proves nothing, and single-file mode states the file scope
+instead.
+
+Outside the rule: a second statement, a named result, an ellipsis, a self-call, an
+interface or promoted selection, a generic or variadic declaration, a receiver
+that is not one variable the caller holds, a receiver of another type, an argument
+without an established constant cost, a result the hop would have to convert or
+reshape, a callee whose bound grows or whose guard follows a call, a method the
+source declares twice over on either side, a broken field or type dependency, a
+caller parameter outside the fixed-cost subset, and a declaration the checker
+reported a problem in.
+
 ### Formatting bytes as hex
 
 Save this example as `hex.go` and run `gobigo explain hex.go`.

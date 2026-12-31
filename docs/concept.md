@@ -379,6 +379,23 @@ proofs over bespoke patterns.
 
 #### M33 — Function and method composition
 
+The first production assignment of M33, from the M32 baseline revision `531d666`,
+implements direct one-hop forwarding: a wrapper whose entire body is one return of
+one direct call to an already-proved same-package struct method mirrors that
+method's whole-declaration bound. The goal is the M31 pflag evidence — the `Parsed`
+wrapper becomes an established Θ(1) beside the established `(*FlagSet).Parsed`, and
+the `Arg` wrapper becomes a conditional Θ(1) keeping exactly the built-in
+slice-length assumption `(*FlagSet).Arg` carries. A value struct getter such as
+`func Read(s S) int { return s.N() }` is established on its own terms and borrows
+no assumption.
+
+The controls: the callee is one canonical shared-slot method whose body holds no
+call but a resolved built-in, or one direct read of its own receiver field, so the
+hop is one step and terminates on its own. Promoted field paths, cycles, wrappers
+of wrappers, duplicate callee identity on either side, broken fields and
+dependencies, and unresolved dispatch keep the wrapper unknown without vetoing
+anything else. Measurements, results and checkoffs belong to the follow-up.
+
 - [ ] Compose direct same-package forwarding first. The M31 pflag evidence gives
   concrete expectations. The `Parsed` wrapper stays unknown beside an established
   method, so forwarding should make the wrapper established once its premises

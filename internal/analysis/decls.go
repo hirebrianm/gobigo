@@ -173,7 +173,7 @@ func (a *analyzer) classifyDeclaration(funcDecl *ast.FuncDecl) classification {
 		a.composeRecursion, a.composeIndexed, a.composeIndexedSum, a.composeIntegerTraversal,
 		a.composeTriangular, a.composeSort, a.composeSwitch, a.composeGuard, a.composeGuardAccumulation,
 		a.composeBoundedBytes, a.composeStringConst, a.composeStringAffixLogic,
-		a.composeSliceLiteral, a.composeValueReturn, a.composeMethodWrapper,
+		a.composeSliceLiteral, a.composeValueReturn, a.composeMethodWrapper, a.composeMethodForward,
 		a.composeStringConversion, a.composeHexFormat, a.composeStrconvFormat, a.composeFmtScalar, a.composeForwardedScan,
 		a.composeScanLoop,
 		a.composeStringRange, a.composeStringValidation,

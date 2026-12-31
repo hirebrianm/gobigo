@@ -137,9 +137,13 @@ func TestCapReadIsRefusedElsewhere(t *testing.T) {
 			"read(xs)", "call to read is not a supported operation",
 		},
 		{
+			// A one-return field getter is a forward target now, so the callee
+			// here holds three statements and is no getter: the caller earns no
+			// claim either way.
 			"method call",
 			decl("type counter struct{ n int }",
-				`func (c counter) Get() int { return c.n }`, `func Capacity(c counter) int { return c.Get() }`),
+				`func (c counter) Get() int { total := c.n; total = total + 1; return total }`,
+				`func Capacity(c counter) int { return c.Get() }`),
 			"c.Get()", "call through Get is not resolved to a supported operation",
 		},
 		{
