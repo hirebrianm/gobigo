@@ -95,8 +95,9 @@ func (c *wordChain) proved(function *types.Func) bool {
 // for such a name, so the recovered signature alone cannot show the declaration was
 // sound.
 func (a *analyzer) proveTransform(function *types.Func, declaration *ast.FuncDecl) bool {
-	if a.declarationHasProblems(declaration) ||
-		len(a.evidence.brokenTypeNames) != 0 && a.usesBrokenTypeName(declaration) {
+	// A chain settles a declaration once and every caller of the selection reads
+	// the result, so the shared semantic premise decides it here.
+	if _, valid := a.semanticValidity(declaration); !valid {
 		return false
 	}
 	return a.transformBody(function, declaration)

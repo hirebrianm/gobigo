@@ -461,11 +461,16 @@ var scalarProofDeclares = []string{
 
 // scalarProofReadings is the expectation set the same fixture is read against:
 // each declaration in source order, and the reason it states when the rejected
-// name withholds its bound. An empty reason keeps the bound either way: the time
-// reads no width the name withholds. Ignore, Store and Bump all lose the leaf
-// eligibility of a call to them, but only Ignore — a free function — carries a
-// scalar storage record to lose: the storage rules never admit a method, so
-// Store and Bump state no record even when healthy.
+// name withholds its bound. An empty reason keeps the bound either way, which is
+// the mark of a declaration that spells no rejected name at all: Only reads one
+// field of a struct the broken-name index never marks, and Caller, Leaf, Method and
+// CallCounter are already unknown for the leaf eligibility a call to a rejected
+// declaration costs them. Every declaration that spells the rejected name itself —
+// in a receiver, a parameter or a result — states the shared premise's refusal,
+// because go/types keeps a usable object for such a name and a whole-declaration
+// proof over it would claim a bound for a name the source does not settle. Only
+// Ignore of those carries a scalar storage record to lose as well: the storage
+// rules never admit a method, so Store and Bump state no record even when healthy.
 var scalarProofReadings = []struct{ name, reason string }{
 	{"Field", "rests on a name the type checker rejected"},
 	{"Only", ""},
@@ -473,11 +478,11 @@ var scalarProofReadings = []struct{ name, reason string }{
 	{"Leaf", "not a scalar leaf"},
 	{"Get", "rests on a name the type checker rejected"},
 	{"Assign", "rests on a name the type checker rejected"},
-	{"Ignore", ""},
+	{"Ignore", "rests on a name the type checker rejected"},
 	{"Caller", "not a scalar leaf"},
-	{"Store", ""},
+	{"Store", "rests on a name the type checker rejected"},
 	{"Method", "not a scalar leaf"},
-	{"Bump", ""},
+	{"Bump", "rests on a name the type checker rejected"},
 	{"CallCounter", "call through Bump is not resolved"},
 	{"Convert", "rests on a name the type checker rejected"},
 	{"Cmp", "rests on a name the type checker rejected"},
@@ -659,10 +664,11 @@ var variableIdentityDeclares = []string{
 // holding a usable object for it, so the reads, the increment and the returns a
 // rejected variable feeds decline by the checker's own object, and a declaration
 // copied from it inherits the same fault through the closure. The shadowing
-// parameter, the independent initializer and the read of an unrelated field are
-// different objects and keep their bounds. A duplicate field faults the field
-// itself: a read of the duplicated field declines while the unrelated field
-// keeps its bound.
+// parameter and the independent initializer are different objects and keep their
+// bounds. A duplicate field faults the field itself: a read of the duplicated
+// field declines while the unrelated field keeps its bound, and the shared premise
+// does not extend the field's own fault to a declaration that reads only a sound
+// one.
 func TestBrokenVariableIdentityDeclinesScalarProofs(t *testing.T) {
 	const (
 		variableRefusal = "names a variable the type checker rejected"
@@ -779,12 +785,13 @@ func TestBrokenVariableIdentityDeclinesAcrossFiles(t *testing.T) {
 }
 
 // TestDuplicateFieldDeclinesReadsStoresAndGetters holds the M10 distinction of
-// the M31 correction: a duplicate field faults the field itself, never the whole
-// struct's proofs. A read, a store and a pointer-receiver getter over the
-// duplicated field decline, because the source declares that field twice and the
-// selection still resolves to one recovered field object, while the unrelated
-// field keeps its own time. The paired control removes only the duplicate and
-// keeps every proof.
+// the M31 correction and the boundary the shared premise keeps: a duplicate field
+// faults the field itself, never the whole struct's proofs. A read, a store and a
+// pointer-receiver getter over the duplicated field decline, because the source
+// declares that field twice and the selection still resolves to one recovered
+// field object, while the unrelated field keeps its own time — the field's fault
+// does not reach a declaration that reads only a sound one. The paired control
+// removes only the duplicate and keeps every proof.
 func TestDuplicateFieldDeclinesReadsStoresAndGetters(t *testing.T) {
 	const fieldRefusal = "selects a field the type checker rejected"
 	for _, testCase := range []struct {

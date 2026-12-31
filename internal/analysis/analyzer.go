@@ -143,6 +143,12 @@ type analyzer struct {
 	// counts. It is built lazily, only when a proved scan is added, and never for any
 	// other node.
 	firstMatch map[ast.Node]*FirstMatchWork
+	// validity memoizes the shared semantic premise of each declaration this
+	// analyzer's rules read, so the dependency walk over a declaration's own syntax
+	// runs once instead of once per rule that asks. A package whose broken indexes
+	// hold nothing answers the premise with lookups alone and leaves the map
+	// unallocated.
+	validity map[*ast.FuncDecl]validityFact
 	// results accumulates the report's results in discovery order.
 	results []Result
 	// packageMode reports that the evidence came from one go/types run over a
@@ -192,6 +198,11 @@ func analyze(file syntax.File, usage *FileUsage) (Report, error) {
 	a.indexScalarLeaves(parsed)
 	a.indexMethods(parsed)
 	a.indexScanHelpers(parsed)
+	// The normalization helper index is this file's alone, and it runs where the
+	// other helper indexes run so the premise a helper is admitted under reads the
+	// closed indexes. A helper declared in another file of a selection is never
+	// indexed here, which is what keeps a forwarded normalization same-file only.
+	a.indexNormalizeHelpers(parsed)
 	a.classify(parsed)
 	if usage != nil {
 		collectUsage(a, parsed, usage)
@@ -258,15 +269,6 @@ func newAnalyzer(file syntax.File, ev evidence, scalarLeaves map[*types.Func]boo
 	}
 	if candidates := a.index(file.Nodes); candidates > 0 {
 		a.results = make([]Result, 0, candidates)
-	}
-	// The normalization helper index is this file's alone and runs after the
-	// discovery index, because recognition refuses a declaration the checker
-	// reported a problem in and that refusal reads the records a.index wrote. A
-	// helper declared in another file of a selection is never indexed here, which
-	// is what keeps a forwarded normalization same-file only.
-	if hasTree && a.bindsStringsImport {
-		a.normalizeHelpers = map[*types.Func]normalizeForm{}
-		a.indexNormalizeHelpers(parsed)
 	}
 	return a
 }
@@ -424,6 +426,18 @@ func indexProblems(ev evidence) problemIndex {
 func (i problemIndex) contains(start, end int) bool {
 	at, _ := slices.BinarySearch(i.offsets, start)
 	return at < len(i.offsets) && i.offsets[at] < end
+}
+
+// offsetsIn holds the diagnostics of one physical range, in order, as a window
+// over the sorted offsets. An unlocated diagnostic is not in any range, so a
+// caller that has to place each one tests invalid first.
+func (i problemIndex) offsetsIn(start, end int) []int {
+	at, _ := slices.BinarySearch(i.offsets, start)
+	stop := at
+	for stop < len(i.offsets) && i.offsets[stop] < end {
+		stop++
+	}
+	return i.offsets[at:stop]
 }
 
 // A missing range cannot exclude any diagnostics. A valid range excludes

@@ -43,13 +43,16 @@ func (a *analyzer) recordFunction(decl ast.Node) {
 	}
 	switch node := decl.(type) {
 	case *ast.FuncDecl:
-		// A name the source declares over one receiver's type more than once answers
-		// to no one method, so the declaration stays unknown before any rule reads
-		// its body: the checker reports a redeclared method at its second
-		// declaration only, and a proof over the first copy would claim a method no
-		// call can rely on.
+		// The shared premise decides the declaration before any rule reads its body,
+		// so a declaration it refuses earns no measure at all. The identity half
+		// comes first: a name the source declares over one receiver's type more than
+		// once answers to no one method.
 		if reason, contested := a.contestedMethodSlot(node); contested {
 			a.add(discovered, TargetFunction, node.Name.Name, unknown(reason))
+			return
+		}
+		if fact := a.declarationValidity(node); fact.reason != "" {
+			a.add(discovered, TargetFunction, node.Name.Name, a.refusedDeclaration(node, fact))
 			return
 		}
 		// A whole-declaration proof may carry its own storage record; otherwise
@@ -203,6 +206,21 @@ func (a *analyzer) classifyDeclaration(funcDecl *ast.FuncDecl) classification {
 		return composed
 	}
 	return unsupported(funcDecl.Name.Name+" is not a supported constant-time function", composed.cause)
+}
+
+// refusedDeclaration states the record of a declaration the shared premise
+// refuses. Nothing the declaration measures is published and no storage record is
+// proved for it, so the record is unknown whatever its body holds; only the cause
+// differs, and the whole-body proofs settle it. One they would have proved carries
+// the premise's refusal, which is the only statement of why the measure is
+// withheld, and one they refuse keeps the cause that refusal names, because the
+// shape it states is what the reader acts on and says more than the premise can.
+func (a *analyzer) refusedDeclaration(declaration *ast.FuncDecl, fact validityFact) classification {
+	classified := a.classifyDeclaration(declaration)
+	if classified.supported() {
+		return unknown(fact.reason)
+	}
+	return unknown(classified.reason)
 }
 
 // A closure uses constant-time composition per invocation. Whole-body

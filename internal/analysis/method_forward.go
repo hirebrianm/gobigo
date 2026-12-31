@@ -88,14 +88,16 @@ func (a *analyzer) methodForward(declaration *ast.FuncDecl) (methodForward, bool
 		return methodForward{}, false
 	}
 	function, ok := a.evidence.defs[declaration.Name].(*types.Func)
-	if !ok || function == nil || a.declarationHasProblems(declaration) {
+	if !ok || function == nil {
+		return methodForward{}, false
+	}
+	// The declaration's own record is withheld at its entry, and the memo this
+	// proof writes for the return and the call is no other place's to withhold.
+	if _, valid := a.semanticValidity(declaration); !valid {
 		return methodForward{}, false
 	}
 	signature := function.Signature()
 	if signature.TypeParams().Len() != 0 || signature.Variadic() {
-		return methodForward{}, false
-	}
-	if len(a.evidence.brokenTypeNames) != 0 && a.usesBrokenTypeName(declaration) {
 		return methodForward{}, false
 	}
 	results := signature.Results()
@@ -117,14 +119,16 @@ func (a *analyzer) methodForward(declaration *ast.FuncDecl) (methodForward, bool
 			return methodForward{}, false
 		}
 	}
-	// A method caller hands over its own receiver as well, and its own slot has to
-	// hold exactly this declaration: a name the source states twice over answers to
-	// no one method, whichever copy the checker resolved.
+	// A method caller hands over its own receiver as well. The shared premise holds
+	// its slot for exactly this declaration by the time it admits the caller, so a
+	// name the source states twice over never reaches this rule. A blank name states
+	// no method a call selects, so the premise withholds no blank pair: the blank
+	// caller's own slot owes the one claim the premise does not settle for it.
 	receiver := signature.Recv()
-	if receiver != nil {
-		if !a.fixedCostReceiver(declaration, function) {
-			return methodForward{}, false
-		}
+	if receiver != nil && !a.fixedCostReceiver(declaration, function) {
+		return methodForward{}, false
+	}
+	if receiver != nil && declaration.Name.Name == "_" {
 		if entry, unique := a.indexedMethod(receiver, function.Name()); !unique || entry.function != function {
 			return methodForward{}, false
 		}

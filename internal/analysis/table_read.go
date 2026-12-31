@@ -100,13 +100,13 @@ func (c *tableChain) proved(function *types.Func) tableProof {
 // this rule from admitting an operation the rest of the analyzer refuses, and
 // what carries the conversion assumptions the call has to keep.
 func (a *analyzer) proveTableRead(declaration *ast.FuncDecl) (classification, int, bool) {
-	if declaration == nil || declaration.Body == nil || declaration.Recv != nil ||
-		a.declarationHasProblems(declaration) {
+	if declaration == nil || declaration.Body == nil || declaration.Recv != nil {
 		return classification{}, 0, false
 	}
-	// The proof rests on the scalar types the checker recovers, so a name the
-	// checker rejected anywhere in the declaration refuses it.
-	if len(a.evidence.brokenTypeNames) != 0 && a.usesBrokenTypeName(declaration) {
+	// The proof rests on the scalar types the checker recovers, and a helper proof
+	// is read by a caller in another declaration, so the shared semantic premise
+	// decides it here rather than at the declaration's own record.
+	if _, valid := a.semanticValidity(declaration); !valid {
 		return classification{}, 0, false
 	}
 	list := declaration.Body.List

@@ -25,7 +25,12 @@ func (a *analyzer) composeValueReturn(declaration *ast.FuncDecl) (classification
 		return classification{}, false
 	}
 	function, ok := a.evidence.defs[declaration.Name].(*types.Func)
-	if !ok || a.declarationHasProblems(declaration) {
+	if !ok {
+		return classification{}, false
+	}
+	// The declaration's own record is withheld at its entry. This keeps the local
+	// records the proof writes from inheriting a bound the premise refuses.
+	if _, valid := a.semanticValidity(declaration); !valid {
 		return classification{}, false
 	}
 	if len(closing.Results) >= 2 {
@@ -289,12 +294,6 @@ func (a *analyzer) structValueReturnProof(declaration *ast.FuncDecl, function *t
 	if a.rootedVariable(closing.Results[0]) == nil || !a.structValueReturnInputs(declaration, function) {
 		return classification{}, false
 	}
-	// A value parameter is copied field by field, so the proof rests on every
-	// field the copy carries, and a redeclared name still leaves the checker a
-	// usable type: a declaration that spells a rejected name states no bound.
-	if len(a.evidence.brokenTypeNames) != 0 && a.usesBrokenTypeName(declaration) {
-		return classification{}, false
-	}
 	slots := a.resultSlots(declaration, function)
 	if len(slots) != 1 || slots[0].kind != slotStruct {
 		return classification{}, false
@@ -450,7 +449,7 @@ func (a *analyzer) directTransferSides(source, result types.Type) bool {
 // so the copy it resolved leaves no diagnostic of its own to read, and the
 // identity the fallback rests on erases the alias a rejected chain leaves
 // behind: both sides owe the broken-name walk, and a getter's receiver owes the
-// slot and the receiver soundness sliceGetterReceiverSound states. A pointer
+// receiver soundness sliceGetterReceiverSound states. A pointer
 // result owes no getter form here, because the pointer the transfer records is
 // the one parameter handed straight back.
 func (a *analyzer) directTransferSound(declaration *ast.FuncDecl, function *types.Func,
@@ -488,28 +487,21 @@ func (a *analyzer) directTransferSound(declaration *ast.FuncDecl, function *type
 	return a.directTransferSides(a.evidence.typeOf(returned), declared)
 }
 
-// sliceGetterReceiverSound holds the two premises a slice field getter's receiver
-// owes the bound its field read states, which neither the resolved signature nor
-// the field read shows: the method slot the source states once, because the
-// checker reports a redeclared method at its second declaration only, and a
-// receiver the checker accepted, because a recovered type survives a rejected
-// declaration. The name the receiver spells is read as well as the type it
-// unaliases to, so a faulty alias over a sound struct refuses the getter too.
+// sliceGetterReceiverSound holds the premises a slice field getter's receiver owes
+// the bound its field read states and neither the resolved signature nor the field
+// read shows: a receiver the checker accepted, and — for a blank name, which the
+// shared premise withholds no declaration — the one claim the method slot holds. A
+// named duplicate never reaches this rule, because the premise withholds it at the
+// declaration's entry.
 func (a *analyzer) sliceGetterReceiverSound(declaration *ast.FuncDecl, function *types.Func,
 	receiver *types.Var) bool {
-	if _, unique := a.indexedMethod(receiver, function.Name()); !unique {
-		return false
+	if function.Name() == "_" {
+		if _, unique := a.indexedMethod(receiver, function.Name()); !unique {
+			return false
+		}
 	}
-	if len(declaration.Recv.List) != 1 || len(declaration.Recv.List[0].Names) != 1 ||
-		a.receiverTypeIsBroken(declaration.Recv.List[0].Type) {
-		return false
-	}
-	named := receiverNamedType(receiver.Type())
-	if named == nil || a.evidence.brokenTypeNames[named.Obj()] {
-		return false
-	}
-	structure, ok := named.Underlying().(*types.Struct)
-	return !ok || !a.evidence.brokenStructs[structure]
+	return len(declaration.Recv.List) == 1 && len(declaration.Recv.List[0].Names) == 1 &&
+		a.receiverTypeIsSound(declaration.Recv.List[0].Type, receiver)
 }
 
 // Taking an address requires existing storage. Reject the address of a

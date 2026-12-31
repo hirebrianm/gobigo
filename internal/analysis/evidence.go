@@ -36,6 +36,15 @@ type evidence struct {
 	// shared across a package selection: a method file must see the spec
 	// diagnostics of the file that declares its receiver type.
 	brokenStructs map[*types.Struct]bool
+	// localizedFieldFaults marks the struct type names of brokenTypeNames whose
+	// only diagnostic is a field name the source declares twice over. The fault is
+	// the field's own — the variable index holds that field object and brokenStructs
+	// holds the struct — so every field type the checker recovered stays usable and
+	// the name still denotes the struct the source states. Only the shared semantic
+	// premise reads this distinction: a name a rule refuses through brokenTypeNames,
+	// through a struct's own layout or through the closure stays refused exactly as
+	// it was. One map is shared across a package selection.
+	localizedFieldFaults map[*types.TypeName]bool
 	// brokenTypeNames marks the type objects a checker diagnostic reaches, keyed
 	// by the object the checker's own scope resolves for the declared name. A
 	// redeclared type spec still leaves go/types holding a usable object for the
@@ -118,7 +127,9 @@ func collectEvidence(parsed *ast.File, fset *token.FileSet) evidence {
 // sound. A redeclared spec has no definition of its own, so the surviving
 // declaration carries the mark the readers of that name consult. Parentheses
 // around the type are transparent, and an unlocated diagnostic marks every type
-// spec.
+// spec. A struct whose diagnostics land only on its declared field names is
+// marked in localizedFieldFaults as well, which is the one distinction the shared
+// premise reads (see fieldNameFaultsOnly).
 func indexBrokenTypes(fset *token.FileSet, parsed *ast.File, ev evidence, index problemIndex) {
 	if !index.invalid && len(index.offsets) == 0 {
 		return
@@ -141,12 +152,65 @@ func indexBrokenTypes(fset *token.FileSet, parsed *ast.File, ev evidence, index 
 			if _, isStruct := ast.Unparen(typeSpec.Type).(*ast.StructType); !isStruct {
 				continue
 			}
+			if fieldNameFaultsOnly(fset, typeSpec, index) {
+				ev.localizedFieldFaults[typeName] = true
+			}
+			// The underlying struct is what the copy, field, storage and selector
+			// checks read.
 			if structure, ok := underlyingOf(typeName.Type()).(*types.Struct); ok {
 				ev.brokenStructs[structure] = true
 			}
 		}
 		return true
 	})
+}
+
+// fieldNameFaultsOnly reports whether every diagnostic inside one struct type
+// spec's own physical range lands on a field name the spec declares. The name the
+// source declares a field twice over is refused at the field object the checker
+// resolved, so the defect is the field's own and the name still denotes the struct
+// the source states: the shared premise does not extend it to a declaration that
+// reads only a sound field. A diagnostic anywhere else in the spec — a field type
+// the checker could not resolve, a malformed tag, the type name declared twice
+// over — leaves the name itself rejected, because nothing there shows the
+// declaration the name states was sound. An unlocated diagnostic places no fault
+// and refuses the distinction.
+func fieldNameFaultsOnly(fset *token.FileSet, spec *ast.TypeSpec, index problemIndex) bool {
+	structure, ok := ast.Unparen(spec.Type).(*ast.StructType)
+	if !ok || structure.Fields == nil || index.invalid {
+		return false
+	}
+	start, end := physical(fset, spec.Pos()), physical(fset, spec.End())
+	if !start.Valid() || !end.Valid() {
+		return false
+	}
+	offsets := index.offsetsIn(start.Offset, end.Offset)
+	if len(offsets) == 0 {
+		return false
+	}
+	// The spec declares its field names in source order, so the two sorted lists
+	// settle in one pass. Several diagnostics may land on one name, anything before
+	// the first name of a field — the struct keyword, an embedded field, a field
+	// type, a tag — refuses, and a diagnostic left past the last name refuses too.
+	at := 0
+	for _, field := range structure.Fields.List {
+		for _, name := range field.Names {
+			span, stop := physical(fset, name.Pos()), physical(fset, name.End())
+			if !span.Valid() || !stop.Valid() {
+				return false
+			}
+			if at >= len(offsets) || offsets[at] >= stop.Offset {
+				continue
+			}
+			if offsets[at] < span.Offset {
+				return false
+			}
+			for at < len(offsets) && offsets[at] < stop.Offset {
+				at++
+			}
+		}
+	}
+	return at == len(offsets)
 }
 
 // propagateBrokenDependencies closes the broken indexes over the declarations that
@@ -431,12 +495,13 @@ func specHoldsProblem(fset *token.FileSet, spec *ast.TypeSpec, index problemInde
 // trees.
 func newEvidence() evidence {
 	return evidence{
-		types:           map[ast.Expr]types.TypeAndValue{},
-		defs:            map[*ast.Ident]types.Object{},
-		uses:            map[*ast.Ident]types.Object{},
-		selections:      map[*ast.SelectorExpr]*types.Selection{},
-		brokenStructs:   map[*types.Struct]bool{},
-		brokenTypeNames: map[*types.TypeName]bool{},
+		types:                map[ast.Expr]types.TypeAndValue{},
+		defs:                 map[*ast.Ident]types.Object{},
+		uses:                 map[*ast.Ident]types.Object{},
+		selections:           map[*ast.SelectorExpr]*types.Selection{},
+		brokenStructs:        map[*types.Struct]bool{},
+		brokenTypeNames:      map[*types.TypeName]bool{},
+		localizedFieldFaults: map[*types.TypeName]bool{},
 		// brokenConstants stays nil until an erroneous check fills it, so a
 		// clean check allocates nothing for it.
 	}

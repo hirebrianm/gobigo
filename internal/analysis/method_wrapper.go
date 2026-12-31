@@ -87,13 +87,12 @@ func (a *analyzer) methodWrapper(declaration *ast.FuncDecl) (methodWrapper, bool
 		return methodWrapper{}, false
 	}
 	function, ok := a.evidence.defs[declaration.Name].(*types.Func)
-	if !ok || function == nil || a.declarationHasProblems(declaration) {
+	if !ok || function == nil {
 		return methodWrapper{}, false
 	}
-	// The receiver the call reads has to be a type the checker accepted, and a
-	// duplicate declaration still leaves go/types holding a usable object for the
-	// name, so the recovered type alone cannot show it was sound.
-	if len(a.evidence.brokenTypeNames) != 0 && a.usesBrokenTypeName(declaration) {
+	// The declaration's own record is withheld at its entry, and the memo this
+	// proof writes for the return and the call is no other place's to withhold.
+	if _, valid := a.semanticValidity(declaration); !valid {
 		return methodWrapper{}, false
 	}
 	// The caller and the callee share one signature shape, so the signature and
@@ -116,16 +115,11 @@ func (a *analyzer) methodWrapper(declaration *ast.FuncDecl) (methodWrapper, bool
 	if declaration.Name.Name == "_" {
 		return methodWrapper{}, false
 	}
+	// The caller's own slot holds exactly this declaration by the time the shared
+	// premise admits it, so a caller the source declares twice over never reaches
+	// this rule; the callee's slot is still owed that check below.
 	receiver := function.Signature().Recv()
 	if receiver == nil || receiver.Name() == "" || receiver.Name() == "_" {
-		return methodWrapper{}, false
-	}
-	// The checker reports a redeclared method at its second declaration only, so
-	// the first keeps a usable object and clean diagnostics of its own. A name the
-	// source declares twice over answers to no one method, so the caller's own slot
-	// has to hold exactly this declaration before it forwards a receiver, whichever
-	// file holds the other copy.
-	if entry, unique := a.indexedMethod(receiver, function.Name()); !unique || entry.function != function {
 		return methodWrapper{}, false
 	}
 	selection := a.evidence.selections[selector]
@@ -286,11 +280,12 @@ func (a *analyzer) indexMethods(parsed *ast.File) {
 			continue
 		}
 		entry := methodEntry{function: function}
-		// A callee the checker reached a diagnostic through proves nothing a wrapper
+		// Helper evidence is no evidence until the shared semantic premise passes:
+		// a callee the checker reached a diagnostic through proves nothing a wrapper
 		// may forward to, and the declared receiver spelling gates the index exactly
 		// as it gates a caller, so a conversion an alias declares over the type it
 		// aliases is no callee either.
-		accepted := len(a.evidence.brokenTypeNames) == 0 || !a.usesBrokenTypeName(funcDecl)
+		_, accepted := a.semanticValidity(funcDecl)
 		if accepted && a.definedStringReceiver(funcDecl, function) {
 			if _, proved := a.composeStringConversion(funcDecl); proved {
 				entry.conversion = true

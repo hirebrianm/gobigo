@@ -283,6 +283,41 @@ cases even when its single invocation bound is unknown. The
 [budget policy](check.md) requires one established time bound for the
 work it assesses.
 
+### One semantic premise per declaration
+
+Every declaration proof reads one shared statement of semantic validity at the
+declaration's own record, and every index that publishes evidence for another
+declaration reads the same statement before it grants one: the
+[method slot index](analysis/functions.md#forwarding-to-a-proved-method), the
+scalar leaf index, the scan helper index, the normalization helper index, and the
+word and table chains, which settle a candidate when the first call needs one. A
+declaration that fails the premise earns no bound and no record beside it, so it
+keeps no case bound and no storage record for evidence its bound cannot rest on,
+and no proof it makes hands a caller a local bound either.
+
+Two facts make the premise up. A diagnostic the checker reports inside the
+declaration refuses it, and a declaration that reads a name, a count or a storage
+the closed [broken-name index](#package-type-evidence) reaches — in a receiver, a
+parameter, a result or the body — states that it rests on something the checker
+rejected. `go/types` holds a usable object for both, so a whole-body proof over
+either would claim a bound for a declaration the source does not settle. One walk
+over the declaration's own syntax settles both facts once per declaration, and
+several rules and helper indexes read the memoized verdict.
+
+Method identity is a third fact and stays with the slot index. A name the source
+declares over one receiver's type more than once answers to no one method, so
+both claimants stay unknown in every physical file order and no proof rests on the
+copy the checker happened to reach first.
+
+The premise states validity, never eligibility. A declaration that passes it can
+still meet an unsupported rule shape and be refused for that reason alone, and its
+reason keeps naming the shape that failed rather than the premise. A refusal
+reaches only the declarations that read the faulty object, so a healthy peer keeps
+its bound: a pointer getter over a sound field stays proved beside a sibling field
+the source declares twice over, while a declaration that reads the rejected name
+itself does not. A field declared twice faults that field, and the rules that read
+a struct's layout, copy it or store into it keep the refusals of their own.
+
 ### Conservative constant-time analysis
 
 The fallback can establish constant time only when every statement has
@@ -316,24 +351,19 @@ behind it.
 
 ### Semantic validity as one premise
 
-Each proof rule checks the declaration, method-slot, receiver and dependency
-facts it needs on its own path. Package analysis already closes faulty types,
-constants and variables over every declaration that reads one, through
-dependency edges recorded from the checker's own objects rather than spelling.
-The direction extends that shared evidence into one semantic-validity premise
-every rule reads. Each name a proof uses resolves to a single object. Ambiguous
-duplicate evidence is refused consistently in every physical file order. Healthy
-peer declarations keep their proofs. The equivalent declaration, method-slot,
-receiver and dependency checks consolidate into that premise, and no rule gains
-evidence before it passes.
-
-Semantic validity stays separate from rule eligibility, so a valid declaration
-can still meet an unsupported rule shape and be refused for that reason alone.
-Rules share equivalent premises where needed, and no single global validity
-verdict exists. A refusal stays scoped to the declarations that read the faulty
-object or the ambiguous name, and no universal gate rejects unrelated healthy
-evidence. The shared facts cover source identity and value paths, and a write
+[One premise](#one-semantic-premise-per-declaration) now stands at every
+declaration proof and before the helper indexes publish evidence for another
+declaration, and it withholds a bound and every record beside it together. What
+the direction adds to it is the rest of the identity and value facts: each name a
+proof uses resolves to a single object, not only a method name the source declares
+twice over, and the shared facts cover source identity and value paths, so a write
 invalidates the facts that rested on the old value.
+
+A check that states a proof's own shape or receiver condition stays with the rule
+that states it, and the checks that repeat one another are consolidated where they
+are equivalent. No single global validity verdict exists, a refusal stays scoped to
+the declarations that read the faulty object or the ambiguous name, and no
+universal gate rejects unrelated healthy evidence.
 
 ### Callable summaries and composition
 

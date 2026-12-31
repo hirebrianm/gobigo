@@ -445,16 +445,34 @@ func ViaAlias() bool { return alias.Read() }
 		}
 	})
 	t.Run("a broken dependency", func(t *testing.T) {
+		// Box is declared twice over, so the checker rejects the name while go/types
+		// still holds a usable object for it. The shared premise withholds the
+		// callee's bound, and the slot index records no forward for a callee it
+		// refuses, so the forward over the pointer declines with it. The control
+		// removes only the rival declaration and keeps both.
 		src := decl("type Box struct{ flag bool }", "type Box int",
 			"func (b *Box) Read() bool { return b.flag }",
 			"var CommandLine = &Box{}", "func ReadBox() bool { return CommandLine.Read() }")
 		report, _ := analyzeSource(t, src)
-		if got := describeBound(declarationOf(t, report, "Read")); got != establishedBound {
-			t.Errorf("the callee is %s, want %s", got, establishedBound)
+		callee := declarationOf(t, report, "Read")
+		if got := describeBound(callee); got != boundUnknown {
+			t.Errorf("the callee is %s, want %s\n  reason: %s", got, boundUnknown, callee.Reason)
+		} else if !strings.Contains(callee.Reason, rejectedDependency) {
+			t.Errorf("the callee reason %q does not state the shared premise's refusal", callee.Reason)
 		}
 		if result := declarationOf(t, report, "ReadBox"); result.Time.Supported() {
 			t.Errorf("the forward is claimed as %s, want unknown\n  reason: %s",
 				describeBound(result), result.Reason)
+		}
+		single, _ := analyzeSource(t, decl("type Box struct{ flag bool }",
+			"func (b *Box) Read() bool { return b.flag }",
+			"var CommandLine = &Box{}", "func ReadBox() bool { return CommandLine.Read() }"))
+		for _, name := range []string{"Read", "ReadBox"} {
+			result := declarationOf(t, single, name)
+			if got := describeBound(result); got != establishedBound {
+				t.Errorf("without the rival, %s is %s, want %s\n  reason: %s", name, got,
+					establishedBound, result.Reason)
+			}
 		}
 	})
 }
@@ -660,6 +678,68 @@ func TestMethodIdentityRefusesAContestedDeclaration(t *testing.T) {
 			t.Errorf("the report holds %d blank methods, want 2:\n%s", blanks, dumpResults(report))
 		}
 	})
+}
+
+// TestBlankSlotUniquenessGatesForwardsAndSliceGetters holds the one boundary a
+// valid blank pair draws. The checker accepts several blank declarations of one
+// name and reports none, so the shared premise withholds no blank declaration and
+// the blank scalar getters above keep their bounds. But the forward and the slice
+// field getter owe the one claim their slot holds: a blank pair claims the slot
+// of `_` twice over, so both refuse the pair, while the single control, which
+// claims it alone, keeps the bound the rules prove it.
+func TestBlankSlotUniquenessGatesForwardsAndSliceGetters(t *testing.T) {
+	for _, tc := range []struct{ name, model, decl, peer string }{
+		{name: "a pair of blank forwards",
+			model: "type T struct{ A int }\n\nfunc (t *T) N() int { return t.A }",
+			decl:  "func (t *T) _() int { return t.N() }", peer: "N"},
+		{name: "a pair of blank slice getters",
+			model: "type T struct{ A []int }",
+			decl:  "func (t *T) _() []int { return t.A }"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, "package demo\n\n"+tc.model+"\n\n"+tc.decl+"\n\n"+tc.decl)
+			if report.IllTyped {
+				t.Fatalf("the checker must accept the blank pair: %v", report.TypeErrors)
+			}
+			blanks := 0
+			for _, result := range report.Results {
+				if result.Kind != analysis.TargetFunction || result.Name != "_" {
+					continue
+				}
+				blanks++
+				if got := describeBound(result); got != boundUnknown {
+					t.Errorf("blank method is %s, want %s\n  reason: %s", got, boundUnknown, result.Reason)
+				}
+			}
+			if blanks != 2 {
+				t.Errorf("the report holds %d blank methods, want 2:\n%s", blanks, dumpResults(report))
+			}
+			if tc.peer != "" {
+				peer := declarationOf(t, report, tc.peer)
+				if got := describeBound(peer); got != establishedBound {
+					t.Errorf("the pair's peer %s is %s, want %s\n  reason: %s", tc.peer, got,
+						establishedBound, peer.Reason)
+				}
+			}
+			// The control removes only the second declaration: the single blank
+			// claims the slot alone and keeps the bound the pair's refusal withholds.
+			single, _ := analyzeSource(t, "package demo\n\n"+tc.model+"\n\n"+tc.decl)
+			singles := 0
+			for _, result := range single.Results {
+				if result.Kind != analysis.TargetFunction || result.Name != "_" {
+					continue
+				}
+				singles++
+				if got := describeBound(result); got != establishedBound {
+					t.Errorf("the single blank method is %s, want %s\n  reason: %s", got,
+						establishedBound, result.Reason)
+				}
+			}
+			if singles != 1 {
+				t.Errorf("the control holds %d blank methods, want 1:\n%s", singles, dumpResults(single))
+			}
+		})
+	}
 }
 
 // TestMethodForwardRefusesPromotedFieldPaths holds the boundary a promoted field
@@ -942,12 +1022,14 @@ func FromLength(i int) int { return B.Maybe(len(Data)) }
 // copies a value struct carrying a faulty field, and a callee whose guard reads a
 // variable whose own type spells one, each refuse the forward: the checker still
 // holds a usable object, value and type for a name it rejected, so neither the copy
-// nor the read states storage this rule may charge. A rejection stays a rejection
-// for the rest of the callee body, so a guard that reads the faulty name before a
-// healthy parameter refuses too, and a wrapper whose own argument reads it stays
-// unknown either way. The declarations keep the bound their own rules earn, and the
-// same fixture over a sound alias proves both wrappers while FromVar and FromData
-// keep the one assumption their callees carry.
+// nor the read states storage this rule may charge. The callee whose guard reads
+// that variable states no bound of its own either, because the shared premise
+// withholds every measure of a declaration that reads rejected storage, guard or no
+// guard. A rejection stays a rejection for the rest of the callee body, so a guard
+// that reads the faulty name before a healthy parameter refuses too, and a wrapper
+// whose own argument reads it stays unknown either way. The declarations keep the
+// bound their own rules earn, and the same fixture over a sound alias proves both
+// wrappers while FromVar and FromData keep the one assumption their callees carry.
 func TestMethodForwardRefusesBrokenDependencies(t *testing.T) {
 	type boundOf struct{ name, want string }
 	for _, tc := range []struct {
@@ -957,7 +1039,7 @@ func TestMethodForwardRefusesBrokenDependencies(t *testing.T) {
 	}{
 		{
 			name: "a rejected alias", alias: "type Strings = int\n\n", broken: true,
-			want: []boundOf{{"Get", establishedBound}, {"Index", conditionalBound}, {"Maybe", conditionalBound},
+			want: []boundOf{{"Get", establishedBound}, {"Index", boundUnknown}, {"Maybe", boundUnknown},
 				{"Call", boundUnknown}, {"Use", boundUnknown}, {"FromVar", boundUnknown},
 				{"FromData", boundUnknown}, {"FromLength", boundUnknown}},
 		},

@@ -94,6 +94,10 @@ func checkPackage(files []syntax.File, fset *token.FileSet, complete bool) ([]Re
 		// selection holds, whatever the order.
 		prepared[index].indexMethods(selected[index].parsed)
 		prepared[index].indexScanHelpers(selected[index].parsed)
+		// The normalization helper index stays this file's alone, so a forwarded
+		// normalization is same-file only, but it reads the closed premise like the
+		// indexes beside it.
+		prepared[index].indexNormalizeHelpers(selected[index].parsed)
 	}
 	reports := make([]Report, len(files))
 	for index := range selected {
@@ -333,6 +337,7 @@ func preparePackageFile(fset *token.FileSet, selected *packageFile, shared evide
 	selected.evidence.selections = shared.selections
 	selected.evidence.brokenStructs = shared.brokenStructs
 	selected.evidence.brokenTypeNames = shared.brokenTypeNames
+	selected.evidence.localizedFieldFaults = shared.localizedFieldFaults
 	selected.evidence.brokenConstants = shared.brokenConstants
 	selected.evidence.brokenVariables = shared.brokenVariables
 	selected.evidence.collectImports(selected.parsed, fset)

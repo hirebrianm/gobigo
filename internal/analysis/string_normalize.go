@@ -89,10 +89,24 @@ const (
 	normalizeShapeDirect
 )
 
-// indexNormalizeHelpers records the two modeled bodies by function identity.
-// Recognition never follows calls or publishes results. This keeps the index
-// independent of declaration order and excludes forwarding chains.
+// indexNormalizeHelpers records the two modeled bodies by function identity, and
+// only for a declaration the shared semantic premise admits: a helper it refuses
+// models no bound a caller may forward to. Recognition never follows calls or
+// publishes results. This keeps the index independent of declaration order and
+// excludes forwarding chains.
+//
+// The pass runs after the broken-name closure over the whole selection, exactly
+// where the leaf, method and scan indexes run, so the premise a helper is admitted
+// under reads the same closed indexes every proof reads. Only a file that models
+// the strings import holds an index at all, which is what keeps a forwarded
+// normalization same-file only.
 func (a *analyzer) indexNormalizeHelpers(parsed *ast.File) {
+	if !a.bindsStringsImport {
+		return
+	}
+	if a.normalizeHelpers == nil {
+		a.normalizeHelpers = map[*types.Func]normalizeForm{}
+	}
 	for _, declaration := range parsed.Decls {
 		funcDecl, ok := declaration.(*ast.FuncDecl)
 		if !ok || funcDecl.Body == nil {
@@ -100,6 +114,9 @@ func (a *analyzer) indexNormalizeHelpers(parsed *ast.File) {
 		}
 		function, ok := a.evidence.defs[funcDecl.Name].(*types.Func)
 		if !ok || function == nil {
+			continue
+		}
+		if _, valid := a.semanticValidity(funcDecl); !valid {
 			continue
 		}
 		form, ok := a.recognizeNormalize(funcDecl)
@@ -130,10 +147,12 @@ type normalizeForm struct {
 // the signature, and it never classifies a statement, sets the modeled operation
 // flag, writes a memo or follows a call into another declaration. That lets the
 // helper index run it once before any traversal and lets the composer publish
-// each helper's proof from the index without recognizing a body twice.
+// each helper's proof from the index without recognizing a body twice. The shared
+// semantic premise is the index's to read, and it admits no helper the premise
+// refuses.
 func (a *analyzer) recognizeNormalize(declaration *ast.FuncDecl) (normalizeForm, bool) {
 	if declaration == nil || declaration.Body == nil || declaration.Name.Name == "_" ||
-		!a.bindsStringsImport || a.declarationHasProblems(declaration) {
+		!a.bindsStringsImport {
 		return normalizeForm{}, false
 	}
 	// The signature is the modeled one with the predeclared string on both
@@ -189,8 +208,12 @@ func (a *analyzer) recognizeNormalize(declaration *ast.FuncDecl) (normalizeForm,
 // bound of its own: the helper's scan is charged once, inside the invocation and
 // the return that carry it, so no isolated call proof is added.
 func (a *analyzer) composeForwardedNormalize(declaration *ast.FuncDecl) (classification, bool) {
-	if declaration == nil || declaration.Body == nil || declaration.Name.Name == "_" ||
-		a.declarationHasProblems(declaration) {
+	if declaration == nil || declaration.Body == nil || declaration.Name.Name == "_" {
+		return classification{}, false
+	}
+	// The declaration's own record is withheld at its entry. This keeps the local
+	// records the proof writes from inheriting a bound the premise refuses.
+	if _, valid := a.semanticValidity(declaration); !valid {
 		return classification{}, false
 	}
 	// The caller is held to the modeled signature, so its one parameter and its one

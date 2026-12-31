@@ -459,11 +459,12 @@ source does not fix, so the declaration stays unknown. A built-in such as `min`
 is excluded for the same reason, because another file could declare an ordinary
 function of that name. A call of unknown cost on any path, including a path that
 does not hold the join, blocks this whole-function proof, because the function
-must return on that path too. A declaration spelling a type name the checker
-rejected stays unknown too, because the fold rests on the types the checker
-recovers. The bound lands on the declaration alone: the return statement keeps
-the local cost the ordinary rules give it, and the direct result rule does not
-gain the join.
+must return on that path too. A declaration the
+[shared semantic premise](../architecture.md#one-semantic-premise-per-declaration)
+refuses stays unknown too, because the fold rests on the types the checker
+recovers. The bound lands on the declaration alone: the return statement keeps the
+local cost the ordinary rules give it, and the direct result rule does not gain
+the join.
 
 ### Guarded defined string returns
 

@@ -386,13 +386,9 @@ func (a *analyzer) fieldGetterSpace(declaration *ast.FuncDecl) (*Space, bool) {
 	value, ok := fieldGetterValue(field.Type(), signature.Results().At(0).Type())
 	if !ok {
 		// A slice field states the one descriptor the getter copies and nothing
-		// else. The shape owes the method slot the uniqueness every forwarding
-		// rule owes, because the checker reports a redeclared method at its
-		// second declaration only and the first copy would otherwise state a
-		// record for a name the source states twice over.
-		if _, unique := a.indexedMethod(signature.Recv(), function.Name()); !unique {
-			return nil, false
-		}
+		// else. The shared premise holds this method's slot for exactly the
+		// declaration it admits, so no record is ever stated for a name the source
+		// declares twice over.
 		var sliceOK bool
 		value, sliceOK = a.sliceFieldGetterValue(field.Type(), signature.Results().At(0).Type())
 		if !sliceOK {
@@ -411,9 +407,7 @@ func (a *analyzer) fieldGetterSpace(declaration *ast.FuncDecl) (*Space, bool) {
 // receiver of a local, non-generic named struct whose spec the checker accepted. The
 // signature's receiver is the very object the body reads, and the broken-spec indexes
 // are shared across a package selection, so a faulty receiver declaration in a sibling
-// file vetoes the proof too while a faulty unrelated one does not. The name the
-// receiver spells is read as well as the type it unaliases to, so a faulty alias over a
-// sound struct vetoes the proof too.
+// file vetoes the proof too while a faulty unrelated one does not.
 func (a *analyzer) fieldGetterReceiver(declaration *ast.FuncDecl, function *types.Func) (*types.Var, *types.Struct, bool) {
 	if len(declaration.Recv.List) != 1 || len(declaration.Recv.List[0].Names) != 1 ||
 		declaration.Recv.List[0].Names[0].Name == "_" {
@@ -422,25 +416,41 @@ func (a *analyzer) fieldGetterReceiver(declaration *ast.FuncDecl, function *type
 	if !a.fixedCostReceiver(declaration, function) {
 		return nil, nil, false
 	}
+	if !a.receiverTypeIsSound(declaration.Recv.List[0].Type, function.Signature().Recv()) {
+		return nil, nil, false
+	}
 	pointer, ok := types.Unalias(a.evidence.typeOf(declaration.Recv.List[0].Type)).(*types.Pointer)
 	if !ok || pointer == nil {
 		return nil, nil, false
 	}
 	named := receiverNamedType(pointer)
-	if named == nil || a.evidence.brokenTypeNames[named.Obj()] {
-		return nil, nil, false
-	}
-	// Unaliasing the receiver erases the name the source wrote, and the type an
-	// alias unaliases to may itself be sound, so the receiver's own syntax is
-	// consulted too: an alias the checker rejected carries its fault to the getter.
-	if a.receiverTypeIsBroken(declaration.Recv.List[0].Type) {
+	if named == nil {
 		return nil, nil, false
 	}
 	structure, ok := named.Underlying().(*types.Struct)
-	if !ok || a.evidence.brokenStructs[structure] {
+	if !ok {
 		return nil, nil, false
 	}
 	return function.Signature().Recv(), structure, true
+}
+
+// receiverTypeIsSound reports whether the receiver a getter reads states a type the
+// checker accepted. Unaliasing the receiver erases the name the source wrote, so the
+// name the receiver's own syntax spells and the named type its resolved type
+// unaliases to are both read, together with the struct that type underlies: a faulty
+// alias over a sound struct vetoes the proof, and so does a faulty struct read
+// through either spelling. A receiver whose underlying type is not a struct owes the
+// struct test nothing.
+func (a *analyzer) receiverTypeIsSound(expr ast.Expr, receiver *types.Var) bool {
+	if a.receiverTypeIsBroken(expr) {
+		return false
+	}
+	named := receiverNamedType(receiver.Type())
+	if named == nil || a.evidence.brokenTypeNames[named.Obj()] {
+		return false
+	}
+	structure, ok := named.Underlying().(*types.Struct)
+	return !ok || !a.evidence.brokenStructs[structure]
 }
 
 // receiverTypeIsBroken reports whether the receiver's own syntax reads a type name the
@@ -561,7 +571,7 @@ const (
 // total, cumulative, physical or garbage-collection measure.
 func (a *analyzer) valueTransferSpace(declaration *ast.FuncDecl) (*Space, bool) {
 	function, ok := a.evidence.defs[declaration.Name].(*types.Func)
-	if !ok || a.declarationHasProblems(declaration) {
+	if !ok {
 		return nil, false
 	}
 	// The returned expression is the one parameter itself, by the checker's own
@@ -569,11 +579,6 @@ func (a *analyzer) valueTransferSpace(declaration *ast.FuncDecl) (*Space, bool) 
 	// package-level variable or global root is the source of the result.
 	parameter, ok := a.directTransferParameter(declaration, function)
 	if !ok {
-		return nil, false
-	}
-	// A recovered type survives a rejected declaration, so a declaration that
-	// spells a name the checker rejected states no record.
-	if len(a.evidence.brokenTypeNames) != 0 && a.usesBrokenTypeName(declaration) {
 		return nil, false
 	}
 	fact, ok := a.transferForm(parameter.Type(), function.Signature().Results().At(0).Type(), function)

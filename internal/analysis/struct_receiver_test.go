@@ -295,9 +295,9 @@ func TestConditionalViewReceiver(t *testing.T) {
 // TestBrokenStructSpecReceiverInPackage covers the split selection: the types are
 // declared in one file and the methods in another, so the spec diagnostic must
 // travel with the checked struct across the selection, in either sort order. A
-// valid sibling is proved from the method file, a pointer receiver is not
-// penalized for the same spec's diagnostic, and the len-bound view stays
-// conditional over the valid receiver and unknown over the broken one.
+// valid sibling is proved from the method file, a pointer receiver is not penalized
+// for the same spec's diagnostic, and the len-bound view stays conditional over the
+// valid receiver and unknown over the broken one.
 func TestBrokenStructSpecReceiverInPackage(t *testing.T) {
 	const types = `type Broken struct{ Name string; X int; X string }
 

@@ -27,6 +27,15 @@ func (a *analyzer) indexScalarLeaves(parsed *ast.File) {
 		if !ok {
 			continue
 		}
+		// Helper evidence is no evidence until the shared semantic premise passes: a
+		// declaration the premise refuses states no width a caller may charge, so no
+		// positive leaf entry stands for it and neither candidate chain holds one.
+		// The negative entry is kept, because a caller reads it for the explicit
+		// reason it states, and both chain proofs read the premise themselves.
+		if _, valid := a.semanticValidity(funcDecl); !valid {
+			a.scalarLeaves[function] = false
+			continue
+		}
 		if function.Signature().Recv() != nil {
 			a.scalarLeaves[function] = a.methodLeaf(function, funcDecl)
 			continue

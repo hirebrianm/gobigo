@@ -24,8 +24,13 @@ import (
 // for the arithmetic the guards perform, and nothing about storage or the
 // caller.
 func (a *analyzer) composeGuardAccumulation(declaration *ast.FuncDecl) (classification, bool) {
-	if declaration == nil || declaration.Body == nil || declaration.Recv != nil ||
-		a.declarationHasProblems(declaration) {
+	if declaration == nil || declaration.Body == nil || declaration.Recv != nil {
+		return classification{}, false
+	}
+	// The declaration's own record is withheld at its entry. This proof costs the
+	// statements of its body as it reads them, and a declaration the premise
+	// refuses states no cost for any of them.
+	if _, valid := a.semanticValidity(declaration); !valid {
 		return classification{}, false
 	}
 	function, ok := a.evidence.defs[declaration.Name].(*types.Func)
@@ -60,13 +65,6 @@ func (a *analyzer) composeGuardAccumulation(declaration *ast.FuncDecl) (classifi
 	// The return is charged what the ordinary return checks already prove for
 	// it, carrying every assumption it leaves.
 	if !proof.accept(a.classifyStatement(closing)) {
-		return classification{}, false
-	}
-	// The proof rests on the scalar types the checker recovers, so a name the
-	// checker rejected anywhere in the declaration refuses it. Only a shape the
-	// rule reads consults the index; every other declaration keeps the proof it
-	// already carries.
-	if len(a.evidence.brokenTypeNames) != 0 && a.usesBrokenTypeName(declaration) {
 		return classification{}, false
 	}
 	return proof.conclude([]string{

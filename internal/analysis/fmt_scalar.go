@@ -271,9 +271,6 @@ func (a *analyzer) fmtScalarReceiver(declaration *ast.FuncDecl, function *types.
 	if declared == nil {
 		return false
 	}
-	if entry, unique := a.indexedMethod(declared, function.Name()); !unique || entry.function != function {
-		return false
-	}
 	if len(declaration.Recv.List) != 1 || len(declaration.Recv.List[0].Names) != 1 ||
 		declaration.Recv.List[0].Names[0].Name == "_" {
 		return false

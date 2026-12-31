@@ -47,6 +47,13 @@ func (a *analyzer) indexScanHelpers(parsed *ast.File) {
 		if !ok || !hasDirectRange(funcDecl.Body) {
 			continue
 		}
+		// Helper evidence is no evidence until the shared semantic premise passes: a
+		// helper the premise refuses traverses no parameter a caller may charge, so
+		// the index holds no entry for it, seeded or plain, whatever its body looks
+		// like. The proofs below read their own callers' premise.
+		if _, valid := a.semanticValidity(funcDecl); !valid {
+			continue
+		}
 		function, parameter, ok := a.scanDeclaration(funcDecl)
 		if !ok {
 			a.indexSeededScanHelper(funcDecl)
@@ -350,7 +357,12 @@ func (a *analyzer) seededScanCall(declaration *ast.FuncDecl,
 	if signature.Len() != 2 || !types.Identical(parameter.Type(), signature.At(1).Type()) {
 		return nil, nil, false
 	}
-	if !a.seedConstant(call.Args[0]) || a.declarationHasProblems(declaration) {
+	if !a.seedConstant(call.Args[0]) {
+		return nil, nil, false
+	}
+	// The declaration's own record is withheld at its entry. This keeps the local
+	// records the proof writes from inheriting a bound the premise refuses.
+	if _, valid := a.semanticValidity(declaration); !valid {
 		return nil, nil, false
 	}
 	return callee, parameter, true
@@ -480,7 +492,9 @@ func (a *analyzer) scanHelperCall(declaration *ast.FuncDecl,
 	if helper.Len() != 1 || !types.Identical(parameter.Type(), helper.At(0).Type()) {
 		return nil, 0, false
 	}
-	if a.declarationHasProblems(declaration) {
+	// The caller's own record is withheld at its entry. This keeps the local records
+	// the proof writes from inheriting a bound the premise refuses.
+	if _, valid := a.semanticValidity(declaration); !valid {
 		return nil, 0, false
 	}
 	return callee, passes, true
@@ -648,7 +662,12 @@ func (a *analyzer) composeScanLoop(declaration *ast.FuncDecl) (classification, b
 	if body == nil || declaration.Recv != nil || len(body.List) != 3 {
 		return classification{}, false
 	}
-	if a.declarationHasProblems(declaration) || !a.resultIsPlainInt(declaration) {
+	if !a.resultIsPlainInt(declaration) {
+		return classification{}, false
+	}
+	// The declaration's own record is withheld at its entry. This keeps the local
+	// records the proof writes from inheriting a bound the premise refuses.
+	if _, valid := a.semanticValidity(declaration); !valid {
 		return classification{}, false
 	}
 	loop, ok := body.List[1].(*ast.RangeStmt)
