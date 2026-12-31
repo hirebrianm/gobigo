@@ -421,6 +421,27 @@ proofs over bespoke patterns.
     the cost improved.
   - Ambiguous or incomparable. The evidence cannot relate the two revisions,
     for example because the input quantity or the object identity differs.
+  - Frozen corpus. [tools/measure/testdata/m32.tsv](../tools/measure/testdata/m32.tsv)
+    holds the pairs and their expectations, one row per pair with the id, the
+    expected outcome, the two declarations and the rationale separated by tabs.
+    The 40 rows hold 8 increased, 8 reduced, 10 equivalent, 5 lost, 5 new and
+    4 incomparable. Each side is one line of ordinary Go holding exactly one
+    focal `Work` and any helpers it needs, with explicit semicolons where the
+    grammar requires them, and no imports. Reproduce a pair by writing
+    `package sample` on its own line above one side, saving that side as
+    `case.go` in a directory of its own, and analyzing the directory in package
+    mode with one fixed analyzer build. Every side and every pair is an
+    independent package.
+  - Cost model. Growth is judged without compiler optimization, with one
+    fixed-width operation per word step, predeclared builtins, all data
+    arithmetic and intermediate counts fitting in an int, and successful
+    operations on valid inputs. The default case is the worst case, and a
+    rationale explicitly identifies the focal best case when it names one.
+  - Freeze. Every expectation was written from the sources before any analyzer
+    ran on any pair, and nothing in the corpus is tuned after observation. The
+    corpus stays frozen as the baseline that measurement compares against, and
+    a correction before that measurement stays a factual fix to a row or a
+    rationale.
 - [ ] Count results against the predictions. For each direction, the denominator
   for correct detections is the expected changes of that direction, and a miss is
   an expected change the analyzer did not report in that direction. The
