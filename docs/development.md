@@ -273,6 +273,23 @@ it claims. Which of these apply follows from the rule's stated scope.
 - Probe the directly related cases of a shared bad assumption, reusing the
   existing fixtures and helpers, and keep coverage proportionate.
 
+### Retire and consolidate
+
+Identify what a replacement can retire before building it, so consolidation
+subtracts instead of accumulating parallel paths.
+
+- Name the responsibility each candidate path carries, and demonstrate
+  equivalence on its own fixtures, near misses in both physical file orders
+  where order could matter, and at least one previously unseen combination from
+  authorized development material beyond the motivating example, following the
+  [proof rule controls](#support-a-new-proof-rule).
+- Remove superseded implementation, obsolete recognizers and checks
+  once equivalence is demonstrated, and record what was removed and what now
+  covers it in the milestone record. A consolidation that cannot show
+  equivalence stays as it is.
+- Keep any temporary comparison bounded to the question it answers, and discard
+  it once its findings are recorded as controls.
+
 ## Branch management
 
 `main` is the integration branch. Give each development branch a descriptive

@@ -13,6 +13,12 @@ GoBigO explains the time and space costs of Go code. Prefer an honest
   accepting the result.
 - Start with a concrete example. Extend existing analysis and evidence
   types before adding abstractions, dependencies or configuration.
+- Prefer reusable facts and shared premises over new whole-declaration
+  recognition, and retire superseded paths only on demonstrated equivalence.
+  See [proposed analysis
+  direction](docs/architecture.md#proposed-analysis-direction), [retire and
+  consolidate](docs/development.md#retire-and-consolidate), and the
+  [mission](docs/concept.md#1-mission) of Understand, Improve and Protect.
 - Derive results once in the analyzer. Reports, budgets and annotations
   should consume the same evidence. Keep presentation logic out of proofs.
 

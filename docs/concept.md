@@ -251,14 +251,18 @@ of an existing value from an element copy and new storage, and derived the canon
 slice clone's conditional Θ(1 + n) from its storage proof. [M35](#m35--branches-and-control-flow)
 composed a guard that skips a full scan with bounded helpers, so a flag over an
 `n`-element scan states the declaration's two cases. M10 at `e004d9b` remains the
-accepted engineering baseline. The [release decision](#release-decision) is separate. No candidate,
+accepted engineering baseline. The owner has accepted the incremental direction of
+M35.1 to M35.4 recorded below, which the [demonstrated findings](#demonstrated-findings-at-340db10)
+motivate. The [release decision](#release-decision) is separate. No candidate,
 date or version is assigned and the proposed benchmarks remain open.
 
 The table lists completed outcomes and planned work in order. The
 [historical records](#historical-milestone-records) hold the goals, measurements
 and corrections behind each M10 to M35 row, and the
-[planned milestones](#planned-milestones) detail M36 to M40. M36 is the approved
-next milestone. M37 to M40 depend on the mandatory reassessment after M36.
+[planned milestones](#planned-milestones) detail M35.1 to M40. M35.1 is the next
+milestone because it fixes a demonstrated correctness defect. M35.2 to M35.4
+follow, and M36 depends on the M35.4 readiness decision. M37 to M40 stay
+conditional on the mandatory reassessment after M36 and owner approval.
 Approving the direction starts no work automatically and authorizes no candidate or
 release.
 
@@ -304,7 +308,11 @@ release.
 | M33 | [Function and method composition](#m33--function-and-method-composition): direct same-package forwarding made the `pflag` `Parsed` wrapper established Θ(1) and the `Arg` wrapper conditional Θ(1). | [M33](#m33--function-and-method-composition) |
 | M34 | [Values, storage and copying](#m34--values-storage-and-copying): a direct transfer of an existing value states an established Θ(1) with constant additional and output storage, and the canonical slice clone earns a conditional Θ(1 + n) from its storage proof. | [M34](#m34--values-storage-and-copying) |
 | M35 | [Branches and control flow](#m35--branches-and-control-flow): a guard that skips an `n`-element scan states the declaration's best Θ(1) and worst Θ(1 + n) cases, with no pinned change. | [M35](#m35--branches-and-control-flow) |
-| M36 | [Loops, searches and traversals](#m36--loops-searches-and-traversals), followed by a mandatory reassessment before M37 to M40. | — |
+| M35.1 | [Semantic validity and declaration identity](#m351--semantic-validity-and-declaration-identity): consistent refusal of ambiguous duplicate method evidence, fixing the demonstrated order-dependent defect first. | — |
+| M35.2 | [Reusable callable summaries and cost composition](#m352--reusable-callable-summaries-and-cost-composition): compose proved callables through assignments, local variables and bounded call chains. | — |
+| M35.3 | [Value relationships and materialization](#m353--value-relationships-and-materialization): lengths, capacities, offsets, provenance, aliasing, copying and logical storage along rooted access paths. | — |
+| M35.4 | [Architectural consolidation and validation](#m354--architectural-consolidation-and-validation): evaluate every foundation on unseen combinations, subtract superseded machinery and decide M36 readiness for the owner. | — |
+| M36 | [Loops, searches and traversals](#m36--loops-searches-and-traversals), composing the M35 foundations after the M35.4 readiness decision, followed by a mandatory reassessment before M37 to M40. | — |
 | M37 | [Package evidence and common operations](#m37--package-evidence-and-common-operations), pending the mandatory reassessment after M36. | — |
 | M38 | [Complexity change detection](#m38--complexity-change-detection) from the M32 outcomes. | — |
 | M39 | [Explanations and optimization guidance](#m39--explanations-and-optimization-guidance) with defensible alternatives. | — |
@@ -377,13 +385,194 @@ repository-wide enforcement. Each needs a separate scope and compatibility revie
 Today analysis stays local, the only budget is constant time, and the inventory
 in CI remains advisory.
 
+### Demonstrated findings at 340db10
+
+This record separates the investigation behind the M35.1 to M35.4 plan from the
+plan itself. The pinned figures join the Groups 1 to 3 measurements at the
+accepted M35 revision `340db10`. The rule count comes from source inspection and
+the line totals from Git. These are observations, not projected gains, and no
+quota attaches to any of them.
+
+- By source inspection, the evidence pipeline tries 46 ordered whole-declaration
+  rules until the first success, and some statement-only facts bypass the
+  statement cache.
+- The Groups 1 to 3 join of 3,515 named declarations to the measured explanation
+  headers leaves 3,135 with an unknown single time bound. Of those, 1,872 have
+  no bounded statement, 1,253 are mixed, and 10 unknown declarations had every
+  measured statement bounded. Conversely, 80 of the 380 bounded declarations
+  hold at least one unknown statement.
+- The statement population is 25,732 four-space statement headers in named blocks
+  plus 2 in a top-level closure, 25,734 in total.
+- The Git line totals sit apart from the pinned changes. The M32 to M35 range
+  adds a net 1,122 production and 2,023 Go test lines, while the pinned movement
+  is +1 established and +1 conditional declaration, +2 bounded statements and
+  +6 storage rows on 3 declarations, with no new explicit growth directions on
+  the frozen pairs. The burden is real and the pinned movement is narrow, which
+  is why the accepted direction consolidates and composes before it recognizes
+  more.
+
 ### Planned milestones
 
 Each item follows the [milestone review procedure](#selecting-the-next-scope),
 which supplies the shared review, evidence and controls, and prefers composable
 proofs over bespoke patterns.
 
+M35.1 to M35.4 and the refined M36 share one review baseline with two
+comparisons. Apply the existing review and QA procedures, compare the same
+Groups 1 to 3 inputs against the previous accepted revision and the audited
+M10 tool at `e004d9b`, and replay the 40 frozen pairs against the expectations
+frozen at `7b30583`, which stay independent of the analyzer under review.
+Report gross gains, losses and transitions with declarations, statements,
+storage rows and cases counted separately, state the assumptions behind every
+figure, and distinguish the constant budget verdict, demonstrated growth and
+the strength of the evidence. Measure the tool's own elapsed time, peak memory
+and output size plus production and test growth, and keep an independent
+control beside each change. Group 4 keeps its previously evaluated status and
+the M40 inputs stay unseen. An independently reproduced correctness or
+composition control counts for a gap where no pinned example exists or the
+pinned population shows no movement, and the measurements above remain. The
+nonbinding [M32 interim stretch goals](#m32--analytical-effectiveness-baseline)
+of about 10% established, about 15% established or conditional, at most about
+85% unknown and about 25% bounded statements are goals for the pinned
+population, not readings of it. They are separate from the proposed reference
+points and the Go test coverage in the [release decision](#release-decision),
+and meeting or missing any figure here changes no verdict.
+
+#### M35.1 — Semantic validity and declaration identity
+
+Fix the demonstrated duplicate method order defect first, then make semantic
+validity one premise every rule reads. Depends on the accepted M35 record and
+takes priority over all other planned work because it is a correctness defect.
+The scope is validity and identity only. It adds no new proof rule, growth class
+or public shape, and the existing contracts stay, including `gobigo.check/v1`,
+exit codes and annotation handling.
+
+In a two-file package with competing `(*T).N` methods, one a scalar getter of
+`t.A` and one a traversal of `t.B`, the getter landed within the constant budget
+when its file came first and inconclusive when it came second. The forwarding
+caller stayed inconclusive in both orders, the healthy getter stayed within
+budget and the overall run exited 3 in both orders. The bound of one declaration
+therefore depended on physical file order.
+
+The fix withdraws the unsound order-dependent evidence explicitly and keeps the
+healthy proofs. No evidence may be lost beyond that correction without an
+explanation, and corrected evidence may change reported results.
+
+- [ ] Make the refusal of ambiguous duplicate method evidence consistent across
+  physical file orders, so no declaration earns or loses a bound by file order.
+  Preserve healthy peer declarations and their proofs in every case.
+- [ ] Test both physical orders, isolated and package analysis, aliases, rejected
+  dependencies beside valid neighbors, and incomplete or malformed inputs, each
+  with a supported control, a boundary and a near miss that invalidates the proof.
+- [ ] Consolidate the equivalent declaration, method-slot, receiver and dependency
+  checks into one shared statement of semantic validity, and separate semantic
+  validity from rule eligibility, so a valid declaration can still meet an
+  unsupported rule shape and refuse it for that reason alone.
+
+Completion requires a focused regression test that fails before the fix and
+passes after it in both orders, every consolidated check keeping the behavior of
+the duplicate it retires, and the shared baseline above showing no unexplained
+loss on Groups 1 to 3.
+
+#### M35.2 — Reusable callable summaries and cost composition
+
+Compose proved callables through ordinary program structure, reusing the existing
+callable indexes, costs and evidence instead of adding a recognition engine.
+Depends on the accepted M35.1, because composition inherits the semantic
+validity premise of every callee it reads. The scope is composition of existing
+callable facts plus any justified internal facts they need. No new public shape
+joins without a compatibility review.
+
+- [ ] Carry a callable's summary through ordinary expressions, assignments, local
+  variables and bounded call chains, so a proved result composes wherever the
+  existing evidence reaches.
+- [ ] Preserve the actual and formal dimension correspondence, receiver, argument
+  and result evaluation, effects, assumptions and the termination argument across
+  every composition step, and propagate residual assumptions and the derivation
+  to the existing consumers of the bound.
+- [ ] Close the demonstrated M35 package gaps for each specified ordinary
+  combination. Direct `Sum(x)` stays linear through a local variable and
+  through fixed-cost `Leaf(Sum(x))`, and a second wrapper of the scalar leaf
+  and a wrapper of the proved `len` helper stay constant under clean package
+  controls. Where a premise is missing, stay unknown with its blocking premise
+  named. Completion requires these four results, established `Parsed` and
+  conditional `Arg` on the pinned inputs, and equivalence for retired paths.
+- [ ] Refuse ambiguous or dynamic dispatch and cycles without a termination
+  argument, while preserving proved recursion such as the halving rule and
+  proved nested-loop bounds such as the equal-pair scan.
+- [ ] Retire a specialized forwarding path only after the composition is shown
+  equivalent on its own fixtures and near misses, and name each responsibility
+  the retired path carried.
+
+Under the shared baseline, the M35 package controls and the M33 `Parsed` and
+`Arg` contrast behave as recorded, and every retired path is demonstrably
+equivalent on its own fixtures and near misses.
+
+#### M35.3 — Value relationships and materialization
+
+Model how values relate to storage before any copy or materialization claim, and
+compose the result through the accepted M35.1 and M35.2 machinery. The scope is
+relationships and measures over existing evidence only. No new public shape
+joins without a compatibility review, and no claim states physical allocation.
+
+- [ ] Cover lengths, capacities, offsets, provenance and rooted access paths, with
+  aliasing, mutation, copying and materialization as explicit relationships. Track
+  hidden operand work, integer boundaries and empty-input behavior.
+- [ ] State additional peak, output and cumulative logical storage and lifetimes
+  as distinct measures, and claim no physical allocation.
+- [ ] Carry the disposable investigation's examples as conservative controls.
+  The canonical clone conditions and the guarded `bytes.Clone` storage proof stay
+  beside them.
+- [ ] Turn the investigation's failures into conservative controls. Conflating
+  `a.S` with `b.S`, collapsing `n + n`, missing a selector call or a quadratic
+  store right-hand side, and misstating the self-copy logical count and the empty
+  output were each caught by narrowing.
+
+The analyzer stays unknown at M35 even in reduced units. A disposable
+investigation at `340db10` ran a standard-library probe. In isolated reductions
+the probe combined shared operation facts to suggest a conditional Θ(1 + n)
+under logical per-element costs, representable lengths and successful allocation
+for `jsonparser` `CompiledPath.Parts`, which copies `n` string descriptors from
+`c.parts` into a fresh length `n`, and for `toml` `Key.add`, which copies `n`,
+stores at `n` into `n + 1` and holds one slot even when `n` is 0, plus a
+combined field-copy-and-store case. `jsonparser` `WriteToBuffer` earned only a
+weaker fact of caller-provided storage, `min(len(buffer), len(str))` bytes
+copied and a result of `len(str)`. A self-copy states a logical count equal to
+the length, which says nothing about actual data movement. The revised probe
+panicked on an opaque value as the copy source and rejected whole ill-typed
+units, and the probe was discarded. Treat the investigation as feasibility only.
+It establishes no package, production, performance or coverage gain.
+
+Acceptance requires demonstrated reuse beyond the motivating fixture, a copy
+count kept distinct from the returned result, and new failures refused safely,
+without panicking or suppressing healthy neighbors, beside the
+shadowed-built-in controls and the intact M34 transfer and clone proofs.
+
+#### M35.4 — Architectural consolidation and validation
+
+Evaluate the whole increment independently before M36 starts. Depends on the
+accepted M35.1 to M35.3. The scope is evaluation and subtraction only. M36 does
+not start on a readiness decision alone.
+
+- [ ] Independently evaluate every foundation from M35.1 to M35.3 on previously
+  unseen combinations drawn from authorized development material beyond the
+  motivating examples, following the [proof rule controls](development.md#support-a-new-proof-rule).
+- [ ] Remove superseded implementation, obsolete recognizers and redundant checks
+  where equivalence is demonstrated, and name the responsibility each removal
+  retires, following the [replacement process](development.md#retire-and-consolidate).
+- [ ] Assess maintainability and measured payoff explicitly, including
+  architectural burden, growth, correctness, effectiveness, performance and
+  generalization, with production and test growth and the tool's runtime, memory
+  and output cost under the shared measurement baseline, and explain any
+  machinery the consolidation retains.
+- [ ] Decide whether sound generalization beyond the motivating examples makes
+  M36 ready to start, or record the blockers for the owner. Record the decision
+  with its evidence in this roadmap.
+
 #### M36 — Loops, searches and traversals
+
+M36 starts only after a positive M35.4 readiness decision, and composes the
+M35.1 to M35.3 foundations rather than adding a further recognition engine.
 
 - [ ] Compare one full pass over each of two independent slices, which costs
   Θ(1 + n + m), against scanning the second slice on every outer visit, which
@@ -394,6 +583,12 @@ proofs over bespoke patterns.
 - [ ] Test searches with early exits, loops whose termination needs a progress
   argument and index arithmetic near integer overflow, and include a proved
   constant-cost helper and an unsupported helper as controls.
+- [ ] Consider mixed indexed and range traversals, including over two independent
+  slices, early exit and exhaustion in the `jsonparser` `tokenEnd` and
+  `nextTokenConfig` paths, and helper substitution behind a proved traversal,
+  composing the M35 foundations.
+- [ ] Use the frozen corpus pairs 07, 15, 24, 36 and 37 as composition controls,
+  whose expectations at `7b30583` stay independent of the analyzer under review.
 - [ ] Complete the mandatory reassessment after M36 before any M37 to M40 work.
   Review whole-declaration gains and losses and whether change detection works
   in practice. Check that the results generalize beyond the specific comparisons

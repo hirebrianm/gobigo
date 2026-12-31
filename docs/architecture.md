@@ -306,6 +306,82 @@ The checker resolves `len` and `cap` in the files it receives. Bounds that
 depend on those built-ins remain conditional because unchecked files could
 shadow them. Each unloaded import is recorded as a limitation.
 
+## Proposed analysis direction
+
+The [planned milestones](concept.md#planned-milestones) build on this direction.
+The sections above state what the current revision does. Everything here is
+guidance for the planned work, and the [demonstrated
+findings](concept.md#demonstrated-findings-at-340db10) hold the observations
+behind it.
+
+### Semantic validity as one premise
+
+Each proof rule checks the declaration, method-slot, receiver and dependency
+facts it needs on its own path. Package analysis already closes faulty types,
+constants and variables over every declaration that reads one, through
+dependency edges recorded from the checker's own objects rather than spelling.
+The direction extends that shared evidence into one semantic-validity premise
+every rule reads. Each name a proof uses resolves to a single object. Ambiguous
+duplicate evidence is refused consistently in every physical file order. Healthy
+peer declarations keep their proofs. The equivalent declaration, method-slot,
+receiver and dependency checks consolidate into that premise, and no rule gains
+evidence before it passes.
+
+Semantic validity stays separate from rule eligibility, so a valid declaration
+can still meet an unsupported rule shape and be refused for that reason alone.
+Rules share equivalent premises where needed, and no single global validity
+verdict exists. A refusal stays scoped to the declarations that read the faulty
+object or the ambiguous name, and no universal gate rejects unrelated healthy
+evidence. The shared facts cover source identity and value paths, and a write
+invalidates the facts that rested on the old value.
+
+### Callable summaries and composition
+
+[Scalar leaves](analysis/functions.md#one-call-one-leaf) and [proven slice
+scans](analysis/functions.md#returning-the-result-of-a-slice-scan) each carry
+their own callable index and recognition path, while the [forwarding
+rule](analysis/functions.md#forwarding-to-a-proved-method) reads the shared
+method-slot index. The analyzer caches statement and expression results, and
+the word-transform chain settles each declaration lazily and at most once. The
+direction generalizes that caching into a reusable summary per callable. It
+records growth, actual and formal dimensions, the receiver, argument and result
+evaluation, effects, assumptions and the termination argument. At a call site,
+the caller's actual input quantities substitute for the formal dimensions. The
+call charges receiver and argument evaluation, the invocation, the callee's work
+and the handling of the result once each. Termination is proved separately.
+Effects apply by invalidating the affected facts. Residual assumptions and the
+derivation carry to the existing consumers of the bound. Proof checking itself
+adds no execution cost.
+
+Composition covers reachable sequences, alternative paths and repetition,
+retains the distinction between local and cumulative work, the feasible cases
+and storage lifetimes, and composes through the existing indexes rather than a
+new engine. Ambiguous or dynamic dispatch and cycles without a termination
+argument stay refused, proved recursion stays proved, the mathematically
+necessary specialized proofs stay, and an honest unknown remains wherever the
+evidence cannot support a bound. A specialized path retires only on demonstrated
+equivalence, per the [replacement process](development.md#retire-and-consolidate).
+
+### Value relationships and materialization
+
+The direction makes lengths, capacities, offsets, provenance and rooted access
+paths explicit relationships, with aliasing, mutation, copying and
+materialization tracked beside hidden operand work, integer boundaries and
+empty-input behavior. Additional peak, output and cumulative logical storage
+stay distinct measures with their lifetimes, and no claim states physical
+allocation. The existing transfer and clone proofs and their conditions stay,
+and shadowed built-ins remain conservative controls.
+
+### Consolidation and the M36 decision
+
+Every foundation is evaluated on previously unseen combinations before M36
+starts, superseded machinery is removed where equivalence is demonstrated, and
+the readiness decision or its blockers go to the owner. The work keeps
+standalone local operation and every public contract, including
+`gobigo.check/v1`, exit codes, annotation ownership and byte-exact removal, and
+avoids speculative frameworks, lasting parallel engines, premature SSA and
+broad import loading.
+
 ## Mapping time results to annotation requests
 
 [`annotationplan.Plan`](../internal/annotationplan/annotationplan.go) returns
