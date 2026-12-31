@@ -377,7 +377,7 @@ proofs over bespoke patterns.
 
 #### M32 — Analytical effectiveness baseline
 
-- [ ] Compare pinned groups 1 to 3 with the accepted M10 `e004d9b` and the M31
+- [x] Compare pinned groups 1 to 3 with the accepted M10 `e004d9b` and the M31
   records, production `d4043d0`, tests `3f46a68` and record `bc61e8d`, retaining
   the incremental comparisons against the previous tip. Use the existing
   `tools/measure` reconciliation and `check` and `explain` output, with no new
@@ -453,6 +453,71 @@ single proved bound counts as unknown once.
 
 Keep these goals separate from Go test coverage and the long-term reference
 points in the [release decision](#release-decision).
+
+**Method and inputs.** Three runs of
+`bash tools/measure/measure.sh BASE 19a4f0e` cover the accepted M10 base
+`e004d9b`, the M31 production base `d4043d0` and the M31 record base `bc61e8d`.
+Each run exited 0 with no deviation and no warning. The toolchain is Go 1.27.4
+on Darwin arm64, which matches the pinned baseline, and group 1 reads the
+`28de361` pin, which fixes group 1's targets only. Every fingerprint is
+identical across the three runs, SHA-256
+`ac34c47d4829b37372bbab8d064b2dff1c0facbcbb40fb5d6ce8660cad5bbcab` for group 1,
+`00552735d77117533dc7f5d4cd5c262211ed93c1f9599739ae97f1e2d75f49f4` for group 2
+and `5a4ef6d4349c3d05f7afc6abbaaf2a8f8f23db069f294d0a1bcaf9bd715479f4` for
+group 3. Provenance is identical across the three runs as well, with a clean
+tool scope over HEAD `19a4f0e`, driver blob
+`d828cb92e4b617ce593087d45bc7b464af0601d3` and reconciler blob
+`ac79fb17738608e9d7c002bf8efe113c34c17a8f`. Groups 2 and 3 read local
+directories that carry no historical digest, so their equivalence with the
+baseline stays the assumption the driver states.
+
+**Baseline counts and verdicts.** The candidate counts are identical in all
+three runs and equal the M31 record. Groups 1 to 3 hold 3,515 declarations,
+246 established, 132 conditional and 3,137 unknown single bounds, with 4,868
+of 25,734 statements bounded and 19 declarations with storage evidence, 19
+additional and 19 output rows plus 2 cumulative rows. Per group the
+established, conditional and unknown single counts are 65, 92 and 1,537 in
+group 1, 64, 4 and 408 in group 2 and 117, 36 and 1,192 in group 3, and the
+bounded statements are 2,427 of 14,370, 980 of 3,268 and 1,461 of 8,096.
+`check` reports 63 within, 2 over and 1,629 inconclusive findings in group 1,
+64 within and 412 inconclusive in group 2 and 117 within and 1,228 inconclusive
+in group 3. The tool cost table below carries each command's exit status and
+report size.
+
+**Gains and losses against `e004d9b`.** The net gains per group of established,
+conditional, bounded statements and storage rows are +5, +1, +724 and +3 in
+group 1, +11, +0, +139 and +7 in group 2, +3, +18, +406 and +0 in group 3, and
++19, +19, +1,269 and +10 overall, with no evidence lost in any population. The
+movements separate into 19 declarations newly established, 19 newly conditional,
+3 case-only results in group 2 that state no single bound, 17 verdicts moving
+to within budget and 2 moving to over. The 645 newly established and 624 newly
+conditional statement bounds and the storage gains of 4 additional, 4 output
+and 2 cumulative rows stay separate from the declaration counts. The base is the
+audited M10 revision that the [measurement baseline](#measurement-baseline)
+accepts.
+
+**Incremental comparisons.** Against `d4043d0` and `bc61e8d` the driver reports
+identical measures, stdout and stderr, and no declaration, statement or storage
+row moves in either direction. `git diff d4043d0..19a4f0e` touches
+documentation and one test file and no production source, which accounts for the
+identical streams. There are no gains or losses against the M31 records.
+
+**Tool cost.** A separate series measured the tool's own cost on the `19a4f0e`
+analyzer with one warmup and three timed runs per command, a fresh process per
+invocation and per-child RSS from `/usr/bin/time -l` in Darwin ru_maxrss bytes.
+Elapsed figures are medians at the 10 ms resolution of that harness, and RSS is
+the maximum across all four runs. Every run repeated the captured report's
+stdout bytes and exit status, and each size equals the M30 final report for the
+same command. The series records cost without claiming a speed trend.
+
+| Command | Exit | Median elapsed | Peak RSS | stdout bytes |
+| --- | ---: | ---: | ---: | ---: |
+| group 1 `check` | 2 | 120 ms | 116.75 MiB | 984,232 |
+| group 1 `explain` | 0 | 200 ms | 121.27 MiB | 8,001,124 |
+| group 2 `check` | 3 | 30 ms | 21.36 MiB | 239,874 |
+| group 2 `explain` | 0 | 50 ms | 20.75 MiB | 1,719,376 |
+| group 3 `check` | 3 | 60 ms | 39.77 MiB | 729,290 |
+| group 3 `explain` | 0 | 100 ms | 38.52 MiB | 3,672,023 |
 
 #### M33 — Function and method composition
 
