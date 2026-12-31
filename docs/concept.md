@@ -382,7 +382,7 @@ proofs over bespoke patterns.
   the incremental comparisons against the previous tip. Use the existing
   `tools/measure` reconciliation and `check` and `explain` output, with no new
   framework.
-- [ ] Rank the remaining obstacles from the M30 and M31 first-reason bins, which
+- [x] Rank the remaining obstacles from the M30 and M31 first-reason bins, which
   are disjoint as first reasons while the underlying blockers overlap. Look for
   recurring dependencies and other obstacles the first reason hides. The bins
   hold 983 single-name non-fixed-width storage, 696 enclosing branch or loop and
@@ -518,6 +518,104 @@ same command. The series records cost without claiming a speed trend.
 | group 2 `explain` | 0 | 50 ms | 20.75 MiB | 1,719,376 |
 | group 3 `check` | 3 | 60 ms | 39.77 MiB | 729,290 |
 | group 3 `explain` | 0 | 100 ms | 38.52 MiB | 3,672,023 |
+
+**Reason bins.** Applying the M24 first-reason grouping method to the M32 pinned
+`19a4f0e` captures reproduces the M30 and M31 counts for 3,137 unknown single
+bounds, 1,537 in group 1, 408 in group 2 and 1,192 in group 3. This is a
+regrouping of the M32 population, not a recount of an M24 population. 983 first
+reasons name a non-fixed-width storage single name,
+696 name an enclosing branch or loop and 516 begin with `call through`, which
+holds the 145 `VarP` first reasons in group 3. 3,087 unknown declarations carry
+a first-reason marker and 50 carry none, and a case where a returned function is
+invoked keeps the caveat the M32 checklist records for that bin. Bins stay
+disjoint as first reasons and leave the rest of a declaration's reason text
+untouched.
+
+**Overlapping signals.** Joining check findings to explain function blocks by
+file, line and name matches all 3,515 declarations. Inside one block, from the
+first four-space statement or expression header to the next top-level item,
+whitespace collapses and two literal substrings are flagged once per
+declaration, S for `holds storage that is not fixed-width` and C for
+`call through` with a trailing space.
+
+| Population | S and C | S only | C only | Neither |
+| --- | ---: | ---: | ---: | ---: |
+| All unknown | 1,375 | 332 | 786 | 644 |
+| Storage first reason | 791 | 192 | 0 | 0 |
+| Branch or loop first reason | 334 | 69 | 163 | 130 |
+| Call-through first reason | 44 | 0 | 472 | 0 |
+
+Other first bins are omitted. Signals repeat and nest, and a declaration in the
+neither column may still hold obstacles. Wording never yields a count of
+independent causes.
+
+**Forwarding candidate.** All 145 group-3 `VarP` first reasons end without a
+semicolon after the marker in the check capture, and 142 carry the substring
+`the call to` with a trailing space further down the explain block.
+The `BoolSliceVar` call site at `bool_slice.go:142` shows the shape, since
+it evaluates the unsupported `newBoolSliceValue` as an argument. The dispatch
+path stays separate, running `VarP` to `VarPF` at flag.go:852 with `&Flag`
+construction, `value.String()` and `AddFlag` at flag.go:871. `AddFlag` calls
+`f.normalizeFlagName` and indexes `f.formal[normalizedFlagName]`. `formal` is a
+field. The M31 pair stays in view, an established `Parsed` target against a
+conditional `Arg` target that carries a `len` assumption, with both package
+wrappers unknown. Such a form is a credible
+isolated forwarding candidate once identity, evaluation, dependency, termination
+and assumptions hold.
+
+**Small controls.** One synthetic package held all definitions together and was
+analyzed together with `check --package --json --max-time=constant`. No analyzed
+source was compiled. The measured forms are the following.
+
+| Definition | Measured result |
+| --- | --- |
+| `func Leaf(n int) int { return n + 1 }` | Established Θ(1). |
+| `func WrapLeaf(n int) int { return Leaf(n) }` | Established Θ(1). |
+| `func WrapChain(n int) int { return WrapLeaf(n) }` | Unknown. |
+| `func LenBound(s []int) int { return len(s) }` | Established Θ(1) under the package check. |
+| `func WrapLen(s []int) int { return LenBound(s) }` | Unknown. |
+| `type T struct{ v int }` | Package context for the method forms. |
+| `func (t T) MethodLeaf() int { return t.v }` | Established Θ(1). |
+| `func (t T) MethodWrap() int { return t.MethodLeaf() }` | Unknown. |
+| `type Desc struct{ a, b int }` | Package context for the value and pointer forms. |
+| `func CopyDesc(d Desc) Desc { return d }` | Unknown. |
+| `func TransferDesc(d *Desc) *Desc { return d }` | Established Θ(1). |
+
+**Branch and loop profiles.** jsonparser `ParseFloat` at parser.go:2151 shows one
+branch reason hiding `err` storage and a non-leaf `parseFloat` call in the
+initializer. Read independently from the source, `tokenEnd` at line 55 and
+`nextTokenConfig` at line 241 each have an expected best case of Θ(1) at the
+first hit and a worst case of Θ(1 + n) over n bytes when the scan is exhausted.
+Their measured totals stay unknown because the analyzer has to cover an early hit
+and exhaustion together, even though each body carries Θ(1) short-circuit guards,
+`continue` and an early return.
+
+**Conditional assumptions.** Splitting the 132 conditional declarations on
+whether `time.assumptions` contains `shadow` gives 10 shadow alone, 28 mixed and
+94 other only. The seven sole `len` names are the pflag `(*FlagSet) Arg` method,
+the `(*FlagSet) NArg` method and the package-level `NArg` function, and toml
+`numHasLeadingZero`, `stripFirstNewline`, `byIndex.Len` and `byName.Len`. The
+three sole `string` names are `(Number) String` in encoding/json,
+`tomlBaseType.String` and `typeString` in toml. Type gaps in
+pflag `errors.go` and toml `lex.go` refuse directory settlement for the `len`
+group, and no upstream defect is claimed. `string` sits outside the scalar keys
+today. `Number.String` at v2_decode.go:197 holds the sole `string` premise with
+no type gap, which makes it a possible candidate subject to the full safeguards.
+Mixed declarations keep their map count and model residuals. The triangular
+equal-pair `len` key is shared yet nonconstant, so `settleActiveSetAssumption`
+excludes it and no promotion is projected.
+
+**Ranking by leverage against burden.** M33 composition ranks first, since the
+forwarding forms above are the closest measured cases and the `calls.go` object
+index already exists for a proof to reuse before any callee is read. M34 values
+and copying ranks next, reusing descriptor evidence to separate transfer from
+copying and new storage, with the fixed-size copy as the measured anchor. M35
+branches rank third and carry the jsonparser branch and loop profiles forward
+through guarded paths and progress checks. M36 loops rank fourth on those guards
+plus overflow checks. M37 package evidence follows. No payoff count is claimed
+from these examples. The forms and counts above are measured on the pinned
+captures, while payoff, composition depth and compounding effects stay estimates
+for the rule work.
 
 #### M33 — Function and method composition
 
