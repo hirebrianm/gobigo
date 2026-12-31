@@ -5,18 +5,47 @@ For a first run, see the [quickstart](../README.md#quickstart). The
 
 ## 1. Mission
 
-GoBigO shows how individual operations contribute to the time and space complexity of
-a Go function. Use that evidence to learn an algorithm, review an implementation or
-decide whether a budget finding deserves further investigation.
+GoBigO is a standalone, lightweight, deterministic analyzer for Go code. It runs locally
+with no AI inference, no external service and no mandatory project configuration. It shows
+how individual operations contribute to the time and space complexity of a function, and
+it states what remains unknown when the evidence cannot support a bound.
+
+The direction is to make GoBigO significantly more capable while keeping it simple to use
+and maintain. Three jobs organize that growth around the questions developers ask.
+
+- **Understand** answers "How does this code scale?" and "What makes it expensive?" with
+  per-operation time and space evidence. Each result states the evidence for its bound,
+  listing input sizes when there are any, keeping each case separate and naming assumptions
+  only for a conditional rule. Uncertainty stays visible as a conditional or unknown result.
+- **Improve** answers "Is there a better approach?" with defensible alternatives and their
+  trade-offs. The [equal-pair example](analysis.md#equal-pair-scan) and the
+  [optimization guidance](#6-optimization-guidance) show the form, which stays conditional
+  because a suggestion rests on assumptions the analyzer can state but not enforce.
+- **Protect** answers "Did my change make it worse?" by comparing two saved reports. The
+  comparison reports changes to growth classes and to constant-budget verdicts. It does not
+  rank growth formulas or match individual statements. A new violation means a unique
+  declaration now carries a proved over-budget verdict it did not carry before, which can
+  come from a new declaration, from a cost the analyzer did not reach before or from a
+  stronger proof, so it is not by itself proof that the change made anything worse. A proof
+  that disappears surfaces as incomplete coverage or, under
+  [`--protect-proven`](check.md#protect-the-proofs-a-baseline-already-holds), as a named
+  lost proof, never as a regression. That flag gates on every conclusive verdict a baseline
+  already holds.
 
 ## 2. Scope and non-goals
 
-GoBigO runs locally without an AI model. It can check individual files or a package directory.
-It can add or remove its own comments without rewriting executable code.
+GoBigO checks individual files or a package directory, and it can add or remove its own
+comments without rewriting executable code.
 
-Whole-program proofs, arbitrary recurrence solving, general alias and concurrency
-analysis, and elapsed-time predictions are outside its scope. When the available
-evidence cannot establish a bound, GoBigO explains what remains unknown.
+Some exclusions are standing scope decisions. AI-generated estimates, automatic optimization
+of source code, whole-program proofs, arbitrary recurrence solving, general alias and
+concurrency analysis, and elapsed-time predictions stay outside the tool.
+
+Other work is deferred until evidence justifies it. Configurable budgets and project
+configuration files, additional commands and editor extensions, hosted services and
+dashboards, provider integrations, generalized proof frameworks and broad dependency
+resolution each need a measured benefit that outweighs the design, maintenance and testing
+cost they carry. The [roadmap](#7-milestones) records which, if any, become planned work.
 
 ### Source targeting
 

@@ -20,8 +20,10 @@
 </p>
 
 GoBigO analyzes Go source and explains how the work inside a function contributes to its
-time and space complexity. Use it to inspect a loop, compare algorithms or preview
-complexity comments alongside your code.
+time and space complexity. It runs locally as a standalone tool, with no AI service and no
+project configuration to set up. A cost the evidence cannot support stays unknown, and a
+conditional bound names the assumptions it rests on. Use it to inspect a loop, compare
+algorithms or preview complexity comments alongside your code.
 <!-- markdownlint-enable MD033 MD041 -->
 
 ## Quickstart

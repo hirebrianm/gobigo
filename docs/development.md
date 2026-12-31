@@ -231,6 +231,16 @@ figure. Do not extrapolate a shortlist to the corpus.
 
 ### Support a new proof rule
 
+Prioritize gaps that recur in ordinary Go code and whose resolution unlocks complete
+declarations. Before adding a specialized rule, check whether an existing proof can be
+combined with the case, extended to it, simplified to cover it or consolidated with it. Do
+not generalize speculatively, and reassess a design whose maintenance and testing cost is
+disproportionate to its measured benefit. Carry the evidence and the counterexamples into
+the assignment brief, test generality beyond the motivating case, and assess the result
+independently for value, soundness, clear explanations, reproducibility and preservation of
+the contracts. An honest unknown is a valuable outcome. Never relax a proof to satisfy a
+measurement, a quota or a milestone.
+
 Establish every premise the rule claims before granting evidence. For each
 participating expression, and each declaration, object and constant it depends
 on, confirm the claimed condition holds in the source. Then test the rule
