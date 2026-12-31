@@ -383,8 +383,11 @@ func (x Good) Peek() string { return x.cast() }
 // it once over a value and once over a pointer receiver, so each pair claims one
 // slot and neither name answers to one method. Good is the same-named healthy
 // sibling: it declares the pair once, so its wrapper forwards to one proved
-// conversion and keeps the bound it already carried. Every cast keeps the bound its
-// own declaration earns, and the report says the source is ill typed.
+// conversion and keeps the bound it already carried. Each cast of a contested pair
+// keeps the shared identity refusal — the checker reports a redeclared method at
+// its second declaration only, so a proof over the first copy would claim a
+// method no call can rely on — the one healthy cast keeps the bound its own
+// declaration earns, and the report says the source is ill typed.
 func TestDirectMethodWrapperRefusesADuplicateCallee(t *testing.T) {
 	const declarations = "type Text string\n\nfunc (x Text) cast() string { return string(x) }\n" +
 		`func (x Text) cast() string { return "no" }` +
@@ -435,9 +438,11 @@ func TestDirectMethodWrapperRefusesADuplicateCallee(t *testing.T) {
 
 // wantDuplicateCalleeRefused asserts that the wrapper over a duplicated callee stays
 // unknown on both conflicting types while the same-named healthy sibling stays
-// conditional, and that no cast takes a bound the wrapper rule gave it. Every
-// layout holds the three wrappers in one file in this order, and the declaration
-// results of one file keep source order, so the list names the type it belongs to.
+// conditional, that each cast of a contested pair keeps the shared identity
+// refusal, and that the one healthy cast keeps the bound the conversion rule gives
+// it. Every layout holds the three wrappers in one file in this order, and the
+// declaration results of one file keep source order, so the list names the type it
+// belongs to.
 func wantDuplicateCalleeRefused(t *testing.T, reports []analysis.Report) {
 	t.Helper()
 	var wrappers, casts []analysis.Result
@@ -464,17 +469,30 @@ func wantDuplicateCalleeRefused(t *testing.T, reports []analysis.Report) {
 				[]string{"first", "second", "third"}[index], got, want, wrappers[index].Reason)
 		}
 	}
-	// The rule claims no callee: every cast keeps the bound its own declaration
-	// earns, which the checker's own diagnostics decide, and none of them carries
-	// the wrapper's claim.
-	claimed := 0
+	// The rule claims no callee: no cast carries the wrapper's claim, the four
+	// claimants of the two contested pairs keep the shared identity refusal at an
+	// unknown bound, and the one cast the source declares once keeps the bound the
+	// conversion rule gives it.
+	claimed, contested := 0, 0
 	for _, cast := range casts {
 		if strings.Contains(cast.Reason, wrapperReason) {
 			claimed++
 		}
+		if strings.Contains(cast.Reason, contestedIdentity) {
+			contested++
+			if cast.Time.Supported() {
+				t.Errorf("a contested cast is claimed as %s, want unknown\n  reason: %s",
+					describeBound(cast), cast.Reason)
+			}
+		} else if got := describeBound(cast); got != conditionalBound {
+			t.Errorf("the healthy cast is %s, want %s\n  reason: %s", got, conditionalBound, cast.Reason)
+		}
 	}
 	if claimed != 0 {
 		t.Errorf("the wrapper rule claims %d of the five casts, want 0", claimed)
+	}
+	if contested != 4 {
+		t.Errorf("the identity refusal claims %d of the five casts, want 4", contested)
 	}
 }
 

@@ -43,6 +43,15 @@ func (a *analyzer) recordFunction(decl ast.Node) {
 	}
 	switch node := decl.(type) {
 	case *ast.FuncDecl:
+		// A name the source declares over one receiver's type more than once answers
+		// to no one method, so the declaration stays unknown before any rule reads
+		// its body: the checker reports a redeclared method at its second
+		// declaration only, and a proof over the first copy would claim a method no
+		// call can rely on.
+		if reason, contested := a.contestedMethodSlot(node); contested {
+			a.add(discovered, TargetFunction, node.Name.Name, unknown(reason))
+			return
+		}
 		// A whole-declaration proof may carry its own storage record; otherwise
 		// prove storage separately even when the time bound is unknown.
 		classified := a.classifyDeclaration(node)

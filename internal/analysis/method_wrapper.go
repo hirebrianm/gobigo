@@ -157,11 +157,11 @@ func (a *analyzer) methodWrapper(declaration *ast.FuncDecl) (methodWrapper, bool
 	return methodWrapper{callee: callee, closing: closing, call: call, receiver: selector.X}, true
 }
 
-// The slot one method declaration claims: the canonical receiver type the checker
-// holds for the receiver declaration and the method's own name. Two declarations
-// that claim one slot are one method twice over, whatever name each receiver is
-// spelled as, so the slot names no single method. The canonical receiver type keys
-// the slot, so a value and a pointer receiver of one type claim one slot and a
+// The slot one method declaration claims: the named origin its receiver type
+// resolves to and the method's own name. Two declarations that claim one slot are
+// one method twice over, whatever spelling each receiver holds, so the slot names
+// no single method. A value and a pointer receiver of one type claim one slot,
+// every instantiation of one generic type claims the slot of that type, and a
 // same-named method of another type claims a slot of its own.
 type methodSlot struct {
 	receiver types.Type
@@ -189,26 +189,58 @@ type methodEntry struct {
 
 // methodSlotOf names the slot one resolved method declaration claims.
 func methodSlotOf(receiver *types.Var, function *types.Func) methodSlot {
-	return methodSlot{receiver: methodSlotType(receiver.Type()), name: function.Name()}
+	return methodSlot{receiver: methodSlotOrigin(receiver.Type()), name: function.Name()}
 }
 
-// methodSlotType keys a slot by the canonical receiver type the checker holds, so a
-// value and a pointer receiver of one type claim one slot and a same-named method
-// of another type claims one of its own. A receiver the canonical form cannot name,
-// a generic or a faulty one, keys the type itself, so no two types ever share a
-// slot by accident.
-func methodSlotType(receiver types.Type) types.Type {
-	if named := receiverNamedType(types.Unalias(receiver)); named != nil {
-		return named
+// methodSlotOrigin keys a slot by the named origin one receiver resolves to, past
+// an alias and a pointer and through a generic instantiation, so every spelling of
+// one type claims that type's slot. A receiver no named origin names keys the type
+// itself, so no two types share a slot by accident. This settles identity only:
+// the rules that read a slot gate their own eligibility, and none of them admits a
+// generic receiver, which the origin never broadens.
+func methodSlotOrigin(receiver types.Type) types.Type {
+	resolved := types.Unalias(receiver)
+	if pointer, ok := resolved.(*types.Pointer); ok {
+		resolved = types.Unalias(pointer.Elem())
 	}
-	return types.Unalias(receiver)
+	if named, ok := resolved.(*types.Named); ok {
+		return named.Origin()
+	}
+	return resolved
 }
 
 // indexedMethod reports what the slot one receiver and name claim, and refuses a
 // slot the source declares twice over, which holds no method to forward through.
 func (a *analyzer) indexedMethod(receiver *types.Var, name string) (methodEntry, bool) {
-	entry, claimed := a.methods[methodSlot{receiver: methodSlotType(receiver.Type()), name: name}]
+	entry, claimed := a.methods[methodSlot{receiver: methodSlotOrigin(receiver.Type()), name: name}]
 	return entry, claimed && entry.function != nil
+}
+
+// contestedMethodSlot reports whether one method declaration shares its slot with
+// another distinct declaration, and words the shared refusal. The slot index is
+// settled before any proof runs, so the pair holds in both scopes and the verdict
+// never depends on which file the checker reached first — a redeclared method is
+// reported at its second declaration only. A blank name states no method a call
+// selects, and a declaration the index does not hold claims no slot, so neither is
+// contested. The refusal gates the whole declaration, its time and its storage
+// record alike.
+func (a *analyzer) contestedMethodSlot(declaration *ast.FuncDecl) (string, bool) {
+	if declaration.Recv == nil || declaration.Name.Name == "_" {
+		return "", false
+	}
+	function, ok := a.evidence.defs[declaration.Name].(*types.Func)
+	if !ok || function == nil {
+		return "", false
+	}
+	receiver := function.Signature().Recv()
+	if receiver == nil {
+		return "", false
+	}
+	if entry, claimed := a.methods[methodSlotOf(receiver, function)]; !claimed || entry.function == function {
+		return "", false
+	}
+	return declaration.Name.Name + " is declared over this receiver's type more than once, so it answers to " +
+		"no one method and its cost is not established", true
 }
 
 // indexMethods records the method declarations of this file in the one slot index

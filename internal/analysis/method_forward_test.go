@@ -305,9 +305,10 @@ func ViaAlias() bool { return alias.Read() }
 		if !report.IllTyped || len(report.TypeErrors) != 1 {
 			t.Fatalf("want exactly the duplicate method diagnostic, got %v", report.TypeErrors)
 		}
-		// In source order: Box's own getter keeps its bound, the alias claim keeps
-		// the unknown the checker's diagnostic leaves it, and the healthy type
-		// keeps its getter.
+		// In source order: both claimants of the contested slot keep the shared
+		// identity refusal — the checker reports the redeclared method at the
+		// alias claim only, and a proof over Box's own clean copy would claim a
+		// method no call can rely on — and the healthy type keeps its getter.
 		var reads []analysis.Result
 		for _, result := range report.Results {
 			if result.Kind == analysis.TargetFunction && result.Name == "Read" {
@@ -317,9 +318,15 @@ func ViaAlias() bool { return alias.Read() }
 		if len(reads) != 3 {
 			t.Fatalf("the report holds %d Read declarations, want 3:\n%s", len(reads), dumpResults(report))
 		}
-		for index, want := range []string{establishedBound, boundUnknown, establishedBound} {
+		for index, want := range []string{boundUnknown, boundUnknown, establishedBound} {
 			if got := describeBound(reads[index]); got != want {
 				t.Errorf("Read declaration %d is %s, want %s\n  reason: %s", index, got, want, reads[index].Reason)
+			}
+		}
+		for index, result := range reads[:2] {
+			if !strings.Contains(result.Reason, contestedIdentity) {
+				t.Errorf("Read declaration %d reason %q does not state the shared identity refusal",
+					index, result.Reason)
 			}
 		}
 		for _, name := range []string{"ViaBox", "ViaAlias"} {
@@ -448,6 +455,209 @@ func ViaAlias() bool { return alias.Read() }
 		if result := declarationOf(t, report, "ReadBox"); result.Time.Supported() {
 			t.Errorf("the forward is claimed as %s, want unknown\n  reason: %s",
 				describeBound(result), result.Reason)
+		}
+	})
+}
+
+// contestedIdentity is the phrase one claimant of a contested slot states.
+const contestedIdentity = "answers to no one method"
+
+// identityModel declares one name over one receiver's type, a healthy sibling
+// getter over the same receiver, a forward over the contested name, and one
+// same-named method of another type with its own forward, so a refusal that
+// overreached would cost a bound below.
+const identityModel = `type T struct{ A int; B []int }
+
+func (t *T) N() int { return t.A }
+
+func (t *T) Good() int { return t.A }
+
+func Forward(t *T) int { return t.N() }
+
+type U struct{ A int }
+
+func (u U) N() int { return u.A }
+
+func ViaU(u U) int { return u.N() }`
+
+// identityRival is the second declaration of the contested name over the same
+// receiver's type, its body a growing scan the first copy never performs.
+const identityRival = "func (t *T) N() int { s := 0; for _, v := range t.B { s += v }; return s }"
+
+// genericModel and genericRival declare one name over one generic receiver twice
+// over, the second spelling its receiver with a type argument of its own, so the
+// slot has to key the origin and not the spelling. `T[string]` here restates the
+// receiver's type parameter list under the name string; it instantiates nothing.
+// No rule admits a generic receiver, and Good states the bound the ordinary rules
+// give one.
+const genericModel = `type T[B any] struct{ B int }
+
+func (t *T[B]) N() int { return 1 }
+
+func (t *T[B]) Good() int { return 1 }`
+
+const genericRival = "func (t T[string]) N() int { return 2 }"
+
+// identityWant is one function declaration of a selection and what it has to
+// carry: its name, its bound, and a phrase its reason has to state, empty when the
+// bound alone is the claim. packageReports hands the reports back in input order
+// and each report holds its results in source order, so the tables below read
+// declaration by declaration and a declaration the rule drops, renames or moves
+// fails beside a verdict it gets wrong.
+type identityWant struct{ name, bound, reason string }
+
+// wantIdentity holds one selection against its hand-stated table of function
+// declarations, and against the duplicate method diagnostic the checker reports
+// exactly once for it.
+func wantIdentity(t *testing.T, reports []analysis.Report, want []identityWant) {
+	t.Helper()
+	var got []analysis.Result
+	diagnostics := 0
+	for _, report := range reports {
+		diagnostics += len(report.TypeErrors)
+		for _, result := range report.Results {
+			if result.Kind == analysis.TargetFunction {
+				got = append(got, result)
+			}
+		}
+	}
+	if len(got) != len(want) {
+		for _, report := range reports {
+			t.Logf("%s:\n%s", report.Path, dumpResults(report))
+		}
+		t.Fatalf("the selection declares %d functions, want %d", len(got), len(want))
+	}
+	for index, expected := range want {
+		result := got[index]
+		if result.Name != expected.name {
+			t.Errorf("declaration %d is %s, want %s", index, result.Name, expected.name)
+			continue
+		}
+		if describeBound(result) != expected.bound {
+			t.Errorf("%s is %s, want %s\n  reason: %s", expected.name, describeBound(result),
+				expected.bound, result.Reason)
+		}
+		if expected.reason != "" && !strings.Contains(result.Reason, expected.reason) {
+			t.Errorf("%s reason %q does not state %q", expected.name, result.Reason, expected.reason)
+		}
+		if expected.bound == boundUnknown &&
+			(result.Space != nil || result.Search != nil || result.Trips != nil) {
+			t.Errorf("%s carries a stale record: space %v search %v trips %v", expected.name,
+				result.Space != nil, result.Search != nil, result.Trips != nil)
+		}
+	}
+	if diagnostics != 1 {
+		t.Errorf("want exactly the duplicate method diagnostic, got %d", diagnostics)
+	}
+}
+
+// The contested name is N, declared twice over T and once over U. Each table states
+// the declarations of its selection in the order packageReports and the analyzer
+// hand them back: report by report in input order, and source order within a report.
+var (
+	// modelFirst is the model's declarations ahead of the rival's, which is both
+	// the model file ahead of the rival file and the pair concatenated into one
+	// file; rivalFirst reverses the two files.
+	modelFirst = []identityWant{
+		{"N", boundUnknown, contestedIdentity}, {"Good", establishedBound, ""},
+		{"Forward", boundUnknown, ""}, {"N", establishedBound, ""}, {"ViaU", establishedBound, ""},
+		{"N", boundUnknown, contestedIdentity},
+	}
+	rivalFirst = []identityWant{
+		{"N", boundUnknown, contestedIdentity},
+		{"N", boundUnknown, contestedIdentity}, {"Good", establishedBound, ""},
+		{"Forward", boundUnknown, ""}, {"N", establishedBound, ""}, {"ViaU", establishedBound, ""},
+	}
+	// genericPair and genericReversed are the generic model and its rival, in
+	// either file order, the model's own N and Good ahead of the rival's.
+	genericPair = []identityWant{
+		{"N", boundUnknown, contestedIdentity}, {"Good", establishedBound, ""},
+		{"N", boundUnknown, contestedIdentity},
+	}
+	genericReversed = []identityWant{
+		{"N", boundUnknown, contestedIdentity},
+		{"N", boundUnknown, contestedIdentity}, {"Good", establishedBound, ""},
+	}
+)
+
+// TestMethodIdentityRefusesAContestedDeclaration holds the identity a name the
+// source declares over one receiver's type twice over never states. The checker
+// reports a redeclared method at its second declaration only, so the first copy
+// keeps a clean object and a proof no call can rely on. Both claimants stay unknown
+// over the shared refusal in both physical file orders, in one file, and across the
+// two receiver spellings of one generic type, while every declaration the source
+// states once keeps the bound it earns.
+func TestMethodIdentityRefusesAContestedDeclaration(t *testing.T) {
+	for _, layout := range []struct {
+		name      string
+		selection []source.Snapshot
+		want      []identityWant
+	}{
+		{name: "the model file first",
+			selection: []source.Snapshot{packageInput("a.go", identityModel), packageInput("z.go", identityRival)},
+			want:      modelFirst},
+		{name: "the rival file first",
+			selection: []source.Snapshot{packageInput("a.go", identityRival), packageInput("z.go", identityModel)},
+			want:      rivalFirst},
+		{name: "the generic pair",
+			selection: []source.Snapshot{packageInput("a.go", genericModel), packageInput("z.go", genericRival)},
+			want:      genericPair},
+		{name: "the generic pair reversed",
+			selection: []source.Snapshot{packageInput("a.go", genericRival), packageInput("z.go", genericModel)},
+			want:      genericReversed},
+	} {
+		t.Run(layout.name, func(t *testing.T) {
+			files, set := syntax.DiscoverTogether(layout.selection)
+			wantIdentity(t, packageReports(t, files, set), layout.want)
+		})
+	}
+	t.Run("one file holds the pair", func(t *testing.T) {
+		report, _ := analyzeSource(t, "package demo\n\n"+identityModel+"\n\n"+identityRival)
+		wantIdentity(t, []analysis.Report{report}, modelFirst)
+	})
+	// Removing the rival restores the contested name in both scopes, and the same
+	// holds for the generic receiver on its own.
+	t.Run("removing the rival restores them", func(t *testing.T) {
+		files, set := syntax.DiscoverTogether([]source.Snapshot{packageInput("a.go", identityModel)})
+		single, _ := analyzeSource(t, "package demo\n\n"+identityModel)
+		for _, report := range append(packageReports(t, files, set), single) {
+			for _, name := range []string{"N", "Good", "Forward", "ViaU"} {
+				result := declarationOf(t, report, name)
+				if got := describeBound(result); got != establishedBound {
+					t.Errorf("%s is %s, want %s\n  reason: %s", name, got, establishedBound, result.Reason)
+				}
+			}
+		}
+		genericFiles, genericSet := syntax.DiscoverTogether([]source.Snapshot{packageInput("a.go", genericModel)})
+		genericSingle, _ := analyzeSource(t, "package demo\n\n"+genericModel)
+		for _, report := range append(packageReports(t, genericFiles, genericSet), genericSingle) {
+			for _, name := range []string{"N", "Good"} {
+				if got := describeBound(declarationOf(t, report, name)); got != establishedBound {
+					t.Errorf("the generic %s is %s, want %s", name, got, establishedBound)
+				}
+			}
+		}
+	})
+	t.Run("valid blank methods stay distinct", func(t *testing.T) {
+		// No call selects a blank name and the checker reports nothing, so the pair
+		// claims no contested slot and each keeps its own bound.
+		const src = "package demo\n\ntype T struct{ A int }\n\n" +
+			"func (t *T) _() int { return t.A }\n\nfunc (t *T) _() int { return t.A }\n"
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped {
+			t.Fatalf("the checker must accept the blank pair: %v", report.TypeErrors)
+		}
+		blanks := 0
+		for _, result := range report.Results {
+			if result.Kind == analysis.TargetFunction && result.Name == "_" {
+				blanks++
+				if got := describeBound(result); got != establishedBound {
+					t.Errorf("blank method is %s, want %s\n  reason: %s", got, establishedBound, result.Reason)
+				}
+			}
+		}
+		if blanks != 2 {
+			t.Errorf("the report holds %d blank methods, want 2:\n%s", blanks, dumpResults(report))
 		}
 	})
 }
