@@ -827,3 +827,81 @@ fixed-width scalar or a fixed-size descriptor, even if the function never
 reads it. Arrays, nested structs and function fields fall outside this rule.
 So do anonymous structs, generic instances and malformed struct declarations.
 Separate reference parameters still need a direct comparison with `nil`.
+
+## A guard that skips a full scan
+
+A guard can decide between leaving the call and running a whole scan, and the
+two paths then give the declaration's two cases instead of one bound.
+
+```go
+package demo
+
+func Sum(values []int) int {
+    total := 0
+    for _, value := range values {
+        total += value
+    }
+    return total
+}
+
+func Direct(skip bool, values []int) int {
+    if skip {
+        return 0
+    }
+    total := 0
+    for _, value := range values {
+        total += value
+    }
+    return total
+}
+
+func Forward(values []int, run bool) int {
+    if !run {
+        return -1
+    }
+    return Sum(values)
+}
+```
+
+Save this as `guarded.go` and run `gobigo analyze guarded.go`. `Sum` takes
+`Θ(1 + n)` on its own, and both guarded declarations report two established cases
+over `n = len(values)`:
+
+- **Best Θ(1).** The flag sends the call straight to its one fixed-width return.
+- **Worst Θ(1 + n).** The flag sends the call to complete traversals of `values`,
+  which do a fixed amount of work per iteration and never leave early. The `1`
+  keeps the guard, the setup and the return, which an empty slice still pays for.
+
+The traversal is proved over the slice and not over its elements, so a body that
+only counts the iterations states the same two cases as one that sums, and a
+helper that counts is indexed beside one that sums. Nothing here claims how many
+elements the work reads.
+
+The flag is one plain `bool` parameter and the guard is the body's first
+statement, so nothing can alter the flag before a path is chosen and both values
+of it stay reachable at every length. The condition is a read of the flag itself
+or of its negation, both by object identity, and the skipping path returns one
+fixed-width scalar.
+
+The scanning path either holds one complete range over the declaration's own
+`[]int` parameter with straight-line fixed-width work around it, as in `Direct`,
+and that is always exactly one traversal, or is one return of one direct call
+handing that parameter to a helper the scan-helper index already proved, as in
+`Forward`, over one traversal or over a proved pair of them. Two passes keep the
+same bound and differ only in the wording. Both spellings of the parameter order
+qualify, and the size letter yields when the source already uses it. A blank name
+earns nothing, because no caller can reach the declaration.
+
+Each path keeps its own facts. The report states no count, no single time for
+the declaration and no storage record from the two cases, and
+`gobigo check --max-time=constant` leaves both declarations inconclusive.
+
+A path the rules cannot account for earns nothing, because unknown work does not
+license a conditional bound. So do an unsupported helper on either side, a
+skipping return that calls a helper or reads the length, an
+altered flag, a changed slice or a wrong argument, a name that only shares its
+spelling, extra work, a branch exit inside the loop, a division before the range,
+a cycle, and a named or non-`int` type in place of the plain `bool`, `[]int` and
+`int` this rule reads. See [searching slices and strings](search.md) for the
+first-match searches, whose cases come from where a match falls rather than from
+a guard.

@@ -38,6 +38,21 @@ func (a *analyzer) composeLoop(declaration *ast.FuncDecl) (classification, bool)
 	if !ok {
 		return classification{}, false
 	}
+	return a.liftProvedLoop(declaration, declaration.Body.List, index, loop)
+}
+
+// liftProvedLoop lifts the bound of the one proved loop of a statement list to the
+// inclusive bound of the declaration that holds those statements.
+//
+// The list is the segment the loop sits in and the declaration is the one whose own
+// body holds it. composeLoop passes the whole body; the guarded-scan rule passes the
+// segment behind its guard while keeping the original declaration, so the parameter
+// resolution, the storage checks and the diagnostics every check below reads stay
+// those of the declaration the loop really belongs to. Nothing here re-proves the
+// loop: soleProvedLoop found it, and this only asks what surrounds it.
+func (a *analyzer) liftProvedLoop(declaration *ast.FuncDecl, statements []ast.Stmt, index int,
+	loop *ast.RangeStmt,
+) (classification, bool) {
 	// The loop's proof is already cached, so only the context the surrounding-work check
 	// needs is built here and neither body is walked a second time.
 	parameter, ok := a.rangeParameter(loop, declaration)
@@ -45,8 +60,8 @@ func (a *analyzer) composeLoop(declaration *ast.FuncDecl) (classification, bool)
 		return classification{}, false
 	}
 	state := traversal{declaration: declaration, loop: loop, parameter: parameter}
-	prelude := a.remainingRangePrelude(declaration.Body.List[:index], declaration, loop)
-	rest := declaration.Body.List[index+1:]
+	prelude := a.remainingRangePrelude(statements[:index], declaration, loop)
+	rest := statements[index+1:]
 	// A body may end in a single ordinary return, and only there: a return anywhere
 	// else is a path out of the invocation that the loop's bound does not cover, and
 	// the statements a return would sit among are then not all reached.
@@ -60,7 +75,7 @@ func (a *analyzer) composeLoop(declaration *ast.FuncDecl) (classification, bool)
 		return classification{}, false
 	}
 	if returned {
-		closing := declaration.Body.List[len(declaration.Body.List)-1]
+		closing := statements[len(statements)-1]
 		if !a.returnedOperandsComplete(closing, &state) || !constantPerExecution(a.classifyStatement(closing)) {
 			return classification{}, false
 		}

@@ -504,6 +504,12 @@ const (
 	// SearchTrim shrinks a string or a byte slice by one matching byte at one
 	// fixed end until the guard fails, then returns the shared descriptor.
 	SearchTrim
+	// SearchGuardedScan is one complete scan behind a guard over an independent
+	// flag: the skipping path is a constant and the scanning path traverses the
+	// whole slice, so the two paths are the two cases. That scan is either one
+	// range in the declaration's own body or one call to a helper the rules
+	// proved over one traversal or a pair of them, and the evidence says which.
+	SearchGuardedScan
 )
 
 // SearchCases gives tight best and worst times for one input size.
@@ -519,7 +525,8 @@ type SearchCases struct {
 	// Best and Worst are the two cases, each a tight bound over the same size.
 	Best  SearchCase
 	Worst SearchCase
-	// Every range strategy has established cases. The others depend on len.
+	// Every range strategy and a guarded scan state established cases. The others
+	// depend on len.
 	Certainty Certainty
 	// Assumptions lists the preconditions both cases share. It is empty exactly when
 	// Certainty is CertaintyEstablished.

@@ -383,6 +383,25 @@ proofs over bespoke patterns.
 
 #### M35 — Branches and control flow
 
+**Assigned first slice.** No projected gain on the pinned inputs is claimed. The
+pinned obstacle of the triangular counts at `cmd/gobigo/analyze.go:645` skips a
+range and stays unknown over its non-scalar construction, its append and its
+other work, and the `jsonparser` float parse and token paths keep the unknowns
+the [M32](#m32--analytical-effectiveness-baseline) baseline verified.
+
+The reproducible gap is a guarded full scan. `Sum(values []int) int` and a direct
+`Pass(values []int) int` that forwards to it are established Θ(1 + n), while
+`Direct`, whose own flag skips that scan, and `Forward`, whose inverted flag
+skips that call, are both unknown and carry no cases. The goal is best Θ(1) on
+the skipping path and worst Θ(1 + n) on the scanning path over n = len(values),
+with the guard, the fixed setup and the return kept in the bound, from one proof
+of the guard and of both complete paths, each path keeping its own facts and no
+count, time or storage claim shared across them. A traversal is proved over the
+slice and never as a count of the elements it reads. An unsupported path on
+either side, an altered flag, a changed slice or wrong argument, shadowing,
+extra work, a branch exit inside the loop, a division before the range, a cycle,
+a blank name and a type gap must earn no cases.
+
 - [ ] Compose guards, branches, exits, assignments, returns and bounded helpers
   and state best and worst cases. A flag that skips an n-element scan costs
   Θ(1) on the skipping path and Θ(1 + n) on the path that runs it, so the two

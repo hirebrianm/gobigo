@@ -142,7 +142,7 @@ func (f SearchCases) Valid() bool {
 	var expression string
 	switch f.Strategy {
 	case SearchScan, SearchRange, SearchRuneRange, SearchPalindrome, SearchByteScan, SearchByteRange,
-		SearchTrim:
+		SearchTrim, SearchGuardedScan:
 		growth, expression = GrowthLinear, linearExpression(f.Size.Symbol)
 	case SearchBisect:
 		growth, expression = GrowthLogarithmic, binarySearchWorstExpression(f.Size.Symbol)
@@ -159,9 +159,11 @@ func (f SearchCases) Valid() bool {
 		isLenNamedShadowAssumption(f.Assumptions[0])
 }
 
-// A range reads the descriptor even if another file shadows len.
+// A range reads the descriptor even if another file shadows len. A guarded scan's
+// size is that same descriptor: its scanning path is a range over the parameter, or
+// one call handing that parameter to a helper that ranges over it.
 func (s SearchStrategy) readsDescriptorDirectly() bool {
-	return s == SearchRange || s == SearchRuneRange || s == SearchByteRange
+	return s == SearchRange || s == SearchRuneRange || s == SearchByteRange || s == SearchGuardedScan
 }
 
 // Check the expected bound and require evidence and a reason.
@@ -202,6 +204,9 @@ func (a *analyzer) searchCase(declaration *ast.FuncDecl) (classification, bool) 
 	}
 	if fact, ok := a.trimSearchFacts(declaration); ok {
 		return searchClassification(fact, trimSearchReason, trimSearchCause), true
+	}
+	if fact, ok := a.guardedScanFacts(declaration); ok {
+		return searchClassification(fact, guardedScanReason, guardedScanCause), true
 	}
 	return classification{}, false
 }
