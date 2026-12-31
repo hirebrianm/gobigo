@@ -239,17 +239,19 @@ hashing assumptions the expected time requires. It leaves the implementation unc
 
 ## 7. Milestones
 
-**Completed through M31.** M30 repeated the usability review on the pinned projects
+**Completed through M32.** M30 repeated the usability review on the pinned projects
 and an independent sample. [M31](#m31--correctness-and-regression-review) audited
 proof correctness and regressions across the new rules and landed four fixes.
-M10 at `e004d9b` remains the accepted engineering baseline. The [release
-decision](#release-decision) is separate. No candidate, date or version is assigned
-and the proposed benchmarks remain open.
+[M32](#m32--analytical-effectiveness-baseline) measured the frozen revision-pair
+corpus against expectations written before any analyzer ran on it, and recorded
+the misses beside the hits. M10 at `e004d9b` remains the accepted engineering
+baseline. The [release decision](#release-decision) is separate. No candidate,
+date or version is assigned and the proposed benchmarks remain open.
 
 The table lists completed outcomes and planned work in order. The
 [historical records](#historical-milestone-records) hold the goals, measurements
-and corrections behind each M10 to M31 row, and the
-[planned milestones](#planned-milestones) detail M32 to M40. M32 to M36 is the
+and corrections behind each M10 to M32 row, and the
+[planned milestones](#planned-milestones) detail M33 to M40. M33 to M36 is the
 approved initial direction. M37 to M40 depend on the mandatory reassessment
 after M36. Approving the direction starts no work automatically and authorizes
 no candidate or release.
@@ -292,7 +294,7 @@ no candidate or release.
 | M29 | A direct `fmt.Sprintf` return over one predeclared fixed-width primitive states a conditional Θ(1) for the declaration, its sole return and the call, for six named callers. | [M29](#m29--standard-library-operations) |
 | M30 | The repeated [M16 review](#m16--usability-on-real-projects) on groups 1 to 3 and group 4, with a clean-checkout rehearsal and findings for M31. | [M30](#m30--usability-on-real-projects) |
 | M31 | An audit of proof correctness and regressions across the new rules, with four fixes and no evidence lost against M30. | [M31](#m31--correctness-and-regression-review) |
-| M32 | An [analytical effectiveness baseline](#m32--analytical-effectiveness-baseline) on the pinned groups, with independent expectations for reviewed revision pairs. | — |
+| M32 | An [analytical effectiveness baseline](#m32--analytical-effectiveness-baseline) on the pinned groups, with independent expectations for reviewed revision pairs. | [M32](#m32--analytical-effectiveness-baseline) |
 | M33 | [Function and method composition](#m33--function-and-method-composition), starting with direct same-package forwarding. | — |
 | M34 | [Values, storage and copying](#m34--values-storage-and-copying), separating transfer from copying and new storage. | — |
 | M35 | [Branches and control flow](#m35--branches-and-control-flow) composed with bounded helpers. | — |
@@ -374,269 +376,6 @@ in CI remains advisory.
 Each item follows the [milestone review procedure](#selecting-the-next-scope),
 which supplies the shared review, evidence and controls, and prefers composable
 proofs over bespoke patterns.
-
-#### M32 — Analytical effectiveness baseline
-
-- [x] Compare pinned groups 1 to 3 with the accepted M10 `e004d9b` and the M31
-  records, production `d4043d0`, tests `3f46a68` and record `bc61e8d`, retaining
-  the incremental comparisons against the previous tip. Use the existing
-  `tools/measure` reconciliation and `check` and `explain` output, with no new
-  framework.
-- [x] Rank the remaining obstacles from the M30 and M31 first-reason bins, which
-  are disjoint as first reasons while the underlying blockers overlap. Look for
-  recurring dependencies and other obstacles the first reason hides. The bins
-  hold 983 single-name non-fixed-width storage, 696 enclosing branch or loop and
-  516 first reasons beginning with `call through`, including 145 `VarP` first
-  reasons in group 3. That count tallies the first reason recorded for a
-  declaration, not a census of methods. The bin covers selector calls and cases
-  where a returned function is invoked, such as `c.UsageFunc()(c)` in Cobra
-  v1.10.2 at `command.go:479`. The example shows the call form only and
-  attributes no count to it. Assume no gain from the counts. Separate cases with
-  a single remaining obstacle from combinations, hidden dependencies and
-  reusable evidence, and identify opportunities for simplification, reuse and
-  composition in overlapping proofs. Identify the conditional assumptions that
-  package evidence could settle, to guide priority only, and defer the
-  implementation. Rank achievable whole-function benefit and separate
-  demonstrated from estimated.
-- [ ] Before any rule work, independently predict one outcome for each of about
-  40 reviewed before-and-after source revision pairs that cover realistic
-  variations and hard near misses. Predictions describe source changes, derived
-  by reading the sources before observing the tool and never from analyzer
-  output, and each pair gets one focal comparison and one of the six expected
-  outcomes below. Compare the tight asymptotic growth of the same work over
-  corresponding input sizes under comparable assumptions and execution cases,
-  since a higher bound alone does not prove worse growth. Keep the same
-  analyzer, targets and mode on both sides and separate source-revision
-  expectations from analyzer-revision comparisons. Run one fixed analyzer build
-  across every pair, start the baseline measurement in M32 and repeat it as
-  rules change.
-  - Increased. The growth of the same work is higher over corresponding sizes.
-  - Reduced. It is lower over corresponding sizes.
-  - Equivalent asymptotic growth. A restructuring keeps the same tight
-    asymptotic growth for the same work.
-  - Lost established evidence. A bound the earlier revision established is no
-    longer established, including when it becomes conditional.
-  - Newly established evidence. A declaration the earlier revision left unknown
-    or conditional gains a bound. Reporting it adds coverage and does not claim
-    the cost improved.
-  - Ambiguous or incomparable. The evidence cannot relate the two revisions,
-    for example because the input quantity or the object identity differs.
-  - Frozen corpus. [tools/measure/testdata/m32.tsv](../tools/measure/testdata/m32.tsv)
-    holds the pairs and their expectations, one row per pair with the id, the
-    expected outcome, the two declarations and the rationale separated by tabs.
-    The 40 rows hold 8 increased, 8 reduced, 10 equivalent, 5 lost, 5 new and
-    4 incomparable. Each side is one line of ordinary Go holding exactly one
-    focal `Work` and any helpers it needs, with explicit semicolons where the
-    grammar requires them, and no imports. Reproduce a pair by writing
-    `package sample` on its own line above one side, saving that side as
-    `case.go` in a directory of its own, and analyzing the directory in package
-    mode with one fixed analyzer build. Every side and every pair is an
-    independent package.
-  - Cost model. Growth is judged without compiler optimization, with one
-    fixed-width operation per word step, predeclared builtins, all data
-    arithmetic and intermediate counts fitting in an int, and successful
-    operations on valid inputs. The default case is the worst case, and a
-    rationale explicitly identifies the focal best case when it names one.
-  - Freeze. Every expectation was written from the sources before any analyzer
-    ran on any pair, and nothing in the corpus is tuned after observation. The
-    corpus stays frozen as the baseline that measurement compares against, and
-    a correction before that measurement stays a factual fix to a row or a
-    rationale.
-- [ ] Count results against the predictions. For each direction, the denominator
-  for correct detections is the expected changes of that direction, and a miss is
-  an expected change the analyzer did not report in that direction. The
-  denominator for false claims is every claim the analyzer makes in that
-  direction. For pairs expected ambiguous or incomparable, count the results
-  that correctly stay inconclusive over those pairs. Tally evidence gains and
-  losses against the newly established and lost evidence predictions, and tally
-  equivalent cases against the equivalent-growth prediction. Report each figure
-  raw and keep the measured execution-time and peak-memory overheads, analytical
-  coverage, case-specific bounds, storage and correctness as separate results,
-  never as one aggregate accuracy. These overheads are the tool's own cost,
-  distinct from time complexity change detection. `gobigo.check/v1` reports carry
-  time evidence and no storage measure, and the separate `compare` command
-  performs the comparisons. Mark a direction N/A when its base is zero. Reserve extra
-  unseen pairs and fresh independent projects for M40. Group 4 remains the
-  previously evaluated purposive holdout, separate, with no tuning.
-
-The interim stretch goals are nonbinding. They are not quotas and never justify
-relaxing proof, selecting easier inputs or making work. The M31 record splits
-the 3,515 pinned declarations into 246 established, 132 conditional and 3,137
-unknown single bounds. A declaration analyzed under several cases without a
-single proved bound counts as unknown once.
-
-| Measure | M31 baseline | Interim stretch goal |
-| --- | --- | --- |
-| Established whole-declaration bounds | 246 of 3,515 (7.0%) | About 10% |
-| Established or conditional bounds | 378 of 3,515 (10.8%) | About 15% |
-| Unknown single bounds | 3,137 of 3,515 (89.2%) | At most about 85% |
-| Bounded statements including conditional | 4,868 of 25,734 (18.9%) | About 25% |
-
-Keep these goals separate from Go test coverage and the long-term reference
-points in the [release decision](#release-decision).
-
-**Method and inputs.** Three runs of
-`bash tools/measure/measure.sh BASE 19a4f0e` cover the accepted M10 base
-`e004d9b`, the M31 production base `d4043d0` and the M31 record base `bc61e8d`.
-Each run exited 0 with no deviation and no warning. The toolchain is Go 1.27.4
-on Darwin arm64, which matches the pinned baseline, and group 1 reads the
-`28de361` pin, which fixes group 1's targets only. Every fingerprint is
-identical across the three runs, SHA-256
-`ac34c47d4829b37372bbab8d064b2dff1c0facbcbb40fb5d6ce8660cad5bbcab` for group 1,
-`00552735d77117533dc7f5d4cd5c262211ed93c1f9599739ae97f1e2d75f49f4` for group 2
-and `5a4ef6d4349c3d05f7afc6abbaaf2a8f8f23db069f294d0a1bcaf9bd715479f4` for
-group 3. Provenance is identical across the three runs as well, with a clean
-tool scope over HEAD `19a4f0e`, driver blob
-`d828cb92e4b617ce593087d45bc7b464af0601d3` and reconciler blob
-`ac79fb17738608e9d7c002bf8efe113c34c17a8f`. Groups 2 and 3 read local
-directories that carry no historical digest, so their equivalence with the
-baseline stays the assumption the driver states.
-
-**Baseline counts and verdicts.** The candidate counts are identical in all
-three runs and equal the M31 record. Groups 1 to 3 hold 3,515 declarations,
-246 established, 132 conditional and 3,137 unknown single bounds, with 4,868
-of 25,734 statements bounded and 19 declarations with storage evidence, 19
-additional and 19 output rows plus 2 cumulative rows. Per group the
-established, conditional and unknown single counts are 65, 92 and 1,537 in
-group 1, 64, 4 and 408 in group 2 and 117, 36 and 1,192 in group 3, and the
-bounded statements are 2,427 of 14,370, 980 of 3,268 and 1,461 of 8,096.
-`check` reports 63 within, 2 over and 1,629 inconclusive findings in group 1,
-64 within and 412 inconclusive in group 2 and 117 within and 1,228 inconclusive
-in group 3. The tool cost table below carries each command's exit status and
-report size.
-
-**Gains and losses against `e004d9b`.** The net gains per group of established,
-conditional, bounded statements and storage rows are +5, +1, +724 and +3 in
-group 1, +11, +0, +139 and +7 in group 2, +3, +18, +406 and +0 in group 3, and
-+19, +19, +1,269 and +10 overall, with no evidence lost in any population. The
-movements separate into 19 declarations newly established, 19 newly conditional,
-3 case-only results in group 2 that state no single bound, 17 verdicts moving
-to within budget and 2 moving to over. The 645 newly established and 624 newly
-conditional statement bounds and the storage gains of 4 additional, 4 output
-and 2 cumulative rows stay separate from the declaration counts. The base is the
-audited M10 revision that the [measurement baseline](#measurement-baseline)
-accepts.
-
-**Incremental comparisons.** Against `d4043d0` and `bc61e8d` the driver reports
-identical measures, stdout and stderr, and no declaration, statement or storage
-row moves in either direction. `git diff d4043d0..19a4f0e` touches
-documentation and one test file and no production source, which accounts for the
-identical streams. There are no gains or losses against the M31 records.
-
-**Tool cost.** A separate series measured the tool's own cost on the `19a4f0e`
-analyzer with one warmup and three timed runs per command, a fresh process per
-invocation and per-child RSS from `/usr/bin/time -l` in Darwin ru_maxrss bytes.
-Elapsed figures are medians at the 10 ms resolution of that harness, and RSS is
-the maximum across all four runs. Every run repeated the captured report's
-stdout bytes and exit status, and each size equals the M30 final report for the
-same command. The series records cost without claiming a speed trend.
-
-| Command | Exit | Median elapsed | Peak RSS | stdout bytes |
-| --- | ---: | ---: | ---: | ---: |
-| group 1 `check` | 2 | 120 ms | 116.75 MiB | 984,232 |
-| group 1 `explain` | 0 | 200 ms | 121.27 MiB | 8,001,124 |
-| group 2 `check` | 3 | 30 ms | 21.36 MiB | 239,874 |
-| group 2 `explain` | 0 | 50 ms | 20.75 MiB | 1,719,376 |
-| group 3 `check` | 3 | 60 ms | 39.77 MiB | 729,290 |
-| group 3 `explain` | 0 | 100 ms | 38.52 MiB | 3,672,023 |
-
-**Reason bins.** Applying the M24 first-reason grouping method to the M32 pinned
-`19a4f0e` captures reproduces the M30 and M31 counts for 3,137 unknown single
-bounds, 1,537 in group 1, 408 in group 2 and 1,192 in group 3. This is a
-regrouping of the M32 population, not a recount of an M24 population. 983 first
-reasons name a non-fixed-width storage single name,
-696 name an enclosing branch or loop and 516 begin with `call through`, which
-holds the 145 `VarP` first reasons in group 3. 3,087 unknown declarations carry
-a first-reason marker and 50 carry none, and a case where a returned function is
-invoked keeps the caveat the M32 checklist records for that bin. Bins stay
-disjoint as first reasons and leave the rest of a declaration's reason text
-untouched.
-
-**Overlapping signals.** Joining check findings to explain function blocks by
-file, line and name matches all 3,515 declarations. Inside one block, from the
-first four-space statement or expression header to the next top-level item,
-whitespace collapses and two literal substrings are flagged once per
-declaration, S for `holds storage that is not fixed-width` and C for
-`call through` with a trailing space.
-
-| Population | S and C | S only | C only | Neither |
-| --- | ---: | ---: | ---: | ---: |
-| All unknown | 1,375 | 332 | 786 | 644 |
-| Storage first reason | 791 | 192 | 0 | 0 |
-| Branch or loop first reason | 334 | 69 | 163 | 130 |
-| Call-through first reason | 44 | 0 | 472 | 0 |
-
-Other first bins are omitted. Signals repeat and nest, and a declaration in the
-neither column may still hold obstacles. Wording never yields a count of
-independent causes.
-
-**Forwarding candidate.** All 145 group-3 `VarP` first reasons end without a
-semicolon after the marker in the check capture, and 142 carry the substring
-`the call to` with a trailing space further down the explain block.
-The `BoolSliceVar` call site at `bool_slice.go:142` shows the shape, since
-it evaluates the unsupported `newBoolSliceValue` as an argument. The dispatch
-path stays separate, running `VarP` to `VarPF` at flag.go:852 with `&Flag`
-construction, `value.String()` and `AddFlag` at flag.go:871. `AddFlag` calls
-`f.normalizeFlagName` and indexes `f.formal[normalizedFlagName]`. `formal` is a
-field. The M31 pair stays in view, an established `Parsed` target against a
-conditional `Arg` target that carries a `len` assumption, with both package
-wrappers unknown. Such a form is a credible
-isolated forwarding candidate once identity, evaluation, dependency, termination
-and assumptions hold.
-
-**Small controls.** One synthetic package held all definitions together and was
-analyzed together with `check --package --json --max-time=constant`. No analyzed
-source was compiled. The measured forms are the following.
-
-| Definition | Measured result |
-| --- | --- |
-| `func Leaf(n int) int { return n + 1 }` | Established Θ(1). |
-| `func WrapLeaf(n int) int { return Leaf(n) }` | Established Θ(1). |
-| `func WrapChain(n int) int { return WrapLeaf(n) }` | Unknown. |
-| `func LenBound(s []int) int { return len(s) }` | Established Θ(1) under the package check. |
-| `func WrapLen(s []int) int { return LenBound(s) }` | Unknown. |
-| `type T struct{ v int }` | Package context for the method forms. |
-| `func (t T) MethodLeaf() int { return t.v }` | Established Θ(1). |
-| `func (t T) MethodWrap() int { return t.MethodLeaf() }` | Unknown. |
-| `type Desc struct{ a, b int }` | Package context for the value and pointer forms. |
-| `func CopyDesc(d Desc) Desc { return d }` | Unknown. |
-| `func TransferDesc(d *Desc) *Desc { return d }` | Established Θ(1). |
-
-**Branch and loop profiles.** jsonparser `ParseFloat` at parser.go:2151 shows one
-branch reason hiding `err` storage and a non-leaf `parseFloat` call in the
-initializer. Read independently from the source, `tokenEnd` at line 55 and
-`nextTokenConfig` at line 241 each have an expected best case of Θ(1) at the
-first hit and a worst case of Θ(1 + n) over n bytes when the scan is exhausted.
-Their measured totals stay unknown because the analyzer has to cover an early hit
-and exhaustion together, even though each body carries Θ(1) short-circuit guards,
-`continue` and an early return.
-
-**Conditional assumptions.** Splitting the 132 conditional declarations on
-whether `time.assumptions` contains `shadow` gives 10 shadow alone, 28 mixed and
-94 other only. The seven sole `len` names are the pflag `(*FlagSet) Arg` method,
-the `(*FlagSet) NArg` method and the package-level `NArg` function, and toml
-`numHasLeadingZero`, `stripFirstNewline`, `byIndex.Len` and `byName.Len`. The
-three sole `string` names are `(Number) String` in encoding/json,
-`tomlBaseType.String` and `typeString` in toml. Type gaps in
-pflag `errors.go` and toml `lex.go` refuse directory settlement for the `len`
-group, and no upstream defect is claimed. `string` sits outside the scalar keys
-today. `Number.String` at v2_decode.go:197 holds the sole `string` premise with
-no type gap, which makes it a possible candidate subject to the full safeguards.
-Mixed declarations keep their map count and model residuals. The triangular
-equal-pair `len` key is shared yet nonconstant, so `settleActiveSetAssumption`
-excludes it and no promotion is projected.
-
-**Ranking by leverage against burden.** M33 composition ranks first, since the
-forwarding forms above are the closest measured cases and the `calls.go` object
-index already exists for a proof to reuse before any callee is read. M34 values
-and copying ranks next, reusing descriptor evidence to separate transfer from
-copying and new storage, with the fixed-size copy as the measured anchor. M35
-branches rank third and carry the jsonparser branch and loop profiles forward
-through guarded paths and progress checks. M36 loops rank fourth on those guards
-plus overflow checks. M37 package evidence follows. No payoff count is claimed
-from these examples. The forms and counts above are measured on the pinned
-captures, while payoff, composition depth and compounding effects stay estimates
-for the rule work.
 
 #### M33 — Function and method composition
 
@@ -2950,6 +2689,444 @@ Three items follow in priority order.
 3. Keep the broad unresolved calls deferred. The 145 `VarP` first reasons lead to
    the `VarPF` struct construction at `flag.go:852`, the `value.String()` dispatch
    and `AddFlag`.
+
+#### M32 — Analytical effectiveness baseline
+
+- [x] Compare pinned groups 1 to 3 with the accepted M10 `e004d9b` and the M31
+  records, production `d4043d0`, tests `3f46a68` and record `bc61e8d`, retaining
+  the incremental comparisons against the previous tip. Use the existing
+  `tools/measure` reconciliation and `check` and `explain` output, with no new
+  framework.
+- [x] Rank the remaining obstacles from the M30 and M31 first-reason bins, which
+  are disjoint as first reasons while the underlying blockers overlap. Look for
+  recurring dependencies and other obstacles the first reason hides. The bins
+  hold 983 single-name non-fixed-width storage, 696 enclosing branch or loop and
+  516 first reasons beginning with `call through`, including 145 `VarP` first
+  reasons in group 3. That count tallies the first reason recorded for a
+  declaration, not a census of methods. The bin covers selector calls and cases
+  where a returned function is invoked, such as `c.UsageFunc()(c)` in Cobra
+  v1.10.2 at `command.go:479`. The example shows the call form only and
+  attributes no count to it. Assume no gain from the counts. Separate cases with
+  a single remaining obstacle from combinations, hidden dependencies and
+  reusable evidence, and identify opportunities for simplification, reuse and
+  composition in overlapping proofs. Identify the conditional assumptions that
+  package evidence could settle, to guide priority only, and defer the
+  implementation. Rank achievable whole-function benefit and separate
+  demonstrated from estimated.
+- [x] Before any rule work, independently predict one outcome for each of about
+  40 reviewed before-and-after source revision pairs that cover realistic
+  variations and hard near misses. Predictions describe source changes, derived
+  by reading the sources before observing the tool and never from analyzer
+  output, and each pair gets one focal comparison and one of the six expected
+  outcomes below. Compare the tight asymptotic growth of the same work over
+  corresponding input sizes under comparable assumptions and execution cases,
+  since a higher bound alone does not prove worse growth. Keep the same
+  analyzer, targets and mode on both sides and separate source-revision
+  expectations from analyzer-revision comparisons. Run one fixed analyzer build
+  across every pair, start the baseline measurement in M32 and repeat it as
+  rules change.
+  - Increased. The growth of the same work is higher over corresponding sizes.
+  - Reduced. It is lower over corresponding sizes.
+  - Equivalent asymptotic growth. A restructuring keeps the same tight
+    asymptotic growth for the same work.
+  - Lost established evidence. A bound the earlier revision established is no
+    longer established, including when it becomes conditional.
+  - Newly established evidence. A declaration the earlier revision left unknown
+    or conditional gains a bound. Reporting it adds coverage and does not claim
+    the cost improved.
+  - Ambiguous or incomparable. The evidence cannot relate the two revisions,
+    for example because the input quantity or the object identity differs.
+  - Frozen corpus. [tools/measure/testdata/m32.tsv](../tools/measure/testdata/m32.tsv)
+    holds the pairs and their expectations, one row per pair with the id, the
+    expected outcome, the two declarations and the rationale separated by tabs.
+    The 40 rows hold 8 increased, 8 reduced, 10 equivalent, 5 lost, 5 new and
+    4 incomparable. Each side is one line of ordinary Go holding exactly one
+    focal `Work` and any helpers it needs, with explicit semicolons where the
+    grammar requires them, and no imports. Reproduce a pair by writing
+    `package sample` on its own line above one side, saving that side as
+    `case.go` in a directory of its own, and analyzing the directory in package
+    mode with one fixed analyzer build. Every side and every pair is an
+    independent package.
+  - Cost model. Growth is judged without compiler optimization, with one
+    fixed-width operation per word step, predeclared builtins, all data
+    arithmetic and intermediate counts fitting in an int, and successful
+    operations on valid inputs. The default case is the worst case, and a
+    rationale explicitly identifies the focal best case when it names one.
+  - Freeze. Every expectation was written from the sources before any analyzer
+    ran on any pair, and nothing in the corpus is tuned after observation. The
+    corpus stays frozen as the baseline that measurement compares against, and
+    a correction before that measurement stays a factual fix to a row or a
+    rationale.
+- [x] Count results against the predictions. For each direction, the denominator
+  for correct detections is the expected changes of that direction, and a miss is
+  an expected change the analyzer did not report in that direction. The
+  denominator for false claims is every claim the analyzer makes in that
+  direction. For pairs expected ambiguous or incomparable, count the results
+  that correctly stay inconclusive over those pairs. Tally evidence gains and
+  losses against the newly established and lost evidence predictions, and tally
+  equivalent cases against the equivalent-growth prediction. Report each figure
+  raw and keep the measured execution-time and peak-memory overheads, analytical
+  coverage, case-specific bounds, storage and correctness as separate results,
+  never as one aggregate accuracy. These overheads are the tool's own cost,
+  distinct from time complexity change detection. `gobigo.check/v1` reports carry
+  time evidence and no storage measure, and the separate `compare` command
+  performs the comparisons. Mark a direction N/A when its base is zero. Reserve extra
+  unseen pairs and fresh independent projects for M40. Group 4 remains the
+  previously evaluated purposive holdout, separate, with no tuning.
+
+The interim stretch goals are nonbinding. They are not quotas and never justify
+relaxing proof, selecting easier inputs or making work. The M31 record splits
+the 3,515 pinned declarations into 246 established, 132 conditional and 3,137
+unknown single bounds. A declaration analyzed under several cases without a
+single proved bound counts as unknown once.
+
+| Measure | M31 baseline | Interim stretch goal |
+| --- | --- | --- |
+| Established whole-declaration bounds | 246 of 3,515 (7.0%) | About 10% |
+| Established or conditional bounds | 378 of 3,515 (10.8%) | About 15% |
+| Unknown single bounds | 3,137 of 3,515 (89.2%) | At most about 85% |
+| Bounded statements including conditional | 4,868 of 25,734 (18.9%) | About 25% |
+
+Keep these goals separate from Go test coverage and the long-term reference
+points in the [release decision](#release-decision).
+
+**Method and inputs.** Three runs of
+`bash tools/measure/measure.sh BASE 19a4f0e` cover the accepted M10 base
+`e004d9b`, the M31 production base `d4043d0` and the M31 record base `bc61e8d`.
+Each run exited 0 with no deviation and no warning. The toolchain is Go 1.27.4
+on Darwin arm64, which matches the pinned baseline, and group 1 reads the
+`28de361` pin, which fixes group 1's targets only. Every fingerprint is
+identical across the three runs, SHA-256
+`ac34c47d4829b37372bbab8d064b2dff1c0facbcbb40fb5d6ce8660cad5bbcab` for group 1,
+`00552735d77117533dc7f5d4cd5c262211ed93c1f9599739ae97f1e2d75f49f4` for group 2
+and `5a4ef6d4349c3d05f7afc6abbaaf2a8f8f23db069f294d0a1bcaf9bd715479f4` for
+group 3. Provenance is identical across the three runs as well, with a clean
+tool scope over HEAD `19a4f0e`, driver blob
+`d828cb92e4b617ce593087d45bc7b464af0601d3` and reconciler blob
+`ac79fb17738608e9d7c002bf8efe113c34c17a8f`. Groups 2 and 3 read local
+directories that carry no historical digest, so their equivalence with the
+baseline stays the assumption the driver states.
+
+**Baseline counts and verdicts.** The candidate counts are identical in all
+three runs and equal the M31 record. Groups 1 to 3 hold 3,515 declarations,
+246 established, 132 conditional and 3,137 unknown single bounds, with 4,868
+of 25,734 statements bounded and 19 declarations with storage evidence, 19
+additional and 19 output rows plus 2 cumulative rows. Per group the
+established, conditional and unknown single counts are 65, 92 and 1,537 in
+group 1, 64, 4 and 408 in group 2 and 117, 36 and 1,192 in group 3, and the
+bounded statements are 2,427 of 14,370, 980 of 3,268 and 1,461 of 8,096.
+`check` reports 63 within, 2 over and 1,629 inconclusive findings in group 1,
+64 within and 412 inconclusive in group 2 and 117 within and 1,228 inconclusive
+in group 3. The tool cost table below carries each command's exit status and
+report size.
+
+**Gains and losses against `e004d9b`.** The net gains per group of established,
+conditional, bounded statements and storage rows are +5, +1, +724 and +3 in
+group 1, +11, +0, +139 and +7 in group 2, +3, +18, +406 and +0 in group 3, and
++19, +19, +1,269 and +10 overall, with no evidence lost in any population. The
+movements separate into 19 declarations newly established, 19 newly conditional,
+3 case-only results in group 2 that state no single bound, 17 verdicts moving
+to within budget and 2 moving to over. The 645 newly established and 624 newly
+conditional statement bounds and the storage gains of 4 additional, 4 output
+and 2 cumulative rows stay separate from the declaration counts. The base is the
+audited M10 revision that the [measurement baseline](#measurement-baseline)
+accepts.
+
+**Incremental comparisons.** Against `d4043d0` and `bc61e8d` the driver reports
+identical measures, stdout and stderr, and no declaration, statement or storage
+row moves in either direction. `git diff d4043d0..19a4f0e` touches
+documentation and one test file and no production source, which accounts for the
+identical streams. There are no gains or losses against the M31 records.
+
+**Tool cost.** A separate series measured the tool's own cost on the `19a4f0e`
+analyzer with one warmup and three timed runs per command, a fresh process per
+invocation and per-child RSS from `/usr/bin/time -l` in Darwin ru_maxrss bytes.
+Elapsed figures are medians at the 10 ms resolution of that harness, and RSS is
+the maximum across all four runs. Every run repeated the captured report's
+stdout bytes and exit status, and each size equals the M30 final report for the
+same command. The series records cost without claiming a speed trend.
+
+| Command | Exit | Median elapsed | Peak RSS | stdout bytes |
+| --- | ---: | ---: | ---: | ---: |
+| group 1 `check` | 2 | 120 ms | 116.75 MiB | 984,232 |
+| group 1 `explain` | 0 | 200 ms | 121.27 MiB | 8,001,124 |
+| group 2 `check` | 3 | 30 ms | 21.36 MiB | 239,874 |
+| group 2 `explain` | 0 | 50 ms | 20.75 MiB | 1,719,376 |
+| group 3 `check` | 3 | 60 ms | 39.77 MiB | 729,290 |
+| group 3 `explain` | 0 | 100 ms | 38.52 MiB | 3,672,023 |
+
+**Reason bins.** Applying the M24 first-reason grouping method to the M32 pinned
+`19a4f0e` captures reproduces the M30 and M31 counts for 3,137 unknown single
+bounds, 1,537 in group 1, 408 in group 2 and 1,192 in group 3. This is a
+regrouping of the M32 population, not a recount of an M24 population. 983 first
+reasons name a non-fixed-width storage single name,
+696 name an enclosing branch or loop and 516 begin with `call through`, which
+holds the 145 `VarP` first reasons in group 3. 3,087 unknown declarations carry
+a first-reason marker and 50 carry none, and a case where a returned function is
+invoked keeps the caveat the M32 checklist records for that bin. Bins stay
+disjoint as first reasons and leave the rest of a declaration's reason text
+untouched.
+
+**Overlapping signals.** Joining check findings to explain function blocks by
+file, line and name matches all 3,515 declarations. Inside one block, from the
+first four-space statement or expression header to the next top-level item,
+whitespace collapses and two literal substrings are flagged once per
+declaration, S for `holds storage that is not fixed-width` and C for
+`call through` with a trailing space.
+
+| Population | S and C | S only | C only | Neither |
+| --- | ---: | ---: | ---: | ---: |
+| All unknown | 1,375 | 332 | 786 | 644 |
+| Storage first reason | 791 | 192 | 0 | 0 |
+| Branch or loop first reason | 334 | 69 | 163 | 130 |
+| Call-through first reason | 44 | 0 | 472 | 0 |
+
+Other first bins are omitted. Signals repeat and nest, and a declaration in the
+neither column may still hold obstacles. Wording never yields a count of
+independent causes.
+
+**Forwarding candidate.** All 145 group-3 `VarP` first reasons end without a
+semicolon after the marker in the check capture, and 142 carry the substring
+`the call to` with a trailing space further down the explain block.
+The `BoolSliceVar` call site at `bool_slice.go:142` shows the shape, since
+it evaluates the unsupported `newBoolSliceValue` as an argument. The dispatch
+path stays separate, running `VarP` to `VarPF` at flag.go:852 with `&Flag`
+construction, `value.String()` and `AddFlag` at flag.go:871. `AddFlag` calls
+`f.normalizeFlagName` and indexes `f.formal[normalizedFlagName]`. `formal` is a
+field. The M31 pair stays in view, an established `Parsed` target against a
+conditional `Arg` target that carries a `len` assumption, with both package
+wrappers unknown. Such a form is a credible
+isolated forwarding candidate once identity, evaluation, dependency, termination
+and assumptions hold.
+
+**Small controls.** One synthetic package held all definitions together and was
+analyzed together with `check --package --json --max-time=constant`. No analyzed
+source was compiled. The measured forms are the following.
+
+| Definition | Measured result |
+| --- | --- |
+| `func Leaf(n int) int { return n + 1 }` | Established Θ(1). |
+| `func WrapLeaf(n int) int { return Leaf(n) }` | Established Θ(1). |
+| `func WrapChain(n int) int { return WrapLeaf(n) }` | Unknown. |
+| `func LenBound(s []int) int { return len(s) }` | Established Θ(1) under the package check. |
+| `func WrapLen(s []int) int { return LenBound(s) }` | Unknown. |
+| `type T struct{ v int }` | Package context for the method forms. |
+| `func (t T) MethodLeaf() int { return t.v }` | Established Θ(1). |
+| `func (t T) MethodWrap() int { return t.MethodLeaf() }` | Unknown. |
+| `type Desc struct{ a, b int }` | Package context for the value and pointer forms. |
+| `func CopyDesc(d Desc) Desc { return d }` | Unknown. |
+| `func TransferDesc(d *Desc) *Desc { return d }` | Established Θ(1). |
+
+**Branch and loop profiles.** jsonparser `ParseFloat` at parser.go:2151 shows one
+branch reason hiding `err` storage and a non-leaf `parseFloat` call in the
+initializer. Read independently from the source, `tokenEnd` at line 55 and
+`nextTokenConfig` at line 241 each have an expected best case of Θ(1) at the
+first hit and a worst case of Θ(1 + n) over n bytes when the scan is exhausted.
+Their measured totals stay unknown because the analyzer has to cover an early hit
+and exhaustion together, even though each body carries Θ(1) short-circuit guards,
+`continue` and an early return.
+
+**Conditional assumptions.** Splitting the 132 conditional declarations on
+whether `time.assumptions` contains `shadow` gives 10 shadow alone, 28 mixed and
+94 other only. The seven sole `len` names are the pflag `(*FlagSet) Arg` method,
+the `(*FlagSet) NArg` method and the package-level `NArg` function, and toml
+`numHasLeadingZero`, `stripFirstNewline`, `byIndex.Len` and `byName.Len`. The
+three sole `string` names are `(Number) String` in encoding/json,
+`tomlBaseType.String` and `typeString` in toml. Type gaps in
+pflag `errors.go` and toml `lex.go` refuse directory settlement for the `len`
+group, and no upstream defect is claimed. `string` sits outside the scalar keys
+today. `Number.String` at v2_decode.go:197 holds the sole `string` premise with
+no type gap, which makes it a possible candidate subject to the full safeguards.
+Mixed declarations keep their map count and model residuals. The triangular
+equal-pair `len` key is shared yet nonconstant, so `settleActiveSetAssumption`
+excludes it and no promotion is projected.
+
+**Ranking by leverage against burden.** M33 composition ranks first, since the
+forwarding forms above are the closest measured cases and the `calls.go` object
+index already exists for a proof to reuse before any callee is read. M34 values
+and copying ranks next, reusing descriptor evidence to separate transfer from
+copying and new storage, with the fixed-size copy as the measured anchor. M35
+branches rank third and carry the jsonparser branch and loop profiles forward
+through guarded paths and progress checks. M36 loops rank fourth on those guards
+plus overflow checks. M37 package evidence follows. No payoff count is claimed
+from these examples. The forms and counts above are measured on the pinned
+captures, while payoff, composition depth and compounding effects stay estimates
+for the rule work.
+
+**Measurement.** The corpus frozen at `7b30583` ran against one fixed analyzer
+build from `19a4f0e`. Each side occupied its own isolated directory and used
+the same relative target `.` and file name `case.go`. The package check and
+file explanation ran twice for every side, and both comparison variants ran
+twice for every pair. The scored package explanation and analysis ran once for
+every side.
+An independent replay with one unchanged working directory for both sides
+reproduced all 320 package checks, package explanations, analyses and
+comparisons in stdout, stderr and exit status. No capture reported a type gap
+and no command exited `1`. No analyzed source was compiled or executed.
+
+**Frozen expectations and measured results.** Each row reports the explain header
+for the focal declaration, which is the tight bound the analyzer states, or the
+cases it states when one bound does not cover every input.
+
+| Pair | Expected | Before | After |
+| --- | --- | --- | --- |
+| 01 | increased | established Θ(1) | established Θ(1 + n) |
+| 02 | increased | established Θ(1) | established Θ(1 + N) |
+| 03 | increased | established Θ(1) | unknown |
+| 04 | increased | unknown, two conditional cases | unknown, two conditional cases |
+| 05 | increased | unknown, two established cases | established Θ(1 + n) |
+| 06 | increased | unknown, two established cases | unknown |
+| 07 | increased | established Θ(1 + n) | unknown |
+| 08 | increased | established Θ(1) | unknown |
+| 09 | reduced | unknown | conditional Θ(1 + log₂(1 + n)) |
+| 10 | reduced | established Θ(1 + n) | established Θ(1) |
+| 11 | reduced | unknown | established Θ(1) |
+| 12 | reduced | conditional Θ(1 + n²) | unknown |
+| 13 | reduced | established Θ(1 + N) | established Θ(1) |
+| 14 | reduced | unknown | established Θ(1 + n) |
+| 15 | reduced | established Θ(1 + n·(m + 1)) | unknown |
+| 16 | reduced | unknown | established Θ(1) |
+| 17 | lost | established Θ(1 + n) | unknown |
+| 18 | lost | established Θ(1) | unknown |
+| 19 | lost | established Θ(1 + N) | unknown |
+| 20 | lost | established Θ(1 + n) | unknown |
+| 21 | lost | established Θ(1) | unknown |
+| 22 | new | unknown | established Θ(1 + n) |
+| 23 | new | unknown | established Θ(1) |
+| 24 | new | unknown | unknown |
+| 25 | new | unknown | established Θ(1) |
+| 26 | new | unknown | established Θ(1 + n) |
+| 27 | incomparable | established Θ(1 + n) over `left` | established Θ(1 + n) over `right` |
+| 28 | equivalent | unknown, two established cases | unknown |
+| 29 | incomparable | established Θ(1 + n) | established Θ(1 + n + m) |
+| 30 | incomparable | established Θ(1 + N) | established Θ(1 + n) |
+| 31 | equivalent | unknown | unknown |
+| 32 | equivalent | established Θ(1 + n) | established Θ(1 + n) |
+| 33 | equivalent | conditional Θ(1 + n²) | conditional Θ(1 + n²) |
+| 34 | equivalent | conditional Θ(1 + n²) | unknown |
+| 35 | equivalent | established Θ(1 + n) | established Θ(1 + n) |
+| 36 | equivalent | established Θ(1 + n·(m + 1)) | unknown |
+| 37 | incomparable | established Θ(1 + n·(m + 1)) | established Θ(1 + n·(m + 1)) |
+| 38 | equivalent | unknown, two established cases | unknown, two established cases |
+| 39 | equivalent | established Θ(1 + log₂ N) | established Θ(1 + log₂ N) |
+| 40 | equivalent | established Θ(1 + n) | established Θ(1 + n) |
+
+**Direction.** `compare` reports verdict and growth class changes, never a
+direct growth relation between revisions. Read against the frozen expectations,
+correct increase detection is 0 of 8 and correct decrease detection is 0 of 8,
+with eight misses in each direction. The observable proxies are narrower. Within
+to over identifies 2 of the 8 expected increases at pairs 01 and 02, and over to
+within identifies 2 of the 8 expected reductions at pairs 10 and 13, leaving six
+misses by this proxy in each direction. Each direction has zero explicit
+growth claims, hence incorrect explicit claims are 0 of 0 and N/A per
+direction. Separately, of the two observed budget crossings per direction, 0
+of 2 pointed the wrong way on these pairs. Six declarations gained a new over
+verdict, adding inconclusive to over at pairs 05, 14, 22 and 26. The label
+describes only a newly proved violation, so pair 14 remains an expected
+reduction. Case evidence stays readable without two single bounds. Pair 04
+changes a conditional worst-case logarithmic bound to a conditional linear
+worst case, and pair 05 changes an established front-hit constant case to an
+established linear bound.
+
+**Equivalent growth and incomparable pairs.** The analyzer explicitly reports
+equivalent growth on 0 of the 10 equivalent pairs. Read from the emitted bounds,
+5 of the 10 show the same supported single growth, 4 established at pairs 32,
+35, 39 and 40 and 1 conditional at pair 33. Pair 38 keeps the same two cases
+without a single bound. Pair 34 loses its conditional bound and pair 36 loses
+its established bound. All four incomparable pairs avoid an unsupported
+direction and all four comparisons exit 0, but none explicitly flags
+incomparability. Pair 29 changes over/linear to over/sequential while the other
+three stay unchanged. A successful comparison therefore does not establish
+equality or incomparability.
+
+**Evidence.** All five predicted losses occurred at pairs 17 through 21. Five
+further focal `Work` declarations lost an established bound at pairs 03, 07, 08,
+15 and 36, for 10 established losses altogether. Pairs 12 and 34 separately lost
+conditional bounds. Four of the five predicted gains occurred at pairs 22, 23,
+25 and 26. Pairs 05, 11, 14 and 16 gained an established bound and pair 09
+gained a conditional logarithmic one. Pair 24 remained unknown on the loop total,
+and its explanation names the inner branch.
+
+**Protection.** `compare --protect-proven` kept the plain exit status on all
+40 pairs, with exits 0, 2 and 3 on 9, 6 and 25 pairs respectively. It named the
+10 lost focal `Work` proofs at pairs 03, 07, 08, 15, 17 through 21 and 36, plus
+the removed helper at pair 40, for 11 named losses while all 40 focal `Work`
+declarations remained. Conditional bounds are not proofs, so pairs 12 and 34
+protect nothing and the conditional gain at pair 09 protects nothing.
+
+**Coverage, cases, storage and correctness.** The focal declaration carries a
+single bound on 25 of 40 before sides and 22 of 40 after sides. The Work-only
+split is 22 established, 3 conditional and 15 unknown single bounds before and
+20 established, 2 conditional and 18 unknown single bounds after, of 40 sides
+each. Five before sides and two after sides state cases instead of one bound,
+at pairs 04, 05, 06, 28 and 38 before and pairs 04 and 38 after. Work-only
+statement headers with exactly four leading spaces and a `statement, line`
+start in package explain carry a bounded Θ, conditional included, on 152 of
+190 statement headers before and 153 of 197 after. Work-only
+`analyze --package .` storage evidence appears on 12 of 40 before sides and 8 of
+40 after sides, with 12 to 8 additional and output rows, 4 to 4 total-space
+rows, one new stack row at pair 39 and no cumulative row. Manual review covered
+47 single bounds and 7 case-bearing sides and found no conflicting focal time
+bound, which is not a universal correctness claim. Pair
+36 states Θ(1 + n·(m + 1)) over two independent lengths, unlike pair 15, whose
+rationale names an explicit equal-size domain. Pair 39 separately establishes a
+logarithmic bound on each side, and only the recursive side reports stack space.
+
+**Distance to the interim stretch goals.** The goals are nonbinding and this
+measurement moves none of the populations they count, since it reads 40 pairs
+(80 source variants). Read literally against the M31 baseline of 3,515 declarations and
+25,734 statements, about 10% established bounds needs 106 more established
+declarations, about 15% established or conditional needs 150 more of either with
+the same reduction in unknown single bounds, and about 25% bounded statements
+needs 1,566 more bounded statements.
+
+**Pair 07.** The before side holds one range loop, and the analyzer proves
+Θ(1 + n) with that loop as the whole of the growth. The after side nests a prefix
+sum inside the traversal. Every statement of that body is Θ(1) while both loop
+statements stay unknown, so the declaration reports unknown and the linear bound
+is lost. The quadratic growth the source shows is never stated, which makes this
+pair a loss and not a detection.
+
+**Pair 37.** Both sides state Θ(1 + n·(m + 1)) with `n` bound to the outer slice
+and `m` to the inner one, so the symbol binding exchanges while the expression
+holds. The comparison reports the later verdict as unchanged, which is retention
+of an over-budget verdict and not equal growth. Neither bound dominates the
+other, since an empty inner slice leaves Θ(1 + n) on one side and Θ(1) on the
+other, and the analyzer states neither dominance.
+
+**Overhead.** Each measurement used one process that timed one command with
+`perf_counter` around the spawn and read the peak resident set from
+`resource.getrusage(RUSAGE_CHILDREN)` in Darwin bytes, so each measuring process
+had exactly one child. The population is 40 pairs, 2 sides each, one line of
+declarations per package after the package clause, with no imports.
+
+| Command | Runs | Median elapsed | Peak RSS range | Exit statuses |
+| --- | ---: | ---: | --- | --- |
+| `check --package --json --max-time=constant .` | 160 | 4.1 ms | 7.61 to 8.36 MiB | 0, 2, 3 |
+| `explain .` | 160 | 4.1 ms | 7.25 to 8.22 MiB | 0 |
+| `explain --package .` | 80 | 4.1 ms | 7.23 to 8.22 MiB | 0 |
+| `analyze --package .` | 80 | 4.1 ms | 7.39 to 8.25 MiB | 0 |
+| `compare` | 80 | 3.5 ms | 6.12 to 6.62 MiB | 0, 2, 3 |
+| `compare --protect-proven` | 80 | 3.5 ms | 6.23 to 6.70 MiB | 0, 2, 3 |
+
+These figures are the tool's own cost on tiny packages and stay separate from
+every other result here. No aggregate accuracy figure is formed from any
+combination of them.
+
+**Implications.** Understand should start with pairs 07 and 24, where the
+missing composition leaves a source change unproved. Improve has one human
+opportunity at pair 07, comparing a running prefix with recomputation under the
+stated assumptions, and the record measures no benefit from either approach.
+Protect should start with pairs 14 and 37, where a new over verdict does not
+establish a growth increase and unchanged verdicts do not establish equal cost.
+Pair 21 shows the bounded method-composition gap that M33 can investigate, while
+opaque callback pair 23 must stay conservative. The M33 to M36 priority and the
+mandatory reassessment after M36 stand. Overlapping obstacles leave the goals
+unproven, and no payoff share or estimate follows from these cases.
+
+**Reserved sets.** These 40 pairs are development data. M40 will select a
+disjoint unseen pair set and fresh independent projects, and no such input was
+read or searched for this measurement.
 
 #### M10 measurement and review record
 
