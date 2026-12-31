@@ -239,21 +239,23 @@ hashing assumptions the expected time requires. It leaves the implementation unc
 
 ## 7. Milestones
 
-**Completed through M33.** M30 repeated the usability review on the pinned projects
+**Completed through M34.** M30 repeated the usability review on the pinned projects
 and an independent sample. [M31](#m31--correctness-and-regression-review) audited
 proof correctness and regressions across the new rules and landed four fixes.
 [M32](#m32--analytical-effectiveness-baseline) measured the frozen revision-pair
 corpus against expectations written before any analyzer ran on it, and recorded
 the misses beside the hits. [M33](#m33--function-and-method-composition) proved
 direct one-hop forwarding to a same-package struct method and measured the gain
-on the pinned groups. M10 at `e004d9b` remains the accepted engineering
-baseline. The [release decision](#release-decision) is separate. No candidate,
+on the pinned groups. [M34](#m34--values-storage-and-copying) separated the transfer
+of an existing value from an element copy and new storage, and derived the canonical
+slice clone's conditional Θ(1 + n) from its storage proof. M10 at `e004d9b` remains the
+accepted engineering baseline. The [release decision](#release-decision) is separate. No candidate,
 date or version is assigned and the proposed benchmarks remain open.
 
 The table lists completed outcomes and planned work in order. The
 [historical records](#historical-milestone-records) hold the goals, measurements
-and corrections behind each M10 to M33 row, and the
-[planned milestones](#planned-milestones) detail M34 to M40. M34 to M36 is the
+and corrections behind each M10 to M34 row, and the
+[planned milestones](#planned-milestones) detail M35 to M40. M35 to M36 is the
 approved initial direction. M37 to M40 depend on the mandatory reassessment
 after M36. Approving the direction starts no work automatically and authorizes
 no candidate or release.
@@ -298,7 +300,7 @@ no candidate or release.
 | M31 | An audit of proof correctness and regressions across the new rules, with four fixes and no evidence lost against M30. | [M31](#m31--correctness-and-regression-review) |
 | M32 | An [analytical effectiveness baseline](#m32--analytical-effectiveness-baseline) on the pinned groups, with independent expectations for reviewed revision pairs. | [M32](#m32--analytical-effectiveness-baseline) |
 | M33 | [Function and method composition](#m33--function-and-method-composition): direct same-package forwarding made the `pflag` `Parsed` wrapper established Θ(1) and the `Arg` wrapper conditional Θ(1). | [M33](#m33--function-and-method-composition) |
-| M34 | [Values, storage and copying](#m34--values-storage-and-copying), separating transfer from copying and new storage. | — |
+| M34 | [Values, storage and copying](#m34--values-storage-and-copying): a direct transfer of an existing value states an established Θ(1) with constant additional and output storage, and the canonical slice clone earns a conditional Θ(1 + n) from its storage proof. | [M34](#m34--values-storage-and-copying) |
 | M35 | [Branches and control flow](#m35--branches-and-control-flow) composed with bounded helpers. | — |
 | M36 | [Loops, searches and traversals](#m36--loops-searches-and-traversals), followed by a mandatory reassessment before M37 to M40. | — |
 | M37 | [Package evidence and common operations](#m37--package-evidence-and-common-operations), pending the mandatory reassessment after M36. | — |
@@ -378,74 +380,6 @@ in CI remains advisory.
 Each item follows the [milestone review procedure](#selecting-the-next-scope),
 which supplies the shared review, evidence and controls, and prefers composable
 proofs over bespoke patterns.
-
-#### M34 — Values, storage and copying
-
-- [ ] Distinguish transfer of an existing descriptor, reference or value from an
-  element copy and new storage, covering aliases and lifetimes.
-- [ ] Contrast returning a slice with allocating and copying n elements, and
-  separate additional space, output space and cumulative allocation from
-  physical allocation.
-- [ ] Cover an empty slice, where the control copies zero elements on empty input
-  and may still keep a backing array, and an alias control where a returned slice
-  shares the input's backing array and retains that storage instead of
-  allocating new storage.
-
-**First change, recorded before any rule edit; completion and results stay
-pending.** M34 opens with the transfer of an existing value and its logical
-storage. A direct return of one parameter or of a receiver's own field copies
-the one descriptor, pointer or fixed-size value and traverses nothing the value
-names, so the rule separates that transfer from an element copy and from new
-storage, states additional and output storage over one invocation, and claims
-no total, cumulative, physical or garbage-collection measure. A slice result
-copies one descriptor: the backing array is not copied, and the shared backing
-can remain live if present, even at zero length, while a nil slice need not
-have one at all.
-
-The controls are the M32 small-control pair and the verified group-3 getters.
-Over `type Desc struct{ a, b int }`, `func CopyDesc(d Desc) Desc { return d }`
-is unknown today and `func TransferDesc(d *Desc) *Desc { return d }` is
-established Θ(1); `Identity(d []int) []int` transfers one slice descriptor.
-`(*FlagSet).Args` at `flag.go:836` returns `f.args []string`,
-`(*MetaData).Keys` at `meta.go:67` returns `md.keys []Key` and
-`(*Command).Groups` at `command.go:1371` returns `c.commandgroups []*Group`;
-all three are established Θ(1) with no storage. The pinned gap is the missing
-storage: no rule states additional and output storage for a direct transfer of
-an existing value, and the direct slice field getter states none. The
-`CopyDesc` form also lacks the established time the other two carry.
-
-A redeclared name stays the boundary, and the concrete case is pinned: under
-`type Bad = int` beside `type Bad = string` and `type Wrap = Bad`, with
-`type Desc struct{ x Wrap }` and `type Holder struct{ data []Wrap }`, only the
-duplicate reports its diagnostics. The proof claims the declared type, and the
-checker's own comparison erases the alias a rejected chain leaves, so both
-sides of a direct transfer owe the broken-name walk: the getter
-`func (h *Holder) Faulty() []int { return h.data }` and the transfer
-`func Broken(data []Wrap) []int { return data }` state no bound on their
-declaration or sole return and no storage, and the faulty copy over this
-`Desc` takes one parameter — the same transfer shape as the healthy copy —
-and states nothing either. The healthy getter, `[]int` transfer and struct
-copies beside them keep their proofs, and the healthy field of a struct that
-also holds the faulty one keeps its own. No claim about a package-level `Args`
-or a global root follows from the getters. Clone behavior is unchanged.
-Reslicing, extra statements, globals, nested field paths, `make` and `copy`
-costs and measurements stay outside this change.
-
-**Second change, recorded before any rule edit; completion and results stay
-pending.** M34's second change is the missing whole-declaration time of the
-canonical slice clone: the plain `[]int` three-statement shape of
-[storage.md](analysis/storage.md#cumulative-allocation-for-a-slice-clone).
-Reproduced today, `Clone`'s time is unknown while its record is conditional —
-`Θ(1)` additional, `Θ(n)` output and `Θ(n)` cumulative allocation — and the
-variant whose parameter is itself named `n` states the same figures in
-`m = len(n)`. The goal is the conditional `Θ(1 + n)` from that same proof: one
-recognition, the same two assumptions, and an explicit logical per-element cost
-model — fixed setup even when empty, one fresh destination of length `n`, make
-initialization at most linear in `n`, exactly `n` fixed-cost element copies
-because the two lengths are equal, the fixed descriptor the return hands back,
-and no physical run-time or allocation promise. No projected pinned gain is
-stated; measurement and completion stay pending, and the conditional budget
-remains inconclusive.
 
 #### M35 — Branches and control flow
 
@@ -3261,6 +3195,99 @@ a premature cache lookup, alongside bodyless callees, a duplicate caller or call
 method, broken alias and field dependencies, cycles, a sibling shadow, a healthy
 control, violation precedence, deterministic output and CRLF refresh and strip. No
 group 4 or reserved input was read, and no analyzed source was compiled.
+
+#### M34 — Values, storage and copying
+
+- [x] Distinguish transfer of an existing descriptor, reference or value from an
+  element copy and new storage, covering aliases and lifetimes.
+- [x] Contrast returning a slice with allocating and copying n elements, and
+  separate additional space, output space and cumulative allocation from
+  physical allocation.
+- [x] Cover an empty slice, where the control copies zero elements on empty input
+  and may still keep a backing array, and an alias control where a returned slice
+  shares the input's backing array and retains that storage instead of
+  allocating new storage.
+
+The two changes landed on production `2a5011b` for the fixed-size value transfer
+and `58d99e3` for the clone's conditional time, measured from the accepted M33
+baseline `bf23b20` and against the accepted M10 `e004d9b`. The rules are
+[direct value transfer storage](analysis/storage.md#declaration-storage-for-a-direct-value-transfer)
+and the clone time derived from the
+[clone storage proof](analysis/storage.md#cumulative-allocation-for-a-slice-clone).
+
+**Results.** These are separate synthetic controls outside the pinned groups. `CopyDesc`
+moves from unknown to an established Θ(1) and gains the two constant measures, additional
+and output, while `TransferDesc` and `Identity` keep their established Θ(1) and gain the
+same two measures, each over one invocation and claiming no total, cumulative, physical or
+retention measure. A zero-length slice can still share its input's backing array, so an
+empty alias keeps that storage instead of allocating new storage. The canonical `[]int`
+clone moves from unknown to a conditional Θ(1 + n) from its own storage proof, covering the
+fixed work an empty input still pays; equal lengths give exactly `n` copied elements under
+the logical per-element cost model, and both assumptions and the three conditional storage
+measures survive, so its budget verdict stays inconclusive.
+
+**Counts.** No pinned single bound, budget verdict or statement count changes in any
+group. The populations stay 247 established, 133 conditional and 3,135 unknown of 3,515
+declarations and 4,870 bounded out of 25,734 statement headers, with 245 within, 2 over and
+3,268 inconclusive findings. The only pinned difference is group 3 explanation output:
+`(*FlagSet).Args` at `flag.go:836`, `(*Command).Groups` at `command.go:1371` and
+`(*MetaData).Keys` at `meta.go:67` each gain an established constant additional and
+output measure, with no other transition and no loss. Storage declarations per group
+1, 8 and 10 become 1, 8 and 13, that is 19 to 22 overall, and the rows move from 40 to 46:
+40 established and 6 conditional, three conditional rows in each of groups 1 and 2, with
+all six new rows established.
+
+**Against M10.** The net gains per group of established, conditional, bounded statements
+and storage rows are +5, +1, +724 and +3 in group 1, +11, +0, +139 and +7 in group 2,
++4, +19, +408 and +6 in group 3, and +20, +20, +1,271 and +16 overall, holding 646 newly
+established and 625 newly conditional statement bounds and storage gains of 7 additional,
+7 output and 2 cumulative rows. Three case-only results in group 2 state no single bound
+and stay separate. Eighteen verdicts move to within budget and two to over, with no
+evidence lost.
+
+**Frozen corpus replay.** As in [M33](#m33--function-and-method-composition), the 40 pairs
+frozen at `7b30583` ran again against this analyzer, each side and each comparison
+repeated twice, and matched in stdout, stderr and exit status. After accounting for the
+displayed report paths nothing changes against M33, and only pair 21 still differs from
+the M32 record.
+
+**Tool cost.** The paired corpus-reconciliation runs come from
+`bash tools/measure/measure.sh BASE CANDIDATE` on a clean checkout under Go 1.27.4 on
+Darwin arm64, with the same `28de361` group 1 pin, toolchain and group fingerprints as
+[M33](#m33--function-and-method-composition), and the same caveat: groups 2 and 3 read
+local directories that carry no historical digest, so their equivalence with the historical
+sources stays the assumption the driver states. `measure.sh` measures neither runtime nor
+RSS. In the same separate timing series as [M33](#m33--function-and-method-composition), on
+the group 3 targets, with one warmup and three timed runs per command, elapsed medians of
+the three post-warmup runs and maximum RSS across all four runs from `/usr/bin/time -l`,
+`check` holds 60 to 60 ms and 731,634 stdout bytes with maximum RSS from 39.12 to 39.41
+MiB, and `explain` holds 90 to 90 ms with 39.61 MiB from 40.97 MiB and 3,681,813 bytes from
+3,680,643. No trend is claimed.
+
+**Burden.** The range `bf23b20..58d99e3` adds 1,455 lines and removes 138, including 345
+added and 18 removed non-test Go lines. The payoff is narrow: the pinned gain is three
+storage records. The transfer rule adds validation over the walks the direct-return and
+alias gates already run, over the parameter, the receiver's field and both result
+spellings, rather than a new traversal. The clone bound adds no second storage rule and no
+further recognition: `composeClone` calls the existing `cloneSpace` once and attaches that
+one record to the conditional Θ(1 + n), so one size and one set of conditions carry both.
+What it costs is keeping that validation and the new time path sound against future alias
+and method identity changes, which is maintenance the measured benefit does not yet justify
+extending.
+
+**Controls.** The unsupported shapes refuse these particular proofs and support nothing
+broader. A global return or a foreign field root beside a struct parameter states no bound
+and no record while the transfer beside it keeps its proof, and a sibling `copy` in another
+file of the package leaves the clone's call well typed yet refuses both its time and its
+storage record in either file order, while the same clone analyzed alone keeps its
+conditional proof. A rejected alias on either side, as a slice or a pointer, a duplicate
+getter, an invalid receiver and a reversed copy refuse their records too, beside healthy
+controls. File and package output stays deterministic and a mixed proven violation keeps
+its precedence. A refresh over a source carrying the M33 educational clone summary, with
+its unknown time and the three conditional storage measures, replaces the unknown time with
+the conditional Θ(1 + n) and keeps all three measures; a second refresh is a no-op,
+byte-exact stripping restores the original bytes, and CRLF handling holds. No group 4 or
+reserved input was read and no analyzed source was compiled.
 
 #### M10 measurement and review record
 
