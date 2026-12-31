@@ -239,7 +239,7 @@ hashing assumptions the expected time requires. It leaves the implementation unc
 
 ## 7. Milestones
 
-**Completed through M35.** M30 repeated the usability review on the pinned projects
+**Completed through M35.1.** M30 repeated the usability review on the pinned projects
 and an independent sample. [M31](#m31--correctness-and-regression-review) audited
 proof correctness and regressions across the new rules and landed four fixes.
 [M32](#m32--analytical-effectiveness-baseline) measured the frozen revision-pair
@@ -250,21 +250,24 @@ on the pinned groups. [M34](#m34--values-storage-and-copying) separated the tran
 of an existing value from an element copy and new storage, and derived the canonical
 slice clone's conditional Θ(1 + n) from its storage proof. [M35](#m35--branches-and-control-flow)
 composed a guard that skips a full scan with bounded helpers, so a flag over an
-`n`-element scan states the declaration's two cases. M10 at `e004d9b` remains the
-accepted engineering baseline. The owner has accepted the incremental direction of
-M35.1 to M35.4 recorded below, which the [demonstrated findings](#demonstrated-findings-at-340db10)
-motivate. The [release decision](#release-decision) is separate. No candidate,
+`n`-element scan states the declaration's two cases.
+[M35.1](#m351--semantic-validity-and-declaration-identity) withdrew the
+order-dependent duplicate method evidence and made one shared statement of
+semantic validity that every rule reads, with no pinned change. M10 at `e004d9b`
+remains the accepted engineering baseline. The owner has accepted the incremental
+direction of M35.1 to M35.4 recorded below, which the [demonstrated
+findings](#demonstrated-findings-at-340db10) motivate, and M35.1 has landed under
+it. The [release decision](#release-decision) is separate. No candidate,
 date or version is assigned and the proposed benchmarks remain open.
 
 The table lists completed outcomes and planned work in order. The
 [historical records](#historical-milestone-records) hold the goals, measurements
-and corrections behind each M10 to M35 row, and the
-[planned milestones](#planned-milestones) detail M35.1 to M40. M35.1 is the next
-milestone because it fixes a demonstrated correctness defect. M35.2 to M35.4
-follow, and M36 depends on the M35.4 readiness decision. M37 to M40 stay
-conditional on the mandatory reassessment after M36 and owner approval.
-Approving the direction starts no work automatically and authorizes no candidate or
-release.
+and corrections behind each M10 to M35.1 row, and the
+[planned milestones](#planned-milestones) detail M35.2 to M40. M35.2 is the next
+milestone and awaits owner review before it starts. M35.3 and M35.4 follow, and
+M36 depends on the M35.4 readiness decision. M37 to M40 stay conditional on the
+mandatory reassessment after M36 and owner approval. Approving the direction
+starts no work automatically and authorizes no candidate or release.
 
 | Milestone | Outcome or planned work | Record |
 | --- | --- | --- |
@@ -308,7 +311,7 @@ release.
 | M33 | [Function and method composition](#m33--function-and-method-composition): direct same-package forwarding made the `pflag` `Parsed` wrapper established Θ(1) and the `Arg` wrapper conditional Θ(1). | [M33](#m33--function-and-method-composition) |
 | M34 | [Values, storage and copying](#m34--values-storage-and-copying): a direct transfer of an existing value states an established Θ(1) with constant additional and output storage, and the canonical slice clone earns a conditional Θ(1 + n) from its storage proof. | [M34](#m34--values-storage-and-copying) |
 | M35 | [Branches and control flow](#m35--branches-and-control-flow): a guard that skips an `n`-element scan states the declaration's best Θ(1) and worst Θ(1 + n) cases, with no pinned change. | [M35](#m35--branches-and-control-flow) |
-| M35.1 | [Semantic validity and declaration identity](#m351--semantic-validity-and-declaration-identity): consistent refusal of ambiguous duplicate method evidence, fixing the demonstrated order-dependent defect first. | — |
+| M35.1 | [Semantic validity and declaration identity](#m351--semantic-validity-and-declaration-identity): ambiguous duplicate method evidence is refused consistently in both physical file orders, from one shared statement of semantic validity, with no pinned change. | [M35.1](#m351--semantic-validity-and-declaration-identity) |
 | M35.2 | [Reusable callable summaries and cost composition](#m352--reusable-callable-summaries-and-cost-composition): compose proved callables through assignments, local variables and bounded call chains. | — |
 | M35.3 | [Value relationships and materialization](#m353--value-relationships-and-materialization): lengths, capacities, offsets, provenance, aliasing, copying and logical storage along rooted access paths. | — |
 | M35.4 | [Architectural consolidation and validation](#m354--architectural-consolidation-and-validation): evaluate every foundation on unseen combinations, subtract superseded machinery and decide M36 readiness for the owner. | — |
@@ -417,7 +420,7 @@ Each item follows the [milestone review procedure](#selecting-the-next-scope),
 which supplies the shared review, evidence and controls, and prefers composable
 proofs over bespoke patterns.
 
-M35.1 to M35.4 and the refined M36 share one review baseline with two
+M35.2 to M35.4 and the refined M36 share one review baseline with two
 comparisons. Apply the existing review and QA procedures, compare the same
 Groups 1 to 3 inputs against the previous accepted revision and the audited
 M10 tool at `e004d9b`, and replay the 40 frozen pairs against the expectations
@@ -437,42 +440,6 @@ of about 10% established, about 15% established or conditional, at most about
 population, not readings of it. They are separate from the proposed reference
 points and the Go test coverage in the [release decision](#release-decision),
 and meeting or missing any figure here changes no verdict.
-
-#### M35.1 — Semantic validity and declaration identity
-
-Fix the demonstrated duplicate method order defect first, then make semantic
-validity one premise every rule reads. Depends on the accepted M35 record and
-takes priority over all other planned work because it is a correctness defect.
-The scope is validity and identity only. It adds no new proof rule, growth class
-or public shape, and the existing contracts stay, including `gobigo.check/v1`,
-exit codes and annotation handling.
-
-In a two-file package with competing `(*T).N` methods, one a scalar getter of
-`t.A` and one a traversal of `t.B`, the getter landed within the constant budget
-when its file came first and inconclusive when it came second. The forwarding
-caller stayed inconclusive in both orders, the healthy getter stayed within
-budget and the overall run exited 3 in both orders. The bound of one declaration
-therefore depended on physical file order.
-
-The fix withdraws the unsound order-dependent evidence explicitly and keeps the
-healthy proofs. No evidence may be lost beyond that correction without an
-explanation, and corrected evidence may change reported results.
-
-- [ ] Make the refusal of ambiguous duplicate method evidence consistent across
-  physical file orders, so no declaration earns or loses a bound by file order.
-  Preserve healthy peer declarations and their proofs in every case.
-- [ ] Test both physical orders, isolated and package analysis, aliases, rejected
-  dependencies beside valid neighbors, and incomplete or malformed inputs, each
-  with a supported control, a boundary and a near miss that invalidates the proof.
-- [ ] Consolidate the equivalent declaration, method-slot, receiver and dependency
-  checks into one shared statement of semantic validity, and separate semantic
-  validity from rule eligibility, so a valid declaration can still meet an
-  unsupported rule shape and refuse it for that reason alone.
-
-Completion requires a focused regression test that fails before the fix and
-passes after it in both orders, every consolidated check keeping the behavior of
-the duplicate it retires, and the shared baseline above showing no unexplained
-loss on Groups 1 to 3.
 
 #### M35.2 — Reusable callable summaries and cost composition
 
@@ -3555,6 +3522,151 @@ and a mixed proven violation keeps its precedence. An annotation refresh over th
 guarded controls holds, a second refresh is a no-op, byte-exact stripping restores the
 original bytes and CRLF handling holds.
 No group 4 or reserved input was read and no analyzed source was compiled.
+
+#### M35.1 — Semantic validity and declaration identity
+
+- [x] Make the refusal of ambiguous duplicate method evidence consistent across
+  physical file orders, so no declaration earns or loses a bound by file order.
+  Preserve healthy peer declarations and their proofs in every case.
+- [x] Test both physical orders, isolated and package analysis, aliases, rejected
+  dependencies beside valid neighbors, and incomplete or malformed inputs, each
+  with a supported control, a boundary and a near miss that invalidates the proof.
+- [x] Consolidate the equivalent declaration, method-slot, receiver and dependency
+  checks into one shared statement of semantic validity, and separate semantic
+  validity from rule eligibility, so a valid declaration can still meet an
+  unsupported rule shape and refuse it for that reason alone.
+
+The fix landed on production `c3f4e06` for the consistent refusal and `78c1d3f`
+for the shared validity, measured from the accepted planning baseline `ccaa4ac`
+and against the accepted M10 `e004d9b`. The scope stayed validity and identity
+only: no new proof rule, growth class or public shape joined, and the existing
+contracts stayed, including `gobigo.check/v1`, exit codes and annotation
+handling.
+
+**Defect and regression.** The original two-file control with competing `(*T).N`
+methods, one a scalar getter of `t.A` and one a traversal of `t.B`, reproduced
+exactly: the getter landed within the constant budget when its file came first
+and inconclusive when it came second, while the forwarding caller stayed
+inconclusive, the healthy getter stayed within budget and the overall run exited
+3 in both orders. The focused regression test
+`TestMethodIdentityRefusesAContestedDeclaration` fails against `ccaa4ac` on the
+getter's time and storage and is green in `c3f4e06`. After the fix both physical
+orders agree: `Good` holds 1 within-budget finding, the contested `N` and its
+forwarding caller `Forward` hold the 3 inconclusive findings, and the overall run
+exits 3. Removing the rival method establishes all 3 declarations and exits 0. A
+mixed proven linear violation keeps its exit 2 precedence, and incomplete input
+exits 1 with no JSON report.
+
+**Shared validity.** `78c1d3f` states semantic validity once and shares it across
+the declaration proofs and the helper indexes, and three concrete retirements
+land with it. The per-rule caller slot checks the wrapper, forwarding, `fmt`
+scalar and getter paths ran are replaced by the one `contestedMethodSlot` check
+at the declaration's entry, which reads the completed slot index before
+classifying the declaration. The `declarationValidity` memo answers the premise once per
+declaration from the closed broken-name, broken-constant and broken-variable
+indexes, so the proof and helper paths read those closed indexes instead of
+repeating a broken-name syntax walk per rule. `receiverTypeIsSound` is shared by
+the getter's time proof and its storage proof, in place of the receiver spelling
+and struct checks each ran on its own. Every retirement keeps the behavior of the
+duplicate it retires, a helper enters an index only after its dependency closure
+is valid, and a getter's receiver checks run jointly with its parameter and
+dependency checks.
+
+**Preserved distinctions.** The slot conflict check exempts blank method names,
+so the blank forward and the blank slice getter still owe their own slot claim,
+and the wrapper still owes the callee's slot and its proved conversion. Copy, layout and
+transfer shape checks, and the rule shapes themselves, stay distinct, because
+semantic validity is separate from rule eligibility. Field-local faults against a
+rejected name stay a distinction the premise draws inside one struct spec. A
+valid declaration can still meet an unsupported rule shape and refuse it for that
+reason alone, and a rejected declaration whose own rule would refuse it anyway
+keeps the cause that refusal names instead of the premise's wording.
+
+**Results.** Independent controls verify a generic pointer and value duplicate, a
+two-claimant pointer alias, a rejected alias receiver and parameter, a `len` over
+rejected storage, a healthy field beside them, and a valid declaration the rules
+do not support. The `gobigo.check/v1` contract, `explain`, deterministic
+`analyze`, `compare` including `--protect-proven`, and independent LF and CRLF
+annotation controls hold, and annotate, refresh and strip round trip byte exactly
+over the duplicate and alias controls.
+
+**Counts.** No pinned group differs from M35 at all: check and explain ran twice
+against `ccaa4ac` and agree byte for byte in stdout, stderr and exit status, with
+no gross gain, loss or transition in any population. The populations stay:
+
+| Group | Established | Conditional | Unknown | Declarations | Bounded statements | Statement headers | Storage declarations | Storage rows | Within budget | Over budget | Inconclusive |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 65 | 92 | 1,537 | 1,694 | 2,427 | 14,370 | 1 | 3 | 63 | 2 | 1,629 |
+| 2 | 64 | 4 | 408 | 476 | 980 | 3,268 | 8 | 17 | 64 | 0 | 412 |
+| 3 | 118 | 37 | 1,190 | 1,345 | 1,463 | 8,096 | 13 | 26 | 118 | 0 | 1,227 |
+| All | 247 | 133 | 3,135 | 3,515 | 4,870 | 25,734 | 22 | 46 | 245 | 2 | 3,268 |
+
+**Against M10.** Every movement per group is exactly as
+[M34](#m34--values-storage-and-copying) records it, one gain sequence of
+established declarations, conditional declarations, bounded statements and
+storage rows: +5, +1, +724 and +3 in group 1, +11, +0, +139 and +7 in group 2,
++4, +19, +408 and +6 in group 3, and +20, +20, +1,271 and +16 overall, holding
+646 newly established and 625 newly conditional statement bounds and storage
+gains of 7 additional, 7 output and 2 cumulative rows, with no evidence lost.
+Three case-only results in group 2 state no single bound and stay separate, and
+eighteen verdicts move to within budget and two to over.
+
+**Frozen corpus replay.** As in [M35](#m35--branches-and-control-flow), the 40
+pairs frozen at `7b30583` ran again against this analyzer, each side's package
+check, package and file explanation, package analysis and both comparisons
+repeated twice, and matched `ccaa4ac` in stdout, stderr and exit status. The M33
+results persist: pair 21 stays retained, four of the five predicted losses and
+four of the five predicted gains are observed, no explicit growth direction is
+detected and the budget proxies stay 2 of 8 in each direction. The Work-only
+split stays 22 established, 3 conditional and 15 unknown before and 21, 2 and 17
+after, the case-bearing sides stay 5 before and 2 after, bounded Work statement
+headers stay 152 of 190 before and 154 of 197 after, storage evidence stays 12
+of 40 before sides and 8 of 40 after sides with 12 to 8 additional and output
+rows, 4 to 4 total-space rows and one new stack row, and both comparison variants
+exit 0, 2 and 3 on 10, 6 and 24 pairs. Gross before→after movement inside the
+Work measure is 8 established gains against 9 established losses and 1
+conditional gain against 2 conditional losses, which counts the two source sides
+of a pair against each other and is distinct from the analyzer comparison above.
+No claim of source improvement follows from this replay.
+
+**Tool cost.** The paired corpus-reconciliation runs come from
+`bash tools/measure/measure.sh BASE CANDIDATE` on a clean checkout under Go 1.27.4
+on Darwin arm64, with the same `28de361` group 1 pin, toolchain and group
+fingerprints as [M35](#m35--branches-and-control-flow), and the same historical
+caveat: groups 2 and 3 read local directories that carry no historical digest, so
+their equivalence with the recorded inputs stays the assumption the driver
+states. In the same separate timing series, on the group 3 targets, with one
+warmup and three timed runs per command, elapsed medians of the three post-warmup
+runs and maximum RSS across all four runs from `/usr/bin/time -l`, `check` holds 60 to 60
+ms with maximum RSS from 39.13 to 39.27 MiB and 731,634 stdout bytes, and
+`explain` holds 100 to 100 ms with maximum RSS from 34.50 to 38.39 MiB and
+3,681,813 stdout bytes unchanged. No trend is claimed.
+
+**Burden.** The range `ccaa4ac..78c1d3f` adds 468 lines and removes 166 non-test
+Go lines, plus 598 added and 43 removed Go test lines. The work adds no
+recognition: it withdraws the unsound evidence the shared premise refuses and
+consolidates checks that already ran into one shared statement, so the burden is
+validation and controls rather than a new rule family.
+
+**Controls.** Both physical package orders were verified, and isolated and
+same-file analyses are separate controls, with aliases, rejected dependencies
+beside valid neighbors and incomplete or malformed inputs, each with a supported
+control, a boundary and a near miss that invalidates the proof. The withdrawn
+evidence is wider than the order-dependent contested method: besides that
+method's time and storage records, a declaration whose receiver or parameter
+spells a rejected alias or a name two declarations spell now states no bound even
+when its body never reads the name, because a recovered `go/types` object does not
+establish that the source declared the declaration soundly; and a guard over
+storage whose own type spells a rejected name, as `Index` and `Maybe` read
+`len(Data)` through one, now states no bound either. A getter reading a sound
+field keeps its time bound beside a duplicate field. Forwarding still requires
+its own evidence. When a different field merely uses a rejected alias, the
+healthy pointer getter and its forward both keep their bounds. The fix withdraws
+that unsound evidence and keeps the
+healthy proofs, with no pinned loss and no corrected evidence changing a reported
+pinned result. This milestone is ready for owner review, and M35.2 starts only
+after it. No group 4 or reserved input was read, and no analyzed source in the
+pinned groups or the frozen pairs was compiled or run.
 
 #### M10 measurement and review record
 
