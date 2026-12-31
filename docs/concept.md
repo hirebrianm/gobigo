@@ -239,7 +239,7 @@ hashing assumptions the expected time requires. It leaves the implementation unc
 
 ## 7. Milestones
 
-**Completed through M34.** M30 repeated the usability review on the pinned projects
+**Completed through M35.** M30 repeated the usability review on the pinned projects
 and an independent sample. [M31](#m31--correctness-and-regression-review) audited
 proof correctness and regressions across the new rules and landed four fixes.
 [M32](#m32--analytical-effectiveness-baseline) measured the frozen revision-pair
@@ -248,17 +248,19 @@ the misses beside the hits. [M33](#m33--function-and-method-composition) proved
 direct one-hop forwarding to a same-package struct method and measured the gain
 on the pinned groups. [M34](#m34--values-storage-and-copying) separated the transfer
 of an existing value from an element copy and new storage, and derived the canonical
-slice clone's conditional Θ(1 + n) from its storage proof. M10 at `e004d9b` remains the
+slice clone's conditional Θ(1 + n) from its storage proof. [M35](#m35--branches-and-control-flow)
+composed a guard that skips a full scan with bounded helpers, so a flag over an
+`n`-element scan states the declaration's two cases. M10 at `e004d9b` remains the
 accepted engineering baseline. The [release decision](#release-decision) is separate. No candidate,
 date or version is assigned and the proposed benchmarks remain open.
 
 The table lists completed outcomes and planned work in order. The
 [historical records](#historical-milestone-records) hold the goals, measurements
-and corrections behind each M10 to M34 row, and the
-[planned milestones](#planned-milestones) detail M35 to M40. M35 to M36 is the
-approved initial direction. M37 to M40 depend on the mandatory reassessment
-after M36. Approving the direction starts no work automatically and authorizes
-no candidate or release.
+and corrections behind each M10 to M35 row, and the
+[planned milestones](#planned-milestones) detail M36 to M40. M36 is the approved
+next milestone. M37 to M40 depend on the mandatory reassessment after M36.
+Approving the direction starts no work automatically and authorizes no candidate or
+release.
 
 | Milestone | Outcome or planned work | Record |
 | --- | --- | --- |
@@ -301,7 +303,7 @@ no candidate or release.
 | M32 | An [analytical effectiveness baseline](#m32--analytical-effectiveness-baseline) on the pinned groups, with independent expectations for reviewed revision pairs. | [M32](#m32--analytical-effectiveness-baseline) |
 | M33 | [Function and method composition](#m33--function-and-method-composition): direct same-package forwarding made the `pflag` `Parsed` wrapper established Θ(1) and the `Arg` wrapper conditional Θ(1). | [M33](#m33--function-and-method-composition) |
 | M34 | [Values, storage and copying](#m34--values-storage-and-copying): a direct transfer of an existing value states an established Θ(1) with constant additional and output storage, and the canonical slice clone earns a conditional Θ(1 + n) from its storage proof. | [M34](#m34--values-storage-and-copying) |
-| M35 | [Branches and control flow](#m35--branches-and-control-flow) composed with bounded helpers. | — |
+| M35 | [Branches and control flow](#m35--branches-and-control-flow): a guard that skips an `n`-element scan states the declaration's best Θ(1) and worst Θ(1 + n) cases, with no pinned change. | [M35](#m35--branches-and-control-flow) |
 | M36 | [Loops, searches and traversals](#m36--loops-searches-and-traversals), followed by a mandatory reassessment before M37 to M40. | — |
 | M37 | [Package evidence and common operations](#m37--package-evidence-and-common-operations), pending the mandatory reassessment after M36. | — |
 | M38 | [Complexity change detection](#m38--complexity-change-detection) from the M32 outcomes. | — |
@@ -380,36 +382,6 @@ in CI remains advisory.
 Each item follows the [milestone review procedure](#selecting-the-next-scope),
 which supplies the shared review, evidence and controls, and prefers composable
 proofs over bespoke patterns.
-
-#### M35 — Branches and control flow
-
-**Assigned first slice.** No projected gain on the pinned inputs is claimed. The
-pinned obstacle of the triangular counts at `cmd/gobigo/analyze.go:645` skips a
-range and stays unknown over its non-scalar construction, its append and its
-other work, and the `jsonparser` float parse and token paths keep the unknowns
-the [M32](#m32--analytical-effectiveness-baseline) baseline verified.
-
-The reproducible gap is a guarded full scan. `Sum(values []int) int` and a direct
-`Pass(values []int) int` that forwards to it are established Θ(1 + n), while
-`Direct`, whose own flag skips that scan, and `Forward`, whose inverted flag
-skips that call, are both unknown and carry no cases. The goal is best Θ(1) on
-the skipping path and worst Θ(1 + n) on the scanning path over n = len(values),
-with the guard, the fixed setup and the return kept in the bound, from one proof
-of the guard and of both complete paths, each path keeping its own facts and no
-count, time or storage claim shared across them. A traversal is proved over the
-slice and never as a count of the elements it reads. An unsupported path on
-either side, an altered flag, a changed slice or wrong argument, shadowing,
-extra work, a branch exit inside the loop, a division before the range, a cycle,
-a blank name and a type gap must earn no cases.
-
-- [ ] Compose guards, branches, exits, assignments, returns and bounded helpers
-  and state best and worst cases. A flag that skips an n-element scan costs
-  Θ(1) on the skipping path and Θ(1 + n) on the path that runs it, so the two
-  paths give the best and worst cases.
-- [ ] Cover all reachable work and unsupported paths. Unsupported reachable work
-  prevents establishing a whole-function time bound, so the declaration keeps an
-  unknown or conditional result until every reachable path is proved. Unknown
-  work alone does not permit a conditional bound.
 
 #### M36 — Loops, searches and traversals
 
@@ -3307,6 +3279,87 @@ its unknown time and the three conditional storage measures, replaces the unknow
 the conditional Θ(1 + n) and keeps all three measures; a second refresh is a no-op,
 byte-exact stripping restores the original bytes, and CRLF handling holds. No group 4 or
 reserved input was read and no analyzed source was compiled.
+
+#### M35 — Branches and control flow
+
+- [x] Compose guards, branches, exits, assignments, returns and bounded helpers
+  and state best and worst cases. A flag that skips an n-element scan costs
+  Θ(1) on the skipping path and Θ(1 + n) on the path that runs it, so the two
+  paths give the best and worst cases.
+- [x] Cover all reachable work and unsupported paths. Unsupported reachable work
+  prevents establishing a whole-function time bound, so the declaration keeps an
+  unknown or conditional result until every reachable path is proved. Unknown
+  work alone does not permit a conditional bound.
+
+The change landed on production `4bbc65e`, measured from the accepted M34 baseline
+`53fd12f` and against the accepted M10 `e004d9b`. The rule is the
+[guard that skips a full scan](analysis/branches.md#a-guard-that-skips-a-full-scan):
+one proof of the guard and of both complete paths, each path keeping its own facts,
+with the scanning path reusing the existing traversal proof and the forwarding path
+reusing the existing helper index.
+
+**Results.** These are separate synthetic controls outside the pinned groups. `Direct`
+and `Forward` each earn two established cases over `n = len(values)`, best Θ(1) on the
+skipping path and worst Θ(1 + n) on the scanning path. Every length admits both flag
+choices, the `1` keeps the guard, the fixed setup and the return that an empty input
+still pays for, and the scanning path holds either one inline range or one direct call
+to a proven one- or two-pass helper. The traversal is proved over the slice and never
+as a count of the elements it reads: the work per iteration is fixed, and nothing
+claims how many elements that work reads. `Sum` and its direct caller `Pass` keep their
+established linear bound. Neither guarded declaration infers a single bound or any
+storage measure, so its budget verdict stays inconclusive.
+
+**Counts.** No pinned group differs from M34 at all: check and explain agree in stdout,
+stderr and exit status, each run repeated twice, with no transition, gain or loss. The
+populations stay 247 established, 133 conditional and 3,135 unknown of 3,515
+declarations, 4,870 bounded out of 25,734 statement headers, and 22 declarations with
+space over 46 rows, as [M34](#m34--values-storage-and-copying) records. The triangular
+counts at `cmd/gobigo/analyze.go:645` were checked for this milestone and keep their
+unknowns, because the non-scalar construction, the append and the other work stay
+unresolved. The `jsonparser` float parse and token paths keep the unknowns
+[M32](#m32--analytical-effectiveness-baseline) records, and no projection of a pinned
+gain is claimed.
+
+**Against M10.** Every movement per group is exactly as
+[M34](#m34--values-storage-and-copying) records it, including +20 established, +20
+conditional, +1,271 bounded statements and +16 storage rows overall, with no evidence
+lost.
+
+**Frozen corpus replay.** As in [M34](#m34--values-storage-and-copying), the 40 pairs
+frozen at `7b30583` ran again against this analyzer, each side and each comparison
+repeated twice, and matched in stdout, stderr and exit status. Apart from the displayed
+report paths nothing changes against M34, and only pair 21 still differs from the M32
+record.
+
+**Tool cost.** The paired corpus-reconciliation runs come from
+`bash tools/measure/measure.sh BASE CANDIDATE` on a clean checkout under Go 1.27.4 on
+Darwin arm64, with the same `28de361` group 1 pin, toolchain and group fingerprints and
+the same caveat as [M34](#m34--values-storage-and-copying). `measure.sh` measures
+neither runtime nor RSS. In the same separate timing series as M34, on the group 3
+targets, with one warmup and three timed runs per command, elapsed medians of the three
+post-warmup runs and maximum RSS across all four runs from `/usr/bin/time -l`, `check`
+holds 60 to 60 ms with maximum RSS from 39.41 to 39.09 MiB, and `explain` holds 90 to
+90 ms with maximum RSS from 39.61 to 38.67 MiB, the stdout sizes unchanged. No trend is
+claimed.
+
+**Burden.** The range `53fd12f..4bbc65e` adds 814 lines and removes 8, including 320
+added and 7 removed non-test Go lines and 396 new test lines. That is significant
+against the narrow gains this buys: the rule adds one new case strategy,
+`SearchGuardedScan`, and no new traversal, no new storage rule and no new evidence
+kind, while the scanning path, the forwarding path and the two cases themselves reuse
+the loop proof, the existing search cases, the helper index and the case machinery.
+The strategy covers the guard families it proves, an inline range and a proved
+helper behind one flag, and no expansion beyond those families is claimed.
+
+**Controls.** The unsupported shapes refuse these proofs and support nothing broader.
+An unsupported skip or scan path, an altered flag, a changed slice or a wrong argument,
+a rejected type alias and a dependent typed constant, a duplicate declaration,
+recursion, a division before the range and a type gap earn no cases, while a healthy
+peer control beside them keeps its proof. File and package output stays deterministic
+and a mixed proven violation keeps its precedence. An annotation refresh over the
+guarded controls holds, a second refresh is a no-op, byte-exact stripping restores the
+original bytes and CRLF handling holds.
+No group 4 or reserved input was read and no analyzed source was compiled.
 
 #### M10 measurement and review record
 
