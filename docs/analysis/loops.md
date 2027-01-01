@@ -77,6 +77,7 @@ beside the time bound.
 This rule proves `Θ(1 + n)` per traversal when every direct statement in the
 body has an unconditional, evidenced `Θ(1)` bound. The enclosing function
 needs its own proof. Other rules cover [nested ranges](#nested-slice-ranges),
+[mixed range and indexed traversals](#mixed-range-and-indexed-traversals),
 [two sequential traversals](#two-sequential-traversals) and
 [two passes over one slice](#two-passes-over-one-slice).
 
@@ -758,6 +759,89 @@ that touch neither slice, plus the one plain `var total int` prelude described i
 prevents a function-wide proof.
 The loop still has a local bound based on the lengths at outer entry.
 See [the annotation specification](../annotations.md) for details.
+
+### Mixed range and indexed traversals
+
+One plain range and one strict indexed loop can nest in either order. Save this example as
+`mixed.go` and run `gobigo explain mixed.go`.
+
+```go
+package demo
+
+func Mixed(a, b []int) int {
+    total := 0
+    for _, x := range a {
+        for j := 0; j < len(b); j++ {
+            total += x * b[j]
+        }
+    }
+    return total
+}
+```
+
+With `n = len(a)` and `m = len(b)`, the declaration and the outer loop take
+**Θ(1 + n·(m + 1))**, conditional on the built-in `len` the indexed header reads, and the inner loop
+takes **Θ(1 + m)** per outer visit under the same one assumption. Each of the `n` outer visits enters
+the inner traversal once, so the pair performs `n·m` body visits. With the indexed loop inner, its
+guard is evaluated `m + 1` times under each outer visit — `m` true and one false at the stop — so the
+pair evaluates it `n·(m + 1)` times in total. With the indexed loop outer, that guard is evaluated
+`n + 1` times in total, and the inner range still runs its `m` body visits per outer entry. When the
+outer slice is empty the pair still pays a constant: the outer header's first check,
+the accumulator's setup and the return, which is the leading 1 and no part of `n` or `m`. An empty
+inner slice still leaves the `n` inner setups and final control steps, so the pair costs Θ(1 + n) and
+never reads as Θ(1 + n·m).
+
+The roles follow the loops, never the spelling. The range loop ranges over one of the declaration's
+two `[]int` parameters and the indexed loop guards on the built-in `len` of the other, both matched by
+the checker's own object identity, and the outer loop is whichever of the two is the declaration's own
+statement. A pair whose signature spells the parameters in the opposite order states the same bound in
+the same symbols, and so does the indexed-outer version of the example, `for i := 0; i < len(a); i++`
+around `for _, y := range b`, because the outer size is the length of the parameter the outer loop
+traverses and the inner size the length of the other. The first two symbols in `n, m, p, q` that differ
+from both parameter names identify the two sizes, the same choice [nested slice
+ranges](#nested-slice-ranges) makes.
+
+The pair states its inclusive time and nothing else. The indexed product's outer loop carries
+`Result.Indexed` with its iteration counts and the nested pair's outer range carries
+`Result.NestedRanges`, but here the two loops are different kinds, so neither record describes them,
+and no body count, cumulative work or storage record rides along either. Only the declaration and the
+two loops take a result from this rule: the declaration and the outer loop state the product and the
+inner loop states Θ(1 + m). The other statements are not covered by it, so each keeps the bound its own
+rule gives, when any rule gives it: the `var total int` prelude takes Θ(1) from the var-declaration
+rule, not from the pair, and a statement no rule covers stays unknown.
+
+The proof keeps the shapes the two component rules already state, and adds no wider one:
+
+- The declaration is a non-generic free function: a receiver of any kind refuses it, because the proof
+  reads the declaration's two parameters and nothing of the receiver. It keeps the indexed pair's
+  three-statement shape: a zeroed accumulator written `total := 0` or as a bare `var total int`, the
+  pair, and the exact return of that accumulator, with one unnamed plain `int` result.
+- The declaration takes exactly two distinct parameters, each written `[]int` and resolved to a slice
+  of fixed-width scalar elements. Both loops traverse the declaration's own parameters: the range over
+  one, and the indexed loop's guard over the other.
+- The outer body holds exactly one statement, the other loop. The range header omits or declares fresh
+  iteration variables, and the indexed header keeps exactly the strict forms
+  [Indexed slice sums](#indexed-slice-sums) admits: the zero start, the strict comparison in either
+  spelling over the built-in length, and a post that adds one in any of the one-step forms
+  [Fixed-count loops](#fixed-count-loops) admits.
+- Every direct statement of the inner loop's body is straight-line fixed-width scalar work with an
+  unconditional, evidenced Θ(1) bound, on the allowlist [straight-line range
+  eligibility](#straight-line-range-eligibility) describes. The one admitted element access is the
+  indexed slice at the indexed loop's own index, which the body may read or store through. A call, a
+  conversion, a branch, an early exit, a division, a remainder, a shift and a write to either loop
+  variable are each outside the rule.
+- Rebinding or reslicing either parameter, a statement around the pair, a type problem in the
+  declaration and a shadowed `len` each refuse it, and the refusal scopes to that declaration: an
+  independent healthy declaration beside it keeps its own bound.
+
+Both loops terminate because neither depends on anything the body can change: neither slice changes
+length, the range ends at its entry length, and the index starts at zero and increments by one only
+below the indexed slice's length, so it stops at that length, at most `MaxInt`. Any indexed element
+access uses the guarded index, and fixed-width arithmetic on the accumulator cannot change either
+loop's control.
+
+With a constant budget, `gobigo check --max-time=constant mixed.go` reports an inconclusive result and
+exits 3, because a conditional bound cannot certify a budget pass.
 
 ### Adjacent swaps
 

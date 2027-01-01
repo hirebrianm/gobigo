@@ -95,6 +95,9 @@ func (a *analyzer) indexedLoop(shape indexedShape) classification {
 
 // composeIndexed reuses the proof of the entire three-statement function.
 // Only the outer loop of a verified pair can carry the indexed record.
+// A mixed pair — one plain range and one strict indexed loop over the declaration's
+// two slice parameters, nested in either order — is proved beside the pure pair and
+// gated on its own shape, so neither existing gate is broadened.
 func (a *analyzer) composeIndexed(declaration *ast.FuncDecl) (classification, bool) {
 	if declaration.Body == nil || a.declarationHasProblems(declaration) {
 		return classification{}, false
@@ -102,6 +105,9 @@ func (a *analyzer) composeIndexed(declaration *ast.FuncDecl) (classification, bo
 	body := declaration.Body.List
 	if len(body) != 3 {
 		return classification{}, false
+	}
+	if lifted, ok := a.composeMixedTraversal(declaration, body); ok {
+		return lifted, true
 	}
 	loop, ok := body[1].(*ast.ForStmt)
 	if !ok {
@@ -117,6 +123,188 @@ func (a *analyzer) composeIndexed(declaration *ast.FuncDecl) (classification, bo
 		pair.Outer, pair.Inner,
 		indexedDeclarationReason(pair.Outer, pair.Inner),
 	), true
+}
+
+// composeMixedTraversal proves the pair whose two full traversals are different kinds:
+// a plain range over one slice parameter and a strict indexed loop over the other,
+// nested in either order.
+//
+// The roles are resolved by object, never by parameter order or by loop spelling
+// alone: the range loop ranges over one of the declaration's two plain []int
+// parameters and the indexed loop guards on the built-in len of the other, so a pair
+// written with the parameters reversed states the same bound in the same symbols.
+// The outer loop is whichever of the two is the declaration's own statement: it runs
+// to completion over its slice's entry length and starts one inner traversal per
+// visit, and the outer body must hold exactly one loop of the other kind.
+//
+// One traversal state guards the whole inner body: it ranges over the indexed slice
+// at the indexed loop's own index, so only that one element access is admitted, and
+// it carries both loops' induction variables among its ranged variables, so no
+// statement of the body can write either loop variable, rebind either parameter or
+// leave the traversal early. Every direct statement of the body must complete and
+// carry an established unconditional Θ(1) bound, which is the fixed work per visit
+// the product adds up, and no call or conversion is admitted yet.
+//
+// The rule states free functions only: a receiver adds a value the proof never reads.
+//
+// The bound is conditional on the built-in len the indexed header reads, the one
+// premise the pure indexed pair carries, and no count, cumulative work, storage or
+// record of either pure pair rides along: the pair states its inclusive time on the
+// outer loop and the declaration and Θ(1 + inner) per outer visit on the inner loop,
+// and nothing else.
+func (a *analyzer) composeMixedTraversal(declaration *ast.FuncDecl, body []ast.Stmt) (classification, bool) {
+	if declaration.Body == nil || declaration.Recv != nil {
+		return classification{}, false
+	}
+	// The shared premise decides the declaration before the shape is read, so a
+	// declaration the broken-name closure reaches earns no bound here.
+	if _, valid := a.semanticValidity(declaration); !valid {
+		return classification{}, false
+	}
+	outer := body[1]
+	if _, ok := a.directDeclaration(outer, declaration.Body); !ok {
+		return classification{}, false
+	}
+	accumulator, ok := a.zeroedPrelude(body[0], declaration, outer)
+	if !ok || !a.resultIsPlainInt(declaration) || !a.returnsAccumulator(body[2], accumulator) {
+		return classification{}, false
+	}
+	first, second, ok := a.indexedSlices(declaration)
+	if !ok || first == second {
+		return classification{}, false
+	}
+	// Resolve the two roles by the loops themselves: the outer body holds exactly one
+	// loop of the other kind, and each kind then brings its own header checks.
+	var rangeLoop *ast.RangeStmt
+	var indexedLoop *ast.ForStmt
+	var visitBody *ast.BlockStmt
+	outerIsRange := false
+	if asRange, isRange := outer.(*ast.RangeStmt); isRange {
+		inner, ok := innerIndexedLoop(asRange.Body)
+		if !ok {
+			return classification{}, false
+		}
+		rangeLoop, indexedLoop, visitBody, outerIsRange = asRange, inner, inner.Body, true
+	} else if asFor, isFor := outer.(*ast.ForStmt); isFor {
+		inner, ok := innerRangeOf(asFor.Body)
+		if !ok {
+			return classification{}, false
+		}
+		rangeLoop, indexedLoop, visitBody = inner, asFor, inner.Body
+	} else {
+		return classification{}, false
+	}
+	if !declaresFreshVariables(rangeLoop) {
+		return classification{}, false
+	}
+	ranged, ok := a.rangeParameter(rangeLoop, declaration)
+	if !ok {
+		return classification{}, false
+	}
+	// The ranged parameter is one of the two slice parameters and the indexed loop
+	// takes the other: a pair over one slice, or an indexed guard over any other
+	// object, states nothing here. The two parameters are distinct objects by the
+	// check above, so the cases name exactly one match each.
+	var indexed *types.Var
+	switch ranged {
+	case first:
+		indexed = second
+	case second:
+		indexed = first
+	default:
+		return classification{}, false
+	}
+	index, ok := a.indexedHeader(indexedLoop, indexed)
+	if !ok {
+		return classification{}, false
+	}
+	// One state protects both sets of induction variables: the range header's own
+	// iteration variables plus the indexed counter, with the indexed slice and its
+	// index as the one element access the body may perform.
+	state := traversal{declaration: declaration, parameter: indexed, key: index}
+	if !a.collectRangedVariables(rangeLoop, &state) {
+		return classification{}, false
+	}
+	state.ranged = append(state.ranged, index)
+	if !a.straightLine(visitBody.List, &state) {
+		return classification{}, false
+	}
+	// The pair's own symbols follow the loops' roles, so a declaration may spell the
+	// two parameters in either order without changing what the bound states.
+	outerParam, innerParam := ranged, indexed
+	if !outerIsRange {
+		outerParam, innerParam = indexed, ranged
+	}
+	symbols := NestedSymbols(outerParam.Name(), innerParam.Name())
+	outerDim, innerDim := nestedDimension(outerParam, symbols[0]), nestedDimension(innerParam, symbols[1])
+	assumptions := []string{lenShadowAssumption}
+	innerLoop := ast.Stmt(indexedLoop)
+	if !outerIsRange {
+		innerLoop = rangeLoop
+	}
+	// The walk reaches both loops after this rule has run, and either loop's own rule
+	// would find a body it does not cover, so their results are recorded here by
+	// identity after the full proof and the walk keeps them.
+	a.statements[outer] = conditionalNested(
+		mixedPairEvidence(symbols[0], symbols[1]), assumptions, outerDim, innerDim,
+		mixedLoopReason(symbols[0], symbols[1]))
+	a.statements[innerLoop] = conditionalLinear(
+		mixedInnerEvidence(symbols[1]), assumptions, innerDim,
+		mixedInnerReason(symbols[1]))
+	return conditionalNested(
+		mixedDeclarationEvidence(symbols[0], symbols[1]), assumptions, outerDim, innerDim,
+		mixedDeclarationReason(symbols[0], symbols[1])), true
+}
+
+func mixedLoopReason(outer, inner string) string {
+	return "The outer loop pays for setup once and starts " + outer +
+		" inner traversals. Each costs Θ(1 + " + inner + "): one fixed setup, " + inner +
+		" body visits and the final control step."
+}
+
+func mixedInnerReason(inner string) string {
+	return "Each outer visit starts a fresh inner traversal of " + inner +
+		" elements, including its setup, its final control step and " + inner +
+		" visits that each take constant time."
+}
+
+func mixedDeclarationReason(outer, inner string) string {
+	return "The function runs the loop pair once, so its " + outer +
+		" outer visits each start one inner traversal. Initializing and returning the accumulator " +
+		"add constant work to Θ(" + NestedExpression(outer, inner) + ")."
+}
+
+func mixedPairEvidence(outer, inner string) []string {
+	return []string{
+		"the outer loop is a complete traversal of its slice parameter, so it runs " + outer +
+			" times at the length the outer slice held at entry and never stops early",
+		"each outer visit starts exactly one inner traversal, so the inner body runs " + inner +
+			" times per outer visit and " + outer + "·" + inner + " times across the pair",
+		"each inner body visit is straight-line fixed-width scalar work that completes and costs " +
+			"Θ(1), so the " + outer + "·" + inner + " visits add up and no single visit costs more",
+		"every inner traversal pays one fixed setup and one final control step even when the inner " +
+			"slice is empty, so an empty inner slice still leaves Θ(" + outer + ") of inner work, and " +
+			"the leading 1 covers the outer loop's setup when the outer slice is empty",
+	}
+}
+
+func mixedInnerEvidence(inner string) []string {
+	return []string{
+		"the inner traversal pays one fixed setup, " + inner + " constant-work body visits and the " +
+			"final control step, so one entry costs Θ(1 + " + inner + ")",
+		"each outer visit enters the inner traversal once, at the length its slice held then",
+	}
+}
+
+func mixedDeclarationEvidence(outer, inner string) []string {
+	return append(mixedPairEvidence(outer, inner),
+		"the only work outside the pair zeroes one local integer and returns it, and control "+
+			"reaches the pair once, so one invocation pays the pair's whole cost and never runs it again",
+		"neither slice changes length. The range ends at its entry length. The index starts "+
+			"at zero and increments by one only below the indexed slice's length, so it stops at "+
+			"that length, at most MaxInt, which is the termination argument for the pair",
+		"any indexed element access uses the guarded index. Fixed-width arithmetic on the "+
+			"accumulator cannot change either loop's control")
 }
 
 // indexedHeader checks the indexed loop's own header and returns the fresh index.
