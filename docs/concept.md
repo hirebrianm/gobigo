@@ -258,7 +258,9 @@ remains the accepted engineering baseline. The owner has accepted the incrementa
 direction of M35.1 to M35.4 recorded below, which the [demonstrated
 findings](#demonstrated-findings-at-340db10) motivate, M35.1 has landed under it
 and the owner has accepted it. [M35.2](#m352--reusable-callable-summaries-and-cost-composition)
-is underway on its first increment and is not accepted. The
+is underway on its two independently accepted increments `0b87c86` and `c4baacf`;
+the milestone itself is not accepted and stays underway pending the broader
+composition and the owner review. The
 [release decision](#release-decision) is separate. No candidate,
 date or version is assigned and the proposed benchmarks remain open.
 
@@ -266,8 +268,8 @@ The table lists completed outcomes and planned work in order. The
 [historical records](#historical-milestone-records) hold the goals, measurements
 and corrections behind each M10 to M35.1 row, and the
 [planned milestones](#planned-milestones) detail M35.2 to M40. M35.2 is underway
-and its remaining chains, its owner review and its pinned comparisons are still
-open. M35.3 and M35.4 follow, and
+on two accepted increments, its pinned comparisons are recorded in its progress
+notes, and its remaining chains and owner review are still open. M35.3 and M35.4 follow, and
 M36 depends on the M35.4 readiness decision. M37 to M40 stay conditional on the
 mandatory reassessment after M36 and owner approval. Approving the direction
 starts no work automatically and authorizes no candidate or release.
@@ -315,7 +317,7 @@ starts no work automatically and authorizes no candidate or release.
 | M34 | [Values, storage and copying](#m34--values-storage-and-copying): a direct transfer of an existing value states an established Θ(1) with constant additional and output storage, and the canonical slice clone earns a conditional Θ(1 + n) from its storage proof. | [M34](#m34--values-storage-and-copying) |
 | M35 | [Branches and control flow](#m35--branches-and-control-flow): a guard that skips an `n`-element scan states the declaration's best Θ(1) and worst Θ(1 + n) cases, with no pinned change. | [M35](#m35--branches-and-control-flow) |
 | M35.1 | [Semantic validity and declaration identity](#m351--semantic-validity-and-declaration-identity): ambiguous duplicate method evidence is refused consistently in both physical file orders, from one shared statement of semantic validity, with no pinned change. Accepted by the owner. | [M35.1](#m351--semantic-validity-and-declaration-identity) |
-| M35.2 | [Reusable callable summaries and cost composition](#m352--reusable-callable-summaries-and-cost-composition): compose proved callables through assignments, local variables and bounded call chains. Underway on its first increment. | — |
+| M35.2 | [Reusable callable summaries and cost composition](#m352--reusable-callable-summaries-and-cost-composition): compose proved callables through assignments, local variables and bounded call chains. Underway on its two independently accepted increments `0b87c86` and `c4baacf`. | — |
 | M35.3 | [Value relationships and materialization](#m353--value-relationships-and-materialization): lengths, capacities, offsets, provenance, aliasing, copying and logical storage along rooted access paths. | — |
 | M35.4 | [Architectural consolidation and validation](#m354--architectural-consolidation-and-validation): evaluate every foundation on unseen combinations, subtract superseded machinery and decide M36 readiness for the owner. | — |
 | M36 | [Loops, searches and traversals](#m36--loops-searches-and-traversals), composing the M35 foundations after the M35.4 readiness decision, followed by a mandatory reassessment before M37 to M40. | — |
@@ -460,7 +462,7 @@ joins without a compatibility review.
   and result evaluation, effects, assumptions and the termination argument across
   every composition step, and propagate residual assumptions and the derivation
   to the existing consumers of the bound.
-- [ ] Close the demonstrated M35 package gaps for each specified ordinary
+- [x] Close the demonstrated M35 package gaps for each specified ordinary
   combination. Direct `Sum(x)` stays linear through a local variable and
   through fixed-cost `Leaf(Sum(x))`, and a second wrapper of the scalar leaf
   and a wrapper of the proved `len` helper stay constant under clean package
@@ -472,7 +474,7 @@ joins without a compatibility review.
   wrapper and the conditional `Arg` wrapper of
   [M33](#m33--function-and-method-composition) — and equivalence for retired
   paths.
-- [ ] Refuse ambiguous or dynamic dispatch and cycles without a termination
+- [x] Refuse ambiguous or dynamic dispatch and cycles without a termination
   argument, while preserving proved recursion such as the halving rule and
   proved nested-loop bounds such as the equal-pair scan.
 - [ ] Retire a specialized forwarding path only after the composition is shown
@@ -483,9 +485,10 @@ Under the shared baseline, the M35 package controls and the M33 `Parsed` and
 `Arg` contrast behave as recorded, and every retired path is demonstrably
 equivalent on its own fixtures and near misses.
 
-**Progress at the first increment.** Underway, not accepted. One shared
-straight-line combination now states the cost of an assignment, a short
-declaration, a `var` declaration, a return and one fixed-width arithmetic step
+**Progress at the first increment (`0b87c86`).** Independently accepted; the
+milestone is not. One shared straight-line combination now states the cost of an
+assignment, a short declaration, a `var` declaration, a return and one
+fixed-width arithmetic step
 from the costs of the parts it evaluates, and a call of a proved scan helper or
 of a scalar leaf feeds it the bound its own rule or index already holds.
 Direct `Sum(x)`, `v := Sum(x); return v` and `return Leaf(Sum(x))` each state
@@ -514,37 +517,44 @@ a growing operand leaves the composed bound conditional on the predeclared name
 not being shadowed in another file, and directory settlement promotes a
 conditional constant only, so that bound stays conditional.
 
-No measurement, budget or validation behaviour changed in the first increment.
-
-**Progress at the second increment.** Underway, not accepted. The first reusable
-callable summary now exists: a free-function wrapper chain settles, by checker
-object and lazily, which declarations of the whole selection are wrappers whose
+**Progress at the second increment (`c4baacf`).** Independently accepted; the
+milestone is not. The first reusable callable summary now exists: a free-function
+wrapper chain settles, by checker object and lazily, which declarations of the
+whole selection are wrappers whose
 bound a caller may compose. A wrapper is a declaration the ordinary rules already
 bound whose straight-line body makes no call but one to a scalar leaf, a plain
 scan helper, another proved wrapper or the predeclared `len`, stores only in the
 parameters and locals it declares, reads no storage outside them and reaches its
-own end. A call reads the bound that declaration already states and adds a
-constant for the argument evaluation, the invocation and the fixed-width result,
-so `Top` over `Wrap` over `Twice` stays constant, a wrapper of the proved `len`
-helper stays constant under a clean active package and conditional where the
-shadow premise is unsettled, and a wrapper over a plain scan states the caller's
-own Θ(1 + n) in the length its own parameter held at entry. Those are the third
-and fourth of the four synthetic controls above; the first two held at the first
-increment.
+own end. A call reads the bound that declaration already states and adds the
+actual costs of all its arguments beside a constant for the invocation and the
+fixed-width result. `Top` over `Wrap` over `Twice` stays constant and the wrapper
+of the proved `len` helper stays constant under a clean active package and
+conditional where the shadow premise is unsettled; these are the third and fourth
+of the four synthetic controls above, and the first two held at the first
+increment. A wrapper over a plain scan is an additional control and states the
+caller's own Θ(1 + n) in the length its own parameter held at entry.
 
 The consolidation is internal. One shared constant-callee combination now states
 the cost of a scalar-leaf call and of a call of a wrapper of one constant bound,
 the invocation-form refusals are split out so both read them, and the reason names
-the callee's kind instead of restating the leaf's wording. The two stances differ
-in one place only: a leaf still requires an established unconditional constant
-from every argument, while a wrapper composes an argument the rules can cost but
-cannot bound unconditionally and keeps the precondition it carries, so a
-conditional `len` or map length rides up onto the call instead of refusing it. The
-whole-declaration verdict is memoized per analyzer, so the chain and the walk read
-one derivation of each declaration's bound. No specialized
-forwarding path was retired: the leaf, method, word-transform, table, seeded,
-two-pass, sum and repeated-scan proofs keep their own indexes, wording and
-evidence, and a wrapper's own declaration keeps publishing the bound it earned.
+the callee's kind instead of restating the leaf's wording. Both compose a
+supported growing argument at its actual cost, and they differ only once every
+argument cost is constant: a scalar leaf then requires each argument to be an
+established unconditional constant, while a wrapper composes a supported
+conditional argument and keeps the premises of both the argument and the callee,
+so a conditional `len` or map length rides up onto the call instead of being
+refused. The whole-declaration verdict is memoized per analyzer, so the chain and
+the walk read one derivation of each declaration's bound. The first two checklist items stay
+open on partial coverage: direct `Leaf(Size(xs))` remains unknown even with an
+established `Size` in a clean directory, because the scalar leaf checks its
+argument before the `len` settlement completes, while `W(Size(xs))` through a
+wrapper composes. No specialized forwarding path was retired, and retirement
+stays conditional: the distinct receiver, seeded, pass-count and return evidence
+are retained because the wrapper composition does not reproduce what those proofs
+carry, nothing was removed, and no equivalence is claimed. The leaf, method,
+word-transform, table, seeded, two-pass, sum and repeated-scan proofs keep their
+own indexes, wording and evidence, and a wrapper's own declaration keeps
+publishing the bound it earned.
 Nothing here re-derives a declaration proof the ordinary composition already
 gave.
 
@@ -554,11 +564,11 @@ by a termination argument, a call through an interface names no declaration to
 settle, a name the source declares twice answers to no wrapper, and a body that
 moves storage outside its declaration, returns before its last statement or may
 not reach its own end states no bound a caller may charge however constant the
-declaration looks. A growing
-wrapper maps its size only over an argument that denotes, by the checker's own
-object, an unchanged plain `[]int` parameter of the declaration holding the call,
-so a reslice, a derived slice, a package variable, a field, a rewritten parameter
-and a second size stay unknown. Logarithmic, nested, sequential and triangular
+declaration looks. A growing wrapper maps its size only over an argument that
+denotes, by the checker's own object, an unchanged plain `[]int` parameter of the
+declaration holding the call, so a reslice, a derived slice, a package variable,
+a field, a rewritten parameter and a second size stay unknown; there is no
+general receiver chaining. Logarithmic, nested, sequential and triangular
 growth is not carried across a call.
 
 One consumer expectation moved with the rule. The package-mode control in
@@ -567,9 +577,87 @@ unknown now states the composed bound, because a plain wrapper one hop further o
 is exactly what this rule composes; the reslice case beside it still decides
 nothing, and the envelope, selection and context-file assertions are unchanged.
 
-Still open for this milestone: the remaining chains of the checklist above, the
-two pinned-input results, the equivalence evidence for any retired path, the owner
-review, and the pinned comparisons.
+**Measurements across both increments.** Both comparisons ran
+`bash tools/measure/measure.sh` from a clean checkout under Go 1.27.4 on Darwin
+arm64, with the same `28de361` group 1 pin, group fingerprints and local-history
+caveat as [M35.1](#m351--semantic-validity-and-declaration-identity) records, over
+the ranges `709282a..c4baacf` against the accepted M35.1 revision and
+`e004d9b..c4baacf` against the accepted M10. Each command runs twice within each
+revision and the two runs agree byte for byte in stdout, stderr and exit status;
+the identical check JSON recorded below holds only against `709282a`, not against
+M10. Every per-group value in the [M35.1 counts
+table](#m351--semantic-validity-and-declaration-identity) is unchanged and the
+JSON reports are identical: 247 established, 133 conditional and 3,135 unknown
+of 3,515 declarations, 3 of them case-only; 4,870 bounded statements including
+conditionals over 25,734 four-space statement headers; 46 storage rows on 22
+declarations; and constant-budget verdicts of 245 within, 2 over and 3,268
+inconclusive — zero gross gains, losses or transitions in single declaration
+bounds, cases, statement headers, storage or budget. Explanation output differs
+in groups 1 and 3 only: more specific `isUnknownTime` argument refusals,
+initializer wording, and one group 3 movement where the `isReaderValueDelimiter(b)`
+expression at `jsonparser` v1.6.1 `reader_parser.go:576:6` moves from unknown to
+established Θ(1) while its enclosing branch statement stays unknown. Against M10,
+every movement is exactly as the [M35.1 record](#m351--semantic-validity-and-declaration-identity)
+states it in aggregate: +20 established and +20 conditional declarations, +646
+established and +625 conditional statement bounds, storage gains of 7 additional,
+7 output and 2 cumulative rows, 3 case-only results, 18 verdicts to within budget
+and 2 to over, with no evidence lost.
+
+**Controls.** All four synthetic controls hold, and the pinned `pflag` `Parsed`
+wrapper stays established Θ(1) with the `Arg` wrapper conditional, as M33
+recorded; halving `Depth` and the equal pairs stay proved. Shadow, mutation,
+cycle, rejected-peer and unsafe-access controls hold, deterministic `check` and
+`analyze`, violation precedence and byte-exact LF and CRLF annotate, refresh and
+strip round trips are verified.
+
+**Frozen corpus replay.** The 40 pairs frozen at `7b30583` keep their
+expectations, and the replay follows the [M35.1](#m351--semantic-validity-and-declaration-identity)
+procedure against `709282a`: each side's package check, package and file
+explanations and package analysis run twice, and both comparisons run twice per
+pair, deterministic in stdout, stderr and exit status.
+
+The analyzer change touches one pair's after source alone. Pair 15's Work side is
+unknown at `709282a` and a conditional linear bound at `c4baacf`, and bounded Work
+statement headers across the after sides move from 154 of 197 to 155 of 197. This
+is distinct from the within-pair movement below, which counts the two source sides
+of a pair against each other at one analyzer.
+
+Within a pair at `c4baacf`, pair 15's Work side moves from the established
+Θ(1 + n·(m + 1)) its before source still holds, with `n = len(rounds)` and
+`m = len(xs)`, to a conditional Θ(1 + n) on its after source, with `n = len(xs)`:
+one scan through a local, then multiplied by `len(rounds)`, the `len` shadow
+assumption remains, and the short declaration becomes an established linear bound.
+That is an equal-size reduction in the source assuming the arithmetic fits, and
+`compare` emits no explicit growth direction, so none is reported. The Work
+verdict moves from over budget to inconclusive on a linear bound; both comparisons
+exit 3 and `--protect-proven` still names the lost proof. The Work-only split is
+22 established, 3 conditional and 15 unknown before and 21, 3 and 16 after;
+bounded Work statement headers move from 152 of 190 before to 155 of 197 after.
+Storage evidence, the case-bearing sides of 5 before and 2 after, the four of five
+predicted losses and four of five predicted gains, the 2 of 8 budget proxies in
+each direction and both comparison variants' exits stay as the M35.1 replay
+records them. Gross before→after movement inside the Work measure is 8 established
+gains against 9 established losses and 2 conditional gains against 2 conditional
+losses, including pair 15's established-to-conditional move. No claim of source
+improvement follows from this replay.
+
+**Tool cost.** In the same separate timing series as
+[M35.1](#m351--semantic-validity-and-declaration-identity) — one warmup plus
+three timed runs on the group 3 targets, elapsed medians of the post-warmup runs
+and maximum RSS across all four runs from `/usr/bin/time -l` — `709282a..c4baacf`
+holds `check` at 60 to 60 ms with maximum RSS from 38.91 to 40.17 MiB and
+731,634 stdout bytes unchanged, and `explain` at 90 to 90 ms with maximum RSS
+from 37.80 to 36.70 MiB and stdout from 3,681,813 to 3,682,562 bytes. No trend
+is claimed.
+
+**Burden.** The range `709282a..c4baacf` adds 1,375 lines and removes 137
+non-test Go lines, plus 1,969 added and 166 removed Go test lines. The burden is
+substantial against the narrow pinned gain, and this record asserts no final
+signoff.
+
+Still open for this milestone: the remaining chains of the checklist and the
+broader composition they cover, the conditional retirement and its equivalence
+evidence, and the owner review.
 
 #### M35.3 — Value relationships and materialization
 
