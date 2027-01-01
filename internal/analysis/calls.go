@@ -18,7 +18,9 @@ import (
 // file boundary in either direction. None of the three chains proves anything here:
 // the signature gate is the only test that runs on this pass, and all three proofs
 // wait for the first call that needs one, by which time the broken-name index has
-// closed over the whole selection.
+// closed over the whole selection. The established constant callee route holds no
+// register of its own: it reads the wrapper chain's candidates, whose signature gate
+// admits every shape it can consider.
 func (a *analyzer) indexScalarLeaves(parsed *ast.File) {
 	for _, declaration := range parsed.Decls {
 		funcDecl, ok := declaration.(*ast.FuncDecl)
@@ -156,18 +158,20 @@ func scalarSignature(signature *types.Signature) bool {
 // Each argument must have an independently established cost, and a transform or
 // table call additionally refuses actuals that rest on a name the checker
 // rejected. A callee the index holds is a scalar leaf, or, when its whole
-// declaration is proved, an unsigned word transform or a constant-table read;
-// every other callee in the index gets an explicit reason.
+// declaration is proved, an unsigned word transform, a constant-table read, a
+// free-function wrapper or an established constant callee; every other callee in
+// the index gets an explicit reason.
 //
-// Every one of these callees holds a constant of its own, so all four share the one
-// composition below: the call is the invocation plus the straight-line sum of its
-// arguments, an argument whose cost grows with an input size makes the whole call grow
-// with that same size over an operation the shared sum holds to run to completion, and
-// one the rules can cost but not bound unconditionally rides up onto the call as a
-// precondition it carries. What each rule proved about the callee's own declaration is
-// the clause the call states and nothing the argument list decides, so a proved read
-// keeps the count and the assumptions of its own body while a proved transform keeps
-// its own width gate.
+// All five share the one composition below: the call is the invocation plus the
+// straight-line sum of its arguments. Four of them hold a constant of their own and
+// keep the call constant, while a wrapper's bound may itself grow with an input size,
+// which the sum carries through unchanged. Either way an argument whose cost grows
+// makes the whole call grow with that same size over an operation the shared sum holds
+// to run to completion, and one the rules can cost but not bound unconditionally rides
+// up onto the call as a precondition it carries. What each rule proved about the
+// callee's own declaration is the clause the call states and nothing the argument list
+// decides, so a proved read keeps the count and the assumptions of its own body while a
+// proved transform keeps its own width gate.
 func (a *analyzer) classifyLeafCall(ident *ast.Ident, call *ast.CallExpr) (classification, bool) {
 	callee, _ := a.evidence.object(ident).(*types.Func)
 	leaf, declared := a.scalarLeaves[callee]
@@ -183,11 +187,17 @@ func (a *analyzer) classifyLeafCall(ident *ast.Ident, call *ast.CallExpr) (class
 		table = a.tables.proved(callee)
 		transform = a.transforms.proved(callee)
 		if !table.ok && !transform {
-			// The wrapper chain is the last thing a held callee is asked, because it
-			// reads the bound the ordinary rules proved for the whole declaration and
-			// the two chains above state tighter facts about their own declarations.
+			// The wrapper route is asked first of the two declaration-bound routes,
+			// because it reads the bound the ordinary rules proved for the whole
+			// declaration and the two chains above state tighter facts about their own
+			// declarations. The constant callee route is the last thing a held callee
+			// is asked: it reads the one whole-declaration verdict the ordinary rules
+			// memoized for a guarded declaration and states a cost only.
 			if summary, admitted := a.wrappers.summary(callee); admitted {
 				return a.wrapperCall(callee, summary, call), true
+			}
+			if bound, settled, _, admitted := a.constantCallee(callee); admitted {
+				return a.constantCalleeCall(name, callee, call, bound, settled), true
 			}
 			return a.notAScalarLeafCallee(name), true
 		}
@@ -285,6 +295,32 @@ func (a *analyzer) unsoundCallForm(call *ast.CallExpr) (classification, bool) {
 			"is not classified"), true
 	}
 	return classification{}, false
+}
+
+// handedCallForm states the invocation refusals the two declaration-bound routes share
+// and, when the call stands, what each argument of it costs handed over, in source
+// order.
+//
+// Both refusals are questions about the call and no callee, so both routes read them
+// before either reads an argument: the growing wrapper route reads the actual that
+// stands in the wrapper's size parameter, which is an index this gate sizes. An
+// unsupported argument is not refused here — it refuses the shared sum below.
+//
+// The second result is the refusal and counts only while the third is false.
+func (a *analyzer) handedCallForm(name string, callee *types.Func, call *ast.CallExpr) (
+	[]classification, classification, bool,
+) {
+	if refused, ok := a.unsoundCallForm(call); ok {
+		return nil, refused, false
+	}
+	if refused, ok := a.malformedCallForm(name, callee.Signature().Params().Len(), call); ok {
+		return nil, refused, false
+	}
+	arguments := make([]classification, 0, len(call.Args))
+	for _, argument := range call.Args {
+		arguments = append(arguments, a.handedArgument(argument))
+	}
+	return arguments, classification{}, true
 }
 
 // classifyCallArguments classifies every argument of one call, in source order,

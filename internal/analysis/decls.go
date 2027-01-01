@@ -169,12 +169,13 @@ func (a *analyzer) parentOf(n ast.Node) *syntax.Node {
 // and a recursive call may have a known cost only in its enclosing
 // declaration.
 //
-// The verdict is memoized per declaration, so the wrapper chain reads the bound a
-// declaration's own record states whether it settles the candidate before or after
-// the walk reaches it, and no declaration runs the lifts twice. A proof that is
-// running is never re-entered: the only route back to a declaration is the wrapper
-// chain, which refuses a candidate whose proof is already in flight, so a re-entry
-// reads no half-written entry.
+// The verdict is memoized per declaration, so the wrapper chain and the constant
+// callee route read the bound a declaration's own record states whether they settle
+// the candidate before or after the walk reaches it, and no declaration runs the
+// lifts twice. A proof that is running is never re-entered: the wrapper chain refuses
+// a candidate whose proof is already in flight, and the constant callee route admits
+// no body that holds a call of another declaration of its own, so neither reads a
+// half-written entry.
 func (a *analyzer) declarationClass(funcDecl *ast.FuncDecl) classification {
 	if cached, ok := a.declarations[funcDecl]; ok {
 		return cached

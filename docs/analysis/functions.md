@@ -193,6 +193,66 @@ wrapper.go
     output space: Θ(1) per invocation
 ```
 
+### One call, one established constant callee
+
+**A direct call of a guarded same-package free function carries the bound that
+declaration already states.** Save this example as `call.go`.
+
+```go
+package demo
+
+// Total subtracts the guarded value of x from three.
+func Total(x int) int {
+    return 3 - Choose(x)
+}
+
+// Choose doubles a non-negative scalar and refuses a negative one.
+func Choose(x int) int {
+    if x < 0 {
+        return 0
+    }
+    return x * 2
+}
+```
+
+`Choose` opens with a guard, which is the shape the guard rule proves a bound for, its
+parameters are named and of fixed-width scalar or underlying string type the source
+declares soundly, its one result is an
+unnamed fixed-width scalar, and the ordinary rules already proved that whole declaration
+as an unconditional Θ(1) with real evidence. The call reads that one bound: the
+invocation, the evaluation of the arguments and the fixed-width result each add a
+constant.
+
+The route reads exactly one hop and proves nothing new about the callee's body. A callee
+is admitted only when the calls its body holds are ones the ordinary rules already cost —
+a scalar leaf, a constant-table read, the predeclared `len` or `cap`, or a fixed-width
+scalar conversion — so no call chains through it and a cycle states no first callee to
+settle. Every argument is charged once where the call evaluates it, so a literal or a
+saved value keeps the constant the call always had and an argument whose own cost grows
+with an input size makes the whole call grow with that same size.
+
+The call states a cost only. No record of it promises a completion, an absence of
+mutation or an effect. A guarded callee whose own body may not run to completion — a
+division its guard does not exclude, say — keeps the constant cost the source performs
+before that division, while a growing composition beside it stays unknown, because work
+after the call then rests on an invocation that may not finish. A guarded callee whose
+body stores into storage the declaration does not own — package storage, say — earns no
+bound of its own under the guard rule, so its call stays unknown too; that refusal is
+the guard rule's, not this route's.
+
+Where the callee's own bound is conditional the route reads no bound and the caller keeps
+the unknown it always had: a guarded string helper reading `len` in one isolated file
+states its Θ(1) conditionally, and only an intact active directory settles that premise
+for every reader.
+
+This excerpt comes from `gobigo analyze call.go`.
+
+```text
+call.go
+  func Total, line 4: Θ(1)
+  func Choose, line 9: Θ(1)
+```
+
 ### One call, one method leaf
 
 **A direct call to a scalar value-receiver method leaf carries its cost.** Save this example as `call.go`.

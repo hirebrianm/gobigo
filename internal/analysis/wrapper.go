@@ -353,23 +353,14 @@ func (a *analyzer) wrapperCall(callee *types.Func, summary *wrapperSummary,
 	call *ast.CallExpr,
 ) classification {
 	name := callee.Name()
-	if refused, ok := a.unsoundCallForm(call); ok {
-		return refused
-	}
-	// The invocation form is a question about the call and no callee, so both routes
-	// read it before either reads an argument: the growing route reads the actual that
-	// stands in the wrapper's size parameter, which is an index this gate sizes.
-	if refused, ok := a.malformedCallForm(name, callee.Signature().Params().Len(), call); ok {
+	arguments, refused, ok := a.handedCallForm(name, callee, call)
+	if !ok {
 		return refused
 	}
 	if summary.formal == nil {
 		// A wrapper takes what its own parameters take, so the width requirement of
-		// the scalar rules is not this rule's: each argument is cost by classifying
-		// it, and an unsupported one refuses the sum below rather than the call here.
-		arguments := make([]classification, 0, len(call.Args))
-		for _, argument := range call.Args {
-			arguments = append(arguments, a.wrapperArgument(argument))
-		}
+		// the scalar rules is not this rule's: each argument is cost by handing it
+		// over, and an unsupported one refuses the sum below rather than the call here.
 		return a.provedConstantCalleeCall(name, functionObject, call, arguments,
 			[]string{wrapperDeclarationClause}, calleeCallReason(wrapperKind, name), summary.bound.assumptions)
 	}
@@ -377,7 +368,7 @@ func (a *analyzer) wrapperCall(callee *types.Func, summary *wrapperSummary,
 	// argument is a slice descriptor and not one of the fixed-width scalars the shared
 	// argument gate reads. Which actual stands for that parameter, and what it denotes,
 	// are the growing rule's own questions, and wrapperScanCall asks them below.
-	return a.wrapperScanCall(name, callee, summary, call)
+	return a.wrapperScanCall(name, callee, summary, arguments, call)
 }
 
 // wrapperScanCall states the cost of one call of a wrapper whose own work grows in one
@@ -398,7 +389,7 @@ func (a *analyzer) wrapperCall(callee *types.Func, summary *wrapperSummary,
 // parts, which keeps a single size, gathers the preconditions of every part and refuses
 // the whole over an operation that may not run to completion.
 func (a *analyzer) wrapperScanCall(name string, callee *types.Func, summary *wrapperSummary,
-	call *ast.CallExpr,
+	arguments []classification, call *ast.CallExpr,
 ) classification {
 	sized := call.Args[summary.formalPosition]
 	caller, parameter, field, ok := a.enclosingScanParameter(call, sized)
@@ -407,14 +398,9 @@ func (a *analyzer) wrapperScanCall(name string, callee *types.Func, summary *wra
 		return unknown(wrapperScanRefusal(name))
 	}
 	dimension := scanDimension(parameter)
-	arguments := make([]classification, 0, len(call.Args))
-	for position, argument := range call.Args {
-		if position == summary.formalPosition {
-			arguments = append(arguments, wrapperSize(summary, dimension))
-			continue
-		}
-		arguments = append(arguments, a.wrapperArgument(argument))
-	}
+	// The shared pass already charged every actual once, so the one that stands in the
+	// size parameter is replaced by the size it denotes and the rest keep their charge.
+	arguments[summary.formalPosition] = wrapperSize(summary, dimension)
 	sum, cause, ok := a.combineStraightLine(call, arguments)
 	if !ok {
 		return unsupported(calleeCallRefusal(name, arguments), cause)
@@ -457,8 +443,9 @@ func wrapperSize(summary *wrapperSummary, dimension Dimension) classification {
 	return linear(nil, dimension, reason)
 }
 
-// wrapperArgument states the per-execution cost of one argument of a call of a wrapper,
-// which is what every argument but the one carrying the wrapper's own size is charged.
+// handedArgument states the per-execution cost of one argument a call rule hands over.
+// The wrapper rule reads it for every argument but the one carrying the wrapper's own
+// size, and the constant callee rule reads it for every argument it charges.
 //
 // A scalar argument is cost by the ordinary expression rules, and that is what carries
 // the growth of an argument whose own cost grows with an input size. An argument the
@@ -466,7 +453,7 @@ func wrapperSize(summary *wrapperSummary, dimension Dimension) classification {
 // handed over by, and only when the checker holds it as one variable or constant of a
 // type that copies as a single descriptor; every other shape keeps the refusal the
 // expression rules state, because what it costs is a claim about the type.
-func (a *analyzer) wrapperArgument(argument ast.Expr) classification {
+func (a *analyzer) handedArgument(argument ast.Expr) classification {
 	class := a.classifyExpr(argument)
 	if !class.supported() && a.handsOverOneDescriptor(argument) {
 		return constant([]string{descriptorCopyClause}, "handing one fixed-size value or descriptor over by value")

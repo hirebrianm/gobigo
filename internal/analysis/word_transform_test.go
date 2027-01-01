@@ -127,8 +127,8 @@ func TestWordTransformCallCostsEachCallSeparately(t *testing.T) {
 // fixtures store into their own parameter, so the shape qualifies and the refusal can
 // only be the chain reaching a declaration it is already proving. A store that leaves
 // the declaration's own parameter, a shift count the source does not state as a
-// constant, a conversion, a signed parameter, a branch, a local type declaration, a
-// fresh local and a method each fail one gate of their own.
+// constant, a conversion, a signed parameter, a local type declaration, a fresh local
+// and a method each fail one gate of their own.
 func TestWordTransformCallRefusesAnUnprovedCallee(t *testing.T) {
 	for _, test := range []struct {
 		name string
@@ -174,12 +174,10 @@ func TestWordTransformCallRefusesAnUnprovedCallee(t *testing.T) {
 				"func Use(x int32) int32 { return Fold(x) }"),
 			call: "Fold(x)",
 		},
-		{
-			name: "a branch",
-			src: decl("func Fold(x uint32) uint32 { if x == 0 {\n\t\treturn 0\n\t}\n\treturn x }",
-				"func Use(x uint32) uint32 { return Fold(x) }"),
-			call: "Fold(x)",
-		},
+		// A guarded Fold is no longer a refusal: the established constant callee route
+		// charges a call of a guarded declaration whose bound the ordinary rules proved,
+		// and TestConstantCalleeChargesGuardedCalleeControls holds this source as the
+		// positive control it now is.
 		{
 			// A local type declaration executes no work either, but the rule states its
 			// bound for local constants alone, so the shape does not qualify.

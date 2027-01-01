@@ -123,9 +123,10 @@ func (a *analyzer) completes(operation ast.Node) bool {
 // here bounds, an index which may fall outside the storage it reads, a dereference
 // that panics on a nil pointer — spelled or not, since `p.N` dereferences `p` without
 // writing it and the checker's own selection says so — or a call of a declaration the
-// table chain proved to be a constant-table read. Every selector on a path is read
-// this way, so a field two hops away refuses on the hop through the pointer, while the
-// same field of a value refuses nothing.
+// table chain proved to be a constant-table read, or of an established constant callee
+// whose own body refuses this premise. Every selector on a path is read this way, so a
+// field two hops away refuses on the hop through the pointer, while the same field of a
+// value refuses nothing.
 //
 // A compound assignment keeps the accumulating tokens and no other. The premise is
 // conservative on purpose: a literal divisor and a shift by a literal count are refused
@@ -145,7 +146,7 @@ func (a *analyzer) haltedBy(node ast.Node) bool {
 	case *ast.IndexExpr, *ast.IndexListExpr, *ast.StarExpr:
 		return true
 	case *ast.CallExpr:
-		return a.tableReadCallHalts(typed)
+		return a.tableReadCallHalts(typed) || a.constantCalleeCallHalts(typed)
 	case *ast.SelectorExpr:
 		selection := a.evidence.selections[typed]
 		return selection != nil && selection.Indirect()

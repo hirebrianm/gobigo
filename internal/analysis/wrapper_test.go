@@ -780,13 +780,10 @@ func TestWrapperCallRefusesHiddenWork(t *testing.T) {
 			declarations: "func Walk(p *[]int) int { return Sum(*p) }\n" +
 				"func Use(p *[]int) int { return Walk(p) }",
 		},
-		{
-			name:   "the body branches",
-			callee: "Use",
-			reason: "not a scalar leaf",
-			declarations: "func Guard(x int) int { if x > 0 { return Twice(x) }; return 0 }\n" +
-				"func Use(x int) int { return Guard(x) }",
-		},
+		// A branching body is no longer a refusal of the caller: the established constant
+		// callee route charges a call of a guarded declaration whose bound the ordinary
+		// rules proved, and TestConstantCalleeChargesGuardedCalleeControls holds this
+		// source as the positive control it now is.
 		{
 			name:   "the body starts a goroutine",
 			callee: "Use",

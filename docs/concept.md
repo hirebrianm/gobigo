@@ -1229,6 +1229,23 @@ names the mechanism, and the specialized math proofs stay. Analysis stays
 deterministic, local and offline, every assumption stays explicit and an honest
 unknown stays available.
 
+**In progress; no completion claim.** The goal is one direct hop from a caller to
+an already-established Θ(1) same-package free function through one ordinary typed
+route — no name- or shape-specific recognizer, no second evaluator, typed existing
+evidence only. The increment now in the tree is the constant-callee route: it
+reuses the wrapper chain's own candidates, admits a guarded declaration whose body
+holds no call but one the ordinary rules already cost, and states a cost only —
+never a completion, an absence of mutation or an effect. Completion and local
+stores are kept beside that cost, read conservatively over the callee's own body,
+and a growing composition refuses a callee whose body may not run to completion.
+An intact `--package` directory settles the two pinned callers (`payloadOK` over
+`noEdgeWhitespace` with a string actual, and the `math/bits` `LeadingZeros`
+wrapper over `Len`) to a whole established Θ(1); a plain file does not, because
+the callee's own bound stays conditional there; a third unrelated guarded helper
+states no assumption at all and establishes even in isolation. Stating completion
+and effects beside the cost for a later loop consumer, the second consumer, the
+retirement candidates and the owner review remain open.
+
 - [ ] Charge a call through one ordinary typed mechanism, so a caller states the
   bound its own body earns from the callee's existing proof instead of a new rule
   per shape, and charge the evaluation of every actual once, including an actual
