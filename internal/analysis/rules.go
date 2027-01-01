@@ -1079,7 +1079,7 @@ func (a *analyzer) classifyCall(call *ast.CallExpr) classification {
 	// A proved scan helper is not a scalar leaf, so this is read before the leaf
 	// rule refuses the callee: the call composes the helper's proved traversal into
 	// the caller's own size wherever the expression holds it.
-	if class, ok := a.classifyScanHelperCall(ident, call); ok {
+	if class, ok := a.classifyScanHelperCall(call); ok {
 		return class
 	}
 	if class, ok := a.classifyLeafCall(ident, call); ok {

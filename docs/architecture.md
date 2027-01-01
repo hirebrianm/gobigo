@@ -408,6 +408,17 @@ through the combination, so an argument that grows makes the call grow with it.
 Either way the traversal is charged once at the call that performs it, and a
 later read of the local holding the result stays constant.
 
+One derivation settles that call. The plain whole-body forward, the repeated
+scan's addend and this composition read one premise: a helper the scan helper
+index proves, called over a plain `[]int` parameter of the caller's own free
+declaration that nothing in the body rewrites. That premise settles the spelling
+too — a proved helper named `len` still forwards by the checker's object identity
+and publishes the established linear bound at declaration, return and call —
+while only the ordinary call dispatch reads the built-in first, so a shadowed
+local, `k := len(n)`, stays unknown. Beyond the premise each route adds the shape
+its own body needs: the repeated scan's fixed count, zeroed accumulator and
+returned local, the composition's single dimension.
+
 The combination keeps one dimension: parts growing in two different input sizes
 state no bound, and neither does a body holding a loop, which stays the loop
 rules' decision. It also refuses a growing claim over an operation that may not

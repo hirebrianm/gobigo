@@ -648,6 +648,62 @@ func TestForwardedScanNeedsValidCaller(t *testing.T) {
 	}
 }
 
+// TestForwardedScanSharesOneDerivation pins the one derivation both routes read. The
+// whole-body rule and the composition settle a direct call of a proved helper the same
+// way, so a plain forward and the same helper reached through an argument state one
+// bound for that call, in whichever size holds it.
+//
+// Reasoning: twice is proved over two traversals of one parameter, so Top forwards n
+// to it and its declaration, its return and its call all state that call's Θ(1 + m).
+// Wider adds a fixed-width value to Top's result, and New hands x through twice and
+// Wider, so both are straight lines over proved calls that add to one size each. The
+// index is settled before any rule reads it, so both physical orders of the four
+// declarations state the same bounds inside one file.
+func TestForwardedScanSharesOneDerivation(t *testing.T) {
+	const forwarder = `func Top(n []int) int { return twice(n) }`
+	const wider = "func Wider(k int, n []int) int { return k + Top(n) }"
+	const caller = "func New(x []int) int { return Wider(twice(x), x) }"
+	for _, order := range []string{
+		scanTwice + "\n" + forwarder + "\n" + wider + "\n" + caller,
+		caller + "\n" + wider + "\n" + forwarder + "\n" + scanTwice,
+	} {
+		src := "package demo\n" + order + "\n"
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped {
+			t.Fatalf("invalid fixture: %v", report.TypeErrors)
+		}
+		for name, want := range map[string]string{
+			"Top": "Θ(1 + m)/established", "Wider": "Θ(1 + m)/established", "New": "Θ(1 + n)/established",
+		} {
+			if got := declarationOf(t, report, name); describeBound(got) != want {
+				t.Errorf("%s is %s, want %s\n  reason: %s", name, describeBound(got), want, got.Reason)
+			}
+		}
+		// The plain forward's return and call state that one call in the caller's own
+		// size, and the argument inside Wider's call states the same call in New's.
+		returned := onlyResultAt(t, report, src, "return twice(n)", analysis.TargetStatement, "")
+		called := onlyResultAt(t, report, src, "twice(n)", analysis.TargetExpression, "")
+		argument := onlyResultAt(t, report, src, "twice(x)", analysis.TargetExpression, "")
+		for _, record := range []struct {
+			label  string
+			result analysis.Result
+			bound  string
+		}{
+			{"return", returned, "Θ(1 + m)/established"},
+			{"call", called, "Θ(1 + m)/established"},
+			{"argument", argument, "Θ(1 + n)/established"},
+		} {
+			if got := describeBound(record.result); got != record.bound {
+				t.Errorf("the %s is %s, want %s\n  reason: %s",
+					record.label, got, record.bound, record.result.Reason)
+			}
+			if !containsEvidence(record.result.Time.Evidence, "completes two full traversals") {
+				t.Errorf("the %s lacks the helper's pass count: %v", record.label, record.result.Time.Evidence)
+			}
+		}
+	}
+}
+
 // The scan loop composition: a bare range over one of the caller's slice parameters,
 // one proved scan of the other added into a zeroed local per iteration, and that local
 // returned. The declaration and the loop carry the product of the two sizes; the call

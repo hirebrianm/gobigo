@@ -229,35 +229,52 @@ func provedScanTraversal(class classification, parameter *types.Var) bool {
 	return bound.Expression == linearExpression(dimension.Symbol)
 }
 
-// classifyScanHelperCall composes one direct call of a proved scan helper into the
-// cost of the expression that holds it, wherever the call sits.
+// scanHelperForward settles one direct call of a proved scan helper as a forward of
+// one of the caller's own parameters, and reports the helper, that parameter and the
+// complete traversals the helper proved over it.
 //
-// This is the composition's read of the same index the forwarded-scan rule above
-// reads, and it holds that rule to the same gates: the helper was indexed with the
-// signature func([]int) int, so its one parameter is the storage the argument has to
-// match by identity and by type; the argument has to denote, by the checker's own
-// object, a plain []int parameter of the free declaration that lexically holds the
-// call; that declaration has to pass the shared semantic premise; and nothing in it
-// may rewrite that parameter, so the length the bound states is the length the call
-// sees. A method, a generic, a closure, a reslice, a different slice and a self-call
-// each refuse, and the call keeps the ordinary unknown.
+// This is the one derivation of that question. The composition, the whole-body
+// forwarded-scan rule and the repeated scan's addend all read it here, so those routes
+// never state two bounds for one call. The helper was indexed with the signature
+// func([]int) int, so its one parameter is the storage the argument has to match by
+// identity and by type; the argument has to denote, by the checker's own object, a
+// plain []int parameter of the free declaration that lexically holds the call; that
+// declaration has to pass the shared semantic premise; and nothing in it may rewrite
+// that parameter, so the length the bound states is the length the call sees. A
+// method, a generic, a closure, a reslice, a different slice and a self-call each
+// refuse.
 //
-// The bound is the same one the specialized rule states, in the caller's own size, so
-// the two routes never disagree about what a call to this helper costs.
-func (a *analyzer) classifyScanHelperCall(ident *ast.Ident, call *ast.CallExpr) (classification, bool) {
+// The rules that read their parameter off the shape of their own body — the sum, the
+// scan loop and the guard — name it themselves and read scanHelperCall instead.
+func (a *analyzer) scanHelperForward(call *ast.CallExpr) (*types.Func, *types.Var, int, bool) {
 	if len(call.Args) != 1 {
-		return classification{}, false
+		return nil, nil, 0, false
+	}
+	ident, ok := call.Fun.(*ast.Ident)
+	if !ok {
+		return nil, nil, 0, false
 	}
 	callee, ok := a.evidence.object(ident).(*types.Func)
 	if !ok {
-		return classification{}, false
+		return nil, nil, 0, false
 	}
 	caller, parameter, field, ok := a.enclosingScanParameter(call, call.Args[0])
 	if !ok || caller == callee {
-		return classification{}, false
+		return nil, nil, 0, false
 	}
 	passes := a.scanHelperTraversals(callee, call, parameter)
 	if passes == 0 || !a.plainIntSlice(field.Type) {
+		return nil, nil, 0, false
+	}
+	return callee, parameter, passes, true
+}
+
+// classifyScanHelperCall composes one direct call of a proved scan helper into the
+// cost of the expression that holds it, wherever the call sits, in the caller's own
+// size.
+func (a *analyzer) classifyScanHelperCall(call *ast.CallExpr) (classification, bool) {
+	callee, parameter, passes, ok := a.scanHelperForward(call)
+	if !ok {
 		return classification{}, false
 	}
 	return a.forwardedScanClass(callee.Name(), scanDimension(parameter), passes), true
@@ -388,20 +405,23 @@ func (a *analyzer) composeForwardedScan(declaration *ast.FuncDecl) (classificati
 		if !ok {
 			return classification{}, false
 		}
-		callee, parameter, passes, ok := a.forwardedScanCall(declaration, call)
-		if !ok {
-			// The seeded shape carries its own gates on both sides and its own arity,
-			// so it is tried only where the one-parameter rule has refused this call.
-			if class, ok := a.composeSeededScanForward(declaration, closing, call); ok {
+		// Only the one shape the index reads publishes a forward, so the call takes the
+		// composition's own derivation and the declaration, the return and the call
+		// state that one bound in the caller's size.
+		if _, _, shaped := a.scanDeclaration(declaration); shaped {
+			if class, ok := a.classifyScanHelperCall(call); ok {
+				// The walk visits the return and call after the declaration.
+				a.statements[closing] = class
+				a.expressions[call] = class
 				return class, true
 			}
-			return classification{}, false
 		}
-		class := a.forwardedScanClass(callee.Name(), scanDimension(parameter), passes)
-		// The walk visits the return and call after the declaration.
-		a.statements[closing] = class
-		a.expressions[call] = class
-		return class, true
+		// The seeded shape carries its own gates on both sides and its own arity,
+		// so it is tried only where the one-parameter rule has refused this call.
+		if class, ok := a.composeSeededScanForward(declaration, closing, call); ok {
+			return class, true
+		}
+		return classification{}, false
 	}
 	return a.composeRepeatedScan(declaration)
 }
@@ -576,23 +596,6 @@ func (a *analyzer) seededScanClass(name string, seed ast.Expr, dimension Dimensi
 	return linear(evidence, dimension, reason)
 }
 
-// forwardedScanCall checks one direct call that hands the declaration's own
-// slice parameter, unchanged, to a proved helper of the same signature, and
-// reports how many complete traversals that helper proved.
-func (a *analyzer) forwardedScanCall(declaration *ast.FuncDecl,
-	call *ast.CallExpr,
-) (*types.Func, *types.Var, int, bool) {
-	caller, parameter, ok := a.scanDeclaration(declaration)
-	if !ok {
-		return nil, nil, 0, false
-	}
-	callee, passes, ok := a.scanHelperCall(declaration, call, parameter)
-	if !ok || caller == callee {
-		return nil, nil, 0, false
-	}
-	return callee, parameter, passes, true
-}
-
 // scanHelperCall checks one direct call to a proved scan helper whose one
 // argument denotes the given parameter of the caller, unchanged, and reports the
 // helper and how many complete traversals it proved.
@@ -735,7 +738,12 @@ func (a *analyzer) composeRepeatedScan(declaration *ast.FuncDecl) (classificatio
 	if !ok {
 		return classification{}, false
 	}
-	callee, parameter, passes, ok := a.forwardedScanCall(declaration, addend.call)
+	// The declaration has to carry the one shape the index reads, and the call takes
+	// the composition's own derivation, so only the repetition is new here.
+	if _, _, ok := a.scanDeclaration(declaration); !ok {
+		return classification{}, false
+	}
+	callee, parameter, passes, ok := a.scanHelperForward(addend.call)
 	if !ok {
 		return classification{}, false
 	}
