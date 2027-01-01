@@ -284,13 +284,17 @@ range traversal pair from the M35.1 to M35.3 foundations, checked it against the
 existing independent sequential and pure nested pass controls, with no new
 storage or counts, closed its engineering review at `1156162`, and completed its
 mandatory reassessment before M37; the owner review is pending and the milestone
-carries no owner acceptance, integration, readiness or release claim. M37 is
-next, scoped as the bounded feasibility investigation the [M36
-reassessment](#m36--loops-searches-and-traversals) records. The
+carries no owner acceptance, integration, readiness or release claim. The
+[2027-01-01 reconciliation](#post-m36-reconciliation-of-2027-01-01) records what
+the pinned population holds after M36 and proposes a revised order for the work
+that follows, which charges a call's actual evaluation and states completion and
+effects first in M37 and brings a limited internal change-detection trial in M38
+next. That proposal awaits owner review and starts no work. The
 [release decision](#release-decision) is separate. No candidate,
 date or version is assigned and the proposed benchmarks remain open.
 
-The table lists completed outcomes and planned work in order. The
+The table lists completed outcomes and planned work in order, and the planned
+rows follow the priority the reconciliation proposes. The
 [historical records](#historical-milestone-records) hold the goals, measurements
 and corrections behind each M10 to M35.1 row, and the
 [planned milestones](#planned-milestones) detail M35.2 to M40. M35.2's
@@ -299,8 +303,9 @@ comparisons recorded in its record and the owner review pending. M35.3's
 independent engineering review is closed at `e9e2610`, with its pinned
 comparisons recorded in its record and the owner review pending. M35.4's
 readiness decision for M36 is recorded positive in its record, M36 is complete
-with its mandatory reassessment recorded there, M37 to M39 stay pending and M40
-is separately authorized only in future.
+with its mandatory reassessment recorded there, M37 to M39 stay pending under the
+revised order the reconciliation proposes and M40 is separately authorized only
+in future.
 Approving the direction starts no work automatically and authorizes no candidate
 or release.
 
@@ -351,10 +356,13 @@ or release.
 | M35.3 | [Value relationships and materialization](#m353--value-relationships-and-materialization): grounded logical copy counts in complete rooted operand paths, derived the canonical clone's logical storage from one materialization proof and extended the conditional Θ(1 + n) M34 already derived for its canonical clone to `byte` and `string` elements and a final store. Engineering review closed at `e9e2610`; owner review pending. | [M35.3](#m353--value-relationships-and-materialization) |
 | M35.4 | [Architectural consolidation and validation](#m354--architectural-consolidation-and-validation): evaluated every foundation on unseen combinations, retired the superseded operand, family and materialization machinery, weighed the burden against a narrow whole-declaration gain and recorded a positive M36 readiness decision for the owner. Accepted independently under the separate owner authority that authorized this evaluation; owner review pending. | [M35.4](#m354--architectural-consolidation-and-validation) |
 | M36 | [Loops, searches and traversals](#m36--loops-searches-and-traversals): a new mixed indexed and range traversal pair composing the M35 foundations, stated as Θ(1 + n·(m + 1)) over the declaration and outer loop with Θ(1 + m) inner work per outer entry, checked against the existing independent sequential Θ(1 + n + m) and pure nested Θ(1 + n·(m + 1)) pass controls, with no new storage or counts, and the mandatory reassessment is complete. Engineering review closed at `1156162`; owner review pending. | [M36](#m36--loops-searches-and-traversals) |
-| M37 | [Package evidence and common operations](#m37--package-evidence-and-common-operations), pending a scoped feasibility investigation of package-mode `len` settlement after the M36 reassessment. | — |
-| M38 | [Complexity change detection](#m38--complexity-change-detection) from the M32 outcomes. | — |
-| M39 | [Explanations and optimization guidance](#m39--explanations-and-optimization-guidance) with defensible alternatives. | — |
-| M40 | [Independent validation and release readiness](#m40--independent-validation-and-release-readiness) on fresh unseen inputs. | — |
+| M37 | [Callable costs, normal completion and effects](#m37--callable-costs-normal-completion-and-effects), revised to charge a call's actual evaluation once through one ordinary typed mechanism and to state completion and effects beside the cost, proving whole callers by reusing an existing established constant bound on a same-package free function at one direct hop. | — |
+| M38 | [Complexity change detection](#m38--complexity-change-detection) as a limited internal trial over the 40 frozen pairs, scoring the tight growth of the same work and changing no public contract. Immediately after M37. | — |
+| M38.1 | [Composable paths and cases](#m381--composable-paths-and-cases), stating attainable front-hit and exhaustion families for the `jsonparser` `tokenEnd` and `nextTokenConfig` paths. After the M38 trial. | — |
+| M38.2 | [Value identity and multidimensional costs](#m382--value-identity-and-multidimensional-costs), composing two independent scans without double charging and invalidating facts on writes and aliases. After M38.1. | — |
+| M38.3 | [Narrow package evidence and `len` settlement](#m383--narrow-package-evidence-and-len-settlement), the former M37 scope, taken only where a proof needs it and it may be pulled forward. | — |
+| M39 | [Explanations and optimization guidance](#m39--explanations-and-optimization-guidance) with defensible alternatives, delivered with each increment. | — |
+| M40 | [Independent validation and release readiness](#m40--independent-validation-and-release-readiness) on fresh unseen inputs, and it needs separate owner authorization. | — |
 
 The [analysis topics](analysis.md#the-supported-rules) group the supported patterns,
 among them [search](analysis/search.md), [guarded returns](analysis/branches.md) and
@@ -475,6 +483,35 @@ of about 10% established, about 15% established or conditional, at most about
 population, not readings of it. They are separate from the proposed reference
 points and the Go test coverage in the [release decision](#release-decision),
 and meeting or missing any figure here changes no verdict.
+
+The planned sections after M36 follow the priority the
+[2027-01-01 reconciliation](#post-m36-reconciliation-of-2027-01-01) proposes and
+await owner review, and none of them has started. Every future task below stays
+unchecked. M37 comes first, then the limited M38 trial, then the M38.1 paths and
+the M38.2 values, then the M38.3 narrow settlement, which is taken only where a
+proof needs it and may be pulled forward. Each increment delivers a useful
+explanation beside its evidence, so the M39 obligations are worked throughout
+rather than saved for the end and a reassessment checkpoint stands before M40.
+M40 stays last and needs separate owner authorization.
+
+Acceptance for each future increment extends the
+[milestone review procedure](#selecting-the-next-scope). Compare against the
+previously accepted revision and the audited M10 tool at `e004d9b`, verify the
+group 1 to 3 fingerprints against the recorded values and repeat stdout, stderr
+and exit status, attribute every withdrawal by identity, including those a fix
+caused, and report growth found by project separately from constant movement,
+conditional results and cases. Count a partial statement or call gain apart from
+a newly bounded whole caller, and weigh maintenance and usefulness beside both.
+Keep the modeled execution and storage costs of analyzed code separate from the
+analyzer's own elapsed time, memory and output. Never weaken a proof to reach a
+target. Read every increment against the three jobs in [section 1](#1-mission).
+For Understand, ask whether the evidence answers how this code scales and what
+makes it expensive. For Improve, ask whether an offered alternative rests on a
+defensible case with its trade-offs. For Protect, ask whether the comparison
+answers whether the change made it worse without overstating a new violation or
+a lost proof. An explanation a developer cannot use, a claim the evidence cannot
+support or a comparison that misleads all fail the product test however sound
+the proof is.
 
 #### M35.2 — Reusable callable summaries and cost composition
 
@@ -1129,42 +1166,238 @@ such as the equal-pair example. M40 needs separate owner authorization.
 The reserved inputs stay untouched. Engineering review closed at `1156162`.
 Owner review, integration and release decisions remain open.
 
-#### M37 — Package evidence and common operations
+#### Post-M36 reconciliation of 2027-01-01
 
-- [ ] Subject to the M36 reassessment and using the M32 evidence, investigate
-  extending what package mode settles today. Only the intact active non-test set
-  for the build context, under the existing safeguards, can settle supported
-  shadowing premises, and it claims nothing about files outside that set.
-  Settlement replaces every supported shadow assumption it resolves, and every
-  other assumption stays. A supported conditional Θ(1) becomes established only
-  when no assumption of any kind remains, and it stays conditional as long as
-  even one assumption remains. Investigate a resolvable `len` in
-  the triangular equal-pair scan as a candidate, since its time rule is
-  conditional today. Ordinary nested slice ranges need no `len`.
-- [ ] Keep a result conditional or unknown wherever shadowing remains, the
-  checked set is incomplete or not the ordered set the loader returned, a type
-  gap refuses settlement, or a runtime premise such as allocation success
-  stands. An independent proof stays valid even when settlement is refused
-  elsewhere. Prioritize recurring common operations and build no broad import
-  machinery.
+This record separates what the pinned population holds today from the proposed
+revision of the plan that follows M36. It adds no measurement, claims no gain,
+changes no recorded figure and starts no work. The owner review is pending.
+
+**Stock.** Groups 1 to 3 hold 3,515 named declarations, each reading one single
+time bound. At M32 they held 246 established and 132 conditional, 378 in total.
+At M36 they hold 251 established and 134 conditional, 385 in total, a measured
+net of +7 since M32, with 3,130 unknown. Of the 251 established bounds, 249 are
+constant and two grow, the group 1 `foldHash` and `hashLine`. Groups 2 and 3
+hold 476 and 1,345 declarations, 1,821 together, and no established growing
+bound among them, since all 67 and 118 established declarations there sit inside
+the constant budget. One group 3 conditional grows, the TOML `Key.add` method.
+The group fingerprints match the M32 record. No historical digest confirms the
+M10 equality of the groups 2 and 3 inputs, so the driver assumes that equality.
+
+**Correcting the case-only reading.** M36 measured no incremental case movement
+against M35.4, so the case-only figure is not a movement reading. The M36
+record's phrase `including 3 case-only` understates the total, because three is
+the net addition since the audited M10, not the stock and not the movement
+against the predecessor. The current stock holds four case-only declarations
+within the 3,130 unknown singles, `bytes.containsRune`, whose established cases
+date to M10, and the three trims `bytes.trimRightByte`, `strings.trimLeftByte`
+and `strings.trimRightByte`, to which M28 added conditional pairs. The
+denominator stays 3,515.
+
+**Where the unknowns sit.** 2,298 of the 3,130 unknown declarations hold more
+than one innermost unsupported site, where an innermost site is a reported
+statement or expression with no unsupported descendant of those kinds and nested
+closures are skipped. Screens over nested opportunities find 375 callers that
+link some failed call to an established or conditional declaration and 77 that
+require every failed call to be so mapped, and 29 of those 77 hold just one
+innermost site, which is a call. These counts are not additive.
+
+The last two screens are disposable and distinct from the filters above. The
+first reads 28 sites in 25 callers, screened for reuse of established constant
+free-function callees. The second includes that set and adds direct pointer
+method callees, reaching 108 sites in 83 callers. The counts overlap. Neither
+screen demonstrates safe dispatch or production gains.
+
+**Priorities then and now.** The former M37 package-first priority moves to
+M38.3 as a dependency. Recurring common operations stay a priority through M37
+as reuse of an established constant callee proof rather than as new recognition.
+M38 keeps all six categories internal to the trial and keeps the wider public
+rollout deferred. M39 keeps explanation and advice, delivered with each
+increment. M40 keeps both unseen sets and the unchanged release gate.
+The revised order, with its acceptance examples, near misses, retirement gates
+and stop conditions, is in the planned sections that follow.
+
+#### M37 — Callable costs, normal completion and effects
+
+Revised by the [reconciliation](#post-m36-reconciliation-of-2027-01-01). A bound
+states work every invocation pays for, so this milestone charges what a call
+actually evaluates and keeps that charge separate from completion and from
+effects. It reuses an established constant bound on a same-package free function
+reached at one direct hop, through the existing typed callable mechanism, its
+declaration cache and its validity and cycle safeguards, adding no recognition
+engine. The [architecture](architecture.md#callable-costs-completion-and-effects)
+names the mechanism, and the specialized math proofs stay. Analysis stays
+deterministic, local and offline, every assumption stays explicit and an honest
+unknown stays available.
+
+- [ ] Charge a call through one ordinary typed mechanism, so a caller states the
+  bound its own body earns from the callee's existing proof instead of a new rule
+  per shape, and charge the evaluation of every actual once, including an actual
+  whose cost grows.
+- [ ] State normal completion and effects beside the cost, and infer neither a
+  return, an absence of mutation nor reachability from cost.
+- [ ] Prove a whole caller declaration by reusing an existing established
+  constant bound on a same-package free function at one direct hop, with
+  `payloadOK` over `noEdgeWhitespace` and the `math/bits`
+  `LeadingZeros` wrapper, whose body subtracts `Len(x)` from the fixed `UintSize`
+  word size, as the acceptance examples, both whole established Θ(1) through the
+  same mechanism, plus a fresh guarded helper reached through a literal or a
+  reordered expression as a third.
+- [ ] Hold the controls for a safe sibling declaration, callbacks, cycles,
+  aliases, shadowing, invalid and duplicate declarations, both physical file
+  orders and a healthy neighbour that keeps its own result.
+- [ ] Prove a second consumer before broadening any dispatch, a loop that proves
+  its own progress, and require a safe loop consumer beside a trapping or
+  mutating helper before that expansion.
+- [ ] Simplify or retire only through the candidates the
+  [architecture](architecture.md#callable-costs-completion-and-effects) names,
+  each on the equivalence evidence the
+  [replacement process](development.md#retire-and-consolidate) requires.
+
+A trapping actual, or a `Traps(0)` call over a body that computes `20/x`, may
+prevent a later scan from being charged. Constant cost before a panic does not
+establish a normal return, and it does not justify charging that scan. A
+conservative refusal stays available.
+
+Stop and reassess if either real caller needs bespoke recognition or rests on a
+premise the evidence cannot support, and report that to the owner rather than
+adding a shape for one function.
 
 #### M38 — Complexity change detection
 
-- [ ] Detect demonstrated growth changes without per-function budgets. A bound
-  rising from linear to quadratic in the same input quantity matters even
-  though both bounds exceed the constant budget, because the verdict stays over
-  budget on both sides and gives no signal. The current `compare` reports
-  growth-class and constant-verdict changes and does not rank growth formulas.
-  Change detection must establish the worsening inside those limits.
-- [ ] Test all six M32 outcomes. Justify each match from structured evidence for
-  the declaration, input quantity, assumption and execution case, because
-  spelling and display alone cannot establish correspondence. Keep uncertain
-  evidence inconclusive and report a lost proof as incomplete coverage, never
-  as a demonstrated slowdown.
-- [ ] Change no public contract including `gobigo.check/v1`, exit codes or
-  `--protect-proven` unless the owner explicitly approves.
+Revised into a limited internal trial that runs immediately after M37. A bound
+rising from linear to quadratic in the same input quantity matters even though
+both bounds exceed the constant budget, because the verdict stays over budget on
+both sides and gives no signal. The current `compare` reports growth-class and
+constant-verdict changes and does not rank growth formulas, and the trial aims
+to establish the worsening inside those limits.
+
+- [ ] Score the tight growth of the same work over the same inputs, in the same
+  units, under the same typed dimension roles, domains, assumptions and cases,
+  and never score display text, names or verdicts.
+- [ ] Score all 40 frozen pairs with one fixed analyzer, taking no label and no
+  rationale as an input, and report all six M32 categories with misses and false
+  claims counted separately in each direction. Justify each match from structured
+  evidence for the declaration, the input quantity, the assumption and the
+  execution case, keep uncertain evidence inconclusive and report a lost proof as
+  incomplete coverage, never as a demonstrated slowdown.
+- [ ] Check the four budget crossings the M32 record reports, pairs 01 and 02
+  within to over and pairs 10 and 13 over to within, two per direction, against
+  the zero explicit growth directions on these pairs.
+- [ ] Require a fresh same-work example independent of pair 14 that changes
+  growth while the verdict stays unchanged, such as counting n² ordered
+  positions by nested traversal of one slice against adding n per outer visit,
+  over the same nonnegative size n with arithmetic that fits, where the trial
+  must prove the quadratic form against the linear form with both proved over
+  budget, before claiming more.
+- [ ] Keep the abstentions honest. Pair 27 changes the charged input, pair 29
+  adds a dimension, pair 30 changes units and pair 37 swaps dimension roles, with
+  opposite dominance at the empty boundaries. Require abstention on those
+  unsupported matches. Pair 21 retention and pair 24 unknown on both sides are
+  current observations. Pair 14 gains a new violation although its expectation
+  is a reduction. Pair 15 states a reduction
+  only over an explicit equal-length domain, under the built-in `len` and
+  arithmetic premises, so the unrestricted claim abstains, and no direction
+  comes from display text or a budget verdict.
+- [ ] Separate evidence loss and evidence gain, inconclusive results, budget
+  events and operational failures from the direction result.
+- [ ] Add no per-function budget and change no public contract including
+  `gobigo.check/v1`, the report schema, exit codes or `--protect-proven`, unless
+  the owner explicitly approves.
+
+The trial starts from 0 of 8 explicit increases and 0 of 8 explicit reductions on
+these pairs. Stop and reassess, and defer the wider rollout, if the trial cannot
+score a fresh same-work growth change with the verdict unchanged.
+
+#### M38.1 — Composable paths and cases
+
+After the M38 trial. This extends the M36 traversal work to the two pinned
+`jsonparser` paths that stay unknown, composing the existing foundations instead
+of special-casing either function.
+
+- [ ] State attainable front-hit and exhaustion families for `tokenEnd`, which
+  hits a space from the front, skips repeated letters and returns the built-in
+  `len` on exhaustion, and for `nextTokenConfig`, which ignores its `Config`,
+  hits a letter and exhausts over spaces to `-1`, giving a tight Θ(1) best and
+  Θ(1 + n) worst in bytes over n for each named scan on reachable return or
+  continue paths with witnesses at growing lengths, and leaving the single
+  unknown even when both cases are proved.
+- [ ] Cover an empty input, a first element, a last element and no hit, plus
+  contradictory guards, which state no cases, and mutation, panic and callbacks
+  as near misses.
+- [ ] Keep every M36 control, including the sequential, nested and mixed
+  traversals, the empty, overflow and progress cases and the frozen corpus
+  controls, and retire only through the equivalence-gated candidates the
+  [architecture](architecture.md#callable-costs-completion-and-effects) names.
+
+Stop and reassess if a family needs a bespoke recognition of one delimiter set or
+one result value to hold.
+
+#### M38.2 — Value identity and multidimensional costs
+
+After M38.1. This composes value identity with the multidimensional costs the
+M36 traversals already state.
+
+- [ ] State the same Θ(1 + n + m) with n the length of `a` and m the length of
+  `b` for all four forms, a direct `Scan(a) + Scan(b)`, the same scans saved to
+  locals and then added, that sum plus one, and a nested scalar
+  `Leaf(Scan(a)) + Scan(b)` over a fixed completed `Leaf` that performs no
+  second scan, charging each completed scan once and no more.
+- [ ] Keep the two input sizes independent unless a stated relationship links
+  them.
+- [ ] Invalidate the facts that rested on an old value when a write or an alias
+  reaches it, so a competing write through a pointer method withdraws the
+  dependent chain while the healthy neighbour keeps its proof.
+- [ ] Retain the M36 sequential, nested and mixed, empty, overflow and progress
+  controls and the frozen controls, and retire only through the
+  equivalence-gated candidates the [architecture](architecture.md#callable-costs-completion-and-effects)
+  names.
+
+Stop and reassess if two sizes cannot stay independent or a write cannot
+invalidate the facts that depend on it, and report the limit as unknown.
+
+#### M38.3 — Narrow package evidence and `len` settlement
+
+Follows the M38.2 values by default, but is taken only where a proof needs it,
+and may be pulled forward so a dependent proof is never blocked by the order.
+This is the former M37 scope, demoted because the reassessment above attaches
+no forecast of gain to it. A disposable narrow trial strengthened only the after
+sides of pairs 15 and 36 from conditional to established, and it demonstrated no
+direction. It requires both sides to be checked. A broader disposable variant
+must stay out of production. Its reports failed round trips on the after side of
+pair 09, the before side of pair 12, both sides of pair 33 and the before side
+of pair 34. Both comparison modes exited `1` for those four pairs, not on one
+side alone. The before side of pair 34 also lost its derivation and advice.
+These were experimental failures only, and no production failure occurred.
+Recheck pairs 15 and 36 together with pairs 09, 12, 33 and 34 across the
+consumers listed below before widening this scope.
+
+- [ ] Extend only what package mode settles today, and only where a dependent
+  increment needs it. Only the intact active non-test set for the build context,
+  under the existing safeguards, can settle supported shadowing premises, and it
+  claims nothing about files outside that set.
+- [ ] Preserve the existing safeguards and residual assumptions. Settlement
+  replaces every supported shadow assumption it resolves and every other
+  assumption stays. A supported conditional Θ(1) becomes established only when no
+  assumption of any kind remains. A result stays conditional or unknown
+  wherever shadowing remains, the checked set is incomplete or is not the ordered
+  set the loader returned, a type gap refuses settlement, or a runtime premise
+  such as allocation success stands.
+- [ ] Keep an independent proof valid even when settlement is refused elsewhere,
+  and keep the tool's deterministic local offline default and its health.
+- [ ] Require every named consumer to agree and to round trip before widening,
+  including interval search and triangular counts, guidance, evidence, budgets,
+  JSON decoding, both comparison modes and annotations where they apply.
+- [ ] Build no broad import machinery and claim no baseline failure from these
+  results.
+
+A resolvable `len` in the triangular equal-pair scan stays the candidate to
+examine first inside this scope, since its time rule is conditional today, while
+ordinary nested slice ranges need no `len`.
 
 #### M39 — Explanations and optimization guidance
+
+Delivered with each increment rather than saved for the end, and its obligations
+are unchanged.
 
 - [ ] Explain the dominant cost or the unresolved dependency, then offer one
   defensible alternative only when a concrete case justifies it. In the
@@ -1179,8 +1412,16 @@ Owner review, integration and release decisions remain open.
 - [ ] Preserve order, mutation, ownership, aliases, effects, input
   characteristics and Go semantics, reuse that example, withhold unsupported
   advice and rewrite no source automatically.
+- [ ] Before M40, run the reassessment checkpoint. Review the architecture and
+  reuse, the duplication retired and remaining, the real-world reach by project,
+  the practical relevance, the code, test and maintenance burden, and the
+  analyzer's own runtime, peak memory and output. Stop and refer to the owner if
+  the benefit is narrow or the cost disproportionate.
 
 #### M40 — Independent validation and release readiness
+
+Last, independent of the increments above, and it needs separate owner
+authorization before any work.
 
 - [ ] Audit the exact revision under review. Run the fresh unseen evaluation on
   both reserved sets, the extra unseen pairs held from M32 and the fresh

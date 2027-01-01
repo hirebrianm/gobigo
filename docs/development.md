@@ -272,6 +272,18 @@ it claims. Which of these apply follows from the rule's stated scope.
   that still invalidates the proof.
 - Probe the directly related cases of a shared bad assumption, reusing the
   existing fixtures and helpers, and keep coverage proportionate.
+- Ask what a cost claim implies beyond cost. A constant operation that may trap
+  establishes no completion, and no inferred return, absence of mutation or
+  reachability follows from a bound alone.
+- Ask whether a composed bound charges the same traversal, the same actual or the
+  same value twice, and whether a second consumer reads the same fact without a
+  further charge.
+- Ask which premises are required, which are discharged and which stay residual,
+  and whether a residual premise reaches every consumer of the bound.
+- Ask whether a comparison rests on the work or on its presentation. Names,
+  display text and budget verdicts establish nothing about growth, so require the
+  same inputs, units, dimension roles, domains, assumptions and cases first, and
+  abstain where they differ.
 
 ### Retire and consolidate
 

@@ -470,6 +470,55 @@ actual for formal dimensions is carried only where a wrapper's size is the lengt
 of one such parameter, and then only through the actual that stands in that
 parameter's own position.
 
+### Callable costs, completion and effects
+
+This part is proposed and awaits owner review. The
+[reconciliation](concept.md#post-m36-reconciliation-of-2027-01-01) holds the
+order it belongs to and the pinned evidence behind it.
+
+Today a proved callable is charged through several routes, and each keeps its own
+eligibility check. The wrapper chain the preceding section describes, the
+composition path and the range and traversal proofs gate their own calls in
+`wrapper.go`, `composition.go` and `ranges.go`. Cost, completion and effects are
+not separate records. The statement that a body reaches its own end and the
+statement that an operation may panic both live inside one eligibility gate, so a
+caller reads a refusal and not a fact.
+
+The proposal charges the evaluation of every actual once through one ordinary
+typed mechanism, including an actual whose cost grows, and states normal
+completion and effects beside the cost. A trap in an actual, or a callee whose
+body divides by zero, can prevent a later scan, so cost establishes no
+completion, no absence of mutation and no reachability. The shared paths track a
+reachable exit and the effects a call holds, so a bound never states a completion
+or an absence of effects it has not established. Typed value identities retain
+independent terms and invalidate stale ones, so each completed scan keeps its own
+term and a write or an alias withdraws the facts that rested on the old value.
+Structured comparison distinguishes correspondence from verdicts, so shared
+evidence is matched on the declaration, the input quantity, the assumption and the
+execution case and not on display text or a budget verdict. The mechanism reuses
+the typed declaration cache, the shared statement of semantic validity and the
+chain's own cycle safeguards, and it shares evidence with the loop rules, so
+composition keeps reading loop results from them and a body that holds a loop
+stays their decision. It adds no second evaluator, no rewrite of the existing
+rules, no broad imports and no speculative framework, and the specialized math
+proofs and the existing protections stay where their termination and case
+premises differ.
+
+Every proof states the premises it requires, which of them the evidence has
+discharged and which stay residual, and a residual premise rides onto the bound
+and onto each consumer of it. Discharged facts are shared across the proofs that
+already exist and across unrelated shapes that satisfy the same premise, so one
+settlement serves several callers instead of being re-derived per shape.
+
+The eligibility and guard checks the scalar leaf, the wrapper chain and the scan
+proofs repeat, and the `composeScanSum` special handling that sums a scan's
+addends, are candidates to simplify or retire. The `composeScanSum` special
+handling retires only after all controls hold, and each candidate retires only on
+the equivalence evidence the [replacement process](development.md#retire-and-consolidate)
+requires, over its own fixtures, its near misses and at least one previously
+unseen combination. Analysis stays deterministic, local and offline with explicit
+assumptions and honest unknowns, and every public contract stands.
+
 ### Value relationships and materialization
 
 The direction makes lengths, capacities, offsets, provenance and rooted access
