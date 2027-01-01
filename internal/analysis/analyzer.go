@@ -28,6 +28,10 @@ type analyzer struct {
 	// expressions memoizes the classification of each expression, for the same
 	// reason.
 	expressions map[ast.Expr]classification
+	// declarations memoizes the whole-declaration verdict of each function this
+	// analyzer's rules classify, so the wrapper chain and the walk over the tree read
+	// one verdict per declaration however many rules ask for it.
+	declarations map[*ast.FuncDecl]classification
 	// scalarLeaves maps each function or method declared with a body to its
 	// eligibility for direct calls: free functions by the leaf rule, methods by
 	// the value-receiver method leaf rule. Missing keys have no known body.
@@ -50,6 +54,15 @@ type analyzer struct {
 	// so a proof reads its own declaration's syntax and diagnostics whichever file
 	// asks for it.
 	transforms *wordChain
+	// wrappers settles, by checker object, which free functions of the analyzed scope
+	// are wrappers a caller may compose: declarations whose straight-line body makes no
+	// call but one to a scalar leaf, a plain scan helper, another such wrapper or the
+	// predeclared len, keeps its own storage and reaches its own end, and whose whole
+	// declaration the ordinary rules already bound. One chain is shared by the whole
+	// selection, and each candidate keeps the analyzer of the file that declares it,
+	// so a proof reads its own declaration's syntax and diagnostics whichever file
+	// asks for it. The proof is lazy, so it runs after every helper index is built.
+	wrappers *wrapperChain
 	// tables settles, by checker object, which free functions of the analyzed scope
 	// are constant-table reads: fixed-width scalar helpers whose whole body reads
 	// elements of constants the source fixes as string tables and holds no call
@@ -200,7 +213,7 @@ func analyze(file syntax.File, usage *FileUsage) (Report, error) {
 	}
 
 	a := newAnalyzer(file, collectEvidence(parsed, fset), map[*types.Func]bool{}, map[methodSlot]methodEntry{},
-		map[*types.Func]scanHelper{}, map[*types.Const]bool{}, newWordChain(), newTableChain())
+		map[*types.Func]scanHelper{}, map[*types.Const]bool{}, newWordChain(), newTableChain(), newWrapperChain())
 	indexBrokenTypes(fset, parsed, a.evidence, a.problems)
 	// Close the broken-name index over the declarations that read a faulty one
 	// before any leaf, method or scan helper is indexed, so every proof below reads
@@ -240,19 +253,21 @@ func validatedTree(file syntax.File) (*ast.File, error) {
 // Keep syntax nodes, diagnostics and classifications local to each analyzer.
 func newAnalyzer(file syntax.File, ev evidence, scalarLeaves map[*types.Func]bool,
 	methods map[methodSlot]methodEntry, scanHelpers map[*types.Func]scanHelper,
-	literalSeeds map[*types.Const]bool, transforms *wordChain, tables *tableChain,
+	literalSeeds map[*types.Const]bool, transforms *wordChain, tables *tableChain, wrappers *wrapperChain,
 ) *analyzer {
 	a := &analyzer{
 		evidence:     ev,
 		nodes:        make(map[ast.Node]*syntax.Node, len(file.Nodes)),
 		statements:   map[ast.Stmt]classification{},
 		expressions:  map[ast.Expr]classification{},
+		declarations: map[*ast.FuncDecl]classification{},
 		scalarLeaves: scalarLeaves,
 		methods:      methods,
 		scanHelpers:  scanHelpers,
 		literalSeeds: literalSeeds,
 		transforms:   transforms,
 		tables:       tables,
+		wrappers:     wrappers,
 		cumulative:   map[ast.Node]*Cumulative{},
 		rewritten:    map[*ast.FuncDecl]map[*types.Var]bool{},
 		completion:   map[ast.Node]bool{},

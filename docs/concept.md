@@ -514,11 +514,62 @@ a growing operand leaves the composed bound conditional on the predeclared name
 not being shadowed in another file, and directory settlement promotes a
 conditional constant only, so that bound stays conditional.
 
+No measurement, budget or validation behaviour changed in the first increment.
+
+**Progress at the second increment.** Underway, not accepted. The first reusable
+callable summary now exists: a free-function wrapper chain settles, by checker
+object and lazily, which declarations of the whole selection are wrappers whose
+bound a caller may compose. A wrapper is a declaration the ordinary rules already
+bound whose straight-line body makes no call but one to a scalar leaf, a plain
+scan helper, another proved wrapper or the predeclared `len`, stores only in the
+parameters and locals it declares, reads no storage outside them and reaches its
+own end. A call reads the bound that declaration already states and adds a
+constant for the argument evaluation, the invocation and the fixed-width result,
+so `Top` over `Wrap` over `Twice` stays constant, a wrapper of the proved `len`
+helper stays constant under a clean active package and conditional where the
+shadow premise is unsettled, and a wrapper over a plain scan states the caller's
+own Θ(1 + n) in the length its own parameter held at entry. Those are the third
+and fourth of the four synthetic controls above; the first two held at the first
+increment.
+
+The consolidation is internal. One shared constant-callee combination now states
+the cost of a scalar-leaf call and of a call of a wrapper of one constant bound,
+the invocation-form refusals are split out so both read them, and the reason names
+the callee's kind instead of restating the leaf's wording. The two stances differ
+in one place only: a leaf still requires an established unconditional constant
+from every argument, while a wrapper composes an argument the rules can cost but
+cannot bound unconditionally and keeps the precondition it carries, so a
+conditional `len` or map length rides up onto the call instead of refusing it. The
+whole-declaration verdict is memoized per analyzer, so the chain and the walk read
+one derivation of each declaration's bound. No specialized
+forwarding path was retired: the leaf, method, word-transform, table, seeded,
+two-pass, sum and repeated-scan proofs keep their own indexes, wording and
+evidence, and a wrapper's own declaration keeps publishing the bound it earned.
+Nothing here re-derives a declaration proof the ordinary composition already
+gave.
+
+The gates are the rule's limits and hold for a constant bound exactly as for a
+growing one. A cycle is refused by the chain's own in-progress record rather than
+by a termination argument, a call through an interface names no declaration to
+settle, a name the source declares twice answers to no wrapper, and a body that
+moves storage outside its declaration, returns before its last statement or may
+not reach its own end states no bound a caller may charge however constant the
+declaration looks. A growing
+wrapper maps its size only over an argument that denotes, by the checker's own
+object, an unchanged plain `[]int` parameter of the declaration holding the call,
+so a reslice, a derived slice, a package variable, a field, a rewritten parameter
+and a second size stay unknown. Logarithmic, nested, sequential and triangular
+growth is not carried across a call.
+
+One consumer expectation moved with the rule. The package-mode control in
+`cmd/gobigo` that asserted a declaration one hop past a forwarded-scan proof stays
+unknown now states the composed bound, because a plain wrapper one hop further out
+is exactly what this rule composes; the reslice case beside it still decides
+nothing, and the envelope, selection and context-file assertions are unchanged.
+
 Still open for this milestone: the remaining chains of the checklist above, the
-wrapper of the proved `len` helper, the four synthetic results above and the two
-pinned-input results, the equivalence evidence for any retired path, the owner
-review, and the pinned comparisons. No measurement, budget or validation
-behaviour changed in this increment.
+two pinned-input results, the equivalence evidence for any retired path, the owner
+review, and the pinned comparisons.
 
 #### M35.3 — Value relationships and materialization
 

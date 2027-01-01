@@ -50,12 +50,15 @@ unknown.
 
 A leaf can combine scalar comparisons with `&&`, `||` and `!`. For example,
 `return r < 32 || (r >= 127 && r <= 159)` qualifies for a rune parameter.
-GoBigO checks both sides even when one may be skipped. A call, an index,
-a dereference, division, a remainder, a shift or a read of mutable global
-storage on either side prevents the caller from inheriting the bound.
+GoBigO checks both sides even when one may be skipped. An index, a dereference,
+a division, a remainder, a shift or a read of mutable global storage on either
+side keeps the declaration outside the leaf rule, so the caller inherits nothing
+from it. A call is no longer such an operand: one the wrapper rule below composes
+leaves the caller its bound.
 
-A third function calling `Next` would still see an unknown call cost because
-`Next` calls another function. With [package analysis](../cli.md#package-analysis), moving `Twice` into
+A function whose own body calls another function is no leaf either, so a third
+function calling `Next` composes its bound only through the wrapper rule below. With
+[package analysis](../cli.md#package-analysis), moving `Twice` into
 an active sibling file preserves the call bound. Only `Twice` meets the storage rule.
 Run `gobigo explain call.go` for the evidence.
 This excerpt comes from `gobigo analyze call.go`.
@@ -64,6 +67,98 @@ This excerpt comes from `gobigo analyze call.go`.
 call.go
   func Next, line 4: Θ(1)
   func Twice, line 9: Θ(1)
+    additional space: Θ(1) per invocation
+    output space: Θ(1) per invocation
+```
+
+### One call, one wrapper
+
+**A direct call to a free-function wrapper carries the bound its own declaration
+states.** Save this example as `wrapper.go`.
+
+```go
+package demo
+
+// Total adds one to the doubled value of x.
+func Total(x int) int {
+    return Double(x) + 1
+}
+
+// Double is a wrapper over a scalar leaf.
+func Double(x int) int {
+    return Twice(x)
+}
+
+// Twice doubles a scalar.
+func Twice(x int) int {
+    return x + x
+}
+```
+
+`Double` is a wrapper. Its body holds no branch, loop, label, goroutine or deferred
+call and no function literal, it stores only in the parameters and locals it declares,
+it reaches its own end, and the only call it makes is one to a scalar leaf. The ordinary
+rules already bound that whole declaration, so the call reads that bound: the invocation,
+the evaluation of the arguments and the fixed-width result each add a constant, and a
+growing argument carries its own growth. A second wrapper over `Double` composes the same
+bound, and a chain of wrappers terminates because a declaration whose proof is already
+running is refused rather than entered again.
+
+The rule speaks for the callers only. `Double` keeps the bound its own declaration earned
+and publishes the record it always did, and nothing here states storage, resolution or
+dispatch. A call through an interface names no declaration, so it is refused rather than
+reasoned about.
+
+The call evaluates every argument, so an argument the rules can cost but cannot bound
+unconditionally is composed like any other and the call keeps the precondition that
+argument carries. A call of a wrapper over a `len` helper is therefore conditional on
+the predeclared name not being shadowed wherever the analysis cannot show otherwise,
+and established under a clean active package. A precondition nothing can settle — a map's
+entry count, say — keeps the call conditional however clean the directory is, and an
+argument the rules cannot cost at all refuses the call instead of riding up onto it.
+
+A wrapper whose own work grows states the caller's own size, and only when the argument
+denotes, by the checker's own object, an unchanged plain `[]int` parameter of the
+declaration that holds the call. `Span` below hands `values` to `Count`, which forwards
+the scan helper of [Returning the result of a slice
+scan](#returning-the-result-of-a-slice-scan), and all three state **Θ(1 + n)** in their
+own parameter:
+
+```go
+package demo
+
+// Count hands its slice to a scan helper.
+func Count(values []int) int {
+    return sum(values)
+}
+
+// Span forwards Count one hop further out.
+func Span(xs []int) int {
+    return Count(xs)
+}
+
+func sum(items []int) int {
+    total := 0
+    for _, v := range items {
+        total += v
+    }
+    return total
+}
+```
+
+A reslice, a derived slice, a package variable, a field, a rewritten parameter, a second
+size and a body that moves storage outside its declaration each state a different length
+or an effect the bound says nothing about, so the call stays unknown. So does a body that
+may not reach its own end or returns before its last statement, however constant the
+declaration's own bound looks: a caller reads a bound as work every invocation pays for.
+
+This excerpt comes from `gobigo analyze wrapper.go`.
+
+```text
+wrapper.go
+  func Total, line 4: Θ(1)
+  func Double, line 9: Θ(1)
+  func Twice, line 14: Θ(1)
     additional space: Θ(1) per invocation
     output space: Θ(1) per invocation
 ```

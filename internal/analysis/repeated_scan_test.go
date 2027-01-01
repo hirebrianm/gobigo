@@ -466,10 +466,11 @@ type box struct{}
 	// statement the accumulation is offered to and not any other part of the fixture.
 	//
 	// earned marks the fixtures whose loop statement hands the caller's own slice over
-	// unchanged to a proved helper. The repeated scan still admits nothing, so the
-	// declaration and the loop keep the ordinary unknown, but the statement inside the
-	// loop is a real straight-line operation and states the linear cost it performs.
-	// Each of those asserts that bound instead of an absence of one.
+	// unchanged to a proved helper, or to a wrapper the wrapper rule admits over one.
+	// The repeated scan still admits nothing, so the declaration and the loop keep the
+	// ordinary unknown, but the statement inside the loop is a real straight-line
+	// operation and states the linear cost it performs. Each of those asserts that
+	// bound instead of an absence of one.
 	for _, tc := range []struct {
 		from, to, body, call string
 		earned               bool
@@ -485,7 +486,7 @@ type box struct{}
 		{"sum(xs)", "sum(xs[:])", "total += sum(xs[:])", "sum(xs[:])", false},
 		{"sum(xs)", "sum(shared)", "total += sum(shared)", "sum(shared)", false},
 		{"func SumMany", "func (b box) SumMany", "total += sum(xs)", "sum(xs)", false},
-		{"sum(xs)", "wrap(xs)", "total += wrap(xs)", "wrap(xs)", false},
+		{"sum(xs)", "wrap(xs)", "total += wrap(xs)", "wrap(xs)", true},
 		{"sum(xs)", "cond(xs)", "total += cond(xs)", "cond(xs)", false},
 		{"sum(xs)", "SumMany(xs)", "total += SumMany(xs)", "SumMany(xs)", false},
 		// The written-out sum keeps the same gates: an assignment with no addition,
@@ -495,7 +496,7 @@ type box struct{}
 		{"total += sum(xs)", "i = i + sum(xs)", "i = i + sum(xs)", "sum(xs)", true},
 		{"total += sum(xs)", "total = sum(xs) + sum(shared)", "total = sum(xs) + sum(shared)", "sum(shared)", false},
 		{"total += sum(xs)", "total = total + sum(xs) + 1", "total = total + sum(xs) + 1", "sum(xs)", true},
-		{"total += sum(xs)", "total = total + wrap(xs)", "total = total + wrap(xs)", "wrap(xs)", false},
+		{"total += sum(xs)", "total = total + wrap(xs)", "total = total + wrap(xs)", "wrap(xs)", true},
 	} {
 		src := "package demo\n" + repeatedScanSum + helpers + strings.Replace(repeatedCaller("8"), tc.from, tc.to, 1)
 		report, _ := analyzeSource(t, src)

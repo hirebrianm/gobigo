@@ -57,7 +57,7 @@ func (a *analyzer) recordFunction(decl ast.Node) {
 		}
 		// A whole-declaration proof may carry its own storage record; otherwise
 		// prove storage separately even when the time bound is unknown.
-		classified := a.classifyDeclaration(node)
+		classified := a.declarationClass(node)
 		if classified.space == nil {
 			classified.space = a.spaceFacts(node)
 		}
@@ -168,6 +168,22 @@ func (a *analyzer) parentOf(n ast.Node) *syntax.Node {
 // Try whole-body proofs first. A loop can contribute growing work,
 // and a recursive call may have a known cost only in its enclosing
 // declaration.
+//
+// The verdict is memoized per declaration, so the wrapper chain reads the bound a
+// declaration's own record states whether it settles the candidate before or after
+// the walk reaches it, and no declaration runs the lifts twice. A proof that is
+// running is never re-entered: the only route back to a declaration is the wrapper
+// chain, which refuses a candidate whose proof is already in flight, so a re-entry
+// reads no half-written entry.
+func (a *analyzer) declarationClass(funcDecl *ast.FuncDecl) classification {
+	if cached, ok := a.declarations[funcDecl]; ok {
+		return cached
+	}
+	classified := a.classifyDeclaration(funcDecl)
+	a.declarations[funcDecl] = classified
+	return classified
+}
+
 func (a *analyzer) classifyDeclaration(funcDecl *ast.FuncDecl) classification {
 	if funcDecl.Body == nil {
 		return unknown(fmt.Sprintf("%s is declared without a body; its cost is not established by this file",
@@ -216,7 +232,7 @@ func (a *analyzer) classifyDeclaration(funcDecl *ast.FuncDecl) classification {
 // withheld, and one they refuse keeps the cause that refusal names, because the
 // shape it states is what the reader acts on and says more than the premise can.
 func (a *analyzer) refusedDeclaration(declaration *ast.FuncDecl, fact validityFact) classification {
-	classified := a.classifyDeclaration(declaration)
+	classified := a.declarationClass(declaration)
 	if classified.supported() {
 		return unknown(fact.reason)
 	}

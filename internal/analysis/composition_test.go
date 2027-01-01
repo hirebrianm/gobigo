@@ -292,9 +292,12 @@ func TestCompositionRefusals(t *testing.T) {
 			reason: "call to Sum is not a supported operation",
 		},
 		{
+			// sizeHelper is a wrapper of the predeclared len now, so it composes and the
+			// refusal moves to the added division: work the rules cannot bound, which is
+			// the shape this fixture is about.
 			name:   "added work the rules cannot bound",
-			caller: "func Added(x []int) int { return Sum(x) + sizeHelper(x) }",
-			reason: "the call to sizeHelper is not a supported operation",
+			caller: "func Added(x []int, k int) int { return Sum(x) + sizeHelper(x) + 1/k }",
+			reason: "the operation may not run to completion",
 			scan:   "Sum(x)",
 		},
 		{

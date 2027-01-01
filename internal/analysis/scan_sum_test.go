@@ -277,8 +277,10 @@ func TestScanSumScope(t *testing.T) {
 // caller's own slice parameters over unchanged to a proved helper, the ordinary rules
 // state that call's own linear bound and, when nothing else in the body grows in a
 // second size, the declaration's too. Those fixtures name the bound they earn in
-// bound and the parameter their operand forwards in operand, and the rest still hold
-// the operand at the unknown it had before composition.
+// bound and the parameter their operand forwards in operand. The rest still hold the
+// operand at the unknown it had before composition, except where the operand is itself
+// a wrapper the wrapper rule admits: that call composes, the sum then grows in one
+// size, and the fixture names the bound in bound.
 func TestScanSumRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		// extra holds the declarations a fixture adds beside the two helpers, and left
@@ -288,6 +290,9 @@ func TestScanSumRefusals(t *testing.T) {
 		// and operand names the parameter the left operand forwards when that operand
 		// earns a bound of its own.
 		bound, operand string
+		// clause names the clause that picks the operand out of the results sharing its
+		// position, and defaults to the forwarding clause a proved helper states.
+		clause string
 	}{
 		{
 			name:    "the second operand is not a call",
@@ -300,6 +305,7 @@ func TestScanSumRefusals(t *testing.T) {
 			name:    "the second operand is a call the rules did not prove",
 			extra:   "func size(items []int) int { n := len(items); return n }",
 			left:    "total(b)",
+			bound:   "Θ(1 + n)/conditional",
 			operand: "b",
 			caller:  "func Combined(a, b []int) int { return total(b) + size(a) }",
 		},
@@ -381,10 +387,13 @@ func TestScanSumRefusals(t *testing.T) {
 			caller: "func Combined(xs Ints) int { return total(xs) + twice(xs) }",
 		},
 		{
-			name:   "a helper that only forwards",
-			extra:  "func wrap(items []int) int { return twice(items) }",
-			left:   "wrap(b)",
-			caller: "func Combined(a, b []int) int { return wrap(b) + twice(a) }",
+			name:    "a helper that only forwards",
+			extra:   "func wrap(items []int) int { return twice(items) }",
+			left:    "wrap(b)",
+			bound:   boundUnknown,
+			operand: "b",
+			clause:  "hands b over to wrap",
+			caller:  "func Combined(a, b []int) int { return wrap(b) + twice(a) }",
 		},
 		{
 			name:   "the helper is reached through a package variable",
@@ -427,9 +436,15 @@ func TestScanSumRefusals(t *testing.T) {
 			// the caller's own parameters the call is picked out by the clause its own
 			// reason states and has to state that parameter's size and nothing else;
 			// where it does not, nothing at that position may have earned the scan
-			// proof the refused sum would have published.
+			// proof the refused sum would have published. `clause` names the clause
+			// that picks the operand out, which is the forwarding clause for a proved
+			// helper and the wrapper clause for a call the wrapper rule composed.
 			if tc.operand != "" {
-				operand := onlyResultAt(t, report, src, tc.left, analysis.TargetExpression, "forwards")
+				clause := tc.clause
+				if clause == "" {
+					clause = "forwards"
+				}
+				operand := onlyResultAt(t, report, src, tc.left, analysis.TargetExpression, clause)
 				if got := describeBound(operand); got != "Θ(1 + n)/established" {
 					t.Errorf("%s is %s, want Θ(1 + n)/established\n  reason: %s",
 						tc.left, got, operand.Reason)

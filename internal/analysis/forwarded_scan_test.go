@@ -54,9 +54,10 @@ const (
 
 // TestForwardedScanLocal covers the default single-file mode. The whole caller —
 // declaration, return and call — earns the helper's bound in a dimension of the
-// caller's own parameter, and the call to the wrapper itself earns nothing: the
-// proof never chains, and an established caller keeps a bound that exceeds a
-// constant instead of collapsing into one.
+// caller's own parameter, and the wrapper the wrapper rule admits composes that
+// bound one hop further, in the size of the caller that holds the call. An
+// established caller keeps a bound that exceeds a constant instead of collapsing
+// into one.
 func TestForwardedScanLocal(t *testing.T) {
 	const src = `package demo
 
@@ -106,11 +107,23 @@ func Use(xs []int) int { return Count(xs) }
 			t.Errorf("the helper's own spelling appears in the caller's record: %q", clause)
 		}
 	}
-	// One hop only: the call to the wrapper keeps the ordinary unknown.
+	// The wrapper rule composes the call to the wrapper, in the size of the caller
+	// that holds it, and never in the helper's own spelling.
 	second := onlyResultAt(t, report, src, "Count(xs)", analysis.TargetExpression, "")
-	if second.Time.Supported() || !strings.Contains(second.Reason, "this file declares it") {
-		t.Errorf("the call to Count is %s, want the ordinary unknown\n  reason: %s",
-			describeBound(second), second.Reason)
+	if describeBound(second) != linearBound {
+		t.Errorf("the call to Count is %s, want %s\n  reason: %s",
+			describeBound(second), linearBound, second.Reason)
+	}
+	if second.Time.Dimension != want {
+		t.Errorf("the call to Count states %+v, want %+v", second.Time.Dimension, want)
+	}
+	if !containsEvidence(second.Time.Evidence, "that declaration is a free-function wrapper") {
+		t.Errorf("the composed call lacks the wrapper clause: %v", second.Time.Evidence)
+	}
+	for _, clause := range append([]string{second.Reason}, second.Time.Evidence...) {
+		if strings.Contains(clause, "items") {
+			t.Errorf("the helper's own spelling appears in the composed record: %q", clause)
+		}
 	}
 }
 
@@ -241,10 +254,12 @@ func TestForwardedScanTwoPassesAcrossFiles(t *testing.T) {
 
 // TestForwardedScanTwoPassRefusals keeps the two-pass admission narrow. Only a pair of
 // traversals the rules proved over the helper's own parameter counts, so a reslice
-// between the two and a helper that is itself a forwarder both leave the caller at the
-// ordinary unknown with no proof leaked into its record.
+// between the two leaves the caller at the ordinary unknown with no proof leaked into
+// its record. A helper that is itself a forwarder is no longer a refusal: the wrapper
+// rule composes one hop of that shape, so the second row checks what the composed call
+// states instead.
 func TestForwardedScanTwoPassRefusals(t *testing.T) {
-	for _, tc := range []struct{ name, helper, caller, anchor string }{
+	for _, tc := range []struct{ name, helper, caller, anchor, reason string }{
 		{
 			name: "a reslice between the two passes", anchor: "twice(xs)",
 			helper: "func twice(items []int) int { s := 0; for _, v := range items { s += v }; items = items[1:]; " +
@@ -252,9 +267,12 @@ func TestForwardedScanTwoPassRefusals(t *testing.T) {
 			caller: "func Count(xs []int) int { return twice(xs) }",
 		},
 		{
-			name: "a helper that forwards is no helper", anchor: "wrap(xs)",
+			// The forwarder is a wrapper of a proved traversal, so the call of it
+			// composes the two passes rather than keeping the two-pass rule's refusal.
+			name: "a helper that forwards composes instead", anchor: "wrap(xs)",
 			helper: scanTwice + "\nfunc wrap(items []int) int { return twice(items) }",
 			caller: "func Count(xs []int) int { return wrap(xs) }",
+			reason: "free-function wrapper",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -264,10 +282,17 @@ func TestForwardedScanTwoPassRefusals(t *testing.T) {
 				t.Fatalf("invalid fixture: %v", report.TypeErrors)
 			}
 			call := onlyResultAt(t, report, src, tc.anchor, analysis.TargetExpression, "")
-			if call.Time.Supported() || len(call.Time.Evidence) != 0 {
+			if tc.reason != "" {
+				if got := describeBound(call); got != linearBound {
+					t.Errorf("the call is %s, want %s\n  reason: %s", got, linearBound, call.Reason)
+				}
+				if !containsEvidence(call.Time.Evidence, tc.reason) {
+					t.Errorf("evidence %v does not name what composed the call", call.Time.Evidence)
+				}
+			} else if call.Time.Supported() || len(call.Time.Evidence) != 0 {
 				t.Errorf("the call is %s and leaked %v", describeBound(call), call.Time.Evidence)
 			}
-			if got := declarationOf(t, report, "Count"); got.Time.Supported() {
+			if got := declarationOf(t, report, "Count"); tc.reason == "" && got.Time.Supported() {
 				t.Errorf("Count gained a bound: %+v", got.Time)
 			}
 		})
@@ -518,6 +543,46 @@ func Count(xs []int) int { return total(xs) }
 	}
 }
 
+// TestForwardedScanComposesOneHopFurther keeps the second hop of a forwarder chain.
+//
+// Reasoning: F forwards its own parameter to a proved helper, so the wrapper rule
+// composes G's call of F in G's own size. The four refusals below break the identity
+// of what is handed over on the same premise the forwarded-scan rule states, so the
+// chain stops at F and no proof leaks into G.
+func TestForwardedScanComposesOneHopFurther(t *testing.T) {
+	const forwarder = "func F(xs []int) int{return total(xs)}"
+	for _, tc := range []struct {
+		name, body string
+		composes   bool
+	}{
+		{name: "the caller's own parameter", body: forwarder + ";func G(xs []int)int{return F(xs)}", composes: true},
+		{name: "a package variable", body: "var other []int;" + forwarder +
+			";func G(xs []int)int{return F(other)}"},
+		{name: "a derived slice", body: forwarder + ";func G(xs []int)int{return F(xs[:])}"},
+		{name: "a rewritten parameter", body: forwarder + ";func G(xs []int)int{xs=nil;return F(xs)}"},
+		{name: "a reslice beside the call", body: forwarder + ";func G(xs []int)int{return F(xs)+len(xs[:])}"},
+	} {
+		src := "package demo\n" + scanSum + "\n" + tc.body
+		report, _ := analyzeSource(t, src)
+		if report.IllTyped {
+			t.Fatalf("%s: %v", tc.body, report.TypeErrors)
+		}
+		got := declarationOf(t, report, "G")
+		if tc.composes {
+			if describeBound(got) != linearBound {
+				t.Errorf("%s: %s, want %s\n  reason: %s", tc.body, describeBound(got), linearBound, got.Reason)
+			}
+			if got.Time.Dimension.Name != "xs" {
+				t.Errorf("%s: dimension %+v, want the caller's own parameter", tc.body, got.Time.Dimension)
+			}
+			continue
+		}
+		if got.Supported() {
+			t.Errorf("%s: %+v", tc.body, got.Time)
+		}
+	}
+}
+
 func TestForwardedScanRequiresOwnSlice(t *testing.T) {
 	for _, body := range []string{
 		"var other []int;func F(xs []int) int{return total(other)}",
@@ -526,7 +591,6 @@ func TestForwardedScanRequiresOwnSlice(t *testing.T) {
 		"func F(xs []int) int{return total(xs[:])+1}",
 		"func F(xs []int) int{xs=nil;return total(xs)}",
 		"func F(xs []int) int{return total(append(xs,1))}",
-		"func F(xs []int) int{return total(xs)};func G(xs []int)int{return F(xs)}",
 	} {
 		src := "package demo\n" + scanSum + "\n" + body
 		report, _ := analyzeSource(t, src)

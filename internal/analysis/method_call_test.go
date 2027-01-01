@@ -378,6 +378,11 @@ func Wrap(x Phase) Phase { return Shift(x) }
 
 func Shift(x Phase) Phase { return x }
 
+// Half holds constant work of its own but calls nothing, so neither the leaf rule nor
+// the wrapper rule admits the call of it and an argument that reads it is refused with
+// that cause.
+func Half(x Phase) Phase { return x / 2 }
+
 func pair() (Phase, Phase) { return 1, 1 }`
 	for _, tc := range []struct {
 		name, caller, anchor, reason string
@@ -385,8 +390,8 @@ func pair() (Phase, Phase) { return 1, 1 }`
 	}{
 		{
 			name:   "an argument of unknown cost",
-			caller: "func Use(p Phase, x Phase) Phase { return p.Sum(Wrap(x)) }",
-			anchor: "p.Sum(Wrap(x))",
+			caller: "func Use(p Phase, x Phase) Phase { return p.Sum(Half(x)) }",
+			anchor: "p.Sum(Half(x))",
 			reason: "must have established constant time",
 		},
 		{

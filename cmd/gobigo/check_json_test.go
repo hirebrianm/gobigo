@@ -152,7 +152,8 @@ func TestCheckJSONPackageContext(t *testing.T) {
 	requireTreeUnchanged(t, root, before)
 }
 
-// The caller keeps the proof's one hop: Count forwards to the helper, Twice to Count.
+// The caller forwards twice: Count reaches the helper, and Twice is a plain wrapper
+// one hop further out.
 const forwardedCountCaller = `package demo
 
 func Count(n []int) int { return sum(n) }
@@ -176,12 +177,13 @@ func sum(xs []int) int {
 }
 `
 
-// TestCheckJSONProvesOnlyTheDirectForward covers what a two-pass proof reaches in
-// package mode. Only the direct forward earns the helper's bound, so the selected
-// Count is the one declaration over the budget while Twice, one hop past the proof,
-// decides nothing; the helper is context, never assessed. Narrowing the parameter
-// between the passes hands the second walk an empty slice, so nothing is decided.
-func TestCheckJSONProvesOnlyTheDirectForward(t *testing.T) {
+// TestCheckJSONPackageComposition covers what package mode reports for a caller that
+// forwards twice. Count earns the helper's two-traversal bound directly, and Twice, a
+// plain wrapper one hop further out, composes that same bound through the caller's own
+// size; the helper is context, never assessed. Narrowing the parameter between the
+// passes hands the second walk an empty slice, so nothing is decided and both stay
+// unknown.
+func TestCheckJSONPackageComposition(t *testing.T) {
 	for _, tc := range []struct {
 		name, between string
 		proven        bool
@@ -191,7 +193,7 @@ func TestCheckJSONProvesOnlyTheDirectForward(t *testing.T) {
 	}{
 		{name: "two guarded passes", proven: true, code: checkNeedsImprovement,
 			outcome: "needs_improvement",
-			counts:  checkreport.Counts{Evaluated: 2, Over: 1, Inconclusive: 1, Established: 1, Unknown: 1}},
+			counts:  checkreport.Counts{Evaluated: 2, Over: 2, Established: 2}},
 		{name: "a reslice between the passes", between: "xs = xs[:0]\n\t", code: checkInconclusive,
 			outcome: "inconclusive", counts: checkreport.Counts{Evaluated: 2, Inconclusive: 2, Unknown: 2}},
 	} {
@@ -240,13 +242,25 @@ func TestCheckJSONProvesOnlyTheDirectForward(t *testing.T) {
 					t.Errorf("%s = %+v, want a declaration with no bound at all", name, finding)
 				}
 			}
-			// Twice sits one hop past the proof, so no bound reaches it.
-			requireUnknown("func Twice")
 			if !tc.proven {
+				requireUnknown("func Twice")
 				requireUnknown("func Count")
 				return
 			}
-			// The bound is stated in the caller's own parameter under a symbol it
+			// Twice composes the forward one hop further out, so it states the same
+			// bound in the caller's own size and names the wrapper it reads, not the
+			// helper's traversals.
+			twice := byName["func Twice"]
+			if twice.Verdict != "over" || twice.Time.Growth != "linear" || twice.Time.Expression != "1 + m" ||
+				twice.Time.Certainty != "established" || len(twice.Time.Dimensions) != 1 ||
+				twice.Time.Dimensions[0] !=
+					(checkreport.Dimension{Name: "n", Symbol: "m", Definition: "m = len(n)"}) {
+				t.Errorf("Twice = %+v, want the composed established linear bound over the budget", twice)
+			}
+			if evidence := strings.Join(twice.Time.Evidence, " "); strings.Contains(evidence, "two full traversals") {
+				t.Errorf("Twice re-states the helper's traversals: %v", twice.Time.Evidence)
+			}
+			// Count's bound is stated in the caller's own parameter under a symbol it
 			// reserves for itself, and its evidence names the helper's two traversals.
 			count := byName["func Count"]
 			if count.Verdict != "over" || count.Time.Growth != "linear" || count.Time.Expression != "1 + m" ||

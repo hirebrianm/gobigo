@@ -290,7 +290,7 @@ declaration's own record, and every index that publishes evidence for another
 declaration reads the same statement before it grants one: the
 [method slot index](analysis/functions.md#forwarding-to-a-proved-method), the
 scalar leaf index, the scan helper index, the normalization helper index, and the
-word and table chains, which settle a candidate when the first call needs one. A
+word, table and wrapper chains, which settle a candidate when the first call needs one. A
 declaration that fails the premise earns no bound and no record beside it, so it
 keeps no case bound and no storage record for evidence its bound cannot rest on,
 and no proof it makes hands a caller a local bound either.
@@ -416,8 +416,34 @@ division that may divide by zero, a shift whose count may be negative, an index
 outside the storage it reads or an access through a nil pointer finish no such
 work. The premise is consulted only where a part grows, so constant work keeps
 the per-execution wording it always had. No specialized forwarding path was
-retired, and the reusable summary, the substitution of actual for formal
-dimensions and the effects and termination records above are still ahead.
+retired, and the substitution of actual for formal dimensions and the effects and
+termination records above are still ahead.
+
+The second increment is the first reusable callable summary, the wrapper chain.
+A [free-function wrapper](analysis/functions.md#one-call-one-wrapper) is a
+declaration the ordinary rules already bound whose straight-line body makes no
+call but one to a scalar leaf, a plain scan helper, another proved wrapper or the
+predeclared `len`, keeps its storage to itself and reaches its own end. The chain
+settles each candidate lazily and at most once, by checker object, over the whole
+selection, and a call reads the bound that declaration already states instead of
+re-deriving it: the invocation, the evaluation of the arguments and the
+fixed-width result each add a constant, and a growing argument carries its own
+growth. The whole-declaration verdict is memoized per declaration, so the chain
+and the walk over the tree read one derivation of it either way round. A
+wrapper whose own work grows states the caller's own size, and only
+over an argument that denotes, by the checker's own object, an unchanged plain
+`[]int` parameter of the declaration that holds the call.
+
+The chain adds no recognition engine and retires no path. The leaf, method,
+word-transform, table and forwarded-scan rules keep their own indexes, wording and
+evidence, and a wrapper's own declaration keeps publishing the bound it already
+earned. A cycle is refused by the chain's own in-progress record rather than by a
+termination argument, a call through an interface names no declaration to settle,
+and a body that moves storage outside its declaration, returns before its last
+statement or may not reach its own end states no bound a caller may charge,
+however constant the declaration's own classification looks. The substitution of
+actual for formal dimensions is carried only where a wrapper's size is the length
+of one such parameter.
 
 ### Value relationships and materialization
 

@@ -175,24 +175,26 @@ func ViaMethod(b box, x int) int { return b.Twice(x) }
 	}
 }
 
-// TestScalarLeafCallRefusesUnsupportedCallee covers the declarations that are not
-// leaves.
+// TestScalarLeafCallRefusesUnsupportedCallee covers the declarations that are
+// neither leaves, wrappers, transforms nor table reads.
 //
 // Reasoning: each fixture swaps one clause of the leaf definition and keeps the call
-// well typed, so the only thing that can refuse it is the leaf test itself. A callee
-// whose body calls anything is refused, so a call of it stays unknown even when that
-// callee is constant of its own, and a callee the rules cannot bound as an
-// established unconditional constant is refused for the same reason.
+// well typed, so the only thing that can refuse it is the callee test itself. A
+// callee the rules cannot bound as an established unconditional constant is refused
+// even when it is constant of its own, and a body that calls anything is refused here
+// too only where the wrapper rule does not admit that call: a body of one admitted call
+// composes, which is TestWrapperCallComposesTheCalleeBound and
+// TestWrapperBodyComposesEveryCallItMakes, and a body that calls itself has no first
+// wrapper to settle.
 func TestScalarLeafCallRefusesUnsupportedCallee(t *testing.T) {
 	const shape = "package demo\n\n%s\n\nfunc Use(x int) int { return Twice(x) }\n"
 	for _, test := range []struct {
 		name   string
 		callee string
 	}{
-		{"the body calls another function", "func Twice(x int) int { return Half(x) + x }\n\nfunc Half(x int) int { return x }"},
-		{"the body calls itself", "func Twice(x int) int { return Twice(x) }"},
 		{"the body divides", "func Twice(x int) int { return x / 2 }"},
 		{"the body shifts", "func Twice(x int) int { return x << 1 }"},
+		{"the body calls itself", "func Twice(x int) int { return Twice(x) }"},
 		{"the body reads a package-level variable", "var base = 1\n\nfunc Twice(x int) int { return base + x }"},
 		{"another return follows", "func Twice(x int) int { return x + x; return x }"},
 		{"the body holds two statements", "func Twice(x int) int { doubled := x + x\n\treturn doubled }"},
@@ -221,33 +223,38 @@ func TestScalarLeafCallRefusesUnsupportedCallee(t *testing.T) {
 	}
 }
 
-// All of these helpers have constant time in isolation. Only pure scalar
-// leaves propagate that cost to the caller, even when short-circuiting
+// All of these helpers have constant time in isolation. Only the helpers whose own
+// cost the call rules compose propagate it to the caller, even when short-circuiting
 // would skip the unsupported operand.
 func TestScalarLeafShortCircuitOperands(t *testing.T) {
 	const caller = "func use(c rune) bool { return control(c) }"
-	for _, tc := range []struct{ name, callee, want string }{
+	// A hidden constant-time call is one the wrapper rule composes, so the four
+	// fixtures that held only such a call now propagate. The three that stay unknown
+	// keep the refusal they state: the callee is not a scalar leaf, and no operand of
+	// its body is ever reached. `self` is what the callee's own body earns, which is
+	// not always what its caller may charge.
+	for _, tc := range []struct{ name, callee, want, self string }{
 		{"nested short circuits",
 			"func control(r rune) bool { return r < 32 || (r >= 127 && r <= 159) }",
-			establishedBound},
+			establishedBound, establishedBound},
 		{"negation and parentheses",
 			"func control(r rune) bool { return !(r < 32) && (r == 10 || r == 13) }",
-			establishedBound},
+			establishedBound, establishedBound},
 		{"a hidden call on one side",
 			"func hidden(r rune) bool { return true }\n\nfunc control(r rune) bool { return r < 32 || hidden(r) }",
-			boundUnknown},
+			establishedBound, establishedBound},
 		{"a mutable package read",
 			"var base = true\n\nfunc control(r rune) bool { return r < 32 || base }",
-			boundUnknown},
+			boundUnknown, establishedBound},
 		{"a division on one side",
 			"func control(r rune) bool { return r < 32 || r/2 == 0 }",
-			boundUnknown},
+			boundUnknown, establishedBound},
 		{"a shift on one side",
 			"func control(r rune) bool { return r < 32 || r<<1 > 0 }",
-			boundUnknown},
+			boundUnknown, establishedBound},
 		{"a refused side a short circuit skips",
-			"func hidden(r rune) bool { return true }\n\nfunc control(r rune) bool { return false && hidden(r) }",
-			boundUnknown},
+			"func hidden(r rune) bool { return r/2 > 0 }\n\nfunc control(r rune) bool { return false && hidden(r) }",
+			boundUnknown, boundUnknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := decl(tc.callee, caller)
@@ -266,10 +273,11 @@ func TestScalarLeafShortCircuitOperands(t *testing.T) {
 				t.Errorf("the caller declaration is %s, want %s", got, tc.want)
 			}
 			// The callee's own declaration is classified from its body directly, so it
-			// stays an established Θ(1) even where a refused side keeps the call of it
-			// unknown: the stricter scalar-leaf test is what decides what propagates.
-			if got := describeBound(declarationOf(t, report, "control")); got != establishedBound {
-				t.Errorf("the callee declaration is %s, want %s", got, establishedBound)
+			// states what its own body earns even where the stricter callee test keeps
+			// the call of it unknown. A body that calls a scalar leaf is a wrapper, and
+			// that declaration is an established Θ(1) too.
+			if got := describeBound(declarationOf(t, report, "control")); got != tc.self {
+				t.Errorf("the callee declaration is %s, want %s", got, tc.self)
 			}
 		})
 	}
@@ -322,7 +330,11 @@ func TestScalarLeafCallRefusesUnsupportedArgument(t *testing.T) {
 
 func Twice(x int) int { return x + x }
 
-func Wrapper(x int) int { return Twice(x) }
+// Wrapper holds constant work of its own, but it calls nothing, so neither the leaf
+// rule nor the wrapper rule admits the call of it and the argument of the call below
+// carries that refusal. A wrapper the chain proved would compose here instead;
+// TestWrapperCallComposesTheCalleeBound covers that case.
+func Wrapper(x int) int { return x / 2 }
 
 func Use(x int) int { return Twice(Wrapper(x)) }
 `
@@ -460,10 +472,10 @@ func Use(x int) int { return Twice(x) }
 // TestScalarLeafCallKeepsKnownChildInUnknownParent covers the child that survives a
 // parent the rules cannot cost.
 //
-// Reasoning: Wrapper is Θ(1) but its body holds a call, so it is not a leaf and the
-// call of it stays unknown. The argument of that call is a call of the leaf, which
-// is cost on its own, and it must stay visible beside the unknown whole rather than
-// disappearing with it.
+// Reasoning: Wrapper holds constant work of its own but calls nothing, so neither the
+// leaf rule nor the wrapper rule admits the call of it and that call stays unknown.
+// The argument of that call is a call of the leaf, which is cost on its own, and it
+// must stay visible beside the unknown whole rather than disappearing with it.
 //
 // User is declared first so the anchor for the nested call resolves to that call,
 // because a lookup finds an anchor's first occurrence in the source.
@@ -472,7 +484,7 @@ func TestScalarLeafCallKeepsKnownChildInUnknownParent(t *testing.T) {
 
 func User(x int) int { return Wrapper(Twice(x)) }
 
-func Wrapper(x int) int { return Twice(x) }
+func Wrapper(x int) int { return x / 2 }
 
 func Twice(x int) int { return x + x }
 `
@@ -500,7 +512,7 @@ func TestScalarLeafCallKeepsKnownOperandBesideUnknown(t *testing.T) {
 
 func Use(x int) int { return Twice(x) + Wrapper(x) }
 
-func Wrapper(x int) int { return Twice(x) }
+func Wrapper(x int) int { return x / 2 }
 
 func Twice(x int) int { return x + x }
 `
@@ -522,17 +534,18 @@ func Twice(x int) int { return x + x }
 	}
 }
 
-// TestScalarLeafCallChainStopsAtTheWrapper covers two callers in a row, and a leaf
-// call written as a whole statement.
+// TestScalarLeafCallChainComposesThroughTheWrapper covers a chain of callers in a
+// row, and a leaf call written as a whole statement.
 //
 // Reasoning: Wrap calls the leaf, so the call of it is cost and Wrap is an
-// established Θ(1) of its own. What Wrap is not is a leaf, since its body holds a
-// call, so the call of it in Top stays unknown and Top with it.
+// established Θ(1) of its own. Wrap is not a leaf, but its body is the straight-line
+// work over one admitted callee that the wrapper rule composes, so the call of it in
+// Top composes the same bound and Top is established too.
 //
 // Use writes the leaf call as a whole statement, where the statement and the
 // expression it holds begin at the same column. Both results are checked there, and
 // each lookup names the kind of node it wants, which is what tells the two apart.
-func TestScalarLeafCallChainStopsAtTheWrapper(t *testing.T) {
+func TestScalarLeafCallChainComposesThroughTheWrapper(t *testing.T) {
 	const src = `package demo
 
 func Use(x int) int {
@@ -554,7 +567,7 @@ func Twice(x int) int { return x + x }
 	}{
 		{"the leaf", "func Twice", establishedBound},
 		{"the wrapper that calls the leaf", "func Wrap", establishedBound},
-		{"the caller of the wrapper", "func Top", "unknown"},
+		{"the caller of the wrapper", "func Top", establishedBound},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			result := onlyResultAt(t, report, src, test.anchor, analysis.TargetFunction, "")
@@ -564,11 +577,11 @@ func Twice(x int) int { return x + x }
 		})
 	}
 	call := onlyResultAt(t, report, src, "Wrap(x)", analysis.TargetExpression, "")
-	if call.Time.Supported() {
-		t.Errorf("the call of the wrapper is %s, want unknown\n  reason: %s", describeBound(call), call.Reason)
+	if got := describeBound(call); got != establishedBound {
+		t.Errorf("the call of the wrapper is %s, want %s\n  reason: %s", got, establishedBound, call.Reason)
 	}
-	if !strings.Contains(call.Reason, "not a scalar leaf") {
-		t.Errorf("reason %q does not say the callee is not a scalar leaf", call.Reason)
+	if !containsEvidence(call.Time.Evidence, "that declaration is a free-function wrapper") {
+		t.Errorf("the call evidence lacks the wrapper clause: %v", call.Time.Evidence)
 	}
 	for _, kind := range []analysis.TargetKind{analysis.TargetStatement, analysis.TargetExpression} {
 		result := onlyResultAt(t, report, src, "Twice(x)", kind, "")
@@ -665,19 +678,25 @@ func Box(x int,v any)int{return x}
 func Pair()(int,int){return 1,2}
 func Wrapper(n int)int{return Add(n,1)}
 var next func() int`
-	for _, tc := range []struct{ call, want, detail string }{
-		{"Zero()", establishedBound, "no arguments"},
-		{"Add(x, x+1)", establishedBound, "2"},
-		{"Pick(x, 1.0, ok)", establishedBound, "3"},
-		{"Add(Zero(), Add(x,1))", establishedBound, "2"},
-		{"Add(next(), x)", boundUnknown, "argument 1"},
-		{"Add(x, next())", boundUnknown, "argument 2"},
-		{"Add(x, len(xs))", boundUnknown, "argument 2"},
-		{"Pick(x, 1.0, next()>0)", boundUnknown, "argument 3"},
-		{"Add(Pair())", boundUnknown, "multi-value"},
-		{"Blank(x,x)", boundUnknown, "not a scalar leaf"},
-		{"Box(x,x)", boundUnknown, "not a scalar leaf"},
-		{"Wrapper(x)", boundUnknown, "not a scalar leaf"},
+	for _, tc := range []struct {
+		call, want, detail string
+		wrapper            bool
+	}{
+		{"Zero()", establishedBound, "no arguments", false},
+		{"Add(x, x+1)", establishedBound, "2", false},
+		{"Pick(x, 1.0, ok)", establishedBound, "3", false},
+		{"Add(Zero(), Add(x,1))", establishedBound, "2", false},
+		{"Add(next(), x)", boundUnknown, "argument 1", false},
+		{"Add(x, next())", boundUnknown, "argument 2", false},
+		{"Add(x, len(xs))", boundUnknown, "argument 2", false},
+		{"Pick(x, 1.0, next()>0)", boundUnknown, "argument 3", false},
+		{"Add(Pair())", boundUnknown, "multi-value", false},
+		{"Blank(x,x)", boundUnknown, "not a scalar leaf", false},
+		{"Box(x,x)", boundUnknown, "not a scalar leaf", false},
+		// Wrapper calls Add, so it composes as a free-function wrapper: the argument
+		// evidence is the leaf-shaped clause it always was, and the call carries the
+		// wrapper's own declaration clause ahead of it.
+		{"Wrapper(x)", establishedBound, "the argument x", true},
 	} {
 		t.Run(tc.call, func(t *testing.T) {
 			src := decl("func Use(x int,xs []int,ok bool)int{return "+tc.call+"}", defs)
@@ -698,6 +717,9 @@ var next func() int`
 				}
 			} else if !strings.Contains(call.Reason, tc.detail) {
 				t.Errorf("missing %q in %q", tc.detail, call.Reason)
+			}
+			if tc.wrapper && !containsEvidence(call.Time.Evidence, "that declaration is a free-function wrapper") {
+				t.Errorf("the composed call lacks the wrapper clause: %v", call.Time.Evidence)
 			}
 		})
 	}

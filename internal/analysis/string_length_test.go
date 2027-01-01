@@ -69,11 +69,18 @@ func TestStringLengthScope(t *testing.T) {
 	src = decl(size, "func Caller(s string) int {return Size(s)}",
 		"func Scan(s string) int {total:=0; for i:=range s {total+=int(s[i])};return total}")
 	report, _ = analyzeSource(t, src)
-	for _, name := range []string{"func Caller", "func Scan"} {
-		r := resultAt(t, report, src, name)
-		if r.Time.Supported() || len(r.Time.Assumptions) != 0 || carriesAForeignFact(r) {
-			t.Error(dumpResults(report))
-		}
+	// Caller is a call of a wrapper whose own bound rests on the named-length shadow
+	// premise, so the call states that bound conditionally and carries the same
+	// assumption. It never states an established one, and it states nothing about the
+	// scan beside it.
+	caller := resultAt(t, report, src, "func Caller")
+	if describeBound(caller) != conditionalBound ||
+		!slices.Equal(caller.Time.Assumptions, []string{lenNamedAssumption}) || carriesAForeignFact(caller) {
+		t.Error(dumpResults(report))
+	}
+	scan := resultAt(t, report, src, "func Scan")
+	if scan.Time.Supported() || len(scan.Time.Assumptions) != 0 || carriesAForeignFact(scan) {
+		t.Error(dumpResults(report))
 	}
 }
 
