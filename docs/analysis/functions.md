@@ -353,6 +353,26 @@ skips it. A cycle never proves itself: the rule holds no recursive chain, becaus
 no-calls gate refuses any helper that calls another one, so a cycle refuses at that gate
 instead of at a proof in progress.
 
+The call keeps its own constant, and the enclosing operation is a different question. A
+composed operation states a growing bound only when every part of it runs to completion,
+and the index this rule reads is not proved safe — not even a literal one inside the
+length of the table — so a straight-line operation holding a proved read beside a growing
+part states no growing bound. Add this to `table.go`, with `sum` from
+[Returning the result of a slice scan](#returning-the-result-of-a-slice-scan) and `Leaf`
+from [The scan inside ordinary work](#the-scan-inside-ordinary-work):
+
+```go
+func Before(values []int) int {
+    _ = Bits8(9)
+    return sum(values)
+}
+```
+
+`Bits8` reads a four-element table at 9, so the invocation ends before the scan runs and
+`Before` states no bound. The read keeps Θ(1) per evaluation and the scan keeps
+Θ(1 + n); only the operation holding both stays unknown. The same body with `_ = Leaf(9)`
+in place of `_ = Bits8(9)` still composes Θ(1 + n).
+
 This rule leaves the following unknown: a second parameter, an unnamed or blank parameter,
 a generic, variadic or method declaration, a parameter or a result that is not a
 fixed-width scalar; a body that is neither one return nor a proved guard chain, which
@@ -499,7 +519,11 @@ may not run to completion: a division or remainder that may divide by zero, a
 shift whose count may be negative, an index that may fall outside the storage it
 reads or an access through a nil pointer. A negative runtime shift count can
 panic, so this proof conservatively excludes every shift, even a safe constant
-one. The parts that did run keep the bounds they earned on their own.
+one. A direct call of a [constant-table read](#one-call-one-constant-table-read)
+is refused the same way: the index its body writes is not proved safe, and even a
+safe one cannot be vouched for here, so the trap sits inside the callee and not in
+the caller's own syntax. The parts that did run keep the bounds they earned on
+their own.
 The scan rules keep their own narrower guards; this is the wider premise the
 shared combination applies. Constant work is untouched, since `x / y` and
 `k * 2 + 1` stay Θ(1) as they were.

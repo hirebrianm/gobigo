@@ -21,6 +21,11 @@ import (
 // storage measure is stated, no bounds safety is claimed for the table index, no
 // method extends it, and no name, package or standard-library identity takes
 // part.
+//
+// One caller-side premise reads the same verdict. The index the body writes is not
+// proved safe, so a call of one of these declarations may end the invocation early,
+// and the completion premise beside a growing part refuses such a call like the
+// index it hides. A constant operation keeps the constant it always carried.
 
 // tableChain settles, by checker object, whether one free function of the
 // analyzed scope is a constant-table read.

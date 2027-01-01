@@ -3,6 +3,7 @@ package analysis
 import (
 	"go/ast"
 	"go/token"
+	"go/types"
 )
 
 // The straight-line cost combination the ordinary rules share.
@@ -119,16 +120,19 @@ func (a *analyzer) completes(operation ast.Node) bool {
 
 // haltedBy reports whether one node is a shape the completion premise refuses on its
 // own: a division or a remainder whose divisor may be zero, a shift whose count nothing
-// here bounds, an index which may fall outside the storage it reads, or a dereference
+// here bounds, an index which may fall outside the storage it reads, a dereference
 // that panics on a nil pointer — spelled or not, since `p.N` dereferences `p` without
-// writing it and the checker's own selection says so. Every selector on a path is read
+// writing it and the checker's own selection says so — or a call of a declaration the
+// table chain proved to be a constant-table read. Every selector on a path is read
 // this way, so a field two hops away refuses on the hop through the pointer, while the
 // same field of a value refuses nothing.
 //
 // A compound assignment keeps the accumulating tokens and no other. The premise is
 // conservative on purpose: a literal divisor and a shift by a literal count are refused
 // with the rest. A negative runtime shift count can panic, so this proof conservatively
-// excludes every shift, even a safe constant one.
+// excludes every shift, even a safe constant one. The same conservatism covers a safe
+// table index: nothing here proves one index in bounds, so the call refuses like the
+// index it hides.
 func (a *analyzer) haltedBy(node ast.Node) bool {
 	switch typed := node.(type) {
 	case *ast.BinaryExpr:
@@ -140,11 +144,37 @@ func (a *analyzer) haltedBy(node ast.Node) bool {
 		return !isAccumulatingAssign(typed.Tok)
 	case *ast.IndexExpr, *ast.IndexListExpr, *ast.StarExpr:
 		return true
+	case *ast.CallExpr:
+		return a.tableReadCallHalts(typed)
 	case *ast.SelectorExpr:
 		selection := a.evidence.selections[typed]
 		return selection != nil && selection.Indirect()
 	}
 	return false
+}
+
+// tableReadCallHalts reports whether one call is of a declaration the table chain
+// proved to be a constant-table read.
+//
+// The trap the caller's own syntax cannot show is inside the callee: the declaration
+// reads an element of a constant string at an index nothing here bounds, so the call
+// may end the invocation before the work after it runs. The premise reads the chain's
+// settled verdict and proves nothing of its own, so a leaf, a transform, a conversion,
+// a method and a callee the chain never considered all answer false here.
+//
+// Settling the verdict cannot reach this call again: a proved read's body holds no call
+// but one the checker verified as a fixed-width scalar conversion, and a conversion
+// names a type, so no second table proof runs below the first.
+func (a *analyzer) tableReadCallHalts(call *ast.CallExpr) bool {
+	ident, ok := ast.Unparen(call.Fun).(*ast.Ident)
+	if !ok {
+		return false
+	}
+	callee, ok := a.evidence.object(ident).(*types.Func)
+	if !ok {
+		return false
+	}
+	return a.tables.proved(callee).ok
 }
 
 // statableGrowth reports whether one growing part states a linear bound the

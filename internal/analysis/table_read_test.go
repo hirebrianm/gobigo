@@ -411,6 +411,125 @@ func TestTableReadChangedHelper(t *testing.T) {
 	}
 }
 
+// tableReadComposed holds the callers the shared completion premise reads beside a
+// proved scan. `Len8` reads its four-element table at 9, which is outside it, so
+// `Before` and `Chosen` each end the invocation before the scan runs and state no
+// growing bound. `Added` is the weaker case: the source runs `Sum(x)` first, and `b`
+// may be in range, so the read there need not end the invocation at all — the shared
+// guard is conservative even there, and it keeps the control. `Plain` holds a plain
+// leaf where the read sits and keeps the bound it earned.
+const (
+	tableReadBeforeScan = `func Before(x []int) int {
+	_ = Len8(9)
+	return Sum(x)
+}`
+	tableReadInArguments = `func Chosen(x []int) int { return Pair(Len8(9), Sum(x)) }`
+	tableReadInOperand   = `func Added(x []int, b uint8) int { return Sum(x) + Len8(b) }`
+	tableReadBesideLeaf  = `func Plain(x []int) int { return Pair(Leaf(2), Sum(x)) }`
+)
+
+// tableReadComposedSource joins the table helper, the shared composition helpers and
+// one caller into one file.
+func tableReadComposedSource(caller string) string {
+	return decl(tableReadTable, tableReadLen8, compositionHelpers, caller)
+}
+
+// TestTableReadRefusesCompletionBesideAGrowingPart holds the line the composition
+// premise draws over a proved table read. A bound states work every invocation pays
+// for, and the read indexes a constant string at an index nothing here bounds, so a
+// straight-line operation holding one beside a growing part states no growing bound —
+// through a store before the scan, through an argument of a leaf and through one
+// expression that holds both.
+func TestTableReadRefusesCompletionBesideAGrowingPart(t *testing.T) {
+	for _, tc := range []struct{ name, caller, anchor string }{
+		{"a read stored before the scan", tableReadBeforeScan, "Before"},
+		{"a read handed to a leaf beside the scan", tableReadInArguments, "Chosen"},
+		{"a read added to the scan in one expression", tableReadInOperand, "Added"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := tableReadComposedSource(tc.caller)
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped {
+				t.Fatalf("the fixture should be well typed, but is not: %v", report.TypeErrors)
+			}
+			wantUnknown(t, declarationOf(t, report, tc.anchor), "the operation may not run to completion")
+		})
+	}
+}
+
+// tableReadByteRead is the same read with neither the conversion nor the shadow premise:
+// one element of a one-character constant string, read at a byte index.
+const tableReadByteRead = `const tab = "a"
+
+func Byte(b uint8) byte { return tab[b] }
+
+func Hard(x []int) int { _ = Byte(2); return Sum(x) }`
+
+// TestTableReadRefusesCompletionForAPlainByteRead holds the refusal where the fixture is
+// plainest: the helper spells no conversion and no shadowed type, so no assumption can
+// be the reason. The read is still the established constant it always was, and the
+// completion premise still refuses to compose it with a growing part beside it.
+func TestTableReadRefusesCompletionForAPlainByteRead(t *testing.T) {
+	src := decl(tableReadByteRead, compositionHelpers)
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("the fixture should be well typed, but is not: %v", report.TypeErrors)
+	}
+	called := wantResult(t, report, src, analysis.TargetExpression, "Byte(2)")
+	if got := describeBound(called); got != establishedBound {
+		t.Fatalf("the read is %s, want %s\n  reason: %s", got, establishedBound, called.Reason)
+	}
+	if !strings.Contains(called.Reason, tableReadCallReason) {
+		t.Errorf("reason %q does not name %q", called.Reason, tableReadCallReason)
+	}
+	wantUnknown(t, declarationOf(t, report, "Hard"), "the operation may not run to completion")
+}
+
+// TestTableReadKeepsTheBoundsItEarned holds what the premise leaves standing beside the
+// refusal. The read is still the constant per evaluation it always was, the scan is
+// still the linear work it proved, and a plain leaf in the same place still composes
+// that bound; only the operation holding both states nothing.
+func TestTableReadKeepsTheBoundsItEarned(t *testing.T) {
+	src := tableReadComposedSource(tableReadBeforeScan + "\n\n" + tableReadInOperand + "\n\n" + tableReadBesideLeaf)
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("the fixture should be well typed, but is not: %v", report.TypeErrors)
+	}
+	wantComposition(t, "the control", declarationOf(t, report, "Plain"))
+	invoked := wantResult(t, report, src, analysis.TargetExpression, "Len8(9)")
+	if got := describeBound(invoked); got != conditionalBound {
+		t.Errorf("the read is %s, want %s\n  reason: %s", got, conditionalBound, invoked.Reason)
+	}
+	wantComposition(t, "the scan", onlyResultAt(t, report, src, "Sum(x)", analysis.TargetExpression, "forwards"))
+	wantUnknown(t, onlyResultAt(t, report, src, "Sum(x) + Len8(b)", analysis.TargetExpression,
+		"the operation may not run to completion"), "the operation may not run to completion")
+}
+
+// TestTableReadRefusesCompletionAcrossFiles holds the same refusal where the chain
+// crosses a file boundary. The helper and the caller sit in different files, and
+// neither file order decides the verdict, because the chain settles by checker object
+// once the whole selection is discovered.
+func TestTableReadRefusesCompletionAcrossFiles(t *testing.T) {
+	helpers := tableReadTable + "\n\n" + tableReadLen8 + "\n\n" + compositionHelpers
+	callers := tableReadBeforeScan + "\n\n" + tableReadInArguments + "\n\n" + tableReadBesideLeaf
+	for _, layout := range []struct{ name, first, second, selected string }{
+		{"the helper leads the selection", helpers, callers, "b.go"},
+		{"the caller leads the selection", callers, helpers, "a.go"},
+	} {
+		t.Run(layout.name, func(t *testing.T) {
+			loaded := directoryLoad(t, packageInput("a.go", layout.first), packageInput("b.go", layout.second))
+			report := directoryReport(t, loaded, layout.selected)
+			if report.IllTyped {
+				t.Fatalf("the fixture should be well typed, but is not: %v", report.TypeErrors)
+			}
+			for _, name := range []string{"Before", "Chosen"} {
+				wantUnknown(t, declarationOf(t, report, name), "the operation may not run to completion")
+			}
+			wantComposition(t, "the control", declarationOf(t, report, "Plain"))
+		})
+	}
+}
+
 // TestTableReadProof checks what the proof says about the shape: it names the
 // constant table and the shape of the helper's body, and it claims no scalar-leaf
 // or word-transform wording, no index safety and no storage.
