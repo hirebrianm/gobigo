@@ -239,7 +239,7 @@ hashing assumptions the expected time requires. It leaves the implementation unc
 
 ## 7. Milestones
 
-**Completed through M35.4, with the owner review pending.** M30 repeated the
+**Completed through M36, with the owner review pending.** M30 repeated the
 usability review on the pinned projects
 and an independent sample. [M31](#m31--correctness-and-regression-review) audited
 proof correctness and regressions across the new rules and landed four fixes.
@@ -278,7 +278,15 @@ family and materialization machinery on its equivalence evidence, and recorded a
 positive readiness decision for M36 with its evidence, accepted independently
 under the separate owner authority that authorized this evaluation; the owner
 review is pending and the decision carries no owner acceptance, integration or
-release readiness claim. M36 is next. The
+release readiness claim.
+[M36](#m36--loops-searches-and-traversals) composed a new mixed indexed and
+range traversal pair from the M35.1 to M35.3 foundations, checked it against the
+existing independent sequential and pure nested pass controls, with no new
+storage or counts, closed its engineering review at `1156162`, and completed its
+mandatory reassessment before M37; the owner review is pending and the milestone
+carries no owner acceptance, integration, readiness or release claim. M37 is
+next, scoped as the bounded feasibility investigation the [M36
+reassessment](#m36--loops-searches-and-traversals) records. The
 [release decision](#release-decision) is separate. No candidate,
 date or version is assigned and the proposed benchmarks remain open.
 
@@ -290,8 +298,9 @@ independent engineering review is closed at `2a33cbd`, with its pinned
 comparisons recorded in its record and the owner review pending. M35.3's
 independent engineering review is closed at `e9e2610`, with its pinned
 comparisons recorded in its record and the owner review pending. M35.4's
-readiness decision for M36 is recorded positive in its record, and M37 to M40
-stay conditional on the mandatory reassessment after M36 and owner approval.
+readiness decision for M36 is recorded positive in its record, M36 is complete
+with its mandatory reassessment recorded there, M37 to M39 stay pending and M40
+is separately authorized only in future.
 Approving the direction starts no work automatically and authorizes no candidate
 or release.
 
@@ -341,8 +350,8 @@ or release.
 | M35.2 | [Reusable callable summaries and cost composition](#m352--reusable-callable-summaries-and-cost-composition): compose proved callables through assignments, local variables and bounded call chains, and retire the specialized scan forwarding path on its equivalence evidence. Engineering review closed at `2a33cbd`; owner review pending. | [M35.2](#m352--reusable-callable-summaries-and-cost-composition) |
 | M35.3 | [Value relationships and materialization](#m353--value-relationships-and-materialization): grounded logical copy counts in complete rooted operand paths, derived the canonical clone's logical storage from one materialization proof and extended the conditional Θ(1 + n) M34 already derived for its canonical clone to `byte` and `string` elements and a final store. Engineering review closed at `e9e2610`; owner review pending. | [M35.3](#m353--value-relationships-and-materialization) |
 | M35.4 | [Architectural consolidation and validation](#m354--architectural-consolidation-and-validation): evaluated every foundation on unseen combinations, retired the superseded operand, family and materialization machinery, weighed the burden against a narrow whole-declaration gain and recorded a positive M36 readiness decision for the owner. Accepted independently under the separate owner authority that authorized this evaluation; owner review pending. | [M35.4](#m354--architectural-consolidation-and-validation) |
-| M36 | [Loops, searches and traversals](#m36--loops-searches-and-traversals), composing the M35 foundations after the M35.4 readiness decision, followed by a mandatory reassessment before M37 to M40. | — |
-| M37 | [Package evidence and common operations](#m37--package-evidence-and-common-operations), pending the mandatory reassessment after M36. | — |
+| M36 | [Loops, searches and traversals](#m36--loops-searches-and-traversals): a new mixed indexed and range traversal pair composing the M35 foundations, stated as Θ(1 + n·(m + 1)) over the declaration and outer loop with Θ(1 + m) inner work per outer entry, checked against the existing independent sequential Θ(1 + n + m) and pure nested Θ(1 + n·(m + 1)) pass controls, with no new storage or counts, and the mandatory reassessment is complete. Engineering review closed at `1156162`; owner review pending. | [M36](#m36--loops-searches-and-traversals) |
+| M37 | [Package evidence and common operations](#m37--package-evidence-and-common-operations), pending a scoped feasibility investigation of package-mode `len` settlement after the M36 reassessment. | — |
 | M38 | [Complexity change detection](#m38--complexity-change-detection) from the M32 outcomes. | — |
 | M39 | [Explanations and optimization guidance](#m39--explanations-and-optimization-guidance) with defensible alternatives. | — |
 | M40 | [Independent validation and release readiness](#m40--independent-validation-and-release-readiness) on fresh unseen inputs. | — |
@@ -982,22 +991,22 @@ stands before any M37 to M40 work.
 M36 starts only after a positive M35.4 readiness decision, and composes the
 M35.1 to M35.3 foundations rather than adding a further recognition engine.
 
-- [ ] Compare one full pass over each of two independent slices, which costs
+- [x] Compare one full pass over each of two independent slices, which costs
   Θ(1 + n + m), against scanning the second slice on every outer visit, which
   costs Θ(1 + n·(m + 1)) and leaves Θ(1 + n) when the inner slice is empty.
   Explicitly assume fixed work per visit in both formulas and identify n and m
   as the two slice lengths. Report the work per visit separately from the
   cumulative work.
-- [ ] Test searches with early exits, loops whose termination needs a progress
+- [x] Test searches with early exits, loops whose termination needs a progress
   argument and index arithmetic near integer overflow, and include a proved
   constant-cost helper and an unsupported helper as controls.
-- [ ] Consider mixed indexed and range traversals, including over two independent
+- [x] Consider mixed indexed and range traversals, including over two independent
   slices, early exit and exhaustion in the `jsonparser` `tokenEnd` and
   `nextTokenConfig` paths, and helper substitution behind a proved traversal,
   composing the M35 foundations.
-- [ ] Use the frozen corpus pairs 07, 15, 24, 36 and 37 as composition controls,
+- [x] Use the frozen corpus pairs 07, 15, 24, 36 and 37 as composition controls,
   whose expectations at `7b30583` stay independent of the analyzer under review.
-- [ ] Complete the mandatory reassessment after M36 before any M37 to M40 work.
+- [x] Complete the mandatory reassessment after M36 before any M37 to M40 work.
   Review whole-declaration gains and losses and whether change detection works
   in practice. Check that the results generalize beyond the specific comparisons
   above while the final unseen sample stays preserved. Review the remaining
@@ -1007,6 +1016,118 @@ M35.1 to M35.3 foundations rather than adding a further recognition engine.
   additional work. Reassess when gains are narrow or complexity is
   disproportionate, and skip work without practical value.
   Refer material direction changes to the owner.
+
+**Rules.** Two sequential full passes over independent slices state Θ(1 + n + m)
+for `n` and `m` the two slice lengths, and scanning the second slice on every
+outer visit states Θ(1 + n·(m + 1)), which leaves Θ(1 + n) when the inner slice
+is empty and Θ(1) when the outer one is. Both formulas assume fixed work per
+visit, and the work per visit stays separate from the cumulative work; only the
+nested forms decompose further, into `n` inner setups and `n·m` body visits. A
+range traversal and a strict indexed traversal of a free function compose in
+either order through the existing `composeIndexed`, which shares one validity
+premise, one set of headers, object roles and traversal walk, and states Θ(1 + m)
+of inner work per outer entry. Only the mixed proof retains the built-in `len`
+assumption, on its declaration and outer loop bound Θ(1 + n·(m + 1)) and its
+inner bound Θ(1 + m), and it does so even in package mode; both plain range
+controls state established bounds with no such assumption. No new storage or
+iteration count records follow from any of them: the index limit of at most
+`MaxInt` and the stable slice lengths justify termination, not storage.
+
+**Controls.** One hundred eighteen package checks in both physical file orders
+combined hold, including swapped roles, different scalar bodies, stores, rejected
+duplicates and constants, counter writes, and independent over and within-budget
+controls. The [M35.4](#m354--architectural-consolidation-and-validation)
+comparisons are unchanged at 200, and its table-trap and method controls hold.
+
+**Independent reductions.** For searches and index arithmetic, the independent
+sum `xs[i]` with a strict `i < len(xs)` guard, a zero start and a unit step
+states a conditional bound, and the three near-miss variants all stay unknown:
+an inclusive `i <= len(xs)` guard admits an invalid index, a stride of two can
+wrap from `MaxInt - 1` when the length is `MaxInt`, and a body that undoes the
+step defeats progress. A range scan for one byte key that skips nonmatching
+elements and returns an index or `-1` states an established best Θ(1), including
+an empty slice, and a worst Θ(1 + n) for a last element or a miss; this
+single-byte KEY control is where the `-1` result stays supported. Changing the
+exhaustion result alone to `len(data)`, adding an ignored `Config` parameter, or
+adding a second fixed byte to the key test each loses cases, and the fixed-byte
+tests with `-1` stay unknown even without the `Config`. The pinned `jsonparser`
+paths remain unknown, each with its own shape: `tokenEnd` skips non-delimiters
+and returns the first delimiter index or `len(data)` on exhaustion, while
+`nextTokenConfig` ignores the `Config`, skips whitespace and returns the first
+other index or `-1`; their delimiter and whitespace sets, the `Config` and the
+`-1` result are not settled, and a bound would have to justify an attainable hit
+and a miss rather than special-case one. For helper substitution, an inline `x+1` inside a
+scalar scan stays linear, while a `Leaf(x)` returning `x + 1` proves a constant
+call and assignment yet leaves the traversal unknown, as a missing body does.
+A `Trap(x)` returning `20/x` is itself Θ(1) but can panic, so cost alone does not
+establish completion or the absence of effects. The existing repeated complete
+scan helper still yields a nested bound that is established.
+
+**Measurements.** The measurement driver, group pin, repeat protocol, environment
+and historical qualifications are the ones
+[M35.2](#m352--reusable-callable-summaries-and-cost-composition) records, over
+`519a295..1156162`. All three groups are byte and exit identical under `check`
+and `explain` across that range, with zero movements, and the M10 tool at
+`e004d9b` replays unchanged per the gross results
+[M35.3](#m353--value-relationships-and-materialization) records, with no losses.
+The pinned population holds 251 established, 134 conditional and 3,130 unknown
+of 3,515 declarations including 3 case-only, 4,878 bounded statements of 25,734
+and 49 storage rows on 23 declarations. In the same separate group 3 timing
+procedure, `check` moves from a 60 ms median to 70 ms with maximum RSS from 40.25
+to 39.78 MiB and stdout unchanged at 732,719 bytes, and `explain` holds 90 ms
+with maximum RSS from 35.58 to 35.77 MiB and stdout unchanged at 3,689,059 bytes.
+No trend is claimed. `make qa`, `make build` and `make test-cover` pass (94.3%
+overall, 94.5% for the analysis package), with deterministic CLI and JSON output,
+exit codes and verdict precedence, and byte-exact LF and CRLF repeated refresh and
+removal verified.
+
+**Frozen corpus replay.** The 40 pairs were frozen in their inputs and
+expectations at `7b30583` and were repeated per the prior protocol. Only pair 36
+changed against [M35.4](#m354--architectural-consolidation-and-validation), and
+its after side alone: its nested pair moved from unknown to conditional and both
+loops became newly bounded. The focal `Work` declarations across the two source
+sides count 22 established, 3 conditional and 15 unknown on the before sides
+against 21, 4 and 15 on the after sides, the case-only subset falls from 5 to 2
+and bounded `Work` statement headers rise from 152 of 190 to 157 of 197, with no
+storage movement between tools. Both the plain and the protected comparisons hold
+10 exit 0, 6 exit 2 and 24 exit 3 unchanged, and `compare` emits no explicit
+growth relation, so none is reported. What the comparisons do flag is a budget
+crossing and a proof loss. The crossings are still 2 of 8 increased and 2 of 8
+reduced, and the expected proof losses and gains are captured 4 of 5 each: pair
+07 dependent prefixes move linear to unknown, pair 15 nested to conditional
+linear misses an equal-size reduction, pair 24 callback and direct stay both
+unknown, pair 36 equivalent still loses an established proof, and pair 37
+swapped dimension roles are both over budget yet incomparable over the full
+two-dimensional domain, because emptying one or the other reverses dominance.
+
+**Burden.** The range `519a295..1156162` adds 188 and removes no non-test Go
+lines plus 547 added and no removed Go test lines. The whole M35.1 to M36 range
+`340db10..1156162` adds 3,381 and removes 581 non-test Go lines plus 5,846 added
+and 253 removed Go test lines, for 4 established, 1 conditional, 8 bounded
+statements and 3 storage rows. The reusable local facts are useful, but the
+burden is substantial against gains that stay narrow and below the
+[M32 interim stretch goals](#m32--analytical-effectiveness-baseline).
+
+**Reassessment and decision.** Whole-declaration gains on the pinned population
+are narrow, and the composition work holds on its tested controls: no loss and
+one pair transition. Budget crossings and lost proofs are useful
+signals, but the tool establishes no direction of growth on these pairs.
+Prioritize a scoped M37 feasibility
+investigation into complete healthy package `len` settlement, covering the
+triangular equal-pair scan and the frozen pairs 15 and 36, while preserving every
+other assumption and building no broad dependency loading. Only six pinned
+declarations carry a slice length assumption as their sole no-unchecked-source
+premise and all six are constant, so no forecast of gain attaches. Among the
+unknown JSON reasons, 232 mention an unproved range total and 138 of those also
+report further unsupported parts, so the diagnostics overlap. Reuse of completion
+and effect facts should come before further traversal variants. M37 to M39 stay
+pending. M38 is the higher priority after M37 because budget crossings miss
+changes within a class of verdicts. First require structured correspondence
+of inputs, assumptions and execution cases, especially on pairs 15 and 37.
+Limit M39 to alternatives with proved applicability and explicit trade-offs
+such as the equal-pair example. M40 needs separate owner authorization.
+The reserved inputs stay untouched. Engineering review closed at `1156162`.
+Owner review, integration and release decisions remain open.
 
 #### M37 — Package evidence and common operations
 
