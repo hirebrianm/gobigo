@@ -1,6 +1,7 @@
 package analysis_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -363,8 +364,10 @@ func (p Phase) Finished() bool { return p == Done || p == Failed }`
 }
 
 // TestMethodLeafCallRefusesUnsupportedArguments covers the argument rules over a
-// method leaf: the same established-constant requirement as a free leaf, per
-// argument position, and the same malformed-call refusals.
+// method leaf: an actual the rules cannot cost at all refuses the call with the same
+// cause it refuses a free leaf's, per argument position, and the same malformed-call
+// refusals. An actual the rules can cost but cannot bound unconditionally is composed
+// rather than refused, which TestMethodLeafCallComposesItsArguments covers.
 func TestMethodLeafCallRefusesUnsupportedArguments(t *testing.T) {
 	const defs = `type Phase uint8
 
@@ -392,13 +395,7 @@ func pair() (Phase, Phase) { return 1, 1 }`
 			name:   "an argument of unknown cost",
 			caller: "func Use(p Phase, x Phase) Phase { return p.Sum(Half(x)) }",
 			anchor: "p.Sum(Half(x))",
-			reason: "must have established constant time",
-		},
-		{
-			name:   "an argument of conditional cost",
-			caller: "func Use(p Phase, xs []int) Phase { return p.Sum(Phase(len(xs))) }",
-			anchor: "p.Sum(Phase(len(xs)))",
-			reason: "not an established unconditional constant-time operation",
+			reason: "has no composable bound",
 		},
 		{
 			name:     "a missing argument",
@@ -486,6 +483,108 @@ func (p Phase) Sum2(a, b Phase) Phase { return p + a + b }`
 		if got := describeBound(declarationOf(t, report, "Use")); got != establishedBound {
 			t.Errorf("the caller is %s, want %s", got, establishedBound)
 		}
+	}
+}
+
+// TestMethodLeafCallComposesItsArguments holds a method leaf on the same footing as
+// a free leaf and a wrapper for what its arguments cost.
+//
+// Reasoning: the callee's own work is the constant this rule proved, so the call is the
+// invocation plus the straight-line sum of its arguments. An actual that grows carries
+// that growth onto the call in the caller's own size, with the receiver, the invocation
+// and the leaf clause still stated and the actual charged once; an actual the rules can
+// cost but not bound unconditionally rides up onto the call as a precondition, which a
+// clean active directory settles and a map's entry count never is; and an actual the
+// rules cannot cost at all still refuses the call, with that cause.
+func TestMethodLeafCallComposesItsArguments(t *testing.T) {
+	const methodDecls = `type Num int
+
+func (n Num) Id(x int) int { return x }
+
+func (n Num) Shift(a, b Num) Num { return n + a - b }
+
+func Grown(n Num, x []int) int { return n.Id(Sum(x)) }
+
+func Conditional(n Num, xs []int) int { return n.Id(len(xs)) }
+
+func Paired(n Num, xs, ys []int) Num { return n.Shift(Num(len(xs)), Num(len(ys))) }
+
+func Counted(n Num, counts map[string]int) int { return n.Id(len(counts)) }
+
+var next func() int
+
+func Uncosted(n Num) int { return n.Id(next()) }`
+	body := decl(compositionHelpers, methodDecls)
+	report, _ := analyzeSource(t, body)
+	if report.IllTyped {
+		t.Fatalf("fixture is ill typed: %v", report.TypeErrors)
+	}
+	// The growing actual carries its own size onto the call and onto the declaration
+	// that holds it, and the call still states what its callee is and what its receiver
+	// is.
+	grown := onlyResultAt(t, report, body, "n.Id(Sum(x))", analysis.TargetExpression, "")
+	wantComposition(t, "the call", grown)
+	wantComposition(t, "Grown", declarationOf(t, report, "Grown"))
+	for _, clause := range []string{
+		"the checker resolved the callee to the method object this file declares as Num.Id",
+		"the receiver n is a plain reference to a fixed-width scalar value of exactly the declared receiver type",
+		"that declaration is a scalar leaf with one return",
+	} {
+		if !containsEvidence(grown.Time.Evidence, clause) {
+			t.Errorf("the call evidence lacks %q: %v", clause, grown.Time.Evidence)
+		}
+	}
+	if !strings.Contains(grown.Reason, "call of the scalar leaf method Num.Id") {
+		t.Errorf("the call reason does not name the rule: %s", grown.Reason)
+	}
+	// The conditional actual keeps the precondition it carries rather than refusing the
+	// call, and the evidence never claims an unconditional argument it does not hold.
+	conditional := onlyResultAt(t, report, body, "n.Id(len(xs))", analysis.TargetExpression, "")
+	if got := describeBound(conditional); got != conditionalBound {
+		t.Errorf("the conditional call is %s, want %s\n  reason: %s", got, conditionalBound, conditional.Reason)
+	}
+	if !slices.Equal(conditional.Time.Assumptions, []string{lenAssumption}) {
+		t.Errorf("the conditional call keeps assumptions %q, want the actual's own premise",
+			conditional.Time.Assumptions)
+	}
+	if containsEvidence(conditional.Time.Evidence, "established unconditional") {
+		t.Errorf("the call claims an unconditional argument it does not hold: %v", conditional.Time.Evidence)
+	}
+	// Two conditional actuals compose into one call that keeps one premise and words
+	// the list the way a list it cannot bound unconditionally has to be worded.
+	paired := onlyResultAt(t, report, body, "n.Shift(Num(len(xs)), Num(len(ys)))", analysis.TargetExpression, "")
+	if got := describeBound(paired); got != conditionalBound {
+		t.Errorf("the paired call is %s, want %s\n  reason: %s", got, conditionalBound, paired.Reason)
+	}
+	if !slices.Equal(paired.Time.Assumptions, []string{lenAssumption}) {
+		t.Errorf("the paired call keeps assumptions %q, want one premise for both actuals",
+			paired.Time.Assumptions)
+	}
+	if !containsEvidence(paired.Time.Evidence,
+		"the source fixes the argument count at 2 and each argument is a supported Θ(1) operation, "+
+			"so evaluating the list adds a constant") {
+		t.Errorf("the paired call does not state its argument list truthfully: %v", paired.Time.Evidence)
+	}
+	// An actual the rules cannot cost still refuses the call, and the refusal is the
+	// argument's.
+	wantUnknown(t, onlyResultAt(t, report, body, "n.Id(next())", analysis.TargetExpression,
+		"has no composable bound"), "call to next is not a supported operation")
+
+	// A clean active directory settles the shadow premise the len actual keeps and only
+	// that one, so the conditional composition becomes established there while a map's
+	// entry count — a precondition no directory settles — stays standing.
+	loaded := directoryLoad(t, packageInput("method.go", compositionHelpers+"\n\n"+methodDecls))
+	settled := directoryReport(t, loaded, "method.go")
+	if got := describeBound(declarationOf(t, settled, "Conditional")); got != establishedBound {
+		t.Errorf("directory Conditional reports %s, want %s\n  reason: %s", got, establishedBound,
+			declarationOf(t, settled, "Conditional").Reason)
+	}
+	counted := declarationOf(t, settled, "Counted")
+	if got := describeBound(counted); got != conditionalBound {
+		t.Errorf("directory Counted reports %s, want %s\n  reason: %s", got, conditionalBound, counted.Reason)
+	}
+	if !slices.Contains(counted.Time.Assumptions, directoryMapCount) {
+		t.Errorf("directory Counted keeps assumptions %q, want the map's own", counted.Time.Assumptions)
 	}
 }
 

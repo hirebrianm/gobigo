@@ -188,8 +188,10 @@ func (a *analyzer) methodForward(declaration *ast.FuncDecl) (methodForward, bool
 	if _, refused := a.leafCallForm(calleeName, calleeSignature.Params().Len(), call); refused {
 		return methodForward{}, false
 	}
-	if _, refused := leafArgumentRefusal(calleeName, a.classifyCallArguments(call)); refused {
-		return methodForward{}, false
+	for _, argument := range a.classifyCallArguments(call) {
+		if !constantPerExecution(argument) {
+			return methodForward{}, false
+		}
 	}
 	// An argument reads storage of its own, which need not be anything the callee
 	// reaches through the receiver, so it owes the field and dependency walk in its

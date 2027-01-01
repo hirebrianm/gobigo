@@ -159,12 +159,15 @@ func scalarSignature(signature *types.Signature) bool {
 // declaration is proved, an unsigned word transform or a constant-table read;
 // every other callee in the index gets an explicit reason.
 //
-// The leaf rule is the one that composes. A leaf performs no work of its own
-// beyond the invocation, so its call costs the shared straight-line sum of its
-// arguments and one argument whose cost grows with an input size makes the whole
-// call grow with that size. The transform and table rules keep requiring a tight
-// constant from every argument: their own proofs are about the callee's declaration
-// and say nothing about an argument's cost.
+// Every one of these callees holds a constant of its own, so all four share the one
+// composition below: the call is the invocation plus the straight-line sum of its
+// arguments, an argument whose cost grows with an input size makes the whole call grow
+// with that same size over an operation the shared sum holds to run to completion, and
+// one the rules can cost but not bound unconditionally rides up onto the call as a
+// precondition it carries. What each rule proved about the callee's own declaration is
+// the clause the call states and nothing the argument list decides, so a proved read
+// keeps the count and the assumptions of its own body while a proved transform keeps
+// its own width gate.
 func (a *analyzer) classifyLeafCall(ident *ast.Ident, call *ast.CallExpr) (classification, bool) {
 	callee, _ := a.evidence.object(ident).(*types.Func)
 	leaf, declared := a.scalarLeaves[callee]
@@ -196,22 +199,19 @@ func (a *analyzer) classifyLeafCall(ident *ast.Ident, call *ast.CallExpr) (class
 	if leaf {
 		return a.scalarLeafCall(name, call, arguments), true
 	}
-	if refused, ok := leafArgumentRefusal(name, arguments); ok {
-		return refused, true
-	}
 	if refused, ok := a.wordActualRefusal(name, call.Args); ok {
 		return refused, true
 	}
 	if transform {
-		return constant(a.callEvidence(name, wordDeclarationClause, call.Args), wordCallReason(name)), true
+		return a.provedConstantCalleeCall(name, functionObject, call, arguments, []string{wordDeclarationClause},
+			calleeCallReason(wordTransformKind, name), nil), true
 	}
 	// A constant-table read keeps the assumptions its own bound carries, so the
-	// call states them and only an intact active directory can discharge them.
-	evidence := a.callEvidence(name, tableDeclarationClause(table.reads), call.Args)
-	if len(table.bound.assumptions) == 0 {
-		return constant(evidence, tableCallReason(name, table.reads)), true
-	}
-	return conditionalConstant(evidence, table.bound.assumptions, tableCallReason(name, table.reads)), true
+	// call states them beside whatever its arguments add and only an intact active
+	// directory can discharge the shadow ones.
+	return a.provedConstantCalleeCall(name, functionObject, call, arguments,
+		[]string{tableDeclarationClause(table.reads)}, tableCallReason(name, table.reads),
+		table.bound.assumptions), true
 }
 
 // notAScalarLeafCallee states the refusal of a call of a callee the index holds
@@ -229,9 +229,10 @@ func (a *analyzer) notAScalarLeafCallee(name string) classification {
 // problem for. It reports the first refusal in the order the rules check them,
 // and reports false, doing no further work, for a call it does not refuse.
 //
-// What an argument costs is not settled here, because the leaf rule composes its
-// arguments' costs while the transform, table and method rules refuse anything but
-// a tight constant. Those rules read leafArgumentRefusal for that.
+// What an argument costs is not settled here, because every scalar rule composes its
+// arguments' costs through the shared sum. The one rule that still demands a tight
+// constant of every argument is the struct-forwarding rule, which reads the same
+// constantPerExecution gate over its own classified arguments.
 //
 // The width of the arguments is this rule's own requirement and no other's: the
 // leaf rule charges a call the width of the parameter it passes, so an argument
@@ -296,31 +297,6 @@ func (a *analyzer) classifyCallArguments(call *ast.CallExpr) []classification {
 	return arguments
 }
 
-// leafArgumentRefusal states the refusal of a call whose arguments the rules
-// cannot bound as established unconditional constant-time work, which is what the
-// transform and table rules require of every argument. It names the first argument
-// that is not, and reports false for a call whose arguments all are.
-func leafArgumentRefusal(name string, arguments []classification) (classification, bool) {
-	position, found := firstUncertainArgument(arguments)
-	if !found {
-		return classification{}, false
-	}
-	return unsupported(leafCallFraming(name, arguments, position), leafArgumentCause(arguments[position])), true
-}
-
-// firstUncertainArgument returns the position of the first argument the rules cannot
-// bound as an established unconditional constant, and whether the list holds one.
-// The transform, table and method rules read it: they require every argument to carry
-// an established unconditional constant, so a conditional one is theirs to refuse.
-func firstUncertainArgument(arguments []classification) (int, bool) {
-	for position, argument := range arguments {
-		if !constantPerExecution(argument) {
-			return position, true
-		}
-	}
-	return 0, false
-}
-
 // firstFailedArgument returns the position of the first argument the straight-line
 // sum could not compose into the call, and whether the list holds one. A supported
 // constant composes, conditional or not, and so does one supported growth the sum
@@ -360,26 +336,23 @@ func calleeCallRefusal(name string, arguments []classification) string {
 		name, position+1)
 }
 
-// leafCallFraming words the refusal of one call the rules cannot take as it stands,
-// naming the argument at position, or its one argument when the list holds one. The
-// transform, table and method rules read it: an established unconditional constant is
-// what they require of every argument.
-func leafCallFraming(name string, arguments []classification, position int) string {
-	if len(arguments) == 1 {
-		return "the call to " + name + " cannot be classified because its argument must have established " +
-			"constant time"
-	}
-	return fmt.Sprintf("the call to %s cannot be classified because argument %d must have established constant time",
-		name, position+1)
-}
-
-// scalarLeafKind names a scalar leaf in the reason of one supported call of it.
-const scalarLeafKind = "scalar leaf"
+// The kinds one supported call of a constant callee names in its reason. Every rule
+// that holds a constant callee of its own reads calleeCallReason with the kind that
+// names it, so the four word the same fact the same way.
+const (
+	// scalarLeafKind names a scalar leaf.
+	scalarLeafKind = "scalar leaf"
+	// scalarLeafMethodKind names a scalar value-receiver method leaf.
+	scalarLeafMethodKind = "scalar leaf method"
+	// wordTransformKind names an unsigned word transform.
+	wordTransformKind = "unsigned word transform"
+)
 
 // scalarLeafCall states the cost of one call of a scalar leaf, which holds no work
 // of its own beyond the invocation.
 func (a *analyzer) scalarLeafCall(name string, call *ast.CallExpr, arguments []classification) classification {
-	return a.provedConstantCalleeCall(name, call, arguments, leafDeclarationClause, scalarLeafKind, nil)
+	return a.provedConstantCalleeCall(name, functionObject, call, arguments, []string{leafDeclarationClause},
+		calleeCallReason(scalarLeafKind, name), nil)
 }
 
 // provedConstantCalleeCall states the cost of one call of a callee whose own
@@ -402,11 +375,15 @@ func (a *analyzer) scalarLeafCall(name string, call *ast.CallExpr, arguments []c
 // re-costed and nothing above it inherits it early: a later read of the result is
 // the constant read of a local it is.
 //
-// clause and kind word what the callee's declaration is and what it is called, and
-// assumptions are the preconditions the callee's own bound keeps, which ride onto
-// the call instead of being settled here. A scalar leaf carries none.
-func (a *analyzer) provedConstantCalleeCall(name string, call *ast.CallExpr, arguments []classification,
-	clause, kind string, assumptions []string,
+// object is the kind of object the checker resolved the callee to, clauses are the
+// facts the rule proved about the callee's own declaration, stated in the order the
+// rule states them and placed after that resolution and before what the argument list
+// contributes, reason is the cost one supported call of that callee carries, which the
+// caller words with whatever its own rule states, and assumptions are the preconditions
+// the callee's own bound keeps, which ride onto the call instead of being settled here.
+// A scalar leaf and a proved transform carry none.
+func (a *analyzer) provedConstantCalleeCall(name, object string, call *ast.CallExpr,
+	arguments []classification, clauses []string, reason string, assumptions []string,
 ) classification {
 	sum, cause, ok := a.combineStraightLine(call, arguments)
 	if !ok {
@@ -421,27 +398,28 @@ func (a *analyzer) provedConstantCalleeCall(name string, call *ast.CallExpr, arg
 		// conditional argument is a precondition the file could not settle and rides up
 		// onto the call, which then states it, and an unsupported one refused the sum
 		// above. Neither becomes an established constant here.
-		evidence := a.resolvedCallee(name, clause, calleeArgumentCost(call.Args, arguments))
+		evidence := a.resolvedCallee(name, object, clauses, calleeArgumentCost(call.Args, arguments))
 		if len(assumptions) > 0 {
-			return conditionalConstant(evidence, assumptions, calleeCallReason(kind, name))
+			return conditionalConstant(evidence, assumptions, reason)
 		}
-		return constant(evidence, calleeCallReason(kind, name))
+		return constant(evidence, reason)
 	}
-	evidence := a.resolvedCallee(name, clause,
+	evidence := a.resolvedCallee(name, object, clauses,
 		"the call evaluates every argument exactly once and then performs the callee's own constant work, so "+
 			"the arguments carry the growth and the invocation adds a constant to it")
 	evidence = append(evidence, straightPartsClause(sum.dimension))
-	reason := grownCalleeCallReason(kind, name, sum.dimension)
+	grown := grownCalleeCallReason(reason, sum.dimension)
 	if len(assumptions) > 0 {
-		return conditionalLinear(evidence, assumptions, sum.dimension, reason)
+		return conditionalLinear(evidence, assumptions, sum.dimension, grown)
 	}
-	return linear(evidence, sum.dimension, reason)
+	return linear(evidence, sum.dimension, grown)
 }
 
 // grownCalleeCallReason states the cost of one call of a constant callee whose
-// argument grows, in the size that argument's own bound states.
-func grownCalleeCallReason(kind, name string, dimension Dimension) string {
-	return calleeCallReason(kind, name) + ", so the " +
+// argument grows, in the size that argument's own bound states, by adding that size to
+// the reason the call already carries for its own constant work.
+func grownCalleeCallReason(reason string, dimension Dimension) string {
+	return reason + ", so the " +
 		"whole call costs Θ(" + linearExpression(dimension.Symbol) + ") where " + dimension.Definition
 }
 
@@ -461,41 +439,30 @@ func (a *analyzer) calleeScope() string {
 	return "this file"
 }
 
-// leafArgumentCause names why one argument cannot carry the call. An argument the
-// rules support but cannot bound as an established unconditional constant, a
-// conditional read for instance, names no failed part, so the fallback says what the
-// argument has to be instead.
-func leafArgumentCause(child classification) string {
-	var failed causeSet
-	failed.add(child)
-	if cause := failed.text(); cause != "" {
-		return cause
-	}
-	return "the argument is not an established unconditional constant-time operation"
-}
-
-// callEvidence identifies the resolved callee, the declaration clause the rule holds
-// the callee to, and what the argument list contributes. Free-leaf and transform
-// calls share it; only the clause differs.
-func (a *analyzer) callEvidence(name, clause string, arguments []ast.Expr) []string {
-	return a.resolvedCallee(name, clause, leafArgumentCost(arguments))
-}
+// The kind of object one call's resolution clause names. The checker holds a free
+// function and a method both as *types.Func, so the two are different declarations
+// rather than different kinds of object, and the evidence names the kind it resolved:
+// a call of a method never states that it resolved a function.
+const (
+	functionObject = "function object"
+	methodObject   = "method object"
+)
 
 // resolvedCallee assembles the evidence of one call from the resolution of its
-// callee, the declaration clause the rule holds that callee to, and whatever the
-// call's own argument list contributes. Every call rule reads it, so a rule that
-// words its arguments differently — one whose argument may grow — still states the
-// same two facts about the callee.
-func (a *analyzer) resolvedCallee(name, clause, arguments string) []string {
-	resolved := "a function object the package declares as "
+// callee, the clauses the rule holds that callee to, and whatever the call's own
+// argument list contributes. Every call rule reads it, so a rule that words its
+// arguments differently — one whose argument may grow — still states the same facts
+// about the callee, and a rule that holds a second fact about the call, a receiver for
+// instance, states it among those clauses in the order it wants it read.
+func (a *analyzer) resolvedCallee(name, object string, clauses []string, arguments string) []string {
+	declares := "a " + object + " the package declares as "
 	if !a.packageMode {
-		resolved = "the function object this file declares as "
+		declares = "the " + object + " this file declares as "
 	}
-	return []string{
-		"the checker resolved the callee to " + resolved + name,
-		clause,
-		arguments,
-	}
+	evidence := make([]string, 0, len(clauses)+2)
+	evidence = append(evidence, "the checker resolved the callee to "+declares+name)
+	evidence = append(evidence, clauses...)
+	return append(evidence, arguments)
 }
 
 // leafDeclarationClause states the body restriction one scalar-leaf declaration
@@ -504,8 +471,9 @@ func (a *analyzer) resolvedCallee(name, clause, arguments string) []string {
 const leafDeclarationClause = "that declaration is a scalar leaf with one return and no call, index, " +
 	"dereference, division, shift or external read"
 
-// leafArgumentCost states what one call's argument list contributes to the call's
-// cost. Free-leaf and method-leaf calls share it.
+// leafArgumentCost states what one argument list contributes when every argument of
+// it is an established unconditional constant, which is the claim calleeArgumentCost
+// earns before it falls through to this wording.
 func leafArgumentCost(arguments []ast.Expr) string {
 	switch len(arguments) {
 	case 0:

@@ -353,8 +353,3 @@ func wordTypeIsBroken(ev *evidence, typ types.Type) bool {
 const wordDeclarationClause = "that declaration is an unsigned word transform over one unsigned integer argument: " +
 	"each invocation writes only its own parameter and makes a fixed number of calls to transforms this rule " +
 	"already proved, so one invocation is an established unconditional Θ(1)"
-
-// wordCallReason states the cost one supported transform call carries.
-func wordCallReason(name string) string {
-	return "call of the unsigned word transform " + name + ", whose own inclusive cost is Θ(1) per invocation"
-}

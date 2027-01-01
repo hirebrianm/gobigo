@@ -355,8 +355,8 @@ func (a *analyzer) wrapperCall(callee *types.Func, summary *wrapperSummary,
 		for _, argument := range call.Args {
 			arguments = append(arguments, a.wrapperArgument(argument))
 		}
-		return a.provedConstantCalleeCall(name, call, arguments, wrapperDeclarationClause, wrapperKind,
-			summary.bound.assumptions)
+		return a.provedConstantCalleeCall(name, functionObject, call, arguments,
+			[]string{wrapperDeclarationClause}, calleeCallReason(wrapperKind, name), summary.bound.assumptions)
 	}
 	// A growing wrapper is handed the one slice its size is stated over, so that one
 	// argument is a slice descriptor and not one of the fixed-width scalars the shared
@@ -404,7 +404,7 @@ func (a *analyzer) wrapperScanCall(name string, callee *types.Func, summary *wra
 	if !ok {
 		return unsupported(calleeCallRefusal(name, arguments), cause)
 	}
-	evidence := a.resolvedCallee(name, wrapperDeclarationClause,
+	evidence := a.resolvedCallee(name, functionObject, []string{wrapperDeclarationClause},
 		"the argument "+describe(sized)+" denotes "+parameter.Name()+", a plain []int parameter of the "+
 			"declaration that holds this call and one nothing in it rewrites, so handing it over copies one slice "+
 			"descriptor and preserves the length the wrapper counts")

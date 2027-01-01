@@ -115,7 +115,8 @@ func TestTableReadBoundary(t *testing.T) {
 
 // TestTableReadCallChargesEveryInvocation holds the line the shared argument gate
 // draws: each call in a fixed expression is charged again, and an actual whose own
-// cost is conditional refuses the call instead of carrying it.
+// cost is conditional composes into the call instead of refusing it, carrying every
+// assumption it holds beside the ones the read's own bound keeps.
 func TestTableReadCallChargesEveryInvocation(t *testing.T) {
 	src := decl(tableReadTable, tableReadLen8, `func Twice(x uint8) int { return Len8(x) + Len8(x) }`)
 	report, _ := analyzeSource(t, src)
@@ -141,18 +142,44 @@ func TestTableReadCallChargesEveryInvocation(t *testing.T) {
 		}
 	}
 
-	// A conditional actual refuses the call, so the enclosing declaration stays
-	// unknown and the reason names the argument rather than the callee.
-	conditional := decl(tableReadTable, tableReadLen8,
-		`func Guarded(xs []uint8) int { return 8 - Len8(uint8(len(xs))) }`)
+	// A conditional actual composes: the call keeps the read's own assumptions beside
+	// the ones its actual carries, and an intact active directory settles the shadow
+	// ones and only those.
+	const guarded = "func Guarded(xs []uint8) int { return 8 - Len8(uint8(len(xs))) }"
+	conditional := decl(tableReadTable, tableReadLen8, guarded)
 	report, _ = analyzeSource(t, conditional)
 	result := declarationOf(t, report, "Guarded")
-	if got := describeBound(result); got != boundUnknown {
-		t.Errorf("Guarded reports %s, want %s\n  reason: %s", got, boundUnknown, result.Reason)
+	if got := describeBound(result); got != conditionalBound {
+		t.Errorf("Guarded reports %s, want %s\n  reason: %s", got, conditionalBound, result.Reason)
 	}
-	if !strings.Contains(result.Reason, "the argument is not an established unconditional constant-time operation") {
-		t.Errorf("the refusal does not name the argument: %s", result.Reason)
+	if !slices.Equal(result.Time.Assumptions, tableReadGuardedAssumptions) {
+		t.Errorf("Guarded keeps assumptions %q, want the read's own beside its actual's",
+			result.Time.Assumptions)
 	}
+	// An actual the rules cannot cost at all still refuses the call, and the refusal is
+	// the argument's.
+	uncosted := decl(tableReadTable, tableReadLen8, "var next func() uint8",
+		"func Picked() int { return 8 - Len8(next()) }")
+	uncostedReport, _ := analyzeSource(t, uncosted)
+	wantUnknown(t, declarationOf(t, uncostedReport, "Picked"), "call to next is not a supported operation")
+
+	loaded := directoryLoad(t, packageInput("bits.go", strings.Join([]string{
+		tableReadTable, tableReadLen8, guarded,
+	}, "\n\n")))
+	settled := directoryReport(t, loaded, "bits.go")
+	if got := describeBound(declarationOf(t, settled, "Guarded")); got != establishedBound {
+		t.Errorf("directory Guarded reports %s, want %s\n  reason: %s", got, establishedBound,
+			declarationOf(t, settled, "Guarded").Reason)
+	}
+}
+
+// tableReadGuardedAssumptions are the preconditions one read over a length keeps: the
+// conversion inside the helper, the length the actual reads, and the conversion of the
+// actual into the helper's parameter.
+var tableReadGuardedAssumptions = []string{
+	"no unchecked source shadows the predeclared type int",
+	lenAssumption,
+	"no unchecked source shadows the predeclared type uint8",
 }
 
 // TestTableReadCount holds the honest count the proof states: a body may read
@@ -248,8 +275,6 @@ func TestTableReadRefusals(t *testing.T) {
 		{"an indirect call", decl(tableReadTable, tableReadLen8,
 			"var pick = Len8",
 			`func A(x uint8) int { return 8 - pick(x) }`), "A"},
-		{"a conditional actual", decl(tableReadTable, tableReadLen8,
-			`func A(x int) int { return 8 - Len8(uint8(x)) }`), "A"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			report, _ := analyzeSource(t, tc.src)
@@ -426,6 +451,7 @@ const (
 	tableReadInArguments = `func Chosen(x []int) int { return Pair(Len8(9), Sum(x)) }`
 	tableReadInOperand   = `func Added(x []int, b uint8) int { return Sum(x) + Len8(b) }`
 	tableReadBesideLeaf  = `func Plain(x []int) int { return Pair(Leaf(2), Sum(x)) }`
+	tableReadOverLength  = `func Read(x []int) int { return Len8(uint8(len(x))) + Sum(x) }`
 )
 
 // tableReadComposedSource joins the table helper, the shared composition helpers and
@@ -445,6 +471,7 @@ func TestTableReadRefusesCompletionBesideAGrowingPart(t *testing.T) {
 		{"a read stored before the scan", tableReadBeforeScan, "Before"},
 		{"a read handed to a leaf beside the scan", tableReadInArguments, "Chosen"},
 		{"a read added to the scan in one expression", tableReadInOperand, "Added"},
+		{"a read over a length added to the scan", tableReadOverLength, "Read"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := tableReadComposedSource(tc.caller)

@@ -1,6 +1,7 @@
 package analysis_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -215,14 +216,18 @@ func TestWordTransformCallRefusesAnUnprovedCallee(t *testing.T) {
 // TestWordTransformCallKeepsTheArgumentGate covers the call sites the one gate every
 // supported call shares decides, on a callee the chain did prove.
 //
-// Reasoning: proving the callee says nothing about the arguments. Each of these calls
-// resolves to a proved transform and is still refused, because the argument has no
-// established unconditional constant cost or the arity is wrong. The transform keeps
-// its own bound either way.
+// Reasoning: proving the callee says nothing about the arguments. The arity is this
+// rule's own gate and a wrong count is still refused. What an argument costs is the
+// shared composition's question, so an actual the rules cannot cost at all still
+// refuses the call with that cause, while one they can cost but cannot bound
+// unconditionally rides up onto the call as a precondition instead: the call and the
+// declaration holding it then state every assumption the actual carries beside the
+// ones the callee's own bound carries, an intact active directory settles the shadow
+// ones and only those, and a map's entry count stays standing however clean the set
+// is. The transform keeps its own bound either way.
 func TestWordTransformCallKeepsTheArgumentGate(t *testing.T) {
 	const fold = "func Fold(x uint32) uint32 { x = x >> 1 | x << 1\n\treturn x }"
 	for _, test := range []struct{ name, call, want string }{
-		{"a conditional argument", "Fold(uint32(len(cells)))", "established constant time"},
 		{"the wrong number of arguments", "Fold(x, 1)", "wrong number of arguments"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -235,7 +240,58 @@ func TestWordTransformCallKeepsTheArgumentGate(t *testing.T) {
 			}
 		})
 	}
+
+	const callers = `var cells []uint32
+
+func Folded(cells []uint32) uint32 { return Fold(uint32(len(cells))) }
+
+func Counted(counts map[string]int) uint32 { return Fold(uint32(len(counts))) }
+
+var next func() uint32
+
+func Uncosted() uint32 { return Fold(next()) }`
+	src := decl(fold, callers)
+	isolated, _ := analyzeSource(t, src)
+	// The conditional actual composes, so the call keeps the precondition its own
+	// conversion carries and the evidence never claims an argument it cannot bound.
+	call := onlyResultAt(t, isolated, src, "Fold(uint32(len(cells)))", analysis.TargetExpression, "")
+	if got := describeBound(call); got != conditionalBound {
+		t.Errorf("the call is %s, want %s\n  reason: %s", got, conditionalBound, call.Reason)
+	}
+	if !slices.Equal(call.Time.Assumptions, []string{lenAssumption, uint32Shadow}) {
+		t.Errorf("the call keeps assumptions %q, want the actual's own premise", call.Time.Assumptions)
+	}
+	if !containsEvidence(call.Time.Evidence,
+		"the argument the call to uint32 is a supported Θ(1) operation, so evaluating it adds a constant") {
+		t.Errorf("the call does not state its argument's cost truthfully: %v", call.Time.Evidence)
+	}
+	if got := describeBound(declarationOf(t, isolated, "Folded")); got != conditionalBound {
+		t.Errorf("Folded is %s, want %s\n  reason: %s", got, conditionalBound,
+			declarationOf(t, isolated, "Folded").Reason)
+	}
+	// An actual the rules cannot cost still refuses the call, and the refusal is the
+	// argument's.
+	wantUnknown(t, declarationOf(t, isolated, "Uncosted"), "call to next is not a supported operation")
+
+	// A clean active directory settles the shadow premises and only those, so the
+	// composition becomes established while the map's entry count stays standing.
+	loaded := directoryLoad(t, packageInput("transform.go", fold+"\n\n"+callers))
+	settled := directoryReport(t, loaded, "transform.go")
+	if got := describeBound(declarationOf(t, settled, "Folded")); got != establishedBound {
+		t.Errorf("directory Folded reports %s, want %s\n  reason: %s", got, establishedBound,
+			declarationOf(t, settled, "Folded").Reason)
+	}
+	counted := declarationOf(t, settled, "Counted")
+	if got := describeBound(counted); got != conditionalBound {
+		t.Errorf("directory Counted reports %s, want %s\n  reason: %s", got, conditionalBound, counted.Reason)
+	}
+	if !slices.Contains(counted.Time.Assumptions, directoryMapCount) {
+		t.Errorf("directory Counted keeps assumptions %q, want the map's own", counted.Time.Assumptions)
+	}
 }
+
+// uint32Shadow is the precondition the conversion of one length states beside it.
+const uint32Shadow = "no unchecked source shadows the predeclared type uint32"
 
 // TestWordTransformNestedArgumentsStayWordWork covers the arguments of one
 // transform call held inside another transform's body.

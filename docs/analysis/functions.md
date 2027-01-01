@@ -215,8 +215,17 @@ parameters and known constants. It cannot depend on a call, an index, a
 dereference, division, a remainder, a shift or a read of mutable global data.
 
 At the call site, use a variable or a direct field path such as `item.Phase`
-of the exact receiver type. The receiver and each argument must have
-established constant cost. Pointer steps, promotion, interface dispatch,
+of the exact receiver type, and the receiver's read has to be an established
+constant. The callee's own work is one constant its body states, and the
+arguments are costed beside it: the call is that constant plus the sum of its
+arguments, so an argument whose cost grows with an input size
+makes the whole call grow with that same size — `n.Id(Sum(x))` takes Θ(1 + n)
+with `n = len(x)` and charges `Sum(x)` once, where it runs — and that sum states
+the growth only over an operation that runs to completion. An argument the rules
+can cost but cannot bound unconditionally is composed like any other and the
+call keeps the precondition that argument carries, and one the rules cannot cost
+at all refuses the call instead of riding up onto it.
+Pointer steps, promotion, interface dispatch,
 method values, method expressions and generic receivers stay outside this
 rule, and so does a method name the source declares twice over on one
 receiver type, which states no single method whatever copy the checker
@@ -259,9 +268,15 @@ so one invocation of `Fold` is an established Θ(1) and the call inside `Rotate`
 `Rotate` stores the rotated word into its own parameter and returns that one call, and its
 own invocation is a constant under those same rules.
 
-Each eligible direct call whose arguments have established constant cost takes Θ(1) per
-evaluation, and every evaluation adds that constant again. The enclosing function still needs
-a proof of its own.
+The transform's own work is one constant — its own stores and shifts — and the arguments are
+costed beside it, so a direct call is that constant plus the sum of its arguments, and every
+evaluation adds that sum again. An argument the rules can cost but cannot bound
+unconditionally is composed like any other and the call keeps the preconditions
+that argument carries: `Fold(uint32(len(cells)))` is conditional on the
+predeclared name and on the conversion of the actual, and an intact active package settles
+both, while a map's entry count keeps the call conditional however clean the directory is.
+An argument the rules cannot cost at all refuses the call instead. The enclosing function
+still needs a proof of its own.
 
 An unsigned word transform is a free function with no receiver, no type parameters and
 no variadic parameter, exactly one named parameter of unsigned integer type, and one
@@ -287,9 +302,9 @@ a division, a comparison, a unary operation, an index, a dereference, a read of 
 declaration does not hold, and a shift whose count is not a constant the checker
 resolved to a non-negative value; a constant or a type name the checker rejected, held
 by the declaration or passed by one of its calls; a callee whose own declaration is
-unproved; and a cycle. The one gate every supported call shares still applies: each
-argument needs an established constant cost, a matching arity, no ellipsis and no
-multi-value result. Only time is proved. No storage measure is stated, and no
+unproved; and a cycle. The one gate every supported call shares still applies: a
+matching arity, no ellipsis, no multi-value result, and an argument the rules have to
+be able to cost at all. Only time is proved. No storage measure is stated, and no
 declaration keeps a different bound than its own rules give it. Run
 `gobigo explain transform.go` for the evidence. This excerpt comes from
 `gobigo analyze transform.go`.
@@ -324,9 +339,16 @@ one fixed-width scalar by value and hands one back, and every call its body hold
 conversion the checker verified, so one invocation reads at most one element of that constant
 string. The call inside `LeadingZeros8` therefore carries a constant.
 
-Each eligible direct call whose arguments have established constant cost takes Θ(1) per
-evaluation, and every evaluation adds that constant again, so two calls in one fixed
-expression are charged twice. The enclosing function still needs a proof of its own.
+The read's own work is one constant, and the arguments are costed beside it, so a direct call
+is that constant plus the sum of its arguments, and every evaluation adds that sum again, so
+two calls in one fixed expression are charged twice. An argument the rules can cost but cannot
+bound unconditionally is composed like any other and the call keeps that precondition beside
+the ones the read's own bound carries, so `8 - Bits8(uint8(len(xs)))` keeps all three: the
+conversion inside the helper, the predeclared name and the conversion of the actual. Each of
+the three is a shadow premise, so an intact active directory discharges them and the call
+becomes established there, while a precondition no directory can settle — a map's entry
+count, say — keeps it conditional however clean the set is. An argument the rules cannot cost
+at all refuses the call instead. The enclosing function still needs a proof of its own.
 
 A constant-table read is a free function with no receiver, no type parameters and no
 variadic parameter, exactly one named non-blank parameter of fixed-width scalar type, and
@@ -357,16 +379,27 @@ The call keeps its own constant, and the enclosing operation is a different ques
 composed operation states a growing bound only when every part of it runs to completion,
 and the index this rule reads is not proved safe — not even a literal one inside the
 length of the table — so a straight-line operation holding a proved read beside a growing
-part states no growing bound. Add this to `table.go`, with `sum` from
-[Returning the result of a slice scan](#returning-the-result-of-a-slice-scan) and `Leaf`
+part states no growing bound. The same premise reads a call of the read itself, so an
+actual that grows states no growing bound through it either. Add this to `table.go`, with
+`sum` from [Returning the result of a slice scan](#returning-the-result-of-a-slice-scan) and `Leaf`
 from [The scan inside ordinary work](#the-scan-inside-ordinary-work):
 
 ```go
+func Key(i int) byte { return Widths[i] }
+
+func Grow(values []int) byte { return Key(sum(values)) }
+
 func Before(values []int) int {
     _ = Bits8(9)
     return sum(values)
 }
 ```
+
+`Grow` is unknown. Its argument is evaluated first and keeps Θ(1 + n) in its own right, and
+the refusal is the read's own guard rather than the argument's: the index inside `Key` reads
+storage no rule proves safe, so the rules cannot state that this invocation runs to
+completion, and completion is what a growing bound needs. They withhold the bound instead of
+reasoning about when each part finishes.
 
 `Bits8` reads a four-element table at 9, so the invocation ends before the scan runs and
 `Before` states no bound. The read keeps Θ(1) per evaluation and the scan keeps
@@ -384,8 +417,8 @@ a body that reads no table element; a constant the checker rejected named anywhe
 body, as a table, an offset or a guard condition; a type name the checker rejected, held by
 the declaration or named by one of its conversions; a callee whose own declaration is
 unproved; an indirect or shadowed callee; and a cycle. The one gate every
-supported call shares still applies: each argument needs an established constant cost, a
-matching arity, no ellipsis and no multi-value result. Only time is proved. No storage
+supported call shares still applies: a matching arity, no ellipsis, no multi-value
+result, and an argument the rules have to be able to cost at all. Only time is proved. No storage
 measure is stated, no bounds safety is claimed for the table index, and no declaration keeps
 a different bound than its own rules give it. Run `gobigo explain table.go` for the
 evidence.
