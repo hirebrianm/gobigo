@@ -1073,6 +1073,13 @@ func (a *analyzer) classifyCall(call *ast.CallExpr) classification {
 	if name := ident.Name; (name == "min" || name == "max") && a.evidence.isBuiltin(ident) {
 		return a.classifyMinMax(name, call)
 	}
+	// The predeclared copy states what it does to storage and proves no cost from
+	// it, so the relationship is read here, before the ordinary dispatch refuses
+	// the call for want of a callee. A call the copy rule does not explain keeps
+	// that refusal below.
+	if class, ok := a.classifyCopyCall(call); ok {
+		return class
+	}
 	if a.evidence.isConversion(ident) {
 		return a.classifyConversion(ident, call)
 	}

@@ -667,3 +667,45 @@ A preexisting destination, a literal that already holds elements, a parameter ty
 the plain `[]byte` or the predeclared `string`, a conversion of the parameter, extra work, a shadowed `append`,
 a guard that tests another variable, a guard that leaves by something other than the predeclared nil, and every
 other near miss of the family state no storage figure.
+
+## The logical copy of two existing slices
+
+Save this example as `copyinto.go`.
+
+```go
+package demo
+
+// WriteToBuffer copies a string into a caller-provided buffer.
+func WriteToBuffer(buffer []byte, str string) int { copy(buffer, str); return len(str) }
+```
+
+The built-in `copy` writes into storage its caller already holds, so no rule has to prove an allocation for it.
+GoBigO reads that relationship and states no cost from it: the copy rule grants no time and no space, so the call
+and the statement holding it stay unknown and the explanation is the only thing they gain. An enclosing
+declaration can still earn a bound from another rule — the slice clone family proves its own conditional bound
+for the canonical allocation-and-copy shape — but it earns that from its own proof, never from the copy.
+
+The explanation states the one condition it rests on and the one relationship the operation reads:
+
+```text
+assuming copy is the predeclared built-in, it writes into storage that already exists and logically copies
+min(len(buffer), len(str)) bytes, the shorter of the two lengths as they stand at this operation, and returns
+that count as the copy's own result, which is not a claim about what the enclosing declaration hands back
+```
+
+The count is the shorter of the two lengths **at the operation**, in the unit the destination's own element type
+fixes, and the copy returns that count as its own result. `WriteToBuffer` hands back `len(str)`, which is a
+different figure from the `min` the copy states, and the explanation keeps the two apart.
+
+Two operands name one value when the checker resolved the same variable at the root of each and the same field
+objects all the way down, so `copy(a.S, a.S)` states `len(a.S)` alone and `copy(a.S, b.S)` states both. That
+identity is the checker's own object and never the spelling, so one field reached through two different paths is
+two values, and distinct paths may still overlap. A self-copy states its own length even when the slice is empty,
+and the reason says so and refuses the reading a count cannot support: nothing here proves how much data actually
+moves.
+
+The rule states no distinct backing, no fresh allocation, no purity and no physical write. A destination that is
+not one rooted slice value, a source the rules cannot resolve, an indirect or promoted field path, an invocation
+the predeclared `copy` does not take, a generic declaration, a copy in a closure, an element type the operation
+would reject and any declaration the shared semantic premise refuses — a name the checker rejected beneath the
+operands included — keep the ordinary unknown and state none of this.

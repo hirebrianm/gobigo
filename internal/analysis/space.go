@@ -888,9 +888,15 @@ func (a *analyzer) freshIntSliceBinding(statement ast.Stmt, source *types.Var) (
 // copyIntoIntSlice reports whether one expression is a call to the predeclared
 // copy writing into destination from source, both matched by the checker's own
 // object and neither spelled with an ellipsis.
+//
+// The invocation guard is the shared copy-operation fact, so the two storage
+// rules and the copy explanation read one answer to what the call names. The
+// operands here stay the bare objects the checker resolved for each side: a
+// parenthesized or a field path is not the storage these rules proved, even
+// though the copy explanation reads such a path.
 func (a *analyzer) copyIntoIntSlice(expr ast.Expr, destination, source *types.Var) bool {
-	call, ok := expr.(*ast.CallExpr)
-	if !ok || !a.builtinCall(call, "copy") || call.Ellipsis.IsValid() || len(call.Args) != 2 {
+	call, ok := a.copyInvocation(expr)
+	if !ok {
 		return false
 	}
 	return a.objectOf(call.Args[0]) == destination && a.objectOf(call.Args[1]) == source
