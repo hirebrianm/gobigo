@@ -62,6 +62,10 @@ type wrapperChain struct {
 type wrapperCandidate struct {
 	owner       *analyzer
 	declaration *ast.FuncDecl
+	// guarded holds the guarded admission the constant callee route settled for this
+	// declaration, nil until some reader asks. The chain is shared by every file of a
+	// selection, so one candidate settles once whoever asks.
+	guarded *guardedAdmission
 }
 
 func newWrapperChain() *wrapperChain {

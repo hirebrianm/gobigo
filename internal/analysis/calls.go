@@ -196,8 +196,8 @@ func (a *analyzer) classifyLeafCall(ident *ast.Ident, call *ast.CallExpr) (class
 			if summary, admitted := a.wrappers.summary(callee); admitted {
 				return a.wrapperCall(callee, summary, call), true
 			}
-			if bound, settled, _, admitted := a.constantCallee(callee); admitted {
-				return a.constantCalleeCall(name, callee, call, bound, settled), true
+			if admission := a.guardedCallee(callee); admission.admitted {
+				return a.constantCalleeCall(name, callee, call, admission.settled), true
 			}
 			return a.notAScalarLeafCallee(name), true
 		}

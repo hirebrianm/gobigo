@@ -22,10 +22,22 @@ import (
 //
 // A call of anything else keeps the refusal the scalar-leaf rule states.
 
-// constantCalleeFacts are what one admitted callee's own body warrants beside its cost.
-// Nothing here states an effect: the route grants no absence of mutation and no effect
-// either way, so a caller that needs one reads the callee's own proof.
-type constantCalleeFacts struct {
+// guardedAdmission is what the constant callee route settled about one declaration the
+// wrapper chain considers: whether the route admits it, the evidence the active
+// directory's settlement appended to its bound, and the two facts its own body warrants
+// beside that bound. A cost alone states neither of those two facts and no effect at all:
+// the route grants no absence of mutation and no effect either way, so a caller that needs
+// one reads the callee's own proof.
+//
+// The record holds no classification. An admitted bound is an unconditional Θ(1) with
+// real evidence and no assumption — the whole of what constantPerExecution accepts — so
+// there is nothing for a caller to carry off a copy of it, and the ordinary
+// whole-declaration record stays the one that answers every question about the bound.
+type guardedAdmission struct {
+	admitted bool
+	// settled is the evidence the active directory's settlement appended to the
+	// callee's own bound, which a call of it states beside this route's clause.
+	settled []string
 	// completes reports whether the shared completion premise holds over the whole
 	// body. The premise is conservative — a division, a shift, an index, a
 	// dereference and an indirect selection each refuse it — so a table read and
@@ -38,52 +50,56 @@ type constantCalleeFacts struct {
 	keepsStoresLocal bool
 }
 
-// constantCallee reports the bound one callee's own declaration states, the evidence
-// the active directory's settlement appended to that bound, the facts that body
-// warrants and whether the route admits the callee at all. The last result is false
-// for a callee the route does not admit, which keeps the refusal the scalar-leaf rule
-// states.
+// guardedCallee settles the route's admission of one callee, once per declaration, on
+// the wrapper chain's own candidate — which is keyed by the checker's object and shared
+// by every file of a selection, so a direct call and one range body read one admission
+// instead of walking that declaration's body again. The zero record is a refusal, which
+// keeps the refusal the scalar-leaf rule states.
 //
-// The gates run in the order that keeps the route to one hop: the shared semantic
-// premise, then the guarded shape, the parameter contract and the callee's own
-// dependencies, and only then the whole-declaration bound. Reading the dependencies
-// before the bound is what makes the route acyclic, because an admitted body reaches no
-// declaration this route considers again, so no proof is ever entered while another is
-// running and no second candidate index is needed to say so.
-//
-// The bound gate reads a copy, so where the active directory settles shadow assumptions
-// the memoized verdict keeps the certainty and the assumptions it was memoized with for
-// every other reader and only the settled copy answers here. The evidence that
-// settlement appended is reported beside it, because the call states it with this
-// route's own clause. The rest of the classification stays as the record states it,
-// bound aside.
-func (a *analyzer) constantCallee(callee *types.Func) (classification, []string, constantCalleeFacts, bool) {
+// The gates run in the order that keeps the route acyclic: the shared semantic premise,
+// then the guarded shape, the parameter contract and the callee's own dependencies, and
+// only then the whole-declaration bound. Reading the dependencies before the bound is
+// what makes it acyclic, because an admitted body reaches no declaration this route
+// considers again, so no proof is ever entered while another is running.
+func (a *analyzer) guardedCallee(callee *types.Func) guardedAdmission {
 	candidate, considered := a.wrappers.candidates[callee]
 	if !considered {
-		return classification{}, nil, constantCalleeFacts{}, false
+		return guardedAdmission{}
 	}
-	owner, declaration := candidate.owner, candidate.declaration
-	if _, valid := owner.semanticValidity(declaration); !valid {
-		return classification{}, nil, constantCalleeFacts{}, false
+	if candidate.guarded != nil {
+		return *candidate.guarded
 	}
-	if !guardedDeclaration(declaration) || !owner.constantCalleeParameters(callee) ||
-		!owner.constantCalleeDependencies(declaration.Body) {
-		return classification{}, nil, constantCalleeFacts{}, false
+	admission := candidate.owner.guardedAdmissionFor(callee, candidate.declaration)
+	candidate.guarded = &admission
+	a.wrappers.candidates[callee] = candidate
+	return admission
+}
+
+// guardedAdmissionFor runs the route's gates over one candidate declaration, which is
+// the analyzer of the file that declares it, and reports what that declaration admits.
+func (a *analyzer) guardedAdmissionFor(callee *types.Func, declaration *ast.FuncDecl) guardedAdmission {
+	if _, valid := a.semanticValidity(declaration); !valid {
+		return guardedAdmission{}
 	}
-	class := owner.declarationClass(declaration)
+	if !guardedDeclaration(declaration) || !a.constantCalleeParameters(callee) ||
+		!a.constantCalleeDependencies(declaration.Body) {
+		return guardedAdmission{}
+	}
+	class := a.declarationClass(declaration)
 	var settled []string
-	if owner.settled != nil {
+	if a.settled != nil {
 		before := len(class.bound.Evidence)
-		settleActiveSetAssumption(&class.bound, owner.settled)
+		settleActiveSetAssumption(&class.bound, a.settled)
 		settled = class.bound.Evidence[before:]
 	}
 	if !class.supported() || !constantPerExecution(class) {
-		return classification{}, nil, constantCalleeFacts{}, false
+		return guardedAdmission{}
 	}
-	return class, settled, constantCalleeFacts{
-		completes:        owner.completes(declaration.Body),
-		keepsStoresLocal: owner.constantCalleeStoresLocal(declaration.Body),
-	}, true
+	return guardedAdmission{
+		admitted: true, settled: settled,
+		completes:        a.completes(declaration.Body),
+		keepsStoresLocal: a.constantCalleeStoresLocal(declaration.Body),
+	}
 }
 
 // constantCalleeParameters reports whether every parameter of one callee is a type the
@@ -205,22 +221,21 @@ func (a *analyzer) constantCalleeStoresLocal(body *ast.BlockStmt) bool {
 // call grow with that same size, over an operation the completion premise holds to run
 // to completion.
 //
-// The route admits an established bound only, so the call reads the assumptions the
-// settled record states and never the ones the memoized verdict carries, and the
-// evidence the settlement appended rides onto the call beside this route's clause.
+// The route admits an unconditional Θ(1) with no assumption, so the call carries none
+// of the callee's own and only the ones its arguments state, and the evidence the
+// settlement appended rides onto the call beside this route's clause.
 //
 // The call states a cost only. Nothing here states a completion, an absence of
 // mutation or an effect, and the callee's own bound states none either.
 func (a *analyzer) constantCalleeCall(name string, callee *types.Func, call *ast.CallExpr,
-	bound classification, settled []string,
+	settled []string,
 ) classification {
 	arguments, refused, ok := a.handedCallForm(name, callee, call)
 	if !ok {
 		return refused
 	}
 	return a.provedConstantCalleeCall(name, functionObject, call, arguments,
-		append([]string{constantCalleeClause}, settled...), calleeCallReason(constantCalleeKind, name),
-		bound.bound.Assumptions)
+		append([]string{constantCalleeClause}, settled...), calleeCallReason(constantCalleeKind, name), nil)
 }
 
 // constantCalleeCallHalts reports whether one call is of an admitted callee whose own
@@ -236,8 +251,8 @@ func (a *analyzer) constantCalleeCallHalts(call *ast.CallExpr) bool {
 	if !ok {
 		return false
 	}
-	_, _, facts, admitted := a.constantCallee(callee)
-	return admitted && (!facts.completes || !facts.keepsStoresLocal)
+	admission := a.guardedCallee(callee)
+	return admission.admitted && (!admission.completes || !admission.keepsStoresLocal)
 }
 
 // constantCalleeClause states what the route proved about the callee's own

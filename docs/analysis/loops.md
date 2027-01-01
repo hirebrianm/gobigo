@@ -96,7 +96,8 @@ needs its own proof. Other rules cover [nested ranges](#nested-slice-ranges),
   operand. For example, `total += v * scale` can qualify with `const scale = 2`
   at package scope.
 - **Completion.** The body must finish with straight-line scalar operations.
-  This excludes early exits, branches, calls, blocking operations, `defer`,
+  This excludes early exits, branches, calls other than the ones the rules
+  below admit, blocking operations, `defer`,
   `go`, indexing, dereferencing, division, remainder and shifts. The one
   exception for indexing is access at the loop's own range key. See
   [indexing with the range key](#indexing-with-the-range-key).
@@ -139,7 +140,78 @@ alias can qualify in file mode. A predeclared name such as `uint64` requires
 [package evidence](../architecture.md#package-type-evidence) ruling out a
 shadow in another file. File-mode annotations keep the traversal unknown
 in that case. The operand must itself pass the straight-line checks, so
-`uint64(data[i+1])`, `uint64(1/b)` and `uint64(f(b))` do not qualify.
+`uint64(data[i+1])` and `uint64(1/b)` do not qualify. A call is held to that
+same gate rather than refused by its shape, so `uint64(f(b))` may qualify at the
+loop where both the conversion and `f` pass every gate, not only a cost: `f` is
+an [established constant callee](#calling-a-guarded-function-from-a-range-body)
+whose body completes and whose stores stay local, and the refusal stands
+everywhere else. Over a `byte` element that holds under
+`gobigo explain --package`, and the enclosing declaration still owes its own
+proof.
+
+### Calling a guarded function from a range body
+
+A direct range body may hold direct calls of established constant callees: a
+guarded free function in the same package whose whole-declaration bound the
+ordinary rules already proved as an unconditional `Θ(1)` with real evidence.
+As many as the body holds are admitted, independent or nested, and each is
+asked on its own. Save this example as `picks.go`.
+
+```go
+package demo
+
+// Choose doubles a non-negative value.
+func Choose(x int) int {
+    if x < 0 {
+        return 0
+    }
+    return x * 2
+}
+
+// SumPicks charges every element through Choose.
+func SumPicks(xs []int) int {
+    total := 0
+    for _, v := range xs {
+        total += Choose(v)
+    }
+    return total
+}
+```
+
+Run `gobigo analyze picks.go`. The loop and the function each take
+**Θ(1 + n)**, where `n = len(xs)`, with the exact body count of `n` and zero
+over a nil or empty slice. Each body entry pays the invocation once plus the
+cost of its one actual; the callee states no count, so nothing is counted twice
+and no new storage claim follows from the call.
+
+`total += Choose(v) + Choose(v+1)` and `total += Choose(Choose(v))` both prove
+the same **Θ(1 + n)**. The count stays the length the slice held at range entry
+rather than a multiple of it, because the callee states a bound and no count.
+A body that also reads the parameter at its own fresh key qualifies with the
+call, so `total += Choose(xs[i]) + v` over `for i, v := range xs` keeps the
+[indexing permission](#indexing-with-the-range-key) beside this one.
+
+The loop reads two facts about each callee beside its bound, and needs both:
+the callee's own body runs to its end, and every store it makes lands in storage
+that declaration owns. A cost alone cannot say either, so a guarded helper whose
+guard still allows a zero divisor keeps its `Θ(1)` while the loop over it stays
+unknown.
+
+A callee outside those gates keeps the loop unknown, each on one premise: a
+callee whose body may not complete, a callee that writes package storage, a
+callee holding a callback, a call through a function value, a shadowed name, a
+cycle, a redeclared name, a name the checker rejected, and a callee whose own
+bound stays conditional. A plain scalar leaf is not an established constant
+callee, so a call of one on its own keeps the body unknown too. Each call takes
+exactly one actual, which must itself pass the same operand checks as any other,
+so `Choose(20/v)` does not qualify.
+
+The permission belongs to a proved direct range body and to no other state. A
+call earns nothing in an indexed loop, in a branch inside a range body, in a
+nested loop, or in the mixed pair, each of which keeps the body requirement it
+states for itself. Two sequential range loops are not a third route: each is a
+proved direct body, so a call in either reuses this same proof and the pair keeps
+the sequential bound its own rule states.
 
 ### Indexing with the range key
 
@@ -176,10 +248,14 @@ The access must be the declaration's own ranged parameter at the loop's own
 fresh key, matched by object identity and constant per execution. The key
 stays in bounds, and nothing in the body can change the key or the length the
 count names. `xs[i+1]`, `xs[0]`, another slice, the value as index, a blank
-key, a reassigned slice variable, a shadowed key, division, shifts, calls,
-early exits and branches all fall outside this rule. The exception reaches
+key, a reassigned slice variable, a shadowed key, division, shifts, calls outside
+the [guarded function rule](#calling-a-guarded-function-from-a-range-body), early
+exits and branches all fall outside this rule. The exception reaches
 neither nested ranges nor fixed-count bodies, nor statements around the loop,
-and it never licenses an index outside this loop.
+and it never licenses an index outside this loop. A call the guarded rule admits
+stands on that rule: `total += Choose(xs[i]) + v` over
+`for i, v := range xs` proves there, while a call of an ordinary scalar leaf stays
+refused.
 
 ### The cost of one control transfer
 

@@ -119,6 +119,13 @@ type traversal struct {
 	// keyUsed records that the checked body indexed the parameter through key, so
 	// the count and the time can explain the access. It is a record, not a permission.
 	keyUsed bool
+	// guardedCall records that the checked body held a direct call of an established
+	// constant callee, so the count and the time can explain why such a call neither
+	// ends the traversal nor disturbs the count. It records presence and never how many
+	// calls the body holds. Like keyUsed it is a record and not a permission, and it is
+	// read only over the state this loop's own body was checked with, so a call nowhere
+	// near a proved body earns no clause.
+	guardedCall bool
 	// Only the direct body may use scalar conversions in this allowlist.
 	inRangeBody bool
 }
@@ -147,6 +154,9 @@ func (a *analyzer) rangeFacts(loop *ast.RangeStmt) (*Trips, traversal, bool) {
 	if state.keyUsed {
 		evidence = append(evidence, rangeKeyEvidence)
 	}
+	if state.guardedCall {
+		evidence = append(evidence, guardedCallEvidence)
+	}
 	return &Trips{
 		Scope:     "per entry into this loop",
 		Dimension: state.dimension(),
@@ -174,6 +184,17 @@ func traversalEvidence(symbol, body string) []string {
 // The size symbol depends on the parameter name. Keep this evidence independent of it.
 const rangeKeyEvidence = "the fresh range key stays in bounds because the body cannot change the key or " +
 	"the slice length"
+
+// guardedCallEvidence names why the direct calls of established constant callees inside a
+// proved body neither end the traversal nor disturb the count. It states no count of its
+// own: the clause says every accepted call is a fixed cost the body holds to complete,
+// and the actuals are charged where they sit by the ordinary typed rules.
+const guardedCallEvidence = "every direct call this body holds is of an established constant callee, a guarded " +
+	"free function whose own declaration the ordinary rules already proved a whole Θ(1) with real evidence, " +
+	"which the rules hold to run to its end and to store only into storage that declaration owns, and whose " +
+	"one actual passes the operand checks this body applies to every other, so no such call can leave the " +
+	"traversal early, reach the loop's own iteration variables or the length its count names, and each costs " +
+	"a fixed number of steps at the entry that holds it"
 
 // dimension states the input size this loop's count and its bound are stated in.
 //
@@ -219,6 +240,9 @@ func (a *analyzer) rangeTime(state traversal) (classification, bool) {
 	evidence := linearTimeEvidence(dimension.Symbol)
 	if state.keyUsed {
 		evidence = append(evidence, rangeKeyEvidence)
+	}
+	if state.guardedCall {
+		evidence = append(evidence, guardedCallEvidence)
 	}
 	return linear(evidence, dimension, rangeTimeReason(dimension.Symbol)), true
 }
@@ -738,7 +762,10 @@ func (a *analyzer) declarationHasProblems(declaration *ast.FuncDecl) bool {
 // Division, remainder, and every shift are refused: an operation the rules classify as
 // constant per execution can still panic, so it may not complete the iteration. A call,
 // a dereference, a selector, a composite literal, and a function value
-// are refused by the same test — none of them is on the allowlist. An index is refused
+// are refused by the same test — none of them is on the allowlist. A call carries two
+// exceptions, both confined to the direct body being checked: the scalar conversion the
+// conversion gate reads, and a direct call of an established constant callee whose own
+// body the route already holds to run to its end. An index is refused
 // too, with the single exception the activated range key carries: one element of the
 // ranged parameter read at the loop's own key, which only a state carrying that key
 // admits, and only while its own direct body is being checked.
@@ -755,9 +782,11 @@ func (a *analyzer) operandIsScalar(expr ast.Expr, state *traversal) bool {
 		if !state.inRangeBody || !ok || len(node.Args) != 1 {
 			return false
 		}
-		target, ok := a.evidence.object(name).(*types.TypeName)
-		return ok && !a.evidence.brokenTypeNames[target] && a.operandIsScalar(node.Args[0], state) &&
-			a.rangeConstant(a.classifyExpr(node))
+		if target, ok := a.evidence.object(name).(*types.TypeName); ok {
+			return !a.evidence.brokenTypeNames[target] && a.operandIsScalar(node.Args[0], state) &&
+				a.rangeConstant(a.classifyExpr(node))
+		}
+		return a.guardedCalleeOperand(node, name, state)
 	case *ast.IndexExpr:
 		return a.rangeKeyAccess(node, state)
 	case *ast.BinaryExpr:
@@ -769,6 +798,36 @@ func (a *analyzer) operandIsScalar(expr ast.Expr, state *traversal) bool {
 	default:
 		return false
 	}
+}
+
+// guardedCalleeOperand reports whether one direct call of an established constant callee
+// is straight-line work inside this range body.
+//
+// The gate asks only that the callee is admitted, that its own body runs to its end and
+// that every store it makes lands in storage that declaration owns, that its one actual
+// passes the same operand checks as any other, and that the call's own typed cost is an
+// established unconditional Θ(1) with no assumption. The first three are safety facts a
+// cost does not state, so a callee that may not complete, a callee that writes elsewhere
+// and a callee the route does not admit all refuse here even where a bound exists.
+//
+// Only state.inRangeBody carries the permission: the direct body alone holds it, and a
+// value range needs no activated key. A body may hold as many such calls as it likes,
+// independent or nested, each asked here on its own; the gate records that one happened
+// and never how many.
+func (a *analyzer) guardedCalleeOperand(call *ast.CallExpr, name *ast.Ident, state *traversal) bool {
+	callee, ok := a.evidence.object(name).(*types.Func)
+	if !ok {
+		return false
+	}
+	admission := a.guardedCallee(callee)
+	if !admission.admitted || !admission.completes || !admission.keepsStoresLocal {
+		return false
+	}
+	if !a.operandIsScalar(call.Args[0], state) || !a.rangeConstant(a.classifyExpr(call)) {
+		return false
+	}
+	state.guardedCall = true
+	return true
 }
 
 // isNumericLiteral accepts numeric and rune constants for scalar range bodies.
