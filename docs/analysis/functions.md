@@ -36,8 +36,15 @@ an argument whose cost grows with an input size makes the whole call grow with
 that same size: `Leaf(Sum(x))` takes Θ(1 + n) with `n = len(x)`. Every argument
 still has to carry a proved cost, including arguments the function ignores.
 For example, `Add(x, 1)` qualifies when `Add` returns the sum of two integers.
-`Add(x, len(xs))` stays unknown because the cost of `len(xs)` is conditional.
-A single call supplying several results also falls outside this rule.
+The call evaluates every argument, so an argument the rules can cost but cannot
+bound unconditionally is composed like any other and the call keeps the
+precondition that argument carries: `Add(x, len(xs))` is conditional on the
+predeclared name not being shadowed and established under a clean active
+package. An argument the rules cannot cost at all refuses the call instead of
+riding up onto it, and is named in that refusal. A refusal the sum states over
+the whole argument list — two arguments growing in two input sizes, or work
+that may not run to completion — names no argument, because no one argument
+failed. A single call supplying several results also falls outside this rule.
 
 A leaf can use numeric and Boolean constants whose values the type checker
 knows. With `const limit = 10`, a helper returning `x < limit` can qualify.

@@ -230,8 +230,8 @@ func (a *analyzer) notAScalarLeafCallee(name string) classification {
 // and reports false, doing no further work, for a call it does not refuse.
 //
 // What an argument costs is not settled here, because the leaf rule composes its
-// arguments' costs while the transform and table rules refuse anything but a tight
-// constant. Both read leafArgumentRefusal for that.
+// arguments' costs while the transform, table and method rules refuse anything but
+// a tight constant. Those rules read leafArgumentRefusal for that.
 //
 // The width of the arguments is this rule's own requirement and no other's: the
 // leaf rule charges a call the width of the parameter it passes, so an argument
@@ -310,6 +310,8 @@ func leafArgumentRefusal(name string, arguments []classification) (classificatio
 
 // firstUncertainArgument returns the position of the first argument the rules cannot
 // bound as an established unconditional constant, and whether the list holds one.
+// The transform, table and method rules read it: they require every argument to carry
+// an established unconditional constant, so a conditional one is theirs to refuse.
 func firstUncertainArgument(arguments []classification) (int, bool) {
 	for position, argument := range arguments {
 		if !constantPerExecution(argument) {
@@ -319,8 +321,49 @@ func firstUncertainArgument(arguments []classification) (int, bool) {
 	return 0, false
 }
 
+// firstFailedArgument returns the position of the first argument the straight-line
+// sum could not compose into the call, and whether the list holds one. A supported
+// constant composes, conditional or not, and so does one supported growth the sum
+// can state, so the combination fails on an unsupported argument or on a growth it
+// cannot carry, and not on a supported constant ahead of one. The combination can
+// also refuse over a pair of growing parts or an operation that may not finish, and
+// then no single argument failed and the false result says so.
+func firstFailedArgument(arguments []classification) (int, bool) {
+	for position, argument := range arguments {
+		if argument.failed() {
+			return position, true
+		}
+		if argument.growing() && !statableGrowth(argument) {
+			return position, true
+		}
+	}
+	return 0, false
+}
+
+// calleeCallRefusal words the refusal of one call of a constant callee whose arguments
+// the sum could not add up. It names an argument only where the sum failed on that
+// argument, and then only as an argument the sum could not compose, because the rule
+// composes an argument that grows rather than demanding a constant of it. A refusal
+// over a pair of growing parts, or over an operation that may not run to completion,
+// belongs to the operation and not to any one argument, so it names no argument and
+// states no requirement of one the call could have carried.
+func calleeCallRefusal(name string, arguments []classification) string {
+	position, found := firstFailedArgument(arguments)
+	if !found {
+		return "the call to " + name + " cannot be classified because its arguments do not add up to one " +
+			"bound the rules state"
+	}
+	if len(arguments) == 1 {
+		return "the call to " + name + " cannot be classified because its argument has no composable bound"
+	}
+	return fmt.Sprintf("the call to %s cannot be classified because argument %d has no composable bound",
+		name, position+1)
+}
+
 // leafCallFraming words the refusal of one call the rules cannot take as it stands,
-// naming the argument at position, or its one argument when the list holds one.
+// naming the argument at position, or its one argument when the list holds one. The
+// transform, table and method rules read it: an established unconditional constant is
+// what they require of every argument.
 func leafCallFraming(name string, arguments []classification, position int) string {
 	if len(arguments) == 1 {
 		return "the call to " + name + " cannot be classified because its argument must have established " +
@@ -336,24 +379,8 @@ const scalarLeafKind = "scalar leaf"
 // scalarLeafCall states the cost of one call of a scalar leaf, which holds no work
 // of its own beyond the invocation.
 func (a *analyzer) scalarLeafCall(name string, call *ast.CallExpr, arguments []classification) classification {
-	return a.provedConstantCalleeCall(name, call, arguments, leafDeclarationClause, scalarLeafKind, nil,
-		tightArguments)
+	return a.provedConstantCalleeCall(name, call, arguments, leafDeclarationClause, scalarLeafKind, nil)
 }
-
-// argumentStance states what one caller of a constant callee makes of an argument the
-// rules support but cannot bound as established unconditional constant-time work.
-type argumentStance int
-
-const (
-	// tightArguments is the scalar leaf's own requirement: every argument has to carry
-	// an established unconditional Θ(1), so one that is merely conditional refuses the
-	// call instead of riding up onto it.
-	tightArguments argumentStance = iota
-	// composedArguments is the wrapper rule's: the call evaluates each argument, so a
-	// conditional one is composed like any other and the call keeps the precondition it
-	// could not settle. An argument the rules left unsupported still refuses the sum.
-	composedArguments
-)
 
 // provedConstantCalleeCall states the cost of one call of a callee whose own
 // inclusive work is a constant, which is what a scalar leaf and a wrapper of one
@@ -366,41 +393,34 @@ const (
 // argument that grows with an input size makes the whole call grow with that same
 // size.
 //
+// The call evaluates every argument, so an argument the rules can cost but not bound
+// unconditionally is composed like any other and the call keeps the precondition it
+// carries, whether the callee is a leaf or a wrapper. An argument the rules left
+// unsupported still refuses the sum.
+//
 // The invocation is charged once, here, where the call is. Nothing below it is
 // re-costed and nothing above it inherits it early: a later read of the result is
 // the constant read of a local it is.
 //
 // clause and kind word what the callee's declaration is and what it is called, and
 // assumptions are the preconditions the callee's own bound keeps, which ride onto
-// the call instead of being settled here. A scalar leaf carries none. stance states
-// what the caller makes of an argument it can cost but not bound unconditionally.
+// the call instead of being settled here. A scalar leaf carries none.
 func (a *analyzer) provedConstantCalleeCall(name string, call *ast.CallExpr, arguments []classification,
-	clause, kind string, assumptions []string, stance argumentStance,
+	clause, kind string, assumptions []string,
 ) classification {
 	sum, cause, ok := a.combineStraightLine(call, arguments)
 	if !ok {
-		// The combination names why the arguments do not add up, and two input sizes or
-		// work that may not finish is the operation's refusal and not one argument's.
-		// Every refused combination holds an argument the rules cannot bound as a
-		// constant, so the framing always has a position to name.
-		position, _ := firstUncertainArgument(arguments)
-		return unsupported(leafCallFraming(name, arguments, position), cause)
+		return unsupported(calleeCallRefusal(name, arguments), cause)
 	}
 	// The assumptions a callee's own bound carries are a settled record this call only
 	// reads, so the sum starts from a copy of its own and never writes into the slice
 	// the chain memoized.
 	assumptions = appendAssumptions(slices.Clone(assumptions), sum.assumptions...)
 	if sum.dimension.Name == "" {
-		// Nothing grows, so the call keeps the tight constant every argument of a
-		// transform or table call has to carry: a conditional operand is a
-		// precondition the file could not settle, and an unsupported one names no
-		// cost at all. Neither becomes a constant here. A caller that composes its
-		// arguments keeps a conditional one and states the precondition it carries.
-		if stance == tightArguments {
-			if refused, ok := leafArgumentRefusal(name, arguments); ok {
-				return refused
-			}
-		}
+		// Nothing grows, so the call is the constant its arguments made it: a
+		// conditional argument is a precondition the file could not settle and rides up
+		// onto the call, which then states it, and an unsupported one refused the sum
+		// above. Neither becomes an established constant here.
 		evidence := a.resolvedCallee(name, clause, calleeArgumentCost(call.Args, arguments))
 		if len(assumptions) > 0 {
 			return conditionalConstant(evidence, assumptions, calleeCallReason(kind, name))

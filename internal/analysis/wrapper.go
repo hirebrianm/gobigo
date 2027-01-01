@@ -350,7 +350,7 @@ func (a *analyzer) wrapperCall(callee *types.Func, summary *wrapperSummary,
 			arguments = append(arguments, a.wrapperArgument(argument))
 		}
 		return a.provedConstantCalleeCall(name, call, arguments, wrapperDeclarationClause, wrapperKind,
-			summary.bound.assumptions, composedArguments)
+			summary.bound.assumptions)
 	}
 	// A growing wrapper is handed the one slice its size is stated over, so the
 	// argument is a slice descriptor and not one of the fixed-width scalars the

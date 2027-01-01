@@ -264,9 +264,9 @@ func TestPackageCycleFailsClosed(t *testing.T) {
 func TestPackageScalarLeafCallAcrossFiles(t *testing.T) {
 	const leaf = "func Twice(x int) int { return x + x }"
 	for _, tc := range []struct {
-		name, callee, call, reason string
-		supported                  bool
-		leafBroken, callerBroken   bool
+		name, callee, call, reason, prelude string
+		supported                           bool
+		leafBroken, callerBroken            bool
 	}{
 		{name: "a sibling leaf", callee: leaf, call: "Twice(x)", reason: "call of the scalar leaf Twice",
 			supported: true},
@@ -285,11 +285,14 @@ func TestPackageScalarLeafCallAcrossFiles(t *testing.T) {
 			reason: "not a resolved fixed-width scalar", callerBroken: true},
 		{name: "an argument with the wrong arity", callee: leaf, call: "Twice(x, x)",
 			reason: "wrong number of arguments", callerBroken: true},
-		{name: "an argument the rules cannot bound", callee: leaf, call: "Twice(len(xs))",
-			reason: "not an established unconditional constant-time operation"},
+		// A conditional argument rides up onto the call instead of refusing it, so the
+		// argument the rules cannot bound is one the rules cannot cost at all, and the
+		// refusal names it.
+		{name: "an argument the rules cannot bound", callee: leaf, call: "Twice(next())",
+			prelude: "var next func() int\n\n", reason: "call to next is not a supported operation"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			use := "func Use(x int, xs []int) int { return " + tc.call + " }"
+			use := tc.prelude + "func Use(x int, xs []int) int { return " + tc.call + " }"
 			selection := []source.Snapshot{packageInput("caller.go", use)}
 			if tc.callee != "" {
 				selection = append([]source.Snapshot{packageInput("leaf.go", tc.callee)}, selection...)

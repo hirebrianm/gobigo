@@ -316,14 +316,18 @@ func TestScalarLeafShortCircuitOperands(t *testing.T) {
 	}
 }
 
-// TestScalarLeafCallRefusesUnsupportedArgument covers an operand the call may not
-// carry.
+// TestScalarLeafCallRefusesUnsupportedArgument covers the operand the call may not
+// carry and the one it composes.
 //
 // Reasoning: a call costs what its argument costs plus a constant, so an argument
-// the rules cannot bound, or one that rests on a precondition, makes the whole
-// invocation something other than an established constant. The refusal frames the
-// operand rather than repeating it, and the operand keeps its own result either way,
-// which the second case shows beside the refusal.
+// the rules cannot cost at all makes the whole invocation something other than a
+// supported constant, and the refusal names that operand rather than repeating it.
+// An argument the rules can cost but not bound unconditionally is not that operand:
+// the call evaluates it like any other argument, composes its conditional constant
+// and keeps the precondition it carries, and the operand keeps its own result beside
+// the call, which the second case shows. A refusal the combination states over the
+// whole argument list rather than over one argument is a different statement again,
+// which TestConstantCalleeCallRefusesACombination covers.
 func TestScalarLeafCallRefusesUnsupportedArgument(t *testing.T) {
 	t.Run("an unknown argument", func(t *testing.T) {
 		const src = `package demo
@@ -343,9 +347,8 @@ func Use(x int) int { return Twice(Wrapper(x)) }
 		if call.Time.Supported() {
 			t.Errorf("the call is %s, want unknown\n  reason: %s", describeBound(call), call.Reason)
 		}
-		if !strings.Contains(call.Reason, "cannot be classified because its argument must have established "+
-			"constant time") {
-			t.Errorf("reason %q does not state what the argument has to be", call.Reason)
+		if !strings.Contains(call.Reason, "cannot be classified because its argument has no composable bound") {
+			t.Errorf("reason %q does not state why the argument refused the sum", call.Reason)
 		}
 		if !strings.Contains(call.Reason, "not a scalar leaf") {
 			t.Errorf("reason %q does not carry the operand's own cause", call.Reason)
@@ -361,17 +364,204 @@ func Use(xs []int) int { return Twice(len(xs)) }
 `
 		report, _ := analyzeSource(t, src)
 		call := onlyResultAt(t, report, src, "Twice(len(xs))", analysis.TargetExpression, "")
-		if call.Time.Supported() {
-			t.Errorf("the call is %s, want unknown\n  reason: %s", describeBound(call), call.Reason)
+		if got := describeBound(call); got != conditionalBound {
+			t.Errorf("the call is %s, want %s\n  reason: %s", got, conditionalBound, call.Reason)
 		}
-		if !strings.Contains(call.Reason, "not an established unconditional constant-time operation") {
-			t.Errorf("reason %q does not name the conditional operand", call.Reason)
+		if !slices.Equal(call.Time.Assumptions, []string{lenAssumption}) {
+			t.Errorf("the call assumptions are %q, want the operand's own premise", call.Time.Assumptions)
 		}
 		operand := onlyResultAt(t, report, src, "len(xs)", analysis.TargetExpression, "")
 		if got := describeBound(operand); got != conditionalBound {
 			t.Errorf("the operand is %s, want %s", got, conditionalBound)
 		}
 	})
+}
+
+// TestConstantCalleeCallRefusesACombination keeps the refusal of one call of a
+// constant callee honest about where the combination failed.
+//
+// Reasoning: the straight-line sum can refuse a call over the argument list and not
+// over any single argument — two arguments growing in two input sizes, or a growing
+// argument inside an operation that may not run to completion. Naming an argument and
+// asking for an established constant of it in that case blames an argument the call
+// could have carried, as a literal zero would, so the refusal states the combination
+// failure and names nobody. An argument the sum did fail on is still named, and named
+// as the one it is, which the third case shows against a conditional argument and a
+// constant ahead of it.
+func TestConstantCalleeCallRefusesACombination(t *testing.T) {
+	const src = `package demo
+
+func Three(a int, b int, c int) int { return a + b + c }
+
+func Sum(xs []int) int { total := 0; for _, v := range xs { total += v }; return total }
+
+var next func() int
+
+func TwoSizes(x []int, y []int) int { return Three(0, Sum(x), Sum(y)) }
+
+func MayNotFinish(x []int, d int) int { return Three(0, 1/d, Sum(x)) }
+
+func Refused(x []int) int { return Three(len(x), 0, next()) }
+`
+	report, _ := analyzeSource(t, src)
+	for _, tc := range []struct{ name, call, want, cause, notWant string }{
+		{"two input sizes", "Three(0, Sum(x), Sum(y))",
+			"its arguments do not add up to one bound the rules state",
+			"the parts of the operation grow in more than one input size", "argument "},
+		{"an operation that may not finish", "Three(0, 1/d, Sum(x))",
+			"its arguments do not add up to one bound the rules state",
+			"the operation may not run to completion", "argument "},
+		{"an argument the sum failed on", "Three(len(x), 0, next())",
+			"argument 3 has no composable bound",
+			"call to next is not a supported operation", "argument 1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			call := onlyResultAt(t, report, src, tc.call, analysis.TargetExpression, "")
+			if call.Time.Supported() {
+				t.Errorf("the call is %s, want unknown\n  reason: %s", describeBound(call), call.Reason)
+			}
+			if !strings.Contains(call.Reason, tc.want) {
+				t.Errorf("reason %q does not carry %q", call.Reason, tc.want)
+			}
+			if !strings.Contains(call.Reason, tc.cause) {
+				t.Errorf("reason %q does not carry the underlying cause %q", call.Reason, tc.cause)
+			}
+			if strings.Contains(call.Reason, tc.notWant) {
+				t.Errorf("reason %q names an argument it should not", call.Reason)
+			}
+		})
+	}
+}
+
+// TestScalarLeafCallComposesAConditionalArgument keeps a direct call of a scalar
+// leaf on the same footing as a call of a wrapper over one for an argument the
+// rules can cost but not bound unconditionally.
+//
+// Reasoning: the call evaluates every argument exactly once, so a conditional
+// argument is composed like any other and the call keeps the precondition it
+// carries, whether the callee is a scalar leaf or a wrapper. An isolated file
+// states the shadow premise len keeps, and the call, the return and the declaration
+// of the composition each stay conditional on it; a partial package keeps the
+// premise it cannot settle in the package wording; and a clean active directory
+// settles that premise and only that one, so the direct and the nested composition
+// become established there while a map's entry count — an assumption no directory
+// can settle — keeps the two-argument call conditional however clean it is. A call
+// whose actual the rules cannot cost at all still refuses, the refusal is the
+// argument's, and a declaration beside the composition keeps the bound its own body
+// earns.
+func TestScalarLeafCallComposesAConditionalArgument(t *testing.T) {
+	const body = `
+func Leaf(i int) int { return i + 1 }
+
+func Bump(i int) int { return Leaf(i) }
+
+func Size(xs []int) int { return len(xs) }
+
+func Direct(xs []int) int { return Leaf(Size(xs)) }
+
+func Nested(xs []int) int { return Leaf(Bump(Size(xs))) }
+
+func Plus(x int, y int) int { return x + y }
+
+func Pair(xs []int, counts map[string]int) int { return Plus(len(xs), len(counts)) }
+
+func Healthy(x int) int { return x + 1 }
+`
+	isolatedSrc := "package demo\n" + body
+	isolated, _ := analyzeSource(t, isolatedSrc)
+	// The call and the return of the direct composition each keep the operand's own
+	// premise, and so does the declaration.
+	for _, want := range []struct {
+		anchor string
+		kind   analysis.TargetKind
+	}{
+		{"Leaf(Size(xs))", analysis.TargetExpression},
+		{"return Leaf(Size(xs))", analysis.TargetStatement},
+	} {
+		result := onlyResultAt(t, isolated, isolatedSrc, want.anchor, want.kind, "")
+		if got := describeBound(result); got != conditionalBound {
+			t.Errorf("isolated %s: %s, want %s\n  reason: %s", want.anchor, got, conditionalBound, result.Reason)
+		}
+		if !slices.Equal(result.Time.Assumptions, []string{lenAssumption}) {
+			t.Errorf("isolated %s: assumptions %q, want the operand's own premise", want.anchor,
+				result.Time.Assumptions)
+		}
+	}
+	if got := describeBound(declarationOf(t, isolated, "Direct")); got != conditionalBound {
+		t.Errorf("isolated Direct: %s, want %s", got, conditionalBound)
+	}
+	// The nested composition, a leaf over a wrapper over the conditional Size, keeps
+	// the same premise one hop further out.
+	nested := declarationOf(t, isolated, "Nested")
+	if describeBound(nested) != conditionalBound ||
+		!slices.Equal(nested.Time.Assumptions, []string{lenAssumption}) {
+		t.Errorf("isolated Nested: %s, assumptions %q", describeBound(nested), nested.Time.Assumptions)
+	}
+	// Two conditional arguments compose into one call carrying both premises, the
+	// len one stated the way a mixed list states it.
+	pair := declarationOf(t, isolated, "Pair")
+	if describeBound(pair) != conditionalBound ||
+		!slices.Equal(pair.Time.Assumptions, []string{lenNamedAssumption, mapEntryCount}) {
+		t.Errorf("isolated Pair: %s, assumptions %q", describeBound(pair), pair.Time.Assumptions)
+	}
+	// A declaration beside the composition keeps the bound its own body earns.
+	if got := describeBound(declarationOf(t, isolated, "Healthy")); got != establishedBound {
+		t.Errorf("isolated Healthy: %s, want %s", got, establishedBound)
+	}
+
+	// A partial selection keeps the premise it cannot settle: read as one package,
+	// the shadow premise is restated the way a package restates it, and the composed
+	// call keeps it rather than dropping it.
+	files, set := syntax.DiscoverTogether([]source.Snapshot{packageInput("composed.go", body)})
+	for _, report := range packageReports(t, files, set) {
+		result := declarationOf(t, report, "Direct")
+		if describeBound(result) != conditionalBound ||
+			!slices.Equal(result.Time.Assumptions, []string{packageLenShadow}) {
+			t.Errorf("partial package Direct: %s, assumptions %q", describeBound(result), result.Time.Assumptions)
+		}
+	}
+
+	// A clean active directory settles the shadow premise and only that one: the
+	// direct and nested compositions become established, and the map's entry count
+	// stays standing because no directory can settle it.
+	loaded := directoryLoad(t, packageInput("composed.go", body))
+	report := directoryReport(t, loaded, "composed.go")
+	for _, name := range []string{"Leaf", "Bump", "Size", "Direct", "Nested", "Plus", "Healthy"} {
+		result := declarationOf(t, report, name)
+		if describeBound(result) != establishedBound || len(result.Time.Assumptions) != 0 {
+			t.Errorf("directory %s: %s, assumptions %q", name, describeBound(result), result.Time.Assumptions)
+		}
+	}
+	pair = declarationOf(t, report, "Pair")
+	if describeBound(pair) != conditionalBound ||
+		!slices.Contains(pair.Time.Assumptions, directoryMapCount) {
+		t.Errorf("directory Pair: %s, assumptions %q", describeBound(pair), pair.Time.Assumptions)
+	}
+
+	// Composing a conditional argument is not composing an uncosted one: an actual
+	// the rules cannot cost at all still refuses the call, and the refusal is the
+	// argument's.
+	const uncosted = `package demo
+
+func Leaf(i int) int { return i + 1 }
+
+var next func() int
+
+func Use() int { return Leaf(next()) }
+`
+	uncostedReport, _ := analyzeSource(t, uncosted)
+	wantUnknown(t, declarationOf(t, uncostedReport, "Use"), "call to next is not a supported operation")
+
+	// The argument clause of a composed call never claims an unconditional argument
+	// it does not hold.
+	call := onlyResultAt(t, isolated, isolatedSrc, "Leaf(Size(xs))", analysis.TargetExpression, "")
+	if !containsEvidence(call.Time.Evidence,
+		"the argument the call to Size is a supported Θ(1) operation, so evaluating it adds a constant") {
+		t.Errorf("the call evidence states the argument's cost untruthfully: %v", call.Time.Evidence)
+	}
+	if containsEvidence(call.Time.Evidence, unconditionalArgumentEvidence) {
+		t.Errorf("the call claims an unconditional argument it does not hold: %v", call.Time.Evidence)
+	}
 }
 
 // An arity error and an incompatible scalar each invalidate the call.
@@ -688,7 +878,10 @@ var next func() int`
 		{"Add(Zero(), Add(x,1))", establishedBound, "2", false},
 		{"Add(next(), x)", boundUnknown, "argument 1", false},
 		{"Add(x, next())", boundUnknown, "argument 2", false},
-		{"Add(x, len(xs))", boundUnknown, "argument 2", false},
+		{"Add(x, len(xs))", conditionalBound, "call of the scalar leaf Add", false},
+		// A conditional argument composes, so the refusal below names the argument
+		// the sum actually failed on rather than the one before it.
+		{"Add(len(xs), next())", boundUnknown, "argument 2", false},
 		{"Pick(x, 1.0, next()>0)", boundUnknown, "argument 3", false},
 		{"Add(Pair())", boundUnknown, "multi-value", false},
 		{"Blank(x,x)", boundUnknown, "not a scalar leaf", false},
