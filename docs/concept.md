@@ -239,7 +239,7 @@ hashing assumptions the expected time requires. It leaves the implementation unc
 
 ## 7. Milestones
 
-**Completed through M36, with the owner review pending.** M30 repeated the
+**Completed through M37, with the owner review pending.** M30 repeated the
 usability review on the pinned projects
 and an independent sample. [M31](#m31--correctness-and-regression-review) audited
 proof correctness and regressions across the new rules and landed four fixes.
@@ -284,13 +284,20 @@ range traversal pair from the M35.1 to M35.3 foundations, checked it against the
 existing independent sequential and pure nested pass controls, with no new
 storage or counts, closed its engineering review at `1156162`, and completed its
 mandatory reassessment before M37; the owner review is pending and the milestone
-carries no owner acceptance, integration, readiness or release claim. The
+carries no owner acceptance, integration, readiness or release claim.
+[M37](#m37--callable-costs-normal-completion-and-effects) charged a call's actual
+evaluation once through the existing typed callable mechanism, stated normal
+completion and effects beside that cost, proved whole callers by reusing an
+established constant bound on a same-package free function at one direct hop and
+composed a guarded range body from it, and closed its engineering review at
+`e18897a`; the owner review is pending and the milestone carries no owner
+acceptance, integration, readiness or release claim. The
 [2027-01-01 reconciliation](#post-m36-reconciliation-of-2027-01-01) records what
 the pinned population holds after M36 and proposes a revised order for the work
 that follows, which charges a call's actual evaluation and states completion and
 effects first in M37 and brings a limited internal change-detection trial in M38
-next. That proposal awaits owner review and starts no work. The
-[release decision](#release-decision) is separate. No candidate,
+next. The M38 and later parts of that proposal await owner review and start no
+work. The [release decision](#release-decision) is separate. No candidate,
 date or version is assigned and the proposed benchmarks remain open.
 
 The table lists completed outcomes and planned work in order, and the planned
@@ -303,7 +310,8 @@ comparisons recorded in its record and the owner review pending. M35.3's
 independent engineering review is closed at `e9e2610`, with its pinned
 comparisons recorded in its record and the owner review pending. M35.4's
 readiness decision for M36 is recorded positive in its record, M36 is complete
-with its mandatory reassessment recorded there, M37 to M39 stay pending under the
+with its mandatory reassessment recorded there, M37's engineering review is closed
+at `e18897a` with the owner review pending, M38 and M39 stay pending under the
 revised order the reconciliation proposes and M40 is separately authorized only
 in future.
 Approving the direction starts no work automatically and authorizes no candidate
@@ -356,7 +364,7 @@ or release.
 | M35.3 | [Value relationships and materialization](#m353--value-relationships-and-materialization): grounded logical copy counts in complete rooted operand paths, derived the canonical clone's logical storage from one materialization proof and extended the conditional Θ(1 + n) M34 already derived for its canonical clone to `byte` and `string` elements and a final store. Engineering review closed at `e9e2610`; owner review pending. | [M35.3](#m353--value-relationships-and-materialization) |
 | M35.4 | [Architectural consolidation and validation](#m354--architectural-consolidation-and-validation): evaluated every foundation on unseen combinations, retired the superseded operand, family and materialization machinery, weighed the burden against a narrow whole-declaration gain and recorded a positive M36 readiness decision for the owner. Accepted independently under the separate owner authority that authorized this evaluation; owner review pending. | [M35.4](#m354--architectural-consolidation-and-validation) |
 | M36 | [Loops, searches and traversals](#m36--loops-searches-and-traversals): a new mixed indexed and range traversal pair composing the M35 foundations, stated as Θ(1 + n·(m + 1)) over the declaration and outer loop with Θ(1 + m) inner work per outer entry, checked against the existing independent sequential Θ(1 + n + m) and pure nested Θ(1 + n·(m + 1)) pass controls, with no new storage or counts, and the mandatory reassessment is complete. Engineering review closed at `1156162`; owner review pending. | [M36](#m36--loops-searches-and-traversals) |
-| M37 | [Callable costs, normal completion and effects](#m37--callable-costs-normal-completion-and-effects), revised to charge a call's actual evaluation once through one ordinary typed mechanism and to state completion and effects beside the cost, proving whole callers by reusing an existing established constant bound on a same-package free function at one direct hop. | — |
+| M37 | [Callable costs, normal completion and effects](#m37--callable-costs-normal-completion-and-effects): charge a call's actual evaluation once through one ordinary typed mechanism and state completion and effects beside the cost, proving whole callers by reusing an existing established constant bound on a same-package free function at one direct hop. Engineering review closed at `e18897a`; owner review pending. | [M37](#m37--callable-costs-normal-completion-and-effects) |
 | M38 | [Complexity change detection](#m38--complexity-change-detection) as a limited internal trial over the 40 frozen pairs, scoring the tight growth of the same work and changing no public contract. Immediately after M37. | — |
 | M38.1 | [Composable paths and cases](#m381--composable-paths-and-cases), stating attainable front-hit and exhaustion families for the `jsonparser` `tokenEnd` and `nextTokenConfig` paths. After the M38 trial. | — |
 | M38.2 | [Value identity and multidimensional costs](#m382--value-identity-and-multidimensional-costs), composing two independent scans without double charging and invalidating facts on writes and aliases. After M38.1. | — |
@@ -484,12 +492,12 @@ population, not readings of it. They are separate from the proposed reference
 points and the Go test coverage in the [release decision](#release-decision),
 and meeting or missing any figure here changes no verdict.
 
-The planned sections after M36 follow the priority the
-[2027-01-01 reconciliation](#post-m36-reconciliation-of-2027-01-01) proposes and
-await owner review, and none of them has started. Every future task below stays
-unchecked. M37 comes first, then the limited M38 trial, then the M38.1 paths and
-the M38.2 values, then the M38.3 narrow settlement, which is taken only where a
-proof needs it and may be pulled forward. Each increment delivers a useful
+M37 has been executed and its tasks below are checked. The planned sections
+after M37 follow the priority the [2027-01-01 reconciliation](#post-m36-reconciliation-of-2027-01-01)
+proposes and await owner review, and none of them has started. Every future task
+below stays unchecked. The limited M38 trial comes first, then the M38.1 paths
+and the M38.2 values, then the M38.3 narrow settlement, which is taken only
+where a proof needs it and may be pulled forward. Each increment delivers a useful
 explanation beside its evidence, so the M39 obligations are worked throughout
 rather than saved for the end and a reassessment checkpoint stands before M40.
 M40 stays last and needs separate owner authorization.
@@ -1229,50 +1237,101 @@ names the mechanism, and the specialized math proofs stay. Analysis stays
 deterministic, local and offline, every assumption stays explicit and an honest
 unknown stays available.
 
-**In progress; no completion claim.** The goal is one direct hop from a caller to
-an already-established Θ(1) same-package free function through one ordinary typed
-route — no name- or shape-specific recognizer, no second evaluator, typed existing
-evidence only. The increment now in the tree is the constant-callee route: it
-reuses the wrapper chain's own candidates, admits a guarded declaration whose body
-holds no call but one the ordinary rules already cost, and states a cost only —
-never a completion, an absence of mutation or an effect. Completion and local
-stores are kept beside that cost, read conservatively over the callee's own body,
-and a growing composition refuses a callee whose body may not run to completion.
-The second consumer is now in the tree, after that composition: a direct range
-body may hold direct calls of an established constant callee, several of them,
-independent or nested, reading those two facts beside each callee's bound so a
-loop over `Choose(v)` proves Θ(1 + n) with its exact body count, while a trap, a
-mutator, a callback, an alias, a shadow, a cycle, a redeclared name, a name the
-checker rejects and a callee whose bound stays conditional each keep the loop
-unknown. Two sequential range loops reuse the same per-body proof. An intact
-`--package` directory settles the two pinned callers (`payloadOK` over
-`noEdgeWhitespace` with a string actual, and the `math/bits` `LeadingZeros`
-wrapper over `Len`) to a whole established Θ(1); a plain file does not, because
-the callee's own bound stays conditional there; a third unrelated guarded helper
-states no assumption at all and establishes even in isolation. Stating
-completion and effects beside the cost, the retirement candidates and the owner
-review remain open.
+**Engineering record.** The constant-callee route landed as the
+[architecture](architecture.md#callable-costs-completion-and-effects) names it.
+The shared call form replaces duplicate argument processing and adds no second
+index or evaluator. The goal is met. Both real callers hold as whole established
+Θ(1) in an intact `--package` directory — `payloadOK` over `noEdgeWhitespace`
+with a string actual and the `math/bits` `LeadingZeros` wrapper over `Len` —
+beside `ThreeMinusChoose`, an acceptance caller of the guarded helper `Choose`,
+which states no assumption and establishes even in isolation, while a caller of
+that same helper over a growing actual, `Choose(Sum(xs))`, grows through the
+composition. The guarded range body over `Choose(v)` proves Θ(1 + n) with its
+exact body count even with repeated calls and exact `n` entries including zero. A
+callee reached through a function-value alias is refused, while a sound scalar
+type alias on a parameter still passes. An actual trap, writes, callbacks,
+cycles, aliases and invalid or duplicate names each keep the caller or loop
+unknown, and a healthy peer keeps its own result in
+both physical file orders. A trapping actual, or a division inside the guarded
+helper, blocks charging a later scan and blocks proving a range's completion,
+while the same callee's constant standalone call is still charged. M36's mixed
+traversal holds in both orders unchanged and the old unguarded `Leaf` in a range
+remains unknown. On the three goals: Understand separates the fixed work per call
+from the `n` loop entries, Improve shows which repeated work to inspect without
+claiming a faster alternative, and Protect resolves three previously inconclusive
+constant-budget verdicts to `within` while detecting no new growth direction. Net
+357 production and 1,125 test lines for three whole pinned gains and no new
+growing bound is a substantial maintenance cost.
 
-- [ ] Charge a call through one ordinary typed mechanism, so a caller states the
+**Measurements, 2027-01-01.** Same pinned driver and protocol as
+[M36](#m36--loops-searches-and-traversals): M36 at `7d7c93d` and the audited M10
+at `e004d9b` against `e18897a`, on pin `28de361`, Go 1.27.4, Darwin arm64. The
+G1–3 fingerprints match M32; no historical M10 digest confirms the external G2 and
+G3 inputs, so the driver assumes that equality. Each stdout, stderr and exit
+repeated identically. Across M36 to M37 stderr and exits are stable (`check` 2/3/3,
+`explain` 0/0/0) and stdout changed; M10 `check` is 3/3/3. All movement sits in
+`5bc4b4c` against the docs base `43b6643`, which carries the same M36 code, and
+the range increment against `5bc4b4c` shows identical streams, so only the
+independent controls show the range benefit. Per group, established, conditional
+and unknown: G1 67/92/1535, +1 established against M36 and +7 established and
++1 conditional against M10; G2 69/4/403, +2 against M36 and +16 against M10; G3
+118/38/1189, flat against M36 and +4 established and +20 conditional against M10.
+Every gain comes from unknown. The total is 254 established and 134 conditional of
+3,515, 388 bounded, with 3,127 unknown. The three new whole results against M36
+are all established constant: `payloadOK`, and the `math/bits` `LeadingZeros` and
+`TrailingZeros` wrappers. Two established growing bounds remain,
+GoBigO's `hashLine` and `foldHash`, with zero external and 252 constant. Of the
+134 conditional singles, 72 are constant and 62 are growing: 61 of the growing
+ones are GoBigO, the standard library holds none, and the only third-party one is
+the TOML `Key.add` method. Four case-only declarations
+stay in the unknown singles as the [dated
+reconciliation](#post-m36-reconciliation-of-2027-01-01) records, unchanged against
+M36 and up three against M10. Coverage is 4,885 of 25,734 statements, +7 against
+M36 and +1,286 against M10, and 5,530 of 26,627 expressions, +15 and +67, with the
+four-space explain headers matched by file, kind, position and occurrence. Storage
+holds 49 rows on 23 declarations, unchanged against M36 and +19 rows against M10,
+with no lost bound or storage row against either. Fourteen new calls plus one
+enclosing subtraction account for 15 expressions. Six still-unknown callers keep
+partial gains: `parseField`, `orderFields`, `fieldLines`, `hunksFor`,
+`jsonparser` `decodeSingleUnicodeEscape` and `scanComposite`.
+
+**Frozen corpus replay.** All 40 pairs at `7b30583` per the prior procedure,
+repeated against M36, give matched paths identical in bytes and exits in both
+compare modes, no explicit direction, the same four budget proxies and no new
+comparison failures. This links the [M36 replay](#m36--loops-searches-and-traversals)
+and makes no M38 claim.
+
+**Tool cost and burden.** On G3 under the same one-warmup-plus-three-timed
+protocol, medians run 60 to 60 ms for `check` and 90 to 90 ms for `explain`,
+maximum RSS 40.52 to 39.89 and 36.80 to 36.91 MiB and stdout 732,719 to 732,563
+and 3,689,059 to 3,693,405 bytes. No trend is claimed. The range `43b6643` to
+`e18897a` adds 412 and removes 55 production Go lines plus 1,140 added and 15
+removed Go test lines. `make qa`, `make build` and `make test-cover` pass, 94.2%
+overall and 94.5% for the analysis package, with deterministic CLI and JSON
+output, verdict precedence and byte-exact LF and CRLF repeated refresh and removal
+verified. Engineering review is closed at `e18897a`; owner review, integration and
+release decisions remain open and no M38 claim attaches.
+
+- [x] Charge a call through one ordinary typed mechanism, so a caller states the
   bound its own body earns from the callee's existing proof instead of a new rule
   per shape, and charge the evaluation of every actual once, including an actual
   whose cost grows.
-- [ ] State normal completion and effects beside the cost, and infer neither a
+- [x] State normal completion and effects beside the cost, and infer neither a
   return, an absence of mutation nor reachability from cost.
-- [ ] Prove a whole caller declaration by reusing an existing established
+- [x] Prove a whole caller declaration by reusing an existing established
   constant bound on a same-package free function at one direct hop, with
   `payloadOK` over `noEdgeWhitespace` and the `math/bits`
   `LeadingZeros` wrapper, whose body subtracts `Len(x)` from the fixed `UintSize`
   word size, as the acceptance examples, both whole established Θ(1) through the
   same mechanism, plus a fresh guarded helper reached through a literal or a
   reordered expression as a third.
-- [ ] Hold the controls for a safe sibling declaration, callbacks, cycles,
+- [x] Hold the controls for a safe sibling declaration, callbacks, cycles,
   aliases, shadowing, invalid and duplicate declarations, both physical file
   orders and a healthy neighbour that keeps its own result.
-- [ ] Prove a second consumer before broadening any dispatch, a loop that proves
+- [x] Prove a second consumer before broadening any dispatch, a loop that proves
   its own progress, and require a safe loop consumer beside a trapping or
   mutating helper before that expansion.
-- [ ] Simplify or retire only through the candidates the
+- [x] Simplify or retire only through the candidates the
   [architecture](architecture.md#callable-costs-completion-and-effects) names,
   each on the equivalence evidence the
   [replacement process](development.md#retire-and-consolidate) requires.

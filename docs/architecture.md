@@ -472,49 +472,68 @@ parameter's own position.
 
 ### Callable costs, completion and effects
 
-This part is proposed and awaits owner review. The
+M37 landed this mechanism and closed its engineering review at `e18897a`; the
+owner review is pending and it carries no owner acceptance, integration,
+readiness or release claim. The
 [reconciliation](concept.md#post-m36-reconciliation-of-2027-01-01) holds the
 order it belongs to and the pinned evidence behind it.
 
-Today a proved callable is charged through several routes, and each keeps its own
-eligibility check. The wrapper chain the preceding section describes, the
-composition path and the range and traversal proofs gate their own calls in
-`wrapper.go`, `composition.go` and `ranges.go`. Cost, completion and effects are
-not separate records. The statement that a body reaches its own end and the
-statement that an operation may panic both live inside one eligibility gate, so a
-caller reads a refusal and not a fact.
-
-The proposal charges the evaluation of every actual once through one ordinary
-typed mechanism, including an actual whose cost grows, and states normal
-completion and effects beside the cost. A trap in an actual, or a callee whose
-body divides by zero, can prevent a later scan, so cost establishes no
-completion, no absence of mutation and no reachability. The shared paths track a
-reachable exit and the effects a call holds, so a bound never states a completion
-or an absence of effects it has not established. Typed value identities retain
-independent terms and invalidate stale ones, so each completed scan keeps its own
-term and a write or an alias withdraws the facts that rested on the old value.
-Structured comparison distinguishes correspondence from verdicts, so shared
-evidence is matched on the declaration, the input quantity, the assumption and the
-execution case and not on display text or a budget verdict. The mechanism reuses
-the typed declaration cache, the shared statement of semantic validity and the
-chain's own cycle safeguards, and it shares evidence with the loop rules, so
-composition keeps reading loop results from them and a body that holds a loop
-stays their decision. It adds no second evaluator, no rewrite of the existing
-rules, no broad imports and no speculative framework, and the specialized math
-proofs and the existing protections stay where their termination and case
-premises differ.
+The new route serves guarded free functions only. It reuses the wrapper chain's
+`wrapperCandidate`, keyed by the checker's own object across files, and settles
+one lazy `guardedAdmission` per candidate. That record holds the eligibility, the
+evidence the active directory's settlement appended to the callee's bound and two
+separate safety facts, `completes` and `keepsStoresLocal`, and it holds no cost of
+its own: the bound stays the ordinary whole-declaration record's, so cost,
+completion and effects are separate facts instead of one eligibility gate.
+Admission requires the shared statement of semantic validity, the guard's start
+plus sound named scalar or string parameters and an unnamed scalar result, and a
+narrower body dependency gate in `guardedAdmissionFor` rather than in
+`declarationClass`: the callee's body may hold no call but an existing scalar
+leaf, a proved table read, the built-in `len` or `cap` and a fixed-width scalar
+conversion. Only after that gate does the route read the ordinary memoized
+`declarationClass`, whose whole-declaration bound must be a supported
+unconditional Θ(1). The settled copy carries no residual assumption, so a call
+takes nothing of the callee's own and carries only the assumptions its own
+arguments state. `handedCallForm` shares the wrappers' invocation checks and
+argument handling, and `provedConstantCalleeCall` charges each actual evaluation
+once, including an actual whose cost grows. A trap in an actual, or a callee
+whose body divides by zero, can still prevent a later scan, so cost establishes no
+completion, no absence of mutation and no reachability. The growing straight-line
+composition and the direct slice range
+each require that safety and never derive completion or effects from cost, and a
+loop needs its own progress argument and one independently safe scalar actual per
+guarded call. See
+[one call, one established constant callee](analysis/functions.md#one-call-one-established-constant-callee)
+and [calling a guarded function from a range body](analysis/loops.md#calling-a-guarded-function-from-a-range-body).
 
 Every proof states the premises it requires, which of them the evidence has
 discharged and which stay residual, and a residual premise rides onto the bound
 and onto each consumer of it. Discharged facts are shared across the proofs that
 already exist and across unrelated shapes that satisfy the same premise, so one
-settlement serves several callers instead of being re-derived per shape.
+settlement serves several callers instead of being re-derived per shape. The
+mechanism reuses the typed declaration cache, the shared statement of semantic
+validity and the chain's own cycle safeguards, and it shares evidence with the
+loop rules, so composition keeps reading loop results from them and a body that
+holds a loop stays their decision. It adds no second evaluator, no rewrite of the
+existing rules, no broad imports and no speculative framework, and the
+specialized math proofs and the existing protections stay where their termination
+and case premises differ.
 
+Methods, the mathematical rules, the wider eligibility and the `composeScanSum`
+special handling stay preserved until equivalence is shown. Typed value
+identities, write and alias invalidation and structured comparison stay future
+work the landed route does not implement: typed value identities are meant to
+retain independent terms and invalidate stale ones, so each completed scan keeps
+its own term and a write or an alias withdraws the facts that rested on the old
+value, and structured comparison is meant to distinguish correspondence from
+verdicts, so shared evidence is matched on the declaration, the input quantity,
+the assumption and the execution case and not on display text or a budget verdict.
 The eligibility and guard checks the scalar leaf, the wrapper chain and the scan
-proofs repeat, and the `composeScanSum` special handling that sums a scan's
-addends, are candidates to simplify or retire. The `composeScanSum` special
-handling retires only after all controls hold, and each candidate retires only on
-the equivalence evidence the [replacement process](development.md#retire-and-consolidate)
+proofs repeat, and
+the `composeScanSum` special handling that sums a scan's addends, remain
+candidates to simplify or retire. The `composeScanSum` special handling retires
+only after all controls hold, and each candidate retires only on the equivalence
+evidence the [replacement process](development.md#retire-and-consolidate)
 requires, over its own fixtures, its near misses and at least one previously
 unseen combination. Analysis stays deterministic, local and offline with explicit
 assumptions and honest unknowns, and every public contract stands.
