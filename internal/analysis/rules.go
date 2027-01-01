@@ -478,32 +478,33 @@ func (a *analyzer) classifyStatementOnce(stmt ast.Stmt) classification {
 // justify no bound for copying those. An array is excluded as an aggregate the
 // rules do not cover, not as storage of an unfixed size: its type fixes its size.
 // The result type of the expression is never the sole basis for the claim.
+//
+// The cost of the whole is the shared straight-line sum of its parts, so one
+// right-hand side whose own cost grows states that growth here rather than
+// losing it: the assignment evaluates each right-hand side once, stores each
+// destination once and performs nothing else.
 func (a *analyzer) classifyAssign(assign *ast.AssignStmt) classification {
 	if assign.Tok == token.DEFINE {
 		return a.classifyDefine(assign)
 	}
 
-	var failed causeSet
 	var children []classification
 	for _, rhs := range assign.Rhs {
-		child := a.classifyExpr(rhs)
-		children = append(children, child)
-		failed.add(child)
+		children = append(children, a.classifyExpr(rhs))
 	}
 	for _, lhs := range assign.Lhs {
-		child := a.destination(lhs)
-		children = append(children, child)
-		failed.add(child)
+		children = append(children, a.destination(lhs))
 	}
-	if cause := failed.text(); cause != "" {
-		return unsupported("assignment is not a supported constant-time operation", cause)
-	}
-	return promote(
+	return a.composeStraightLine(
+		assign,
+		"assignment",
+		"simple assignment of supported scalar values",
 		[]string{
 			"every right-hand side is a supported fixed-width scalar operation",
 			"every destination is storage of a fixed width",
 		},
-		"simple assignment of supported scalar values",
+		"the assignment evaluates every right-hand side once and stores every destination once, and performs "+
+			"no other operation, so the right-hand sides carry the whole of its cost",
 		children...,
 	)
 }
@@ -516,25 +517,26 @@ func (a *analyzer) classifyAssign(assign *ast.AssignStmt) classification {
 // reported unknown: building the literal is the work, and the rules justify no
 // bound for the copy. That the stored type is cheap to name — a "slice header",
 // say — settles nothing.
+//
+// The initializer's own cost is charged here and here alone, through the shared
+// straight-line sum, so a declaration whose initializer calls a proved scan
+// states that scan's bound once and a later read of the new local stays the
+// constant read it is.
 func (a *analyzer) classifyDefine(define *ast.AssignStmt) classification {
-	var failed causeSet
 	var children []classification
 	for _, lhs := range define.Lhs {
-		child := a.destination(lhs)
-		children = append(children, child)
-		failed.add(child)
+		children = append(children, a.destination(lhs))
 	}
 	for _, rhs := range define.Rhs {
-		child := a.classifyExpr(rhs)
-		children = append(children, child)
-		failed.add(child)
+		children = append(children, a.classifyExpr(rhs))
 	}
-	if cause := failed.text(); cause != "" {
-		return unsupported("short variable declaration is not a supported constant-time operation", cause)
-	}
-	return promote(
-		[]string{"every initializer is a supported fixed-width scalar operation"},
+	return a.composeStraightLine(
+		define,
+		"short variable declaration",
 		"short declaration of supported scalar values",
+		[]string{"every initializer is a supported fixed-width scalar operation"},
+		"the declaration evaluates every initializer once and stores every destination once into fresh "+
+			"storage, and performs no other operation, so the initializers carry the whole of its cost",
 		children...,
 	)
 }
@@ -564,16 +566,17 @@ func (a *analyzer) classifyIncDec(incdec *ast.IncDecStmt) classification {
 // result types. A verified direct return of a reference or descriptor
 // already has a statement result from composeValueReturn. No other
 // return inherits that proof.
+//
+// A returned expression's own cost is charged here through the shared
+// straight-line sum, so handing back the result of a proved scan states that
+// scan's bound rather than dropping it, and the hand-off itself stays constant.
 func (a *analyzer) classifyReturn(returnStmt *ast.ReturnStmt) classification {
 	haveResults := len(returnStmt.Results) > 0
-	var failed causeSet
 	var children []classification
 	for _, result := range returnStmt.Results {
-		child := a.classifyExpr(result)
-		children = append(children, child)
-		failed.add(child)
+		children = append(children, a.classifyExpr(result))
 	}
-	if cause := failed.text(); cause != "" {
+	if cause := unsupportedParts(children...); cause != "" {
 		return unsupported("return is not a supported constant-time operation", cause)
 	}
 	if signature := a.checkResultTypes(returnStmt, haveResults); signature.failed() {
@@ -582,11 +585,29 @@ func (a *analyzer) classifyReturn(returnStmt *ast.ReturnStmt) classification {
 	if !haveResults {
 		return constant([]string{"return with no result expressions"}, "bare return transfers control")
 	}
-	return promote(
-		[]string{"every returned expression is a supported fixed-width scalar operation"},
+	return a.composeStraightLine(
+		returnStmt,
+		"return",
 		"return of supported scalar values",
+		[]string{"every returned expression is a supported fixed-width scalar operation"},
+		"the return evaluates every result expression once and hands the values back, and performs no "+
+			"other operation, so the result expressions carry the whole of its cost",
 		children...,
 	)
+}
+
+// unsupportedParts collects the causes of the parts of one operation the rules
+// did not prove, and reports none when every part carries a supported bound. A
+// part that grows is not a gap, so it is not collected here: the caller decides
+// whether the sum of its parts states a bound.
+func unsupportedParts(parts ...classification) string {
+	var failed causeSet
+	for _, part := range parts {
+		if part.failed() {
+			failed.addCause(part.cause)
+		}
+	}
+	return failed.text()
 }
 
 // checkResultTypes reports whether every declared result of the function a
@@ -683,6 +704,10 @@ func (a *analyzer) enclosingResults(stmt ast.Stmt) (*ast.FieldList, bool) {
 // A local var group does a fixed amount of work if every name holds
 // a scalar and every explicit initializer has constant cost. Each
 // specification without an initializer supplies zero values.
+//
+// The initializer's own cost is charged here through the shared straight-line sum, the
+// same way a short declaration charges it, so `var v = Sum(x)` states that scan's bound
+// once and a later read of `v` stays the constant read it is.
 func (a *analyzer) classifyDecl(decl *ast.DeclStmt) classification {
 	if compileTimeDecl(decl) {
 		return unknown("a local type or constant declaration has no per-execution cost to report")
@@ -709,7 +734,9 @@ func (a *analyzer) classifyDecl(decl *ast.DeclStmt) classification {
 			for _, value := range spec.Values {
 				child := a.classifyExpr(value)
 				children = append(children, child)
-				failed.add(child)
+				if child.failed() {
+					failed.addCause(child.cause)
+				}
 			}
 		}
 		for _, name := range spec.Names {
@@ -725,16 +752,26 @@ func (a *analyzer) classifyDecl(decl *ast.DeclStmt) classification {
 	if cause := failed.text(); cause != "" {
 		return unsupported("var declaration is not a supported constant-time operation", cause)
 	}
+	// The wording names the shape of the group and not what its initializers cost, so
+	// it stays true when one of them grows and the declaration states that growth.
 	var evidence string
 	switch {
 	case hasZero && hasValues:
-		evidence = "a fixed number of scalar variables use zero values and constant-time initializers"
+		evidence = "a fixed number of scalar variables use zero values and initializers the rules proved"
 	case hasValues:
-		evidence = "a fixed number of scalar variables have constant-time initializers"
+		evidence = "a fixed number of scalar variables have initializers the rules proved"
 	default:
 		evidence = "a fixed number of scalar variables receive their zero values"
 	}
-	return promote([]string{evidence}, "var declaration of supported scalar values", children...)
+	return a.composeStraightLine(
+		decl,
+		"var declaration",
+		"var declaration of supported scalar values",
+		[]string{evidence},
+		"the declaration evaluates every initializer once and gives each name storage of its own, and performs "+
+			"no other operation, so the initializers carry the whole of its cost",
+		children...,
+	)
 }
 
 // classifyExpr classifies one expression per evaluation, memoized per node.
@@ -819,10 +856,11 @@ func (a *analyzer) classifyBinary(binary *ast.BinaryExpr) classification {
 	}
 	left := a.classifyExpr(binary.X)
 	right := a.classifyExpr(binary.Y)
-	var failed causeSet
-	failed.add(left)
-	failed.add(right)
-	if cause := failed.text(); cause != "" {
+	// Only the parts the rules did not prove are refused here. An operand whose
+	// own cost grows is still a proved part: the arithmetic rule below adds it up
+	// through the shared combination, while the boolean, comparison and unsupported
+	// operator rules keep refusing it through promote.
+	if cause := unsupportedParts(left, right); cause != "" {
 		return unsupported("binary operation is not a supported constant-time operation", cause)
 	}
 
@@ -945,6 +983,11 @@ func (a *analyzer) classifyComparison(binary *ast.BinaryExpr, left, right classi
 // and the operation must be one Go defines for that class. A shift's right
 // operand is separately constrained to be a scalar, since shifting by a
 // non-scalar is not an operation at all.
+//
+// The operation is one fixed amount of work over its operands, so the shared
+// straight-line sum states its cost: one operand that grows with an input size
+// makes the whole operation grow with that same size, and the operands are
+// charged once each.
 func (a *analyzer) classifyArithmetic(binary *ast.BinaryExpr, left, right classification) classification {
 	if !a.resolvedScalar(binary.X) || !a.resolvedScalar(binary.Y) {
 		return unknown(fmt.Sprintf("arithmetic on %s and %s is not a supported fixed-width scalar operation",
@@ -953,9 +996,13 @@ func (a *analyzer) classifyArithmetic(binary *ast.BinaryExpr, left, right classi
 	if !a.sameWidthClass(binary.X, binary.Y) {
 		return unknown("arithmetic operands are not of the same fixed-width scalar class")
 	}
-	return promote(
-		[]string{"arithmetic on two resolved fixed-width scalars of the same class"},
+	return a.composeStraightLine(
+		binary,
+		"binary operation",
 		"fixed-width scalar arithmetic",
+		[]string{"arithmetic on two resolved fixed-width scalars of the same class"},
+		"the operation performs one fixed-width arithmetic step over its two operands and evaluates each of "+
+			"them once, so the operands carry the whole of its cost",
 		left, right,
 	)
 }
@@ -1028,6 +1075,12 @@ func (a *analyzer) classifyCall(call *ast.CallExpr) classification {
 	}
 	if a.evidence.isConversion(ident) {
 		return a.classifyConversion(ident, call)
+	}
+	// A proved scan helper is not a scalar leaf, so this is read before the leaf
+	// rule refuses the callee: the call composes the helper's proved traversal into
+	// the caller's own size wherever the expression holds it.
+	if class, ok := a.classifyScanHelperCall(ident, call); ok {
+		return class
 	}
 	if class, ok := a.classifyLeafCall(ident, call); ok {
 		return class

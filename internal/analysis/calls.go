@@ -147,11 +147,18 @@ func scalarSignature(signature *types.Signature) bool {
 
 // classifyLeafCall handles calls to functions declared with a body in the
 // analyzed scope: this file for Analyze, the selection for AnalyzePackage.
-// Each argument must have an independently established constant cost, and a
-// transform or table call additionally refuses actuals that rest on a name the
-// checker rejected. A callee the index holds is a scalar leaf, or, when its whole
+// Each argument must have an independently established cost, and a transform or
+// table call additionally refuses actuals that rest on a name the checker
+// rejected. A callee the index holds is a scalar leaf, or, when its whole
 // declaration is proved, an unsigned word transform or a constant-table read;
 // every other callee in the index gets an explicit reason.
+//
+// The leaf rule is the one that composes. A leaf performs no work of its own
+// beyond the invocation, so its call costs the shared straight-line sum of its
+// arguments and one argument whose cost grows with an input size makes the whole
+// call grow with that size. The transform and table rules keep requiring a tight
+// constant from every argument: their own proofs are about the callee's declaration
+// and say nothing about an argument's cost.
 func (a *analyzer) classifyLeafCall(ident *ast.Ident, call *ast.CallExpr) (classification, bool) {
 	callee, _ := a.evidence.object(ident).(*types.Func)
 	leaf, declared := a.scalarLeaves[callee]
@@ -170,11 +177,15 @@ func (a *analyzer) classifyLeafCall(ident *ast.Ident, call *ast.CallExpr) (class
 			return a.notAScalarLeafCallee(name), true
 		}
 	}
-	if refused, ok := a.leafCallRefusals(name, callee.Signature().Params().Len(), call); ok {
+	if refused, ok := a.leafCallForm(name, callee.Signature().Params().Len(), call); ok {
 		return refused, true
 	}
+	arguments := a.classifyCallArguments(call)
 	if leaf {
-		return constant(a.callEvidence(name, leafDeclarationClause, call.Args), leafCallReason(name)), true
+		return a.scalarLeafCall(name, call, arguments), true
+	}
+	if refused, ok := leafArgumentRefusal(name, arguments); ok {
+		return refused, true
 	}
 	if refused, ok := a.wordActualRefusal(name, call.Args); ok {
 		return refused, true
@@ -200,13 +211,16 @@ func (a *analyzer) notAScalarLeafCallee(name string) classification {
 		a.calleeScope()))
 }
 
-// leafCallRefusals states the refusals every scalar-leaf call shares, whether the
+// leafCallForm states the refusals every scalar-leaf call shares, whether the
 // callee is a free function or a method: the malformed forms, the arguments that
-// are not resolved fixed-width scalars, a subtree the checker reported a problem
-// for, and arguments without an established constant cost. It reports the first
-// refusal in the order the rules check them, and reports false, doing no further
-// work, for a call it does not refuse.
-func (a *analyzer) leafCallRefusals(name string, params int, call *ast.CallExpr) (classification, bool) {
+// are not resolved fixed-width scalars, and a subtree the checker reported a
+// problem for. It reports the first refusal in the order the rules check them,
+// and reports false, doing no further work, for a call it does not refuse.
+//
+// What an argument costs is not settled here, because the leaf rule composes its
+// arguments' costs while the transform and table rules refuse anything but a tight
+// constant. Both read leafArgumentRefusal for that.
+func (a *analyzer) leafCallForm(name string, params int, call *ast.CallExpr) (classification, bool) {
 	if call.Ellipsis.IsValid() {
 		return unknown(fmt.Sprintf("%s is called with an ellipsis, so the invocation is not the supported "+
 			"call form", name)), true
@@ -231,18 +245,98 @@ func (a *analyzer) leafCallRefusals(name string, params int, call *ast.CallExpr)
 		return unknown("the call is inside a subtree the type checker reported a problem for, so its cost " +
 			"is not classified"), true
 	}
-	for i, argument := range call.Args {
-		child := a.classifyExpr(argument)
-		if !constantPerExecution(child) {
-			if len(call.Args) == 1 {
-				return unsupported(fmt.Sprintf("the call to %s cannot be classified because its argument must have "+
-					"established constant time", name), leafArgumentCause(child)), true
-			}
-			return unsupported(fmt.Sprintf("the call to %s cannot be classified because argument %d must have "+
-				"established constant time", name, i+1), leafArgumentCause(child)), true
+	return classification{}, false
+}
+
+// classifyCallArguments classifies every argument of one call, in source order,
+// once each. The memo keeps a repeated read of the same node free.
+func (a *analyzer) classifyCallArguments(call *ast.CallExpr) []classification {
+	arguments := make([]classification, 0, len(call.Args))
+	for _, argument := range call.Args {
+		arguments = append(arguments, a.classifyExpr(argument))
+	}
+	return arguments
+}
+
+// leafArgumentRefusal states the refusal of a call whose arguments the rules
+// cannot bound as established unconditional constant-time work, which is what the
+// transform and table rules require of every argument. It names the first argument
+// that is not, and reports false for a call whose arguments all are.
+func leafArgumentRefusal(name string, arguments []classification) (classification, bool) {
+	position, found := firstUncertainArgument(arguments)
+	if !found {
+		return classification{}, false
+	}
+	return unsupported(leafCallFraming(name, arguments, position), leafArgumentCause(arguments[position])), true
+}
+
+// firstUncertainArgument returns the position of the first argument the rules cannot
+// bound as an established unconditional constant, and whether the list holds one.
+func firstUncertainArgument(arguments []classification) (int, bool) {
+	for position, argument := range arguments {
+		if !constantPerExecution(argument) {
+			return position, true
 		}
 	}
-	return classification{}, false
+	return 0, false
+}
+
+// leafCallFraming words the refusal of one call the rules cannot take as it stands,
+// naming the argument at position, or its one argument when the list holds one.
+func leafCallFraming(name string, arguments []classification, position int) string {
+	if len(arguments) == 1 {
+		return "the call to " + name + " cannot be classified because its argument must have established " +
+			"constant time"
+	}
+	return fmt.Sprintf("the call to %s cannot be classified because argument %d must have established constant time",
+		name, position+1)
+}
+
+// scalarLeafCall states the cost of one call of a scalar leaf. The leaf holds no
+// work of its own beyond the invocation, so the call is the invocation plus the
+// cost of evaluating its arguments, and the shared straight-line sum states that:
+// a constant argument list keeps the constant call it always had, and one argument
+// that grows with an input size makes the whole call grow with that same size.
+//
+// The invocation is charged once, here, where the call is. Nothing below it is
+// re-costed and nothing above it inherits it early: a later read of the result is
+// the constant read of a local it is.
+func (a *analyzer) scalarLeafCall(name string, call *ast.CallExpr, arguments []classification) classification {
+	sum, cause, ok := a.combineStraightLine(call, arguments)
+	if !ok {
+		// The combination names why the arguments do not add up, and two input sizes or
+		// work that may not finish is the operation's refusal and not one argument's.
+		// Every refused combination holds an argument the rules cannot bound as a
+		// constant, so the framing always has a position to name.
+		position, _ := firstUncertainArgument(arguments)
+		return unsupported(leafCallFraming(name, arguments, position), cause)
+	}
+	if sum.dimension.Name == "" {
+		// Nothing grows, so the call keeps the tight constant every argument of a
+		// transform or table call has to carry: a conditional operand is a
+		// precondition the file could not settle, and an unsupported one names no
+		// cost at all. Neither becomes a constant here.
+		if refused, ok := leafArgumentRefusal(name, arguments); ok {
+			return refused
+		}
+		return constant(a.callEvidence(name, leafDeclarationClause, call.Args), leafCallReason(name))
+	}
+	evidence := a.resolvedCallee(name, leafDeclarationClause,
+		"the call evaluates every argument exactly once and then performs the leaf's own constant work, so "+
+			"the arguments carry the growth and the invocation adds a constant to it")
+	evidence = append(evidence, straightPartsClause(sum.dimension))
+	reason := grownLeafCallReason(name, sum.dimension)
+	if len(sum.assumptions) > 0 {
+		return conditionalLinear(evidence, sum.assumptions, sum.dimension, reason)
+	}
+	return linear(evidence, sum.dimension, reason)
+}
+
+// grownLeafCallReason states the cost of one leaf call whose argument grows, in
+// the size that argument's own bound states.
+func grownLeafCallReason(name string, dimension Dimension) string {
+	return "call of the scalar leaf " + name + ", whose own inclusive cost is Θ(1) per invocation, so the " +
+		"whole call costs Θ(" + linearExpression(dimension.Symbol) + ") where " + dimension.Definition
 }
 
 // calleeScope words a statement about where a callee's declaration is. An
@@ -272,6 +366,15 @@ func leafArgumentCause(child classification) string {
 // the callee to, and what the argument list contributes. Free-leaf and transform
 // calls share it; only the clause differs.
 func (a *analyzer) callEvidence(name, clause string, arguments []ast.Expr) []string {
+	return a.resolvedCallee(name, clause, leafArgumentCost(arguments))
+}
+
+// resolvedCallee assembles the evidence of one call from the resolution of its
+// callee, the declaration clause the rule holds that callee to, and whatever the
+// call's own argument list contributes. Every call rule reads it, so a rule that
+// words its arguments differently — one whose argument may grow — still states the
+// same two facts about the callee.
+func (a *analyzer) resolvedCallee(name, clause, arguments string) []string {
 	resolved := "a function object the package declares as "
 	if !a.packageMode {
 		resolved = "the function object this file declares as "
@@ -279,7 +382,7 @@ func (a *analyzer) callEvidence(name, clause string, arguments []ast.Expr) []str
 	return []string{
 		"the checker resolved the callee to " + resolved + name,
 		clause,
-		leafArgumentCost(arguments),
+		arguments,
 	}
 }
 

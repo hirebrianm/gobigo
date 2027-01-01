@@ -186,10 +186,15 @@ func TestMinMaxRefusesStrings(t *testing.T) {
 // bound: a call the analyzer will not cost. The selection claims nothing and
 // names the uncostable operand, and the enclosing declaration inherits the
 // refusal.
+//
+// The helper is generic on purpose. A plain range-sum helper over the caller's own
+// slice is proved now, so it no longer stands for an uncostable operand; the
+// built-in still refuses it, and TestMinMaxRefusesAGrowingOperand covers that
+// nearer miss beside this one.
 func TestMinMaxRefusesHiddenWork(t *testing.T) {
 	src := decl(
-		`func Total(xs []int) int {
-	total := 0
+		`func Total[T int](xs []T) T {
+	total := T(0)
 	for _, x := range xs {
 		total += x
 	}
@@ -206,6 +211,39 @@ func TestMinMaxRefusesHiddenWork(t *testing.T) {
 	wantUnknown(t, selection, "min cannot be classified because operand 1 cannot")
 	if !strings.Contains(selection.Reason, "the call to Total is not a supported operation") {
 		t.Errorf("reason %q does not name the uncostable operand", selection.Reason)
+	}
+	declaration := wantResult(t, report, src, analysis.TargetFunction, "func Pick")
+	wantUnknown(t, declaration, "Pick is not a supported constant-time function")
+}
+
+// TestMinMaxRefusesAGrowingOperand is the adjacent premise of the one above: a
+// proved scan over the caller's own slice is a costable operand now, and the
+// built-in still refuses it. The selection claims nothing, the operand keeps the
+// linear bound it earned on its own, and the enclosing declaration inherits the
+// refusal rather than the operand's growth.
+func TestMinMaxRefusesAGrowingOperand(t *testing.T) {
+	src := decl(
+		`func Total(xs []int) int {
+	total := 0
+	for _, x := range xs {
+		total += x
+	}
+	return total
+}`,
+		`func Pick(xs []int) int { return min(Total(xs), 1) }`,
+	)
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Errorf("the checker reports %q, want no problem in valid Go", report.TypeErrors)
+	}
+	operand := wantResult(t, report, src, analysis.TargetExpression, "Total(xs)")
+	if got := describeBound(operand); got != "Θ(1 + n)/established" {
+		t.Errorf("Total(xs) is %s, want Θ(1 + n)/established\n  reason: %s", got, operand.Reason)
+	}
+	selection := wantResult(t, report, src, analysis.TargetExpression, "min(Total(xs), 1)")
+	wantUnknown(t, selection, "min cannot be classified because operand 1 cannot")
+	if !strings.Contains(selection.Reason, "grows with an input size") {
+		t.Errorf("reason %q does not say why operand 1 cannot carry the call", selection.Reason)
 	}
 	declaration := wantResult(t, report, src, analysis.TargetFunction, "func Pick")
 	wantUnknown(t, declaration, "Pick is not a supported constant-time function")

@@ -229,6 +229,142 @@ func provedScanTraversal(class classification, parameter *types.Var) bool {
 	return bound.Expression == linearExpression(dimension.Symbol)
 }
 
+// classifyScanHelperCall composes one direct call of a proved scan helper into the
+// cost of the expression that holds it, wherever the call sits.
+//
+// This is the composition's read of the same index the forwarded-scan rule above
+// reads, and it holds that rule to the same gates: the helper was indexed with the
+// signature func([]int) int, so its one parameter is the storage the argument has to
+// match by identity and by type; the argument has to denote, by the checker's own
+// object, a plain []int parameter of the free declaration that lexically holds the
+// call; that declaration has to pass the shared semantic premise; and nothing in it
+// may rewrite that parameter, so the length the bound states is the length the call
+// sees. A method, a generic, a closure, a reslice, a different slice and a self-call
+// each refuse, and the call keeps the ordinary unknown.
+//
+// The bound is the same one the specialized rule states, in the caller's own size, so
+// the two routes never disagree about what a call to this helper costs.
+func (a *analyzer) classifyScanHelperCall(ident *ast.Ident, call *ast.CallExpr) (classification, bool) {
+	if len(call.Args) != 1 {
+		return classification{}, false
+	}
+	callee, ok := a.evidence.object(ident).(*types.Func)
+	if !ok {
+		return classification{}, false
+	}
+	caller, parameter, field, ok := a.enclosingScanParameter(call, call.Args[0])
+	if !ok || caller == callee {
+		return classification{}, false
+	}
+	passes := a.scanHelperTraversals(callee, call, parameter)
+	if passes == 0 || !a.plainIntSlice(field.Type) {
+		return classification{}, false
+	}
+	return a.forwardedScanClass(callee.Name(), scanDimension(parameter), passes), true
+}
+
+// enclosingScanParameter resolves the argument of one call to a plain []int
+// parameter of the free declaration that lexically holds it, and reports that
+// declaration, the parameter object and the source field that spells it.
+//
+// The parameter is read off the checker's own definitions of the declaration's
+// parameter names, so a local that hides the name, a field, a package variable and a
+// reslice all state no parameter. A closure is refused rather than read through: the
+// composition charges a call once, where it runs, and the declaration that holds the
+// call is what states the size. The shared semantic premise is read here too, so a
+// declaration it refuses publishes no bound for anything inside it.
+func (a *analyzer) enclosingScanParameter(call *ast.CallExpr,
+	argument ast.Expr,
+) (*types.Func, *types.Var, *ast.Field, bool) {
+	passed := a.objectOf(argument)
+	if passed == nil {
+		return nil, nil, nil, false
+	}
+	discovered := a.nodes[call]
+	if discovered == nil || discovered.Func == nil {
+		return nil, nil, nil, false
+	}
+	declaration, ok := discovered.Func.Node.(*ast.FuncDecl)
+	if !ok || declaration.Type.TypeParams != nil || declaration.Body == nil {
+		return nil, nil, nil, false
+	}
+	caller, ok := a.evidence.defs[declaration.Name].(*types.Func)
+	if !ok || caller.Signature().Recv() != nil {
+		return nil, nil, nil, false
+	}
+	if _, valid := a.semanticValidity(declaration); !valid {
+		return nil, nil, nil, false
+	}
+	if !a.parameterUntouched(declaration, passed) {
+		return nil, nil, nil, false
+	}
+	fields := declaration.Type.Params
+	if fields == nil {
+		return nil, nil, nil, false
+	}
+	for _, field := range fields.List {
+		for _, name := range field.Names {
+			if a.evidence.defs[name] == passed {
+				return caller, passed, field, true
+			}
+		}
+	}
+	return nil, nil, nil, false
+}
+
+// parameterUntouched reports whether a declaration never stores into one of its own
+// parameters and never takes the address of one, anywhere in its body, nested function
+// literals included.
+//
+// A scan bound is stated in the length the parameter held at function entry, and that
+// is the length the call sees only while nothing rewrote that descriptor. A store, a
+// swap, a `range` header in the assignment form or an address of the parameter can
+// change what a later read of it hands over, so the composition refuses rather than
+// claim a length it cannot hold.
+//
+// Every target is read through unparen, so `(x) = y` and `&(x)` are the stores they
+// spell, and every object is compared by the checker's own identity, so a short
+// variable declaration in an inner scope and a `range` value header state a different
+// object and cost the parameter nothing. Element stores are not read here: they leave
+// the descriptor alone, and the scan states the length and never the elements.
+func (a *analyzer) parameterUntouched(declaration *ast.FuncDecl, parameter *types.Var) bool {
+	return !a.rewrittenParameters(declaration)[parameter]
+}
+
+// rewrittenParameters settles, once per declaration, which objects its body stores
+// into or takes the address of.
+func (a *analyzer) rewrittenParameters(declaration *ast.FuncDecl) map[*types.Var]bool {
+	if rewritten, settled := a.rewritten[declaration]; settled {
+		return rewritten
+	}
+	rewritten := map[*types.Var]bool{}
+	record := func(target ast.Expr) {
+		if variable := a.objectOf(ast.Unparen(target)); variable != nil {
+			rewritten[variable] = true
+		}
+	}
+	ast.Inspect(declaration.Body, func(node ast.Node) bool {
+		switch stmt := node.(type) {
+		case *ast.AssignStmt:
+			for _, lhs := range stmt.Lhs {
+				record(lhs)
+			}
+		case *ast.RangeStmt:
+			// Only the assignment form of a header stores into an existing object;
+			// the define form declares fresh ones the identity test separates.
+			record(stmt.Key)
+			record(stmt.Value)
+		case *ast.UnaryExpr:
+			if stmt.Op == token.AND {
+				record(stmt.X)
+			}
+		}
+		return true
+	})
+	a.rewritten[declaration] = rewritten
+	return rewritten
+}
+
 // composeForwardedScan admits a declaration whose whole body is one direct call
 // that forwards the caller's slice to a proved helper, the sum of two such calls,
 // or the fixed-count accumulation of such calls. Bind the cost to the caller's
@@ -459,15 +595,10 @@ func (a *analyzer) forwardedScanCall(declaration *ast.FuncDecl,
 
 // scanHelperCall checks one direct call to a proved scan helper whose one
 // argument denotes the given parameter of the caller, unchanged, and reports the
-// helper and how many complete traversals it proved. The helper was held to the
-// signature func([]int) int when it was indexed, so its one parameter is the
-// storage the argument has to match by identity and type.
+// helper and how many complete traversals it proved.
 func (a *analyzer) scanHelperCall(declaration *ast.FuncDecl,
 	call *ast.CallExpr, parameter *types.Var,
 ) (*types.Func, int, bool) {
-	if len(call.Args) != 1 || call.Ellipsis.IsValid() {
-		return nil, 0, false
-	}
 	ident, ok := call.Fun.(*ast.Ident)
 	if !ok {
 		return nil, 0, false
@@ -476,20 +607,8 @@ func (a *analyzer) scanHelperCall(declaration *ast.FuncDecl,
 	if !ok {
 		return nil, 0, false
 	}
-	passes := a.scanHelpers[callee].passes
+	passes := a.scanHelperTraversals(callee, call, parameter)
 	if passes == 0 {
-		return nil, 0, false
-	}
-	argument, ok := call.Args[0].(*ast.Ident)
-	if !ok {
-		return nil, 0, false
-	}
-	passed, ok := a.evidence.object(argument).(*types.Var)
-	if !ok || passed != parameter {
-		return nil, 0, false
-	}
-	helper := callee.Signature().Params()
-	if helper.Len() != 1 || !types.Identical(parameter.Type(), helper.At(0).Type()) {
 		return nil, 0, false
 	}
 	// The caller's own record is withheld at its entry. This keeps the local records
@@ -498,6 +617,34 @@ func (a *analyzer) scanHelperCall(declaration *ast.FuncDecl,
 		return nil, 0, false
 	}
 	return callee, passes, true
+}
+
+// scanHelperTraversals reports the complete traversals the index holds for one direct
+// call whose single argument denotes the given parameter of the caller, and zero for
+// anything else: an ellipsis, a helper the index holds no traversal for, an argument
+// that does not denote that parameter by the checker's own object, and a helper whose
+// indexed signature does not match the parameter's type.
+//
+// The helper was held to the signature func([]int) int when it was indexed, so its one
+// parameter is the storage the argument has to match by identity and by type. Both the
+// specialized forwarded-scan rule and the composition's read of the same index ask
+// this one question, so the two never disagree about what a call proves.
+func (a *analyzer) scanHelperTraversals(callee *types.Func, call *ast.CallExpr, parameter *types.Var) int {
+	if len(call.Args) != 1 || call.Ellipsis.IsValid() {
+		return 0
+	}
+	argument, ok := call.Args[0].(*ast.Ident)
+	if !ok {
+		return 0
+	}
+	if a.objectOf(argument) != parameter {
+		return 0
+	}
+	helper := callee.Signature().Params()
+	if helper.Len() != 1 || !types.Identical(parameter.Type(), helper.At(0).Type()) {
+		return 0
+	}
+	return a.scanHelpers[callee].passes
 }
 
 // scanAddend is the one statement a scan rule adds into, the written-out addition it

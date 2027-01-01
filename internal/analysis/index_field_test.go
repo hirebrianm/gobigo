@@ -87,6 +87,11 @@ func TestIndexedScalarFieldConditionalSubscript(t *testing.T) {
 }
 
 // A callback or a scan used as an index must prevent a constant bound.
+//
+// The scan is a costable operand now: a proved one-pass traversal over the caller's
+// own slice states Θ(1 + n) for the call itself. A subscript still has to be a
+// constant, so the enclosing statement is refused and the refusal says the subscript
+// grows rather than naming a callee the rules do not hold.
 func TestIndexedScalarFieldIndexCost(t *testing.T) {
 	unknownCallback := decl(rowTypes,
 		"func pick(xs Rows, next func() int) int { return xs[next()].Key }")
@@ -94,12 +99,16 @@ func TestIndexedScalarFieldIndexCost(t *testing.T) {
 	statement := resultAt(t, report, unknownCallback, "return xs[next()].Key")
 	wantUnknown(t, statement, "call to next")
 
-	nonLeaf := decl(rowTypes,
+	scan := decl(rowTypes,
 		"func total(xs []int) int { sum := 0; for _, v := range xs { sum += v }; return sum }",
 		"func pick(xs []int, rows Rows) int { return rows[total(xs)].Key }")
-	report, _ = analyzeSource(t, nonLeaf)
-	statement = resultAt(t, report, nonLeaf, "return rows[total(xs)].Key")
-	wantUnknown(t, statement, "not a scalar leaf")
+	report, _ = analyzeSource(t, scan)
+	operand := resultAt(t, report, scan, "total(xs)")
+	if got := describeBound(operand); got != "Θ(1 + n)/established" {
+		t.Errorf("total(xs) is %s, want Θ(1 + n)/established\n  reason: %s", got, operand.Reason)
+	}
+	statement = resultAt(t, report, scan, "return rows[total(xs)].Key")
+	wantUnknown(t, statement, "grows with an input size")
 }
 
 // TestIndexedScalarFieldNegative covers the shapes that keep the ordinary

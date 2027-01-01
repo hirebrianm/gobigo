@@ -346,13 +346,23 @@ func TestForwardedScanScope(t *testing.T) {
 }
 
 // TestForwardedScanRefusals checks the fail-closed shapes: nothing but the one
-// precise return of a direct call to a proved helper earns the bound, and every
-// refusal keeps the ordinary unknown of a call to a declared non-leaf.
+// precise return of a direct call to a proved helper earns the bound through this
+// rule, and every refusal keeps the ordinary unknown of a call to a declared
+// non-leaf.
+//
+// Two fixtures mark earned: the whole-body rule still refuses them, but the call
+// inside them is a direct hand-over of the caller's own slice to a proved helper,
+// so the ordinary expression rules state that call's own Θ(1 + n). The refusal is
+// about the declaration, never about a fact the call itself does not carry, and
+// each of the two asserts the bound its operand really earns.
 func TestForwardedScanRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name, anchor, helper, caller, reason string
 		// broken marks the one fixture the checker is meant to reject.
 		broken bool
+		// earned marks a call the whole-body rule refuses beside which the ordinary
+		// rules still prove the call itself linear in the caller's own slice.
+		earned bool
 	}{
 		{
 			name: "the helper holds a type problem", anchor: "total(xs)", broken: true,
@@ -399,7 +409,7 @@ func TestForwardedScanRefusals(t *testing.T) {
 			caller: "func Count(xs []int) int { return total(xs) }", reason: "this file declares it",
 		},
 		{
-			name: "the caller hands back an aliased int", anchor: "total(xs)",
+			name: "the caller hands back an aliased int", anchor: "total(xs)", earned: true,
 			helper: scanSum,
 			caller: "type Total = int\nfunc Count(xs []int) Total { return total(xs) }", reason: "this file declares it",
 		},
@@ -424,7 +434,7 @@ func TestForwardedScanRefusals(t *testing.T) {
 			caller: "func Count(xs []int) int { return total(xs[:]) }", reason: "this file declares it",
 		},
 		{
-			name: "the caller adds work", anchor: "total(xs)",
+			name: "the caller adds work", anchor: "total(xs)", earned: true,
 			helper: scanSum,
 			caller: "func Count(xs []int) int { n := len(xs); _ = n; return total(xs) }", reason: "this file declares it",
 		},
@@ -461,7 +471,16 @@ func TestForwardedScanRefusals(t *testing.T) {
 					report.TypeErrors)
 			}
 			call := onlyResultAt(t, report, src, tc.anchor, analysis.TargetExpression, "")
-			if call.Time.Supported() || !strings.Contains(call.Reason, tc.reason) {
+			if tc.earned {
+				if got := describeBound(call); got != "Θ(1 + n)/established" {
+					t.Errorf("the call is %s, want Θ(1 + n)/established\n  reason: %s",
+						describeBound(call), call.Reason)
+				}
+				want := analysis.Dimension{Name: "xs", Symbol: "n", Definition: "n = len(xs)"}
+				if call.Time.Dimension != want {
+					t.Errorf("the call is stated in %+v, want %+v", call.Time.Dimension, want)
+				}
+			} else if call.Time.Supported() || !strings.Contains(call.Reason, tc.reason) {
 				t.Errorf("the call is %s, want unknown\n  reason: %s", describeBound(call), call.Reason)
 			}
 		})
@@ -504,7 +523,7 @@ func TestForwardedScanRequiresOwnSlice(t *testing.T) {
 		"var other []int;func F(xs []int) int{return total(other)}",
 		"func F(xs []int) int{return total(nil)}",
 		"func F(xs []int) int{return total(xs[:])}",
-		"func F(xs []int) int{return total(xs)+1}",
+		"func F(xs []int) int{return total(xs[:])+1}",
 		"func F(xs []int) int{xs=nil;return total(xs)}",
 		"func F(xs []int) int{return total(append(xs,1))}",
 		"func F(xs []int) int{return total(xs)};func G(xs []int)int{return F(xs)}",

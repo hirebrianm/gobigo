@@ -45,7 +45,13 @@ func (a *analyzer) classifyMethodCall(call *ast.CallExpr) (classification, bool)
 		return unknown(fmt.Sprintf("the receiver of %s must be a variable or direct field path "+
 			"of the declared value type", name)), true
 	}
-	if refused, ok := a.leafCallRefusals(name, method.Signature().Params().Len(), call); ok {
+	if refused, ok := a.leafCallForm(name, method.Signature().Params().Len(), call); ok {
+		return refused, true
+	}
+	// A method call keeps the tight constant every argument of a transform or table
+	// call has to carry: this rule states the callee's own constant cost and says
+	// nothing about what evaluating an argument costs.
+	if refused, ok := leafArgumentRefusal(name, a.classifyCallArguments(call)); ok {
 		return refused, true
 	}
 	return constant(a.methodCallEvidence(selector.X, name, call.Args), methodCallReason(name)), true

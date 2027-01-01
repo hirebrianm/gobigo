@@ -181,8 +181,14 @@ func (a *analyzer) methodForward(declaration *ast.FuncDecl) (methodForward, bool
 		return methodForward{}, false
 	}
 	// The arguments meet the same gate every scalar-leaf call meets, so the only
-	// assumptions the wrapper can carry are the callee's own.
-	if _, refused := a.leafCallRefusals(methodName(callee), calleeSignature.Params().Len(), call); refused {
+	// assumptions the wrapper can carry are the callee's own. The wrapper forwards a
+	// constant-cost call, so it keeps the tight constant the leaf rule's argument
+	// gate demands rather than the sum the leaf rule composes.
+	calleeName := methodName(callee)
+	if _, refused := a.leafCallForm(calleeName, calleeSignature.Params().Len(), call); refused {
+		return methodForward{}, false
+	}
+	if _, refused := leafArgumentRefusal(calleeName, a.classifyCallArguments(call)); refused {
 		return methodForward{}, false
 	}
 	// An argument reads storage of its own, which need not be anything the callee

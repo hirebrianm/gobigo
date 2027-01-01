@@ -30,8 +30,11 @@ even though it appears later in the file. Reading `x`, executing `Twice` and add
 constant time. Both functions meet the constant-time budget.
 
 A leaf can take zero or more named, fixed-width scalar parameters. Its
-signature fixes the argument count. Every argument must independently have
-established constant cost, including arguments the function ignores.
+signature fixes the argument count. The leaf performs no work of its own beyond
+the invocation, so the call costs the sum of its arguments and one constant, and
+an argument whose cost grows with an input size makes the whole call grow with
+that same size: `Leaf(Sum(x))` takes Θ(1 + n) with `n = len(x)`. Every argument
+still has to carry a proved cost, including arguments the function ignores.
 For example, `Add(x, 1)` qualifies when `Add` returns the sum of two integers.
 `Add(x, len(xs))` stays unknown because the cost of `len(xs)` is conditional.
 A single call supplying several results also falls outside this rule.
@@ -314,6 +317,83 @@ function variable or a second forwarding call falls outside this rule.
 Move `sum` to `sum.go` in the same package. Now use
 `gobigo explain --package total.go` to resolve the helper. The report still
 shows only the selected file. Without `--package`, the caller's cost is unknown.
+
+#### The scan inside ordinary work
+
+The call keeps its bound wherever an ordinary expression holds it, not only in a
+bare return. Add this function beside `Total` above.
+
+```go
+func Wrap(values []int) int {
+    total := sum(values)
+    return Leaf(total)
+}
+
+func Leaf(n int) int { return n + 1 }
+```
+
+`Wrap` takes **Θ(1 + n)** with `n = len(values)`, and so does the statement that
+stores the scan. The scan is charged once, at the call that performs it, and the
+store is charged at the store. Reading `total` back afterwards is the constant
+read of a local, so `Leaf(total)` and the return that hands it back are both
+Θ(1). Nothing is charged twice and nothing is lost.
+
+With `sum` and `Total` above it in `total.go`, the two functions land at lines
+15 and 20:
+
+```text
+  func Wrap, line 15: Θ(1 + n)
+    statement, line 16:5: Θ(1 + n)
+    expression, line 16:14: Θ(1 + n)
+    statement, line 17:5: Θ(1)
+    expression, line 17:12: Θ(1)
+```
+
+A `var` declaration carries the same bound, since it too charges each initializer
+once where the declaration runs it. An ordinary reassignment works the same way,
+so `total := 0` followed by `total = sum(values)` states the same bound at the
+assignment. Arithmetic around the argument works too: `sum(values) + k` states
+Θ(1 + n) in `n = len(values)`, and a second leaf around it adds only its own
+constant. A length beside a growing operand is not that arithmetic:
+`Leaf(sum(values) + len(values))` states **Θ(1 + n)**, conditional rather than
+established, because the predeclared `len` may be shadowed by a declaration in
+another file of the package, which this analysis cannot read. The conditional bound
+is a residual this rule leaves, not one it promotes; directory settlement promotes
+a conditional constant only, so the bound stays conditional in a checked directory
+as well as in a file.
+
+The bound stays the caller's own size. Two operands that grow in two different
+parameters state no single bound here, and the declaration stays unknown, because
+the cost of two distinct sizes is a sum no one bound states. So does a body that
+holds a loop: what such a body costs is the decision of the loop rules, which read
+the statements around the loop.
+
+The premises are the ones the call already needs. The argument has to be the
+caller's own slice parameter handed over unchanged, so a subslice, an `append`
+result or a package variable leaves the call unknown. A parameter the body
+rewrites leaves a call over that parameter unknown too, and the tracking is per
+parameter rather than per declaration: in
+`func Peers(x, y []int) int { second := sum(y); y = x; return second + sum(x) }`
+the first call stays unknown, because the walk marks `y` for any store anywhere in
+the body and does not read the order the calls run in, while `sum(x)` keeps
+Θ(1 + n) on the parameter nothing rewrites. An assignment, a `for ... = range`
+store and taking the address of a parameter each mark the parameter they name.
+The callee has to be the declaration the checker resolved, so
+a name the source declares twice, a parameter that hides the helper and a call
+through a function value each leave it unknown. Added work the rules cannot bound
+leaves the whole declaration unknown even though the scan beside it keeps the
+bound it earned on its own.
+
+One further premise covers every part that grows. A bound states work every
+invocation pays for, so a composed operation refuses a growing claim when a part
+may not run to completion: a division or remainder that may divide by zero, a
+shift whose count may be negative, an index that may fall outside the storage it
+reads or an access through a nil pointer. A negative runtime shift count can
+panic, so this proof conservatively excludes every shift, even a safe constant
+one. The parts that did run keep the bounds they earned on their own.
+The scan rules keep their own narrower guards; this is the wider premise the
+shared combination applies. Constant work is untouched, since `x / y` and
+`k * 2 + 1` stay Θ(1) as they were.
 
 #### A helper proved over two passes
 

@@ -256,15 +256,18 @@ order-dependent duplicate method evidence and made one shared statement of
 semantic validity that every rule reads, with no pinned change. M10 at `e004d9b`
 remains the accepted engineering baseline. The owner has accepted the incremental
 direction of M35.1 to M35.4 recorded below, which the [demonstrated
-findings](#demonstrated-findings-at-340db10) motivate, and M35.1 has landed under
-it. The [release decision](#release-decision) is separate. No candidate,
+findings](#demonstrated-findings-at-340db10) motivate, M35.1 has landed under it
+and the owner has accepted it. [M35.2](#m352--reusable-callable-summaries-and-cost-composition)
+is underway on its first increment and is not accepted. The
+[release decision](#release-decision) is separate. No candidate,
 date or version is assigned and the proposed benchmarks remain open.
 
 The table lists completed outcomes and planned work in order. The
 [historical records](#historical-milestone-records) hold the goals, measurements
 and corrections behind each M10 to M35.1 row, and the
-[planned milestones](#planned-milestones) detail M35.2 to M40. M35.2 is the next
-milestone and awaits owner review before it starts. M35.3 and M35.4 follow, and
+[planned milestones](#planned-milestones) detail M35.2 to M40. M35.2 is underway
+and its remaining chains, its owner review and its pinned comparisons are still
+open. M35.3 and M35.4 follow, and
 M36 depends on the M35.4 readiness decision. M37 to M40 stay conditional on the
 mandatory reassessment after M36 and owner approval. Approving the direction
 starts no work automatically and authorizes no candidate or release.
@@ -311,8 +314,8 @@ starts no work automatically and authorizes no candidate or release.
 | M33 | [Function and method composition](#m33--function-and-method-composition): direct same-package forwarding made the `pflag` `Parsed` wrapper established Θ(1) and the `Arg` wrapper conditional Θ(1). | [M33](#m33--function-and-method-composition) |
 | M34 | [Values, storage and copying](#m34--values-storage-and-copying): a direct transfer of an existing value states an established Θ(1) with constant additional and output storage, and the canonical slice clone earns a conditional Θ(1 + n) from its storage proof. | [M34](#m34--values-storage-and-copying) |
 | M35 | [Branches and control flow](#m35--branches-and-control-flow): a guard that skips an `n`-element scan states the declaration's best Θ(1) and worst Θ(1 + n) cases, with no pinned change. | [M35](#m35--branches-and-control-flow) |
-| M35.1 | [Semantic validity and declaration identity](#m351--semantic-validity-and-declaration-identity): ambiguous duplicate method evidence is refused consistently in both physical file orders, from one shared statement of semantic validity, with no pinned change. | [M35.1](#m351--semantic-validity-and-declaration-identity) |
-| M35.2 | [Reusable callable summaries and cost composition](#m352--reusable-callable-summaries-and-cost-composition): compose proved callables through assignments, local variables and bounded call chains. | — |
+| M35.1 | [Semantic validity and declaration identity](#m351--semantic-validity-and-declaration-identity): ambiguous duplicate method evidence is refused consistently in both physical file orders, from one shared statement of semantic validity, with no pinned change. Accepted by the owner. | [M35.1](#m351--semantic-validity-and-declaration-identity) |
+| M35.2 | [Reusable callable summaries and cost composition](#m352--reusable-callable-summaries-and-cost-composition): compose proved callables through assignments, local variables and bounded call chains. Underway on its first increment. | — |
 | M35.3 | [Value relationships and materialization](#m353--value-relationships-and-materialization): lengths, capacities, offsets, provenance, aliasing, copying and logical storage along rooted access paths. | — |
 | M35.4 | [Architectural consolidation and validation](#m354--architectural-consolidation-and-validation): evaluate every foundation on unseen combinations, subtract superseded machinery and decide M36 readiness for the owner. | — |
 | M36 | [Loops, searches and traversals](#m36--loops-searches-and-traversals), composing the M35 foundations after the M35.4 readiness decision, followed by a mandatory reassessment before M37 to M40. | — |
@@ -461,9 +464,14 @@ joins without a compatibility review.
   combination. Direct `Sum(x)` stays linear through a local variable and
   through fixed-cost `Leaf(Sum(x))`, and a second wrapper of the scalar leaf
   and a wrapper of the proved `len` helper stay constant under clean package
-  controls. Where a premise is missing, stay unknown with its blocking premise
-  named. Completion requires these four results, established `Parsed` and
-  conditional `Arg` on the pinned inputs, and equivalence for retired paths.
+  controls. These four are separate synthetic controls outside the pinned groups,
+  in the style of the [earlier milestones' controls](#m34--values-storage-and-copying),
+  and no pinned declaration is among them. Where a premise is missing, stay
+  unknown with its blocking premise named. Completion also requires the two
+  pinned-input results to hold on the pinned inputs — the established `Parsed`
+  wrapper and the conditional `Arg` wrapper of
+  [M33](#m33--function-and-method-composition) — and equivalence for retired
+  paths.
 - [ ] Refuse ambiguous or dynamic dispatch and cycles without a termination
   argument, while preserving proved recursion such as the halving rule and
   proved nested-loop bounds such as the equal-pair scan.
@@ -474,6 +482,43 @@ joins without a compatibility review.
 Under the shared baseline, the M35 package controls and the M33 `Parsed` and
 `Arg` contrast behave as recorded, and every retired path is demonstrably
 equivalent on its own fixtures and near misses.
+
+**Progress at the first increment.** Underway, not accepted. One shared
+straight-line combination now states the cost of an assignment, a short
+declaration, a `var` declaration, a return and one fixed-width arithmetic step
+from the costs of the parts it evaluates, and a call of a proved scan helper or
+of a scalar leaf feeds it the bound its own rule or index already holds.
+Direct `Sum(x)`, `v := Sum(x); return v` and `return Leaf(Sum(x))` each state
+the caller's own Θ(1 + n) in the length its own parameter held at entry,
+established and with no assumption, in a selection in either physical file order
+and in a single file; the traversal is charged once at its call and a later read
+of the local that holds it stays Θ(1). A body that holds no branch, loop or
+unproved call and ends at its own end states that sum, and its evidence names
+only the statements that ran. No specialized forwarding path was retired: the
+seeded, two-pass, sum and repeated-scan proofs and the guarded and nested bounds
+keep their own rules, and the fixtures that asserted a refused whole-body
+recognizer "publishes nothing for the operand that did match" now state the
+bound the operand really earns beside the declaration that stays unknown.
+
+A bound states work every invocation pays for, so the combination refuses a
+growing claim over an operation that may not run to completion — a division or
+remainder that may divide by zero, a shift whose count may be negative, an index
+outside the storage it reads or an access through a nil pointer — while the parts
+that ran keep the bounds they earned. Constant work is untouched. Parameter
+rewrites are tracked per object rather than per declaration, with parenthesized
+destinations, range stores and addresses included, and the walk marks a parameter
+for any store anywhere in the body rather than reading call order, so a rewritten
+parameter loses its own call and a healthy peer keeps its proof. A scan call over
+a length the body may rewrite stays unknown; a length beside
+a growing operand leaves the composed bound conditional on the predeclared name
+not being shadowed in another file, and directory settlement promotes a
+conditional constant only, so that bound stays conditional.
+
+Still open for this milestone: the remaining chains of the checklist above, the
+wrapper of the proved `len` helper, the four synthetic results above and the two
+pinned-input results, the equivalence evidence for any retired path, the owner
+review, and the pinned comparisons. No measurement, budget or validation
+behaviour changed in this increment.
 
 #### M35.3 — Value relationships and materialization
 
@@ -3664,9 +3709,9 @@ its own evidence. When a different field merely uses a rejected alias, the
 healthy pointer getter and its forward both keep their bounds. The fix withdraws
 that unsound evidence and keeps the
 healthy proofs, with no pinned loss and no corrected evidence changing a reported
-pinned result. This milestone is ready for owner review, and M35.2 starts only
-after it. No group 4 or reserved input was read, and no analyzed source in the
-pinned groups or the frozen pairs was compiled or run.
+pinned result. The owner accepted this milestone, and [M35.2](#m352--reusable-callable-summaries-and-cost-composition)
+started on its first increment from it. No group 4 or reserved input was read, and
+no analyzed source in the pinned groups or the frozen pairs was compiled or run.
 
 #### M10 measurement and review record
 

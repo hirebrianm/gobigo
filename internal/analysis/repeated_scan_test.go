@@ -464,29 +464,38 @@ type box struct{}
 `
 	// body is the source text the loop's one statement begins with, which is the
 	// statement the accumulation is offered to and not any other part of the fixture.
-	for _, tc := range []struct{ from, to, body, call string }{
-		{"total := 0", "total := 1", "total += sum(xs)", "sum(xs)"},
-		{"return total", "return total+1", "total += sum(xs)", "sum(xs)"},
-		{"total +=", "total = i +", "total = i + sum(xs)", "sum(xs)"},
-		{"total +=", "total *=", "total *= sum(xs)", "sum(xs)"},
-		{"total +=", "i +=", "i += sum(xs)", "sum(xs)"},
-		{"i++", "i += 2", "total += sum(xs)", "sum(xs)"},
-		{"i < 8", "i <= 8", "total += sum(xs)", "sum(xs)"},
-		{"sum(xs)", "sum(xs);total++", "total += sum(xs)", "sum(xs)"},
-		{"sum(xs)", "sum(xs[:])", "total += sum(xs[:])", "sum(xs[:])"},
-		{"sum(xs)", "sum(shared)", "total += sum(shared)", "sum(shared)"},
-		{"func SumMany", "func (b box) SumMany", "total += sum(xs)", "sum(xs)"},
-		{"sum(xs)", "wrap(xs)", "total += wrap(xs)", "wrap(xs)"},
-		{"sum(xs)", "cond(xs)", "total += cond(xs)", "cond(xs)"},
-		{"sum(xs)", "SumMany(xs)", "total += SumMany(xs)", "SumMany(xs)"},
+	//
+	// earned marks the fixtures whose loop statement hands the caller's own slice over
+	// unchanged to a proved helper. The repeated scan still admits nothing, so the
+	// declaration and the loop keep the ordinary unknown, but the statement inside the
+	// loop is a real straight-line operation and states the linear cost it performs.
+	// Each of those asserts that bound instead of an absence of one.
+	for _, tc := range []struct {
+		from, to, body, call string
+		earned               bool
+	}{
+		{"total := 0", "total := 1", "total += sum(xs)", "sum(xs)", true},
+		{"return total", "return total+1", "total += sum(xs)", "sum(xs)", true},
+		{"total +=", "total = i +", "total = i + sum(xs)", "sum(xs)", true},
+		{"total +=", "total *=", "total *= sum(xs)", "sum(xs)", true},
+		{"total +=", "i +=", "i += sum(xs)", "sum(xs)", true},
+		{"i++", "i += 2", "total += sum(xs)", "sum(xs)", true},
+		{"i < 8", "i <= 8", "total += sum(xs)", "sum(xs)", true},
+		{"sum(xs)", "sum(xs);total++", "total += sum(xs)", "sum(xs)", true},
+		{"sum(xs)", "sum(xs[:])", "total += sum(xs[:])", "sum(xs[:])", false},
+		{"sum(xs)", "sum(shared)", "total += sum(shared)", "sum(shared)", false},
+		{"func SumMany", "func (b box) SumMany", "total += sum(xs)", "sum(xs)", false},
+		{"sum(xs)", "wrap(xs)", "total += wrap(xs)", "wrap(xs)", false},
+		{"sum(xs)", "cond(xs)", "total += cond(xs)", "cond(xs)", false},
+		{"sum(xs)", "SumMany(xs)", "total += SumMany(xs)", "SumMany(xs)", false},
 		// The written-out sum keeps the same gates: an assignment with no addition,
 		// one that writes the fresh index, one that adds two calls, a nested sum and
 		// a helper the rules did not prove each admit nothing.
-		{"total += sum(xs)", "total = sum(xs)", "total = sum(xs)", "sum(xs)"},
-		{"total += sum(xs)", "i = i + sum(xs)", "i = i + sum(xs)", "sum(xs)"},
-		{"total += sum(xs)", "total = sum(xs) + sum(shared)", "total = sum(xs) + sum(shared)", "sum(shared)"},
-		{"total += sum(xs)", "total = total + sum(xs) + 1", "total = total + sum(xs) + 1", "sum(xs)"},
-		{"total += sum(xs)", "total = total + wrap(xs)", "total = total + wrap(xs)", "wrap(xs)"},
+		{"total += sum(xs)", "total = sum(xs)", "total = sum(xs)", "sum(xs)", true},
+		{"total += sum(xs)", "i = i + sum(xs)", "i = i + sum(xs)", "sum(xs)", true},
+		{"total += sum(xs)", "total = sum(xs) + sum(shared)", "total = sum(xs) + sum(shared)", "sum(shared)", false},
+		{"total += sum(xs)", "total = total + sum(xs) + 1", "total = total + sum(xs) + 1", "sum(xs)", true},
+		{"total += sum(xs)", "total = total + wrap(xs)", "total = total + wrap(xs)", "wrap(xs)", false},
 	} {
 		src := "package demo\n" + repeatedScanSum + helpers + strings.Replace(repeatedCaller("8"), tc.from, tc.to, 1)
 		report, _ := analyzeSource(t, src)
@@ -498,9 +507,29 @@ type box struct{}
 		for label, result := range map[string]analysis.Result{
 			"declaration": declarationOf(t, report, "SumMany"),
 			"loop":        onlyResultAt(t, report, src, "for i := 0", analysis.TargetStatement, ""),
-			"addition":    onlyResultAt(t, report, src, tc.body, analysis.TargetStatement, ""),
-			"call":        onlyResultAt(t, report, src, tc.call, analysis.TargetExpression, ""),
 		} {
+			if result.Time.Supported() || len(result.Time.Evidence) != 0 {
+				t.Errorf("%q: %s leaked a scan proof: %s", tc.to, label, result.Reason)
+			}
+		}
+		// The statement and the call inside the loop are the two scopes the shape
+		// could still earn in, and only where it hands the caller's own slice over
+		// unchanged to a proved helper does it.
+		for label, result := range map[string]analysis.Result{
+			"addition": onlyResultAt(t, report, src, tc.body, analysis.TargetStatement, ""),
+			"call":     onlyResultAt(t, report, src, tc.call, analysis.TargetExpression, ""),
+		} {
+			if tc.earned {
+				if got := describeBound(result); got != "Θ(1 + n)/established" {
+					t.Errorf("%q: %s is %s, want Θ(1 + n)/established\n  reason: %s",
+						tc.to, label, got, result.Reason)
+				}
+				if result.Time.Dimension.Name != "xs" {
+					t.Errorf("%q: %s is stated in %+v, want the caller's xs",
+						tc.to, label, result.Time.Dimension)
+				}
+				continue
+			}
 			if result.Time.Supported() || len(result.Time.Evidence) != 0 {
 				t.Errorf("%q: %s leaked a scan proof: %s", tc.to, label, result.Reason)
 			}

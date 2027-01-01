@@ -268,31 +268,46 @@ func TestScanSumScope(t *testing.T) {
 	}
 }
 
-// TestScanSumRefusals keeps the admission narrow. Only the one shape earns the sum, so
-// a partial match, a foreign object, an extra operation, an unused parameter and every
-// attempted chain each leave the declaration at the ordinary unknown, and the rule
-// publishes nothing for the operand that did match.
+// TestScanSumRefusals keeps the admission narrow. Only the one shape earns the two-size
+// sum, so a partial match, a foreign object, an extra operation, an unused parameter and
+// every attempted chain leave the declaration at the ordinary unknown.
+//
+// A refusal here says the pair does not state two independent lengths; it does not say
+// the operand that did match costs nothing. Where the left operand hands one of the
+// caller's own slice parameters over unchanged to a proved helper, the ordinary rules
+// state that call's own linear bound and, when nothing else in the body grows in a
+// second size, the declaration's too. Those fixtures name the bound they earn in
+// bound and the parameter their operand forwards in operand, and the rest still hold
+// the operand at the unknown it had before composition.
 func TestScanSumRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		// extra holds the declarations a fixture adds beside the two helpers, and left
 		// is the operand the sum would have admitted had the other one matched.
 		name, extra, left, caller string
+		// bound is the declaration's expected bound, the ordinary unknown when empty,
+		// and operand names the parameter the left operand forwards when that operand
+		// earns a bound of its own.
+		bound, operand string
 	}{
 		{
-			name:   "the second operand is not a call",
-			left:   "total(b)",
-			caller: "func Combined(a, b []int) int { return total(b) + 1 }",
+			name:    "the second operand is not a call",
+			left:    "total(b)",
+			bound:   "Θ(1 + n)/established",
+			operand: "b",
+			caller:  "func Combined(a, b []int) int { return total(b) + 1 }",
 		},
 		{
-			name:   "the second operand is a call the rules did not prove",
-			extra:  "func size(items []int) int { n := len(items); return n }",
-			left:   "total(b)",
-			caller: "func Combined(a, b []int) int { return total(b) + size(a) }",
+			name:    "the second operand is a call the rules did not prove",
+			extra:   "func size(items []int) int { n := len(items); return n }",
+			left:    "total(b)",
+			operand: "b",
+			caller:  "func Combined(a, b []int) int { return total(b) + size(a) }",
 		},
 		{
-			name:   "the second operand is derived from the parameter",
-			left:   "total(b)",
-			caller: "func Combined(a, b []int) int { return total(b) + twice(a[1:]) }",
+			name:    "the second operand is derived from the parameter",
+			left:    "total(b)",
+			operand: "b",
+			caller:  "func Combined(a, b []int) int { return total(b) + twice(a[1:]) }",
 		},
 		{
 			name:   "an operand forwards a foreign slice",
@@ -301,24 +316,29 @@ func TestScanSumRefusals(t *testing.T) {
 			caller: "func Combined(a, b []int) int { return total(shared) + twice(a) }",
 		},
 		{
-			name:   "an extra operation joins the two calls",
-			left:   "total(b)",
-			caller: "func Combined(a, b []int) int { return total(b) + twice(a) + 1 }",
+			name:    "an extra operation joins the two calls",
+			left:    "total(b)",
+			operand: "b",
+			caller:  "func Combined(a, b []int) int { return total(b) + twice(a) + 1 }",
 		},
 		{
-			name:   "the two calls are subtracted",
-			left:   "total(b)",
-			caller: "func Combined(a, b []int) int { return total(b) - twice(a) }",
+			name:    "the two calls are subtracted",
+			left:    "total(b)",
+			operand: "b",
+			caller:  "func Combined(a, b []int) int { return total(b) - twice(a) }",
 		},
 		{
-			name:   "the second parameter is never scanned",
-			left:   "total(a)",
-			caller: "func Combined(a, b []int) int { return total(a) + twice(a) }",
+			name:    "the second parameter is never scanned",
+			left:    "total(a)",
+			bound:   "Θ(1 + n)/established",
+			operand: "a",
+			caller:  "func Combined(a, b []int) int { return total(a) + twice(a) }",
 		},
 		{
-			name:   "a third parameter",
-			left:   "total(b)",
-			caller: "func Combined(a, b, c []int) int { return total(b) + twice(a) }",
+			name:    "a third parameter",
+			left:    "total(b)",
+			operand: "b",
+			caller:  "func Combined(a, b, c []int) int { return total(b) + twice(a) }",
 		},
 		{
 			name:   "a variadic parameter",
@@ -326,9 +346,11 @@ func TestScanSumRefusals(t *testing.T) {
 			caller: "func Combined(xs []int, rest ...int) int { return total(rest) + twice(xs) }",
 		},
 		{
-			name:   "an unused blank slice parameter",
-			left:   "total(a)",
-			caller: "func Combined(a, _ []int) int { return total(a) + twice(a) }",
+			name:    "an unused blank slice parameter",
+			left:    "total(a)",
+			bound:   "Θ(1 + n)/established",
+			operand: "a",
+			caller:  "func Combined(a, _ []int) int { return total(a) + twice(a) }",
 		},
 		{
 			name:   "the caller is generic",
@@ -336,9 +358,10 @@ func TestScanSumRefusals(t *testing.T) {
 			caller: "func Combined[T any](a, b []int) int { return total(b) + twice(a) }",
 		},
 		{
-			name:   "a named result",
-			left:   "total(b)",
-			caller: "func Combined(a, b []int) (sum int) { return total(b) + twice(a) }",
+			name:    "a named result",
+			left:    "total(b)",
+			operand: "b",
+			caller:  "func Combined(a, b []int) (sum int) { return total(b) + twice(a) }",
 		},
 		{
 			name:   "the caller is a method",
@@ -389,20 +412,41 @@ func TestScanSumRefusals(t *testing.T) {
 				t.Fatalf("invalid fixture: %v", report.TypeErrors)
 			}
 			declared := declarationOf(t, report, "Combined")
-			if got := describeBound(declared); got != boundUnknown {
-				t.Errorf("Combined is %s, want unknown\n  reason: %s", got, declared.Reason)
+			want := tc.bound
+			if want == "" {
+				want = boundUnknown
+				if len(declared.Time.Evidence) != 0 {
+					t.Errorf("the refused shape leaked evidence: %v", declared.Time.Evidence)
+				}
 			}
-			if len(declared.Time.Evidence) != 0 {
-				t.Errorf("the refused shape leaked evidence: %v", declared.Time.Evidence)
+			if got := describeBound(declared); got != want {
+				t.Errorf("Combined is %s, want %s\n  reason: %s", got, want, declared.Reason)
 			}
-			// A call on the left of an addition shares the addition's start, so its
-			// position is what names it here, and nothing at that position may have
-			// earned the scan proof the refused sum would have published.
+			// A call on the left of an addition shares the addition's start, so a
+			// position alone does not name it here. Where the operand forwards one of
+			// the caller's own parameters the call is picked out by the clause its own
+			// reason states and has to state that parameter's size and nothing else;
+			// where it does not, nothing at that position may have earned the scan
+			// proof the refused sum would have published.
+			if tc.operand != "" {
+				operand := onlyResultAt(t, report, src, tc.left, analysis.TargetExpression, "forwards")
+				if got := describeBound(operand); got != "Θ(1 + n)/established" {
+					t.Errorf("%s is %s, want Θ(1 + n)/established\n  reason: %s",
+						tc.left, got, operand.Reason)
+				}
+				if operand.Time.Growth != analysis.GrowthLinear {
+					t.Errorf("%s growth = %v, want %v", tc.left, operand.Time.Growth, analysis.GrowthLinear)
+				}
+				if operand.Time.Dimension.Name != tc.operand {
+					t.Errorf("%s is stated in %+v, want the caller's %s",
+						tc.left, operand.Time.Dimension, tc.operand)
+				}
+			}
 			line, column := positionOf(t, src, tc.left)
 			for _, result := range report.Results {
 				start := result.Target.Range.Start
 				if result.Kind == analysis.TargetExpression && result.Time.Supported() &&
-					start.Line == line && start.Column == column {
+					start.Line == line && start.Column == column && tc.operand == "" {
 					t.Errorf("%s earned %s\n  reason: %s", tc.left, describeBound(result), result.Reason)
 				}
 			}

@@ -67,6 +67,18 @@ type analyzer struct {
 	// this object identity, reads the parameter it ranges over from the callee's own
 	// signature, and reads the entry here. A missing key has no proved traversal.
 	scanHelpers map[*types.Func]scanHelper
+	// rewritten memoizes, per declaration of this file, the set of that declaration's
+	// own parameters its body stores into or takes the address of. The straight-line
+	// composition states a scan helper's bound in the length a parameter held at
+	// function entry, and that is the length the call sees only while nothing rewrote
+	// that descriptor, so the walk runs once per declaration however many calls inside
+	// it read it — and the answer is read per parameter object, never per declaration,
+	// so one rewritten parameter costs no proof to any other.
+	rewritten map[*ast.FuncDecl]map[*types.Var]bool
+	// completion memoizes the completion premise of the straight-line composition per
+	// operation node, so an operation composes a subtree a nested operation already
+	// walked instead of walking it a second time.
+	completion map[ast.Node]bool
 	// literalSeeds marks the package constants whose own declaration writes one
 	// integer literal directly, so a seeded forward reads the seed's provenance off
 	// that declaration instead of off the value the checker recovered for it. It is
@@ -242,6 +254,8 @@ func newAnalyzer(file syntax.File, ev evidence, scalarLeaves map[*types.Func]boo
 		transforms:   transforms,
 		tables:       tables,
 		cumulative:   map[ast.Node]*Cumulative{},
+		rewritten:    map[*ast.FuncDecl]map[*types.Var]bool{},
+		completion:   map[ast.Node]bool{},
 	}
 	a.problems = indexProblems(ev)
 	// Import bindings and the field index, keyed by the

@@ -201,7 +201,7 @@ func (a *analyzer) classifyDeclaration(funcDecl *ast.FuncDecl) classification {
 	if cases, ok := a.searchCase(funcDecl); ok {
 		return cases
 	}
-	composed := a.composeBody(funcDecl.Body.List)
+	composed := a.composeBody(funcDecl.Body)
 	if composed.supported() {
 		return composed
 	}
@@ -233,51 +233,125 @@ func (a *analyzer) classifyClosure(literal *ast.FuncLit) classification {
 		return unknown("the function literal is generic; its cost depends on type arguments this analysis " +
 			"does not see")
 	}
-	composed := a.composeBody(literal.Body.List)
+	composed := a.composeBody(literal.Body)
 	if composed.supported() {
 		return composed
 	}
 	return unsupported("the function literal is not a supported constant-time closure", composed.cause)
 }
 
-// composeBody requires constant work for each executable statement.
-// A growing or unknown child leaves the whole body unproved.
-func (a *analyzer) composeBody(statements []ast.Stmt) classification {
-	var failed causeSet
-	var assumptions []string
+// composeBody adds up the cost of each executable statement of one body.
+//
+// Every statement is a straight-line operation the rules proved, and the body is the
+// straight line of them, so the shared combination states the whole: constant statements
+// add a constant, and a statement whose own cost grows with an input size states that
+// bound for the body instead of losing it. An unknown statement, and a body whose
+// statements grow in more than one size, leaves the whole body unproved.
+//
+// A growing bound also has to describe work one invocation performs. A body that
+// returns before its last statement never runs the statements behind that return, so
+// the composition refuses that beside a growing statement; a body that holds a loop is
+// the loop lifts' decision, because a loop's bound is the cost of one entry into it.
+// A body of constants keeps the wording it has always had.
+func (a *analyzer) composeBody(body *ast.BlockStmt) classification {
+	var children []classification
 	skippedDecl := false
-	evidence := "every statement in the body is a supported constant-time operation"
-	for _, stmt := range statements {
+	loops := false
+	for _, stmt := range body.List {
 		if d, ok := stmt.(*ast.DeclStmt); ok && compileTimeDecl(d) && !a.unsound(a.nodes[d]) {
 			// A checked local type or const declaration executes no work.
 			skippedDecl = true
 			continue
 		}
-		child := a.classifyStatement(stmt)
-		failed.add(child)
-		if child.growing() {
-			// An unknown body has no bound for these assumptions to qualify.
-			continue
+		switch stmt.(type) {
+		case *ast.RangeStmt, *ast.ForStmt:
+			loops = true
 		}
-		assumptions = appendAssumptions(assumptions, child.assumptions...)
+		children = append(children, a.classifyStatement(stmt))
 	}
-	if cause := failed.text(); cause != "" {
+	sum, cause, ok := a.combineStraightLine(body, children)
+	if ok && sum.dimension.Name != "" && loops {
+		ok, cause = false, straightLoopCause
+	}
+	if !ok {
 		return classification{
 			reason: "the body is not a supported constant-time body: " + cause,
 			cause:  cause,
 		}
 	}
-	if skippedDecl {
-		evidence = "local types and constants add no runtime work. Every executable statement takes constant time"
+	if sum.dimension.Name == "" {
+		evidence := "every statement in the body is a supported constant-time operation"
+		if skippedDecl {
+			evidence = "local types and constants add no runtime work. Every executable statement takes constant time"
+		}
+		// The reason states the proof, not the condition: assumptions are listed
+		// separately, and settlement never reads reason text, so an established
+		// bound keeps this same neutral wording.
+		const reason = "the body performs only supported constant-time operations"
+		if len(sum.assumptions) > 0 {
+			return conditionalConstant([]string{evidence}, sum.assumptions, reason)
+		}
+		return constant([]string{evidence}, reason)
 	}
-	// The reason states the proof, not the condition: assumptions are listed
-	// separately, and settlement never reads reason text, so an established
-	// bound keeps this same neutral wording.
-	const reason = "the body performs only supported constant-time operations"
-	if len(assumptions) > 0 {
-		return conditionalConstant([]string{evidence}, assumptions, reason)
+	if !trailingReturn(body.List) {
+		return classification{
+			reason: "the body is not proved: a statement returns before the last one, so the body never " +
+				"reaches every statement its bound charges",
+			cause: "a statement returns before the body's last statement, so the statements behind it never run",
+		}
 	}
-	return constant([]string{evidence}, reason)
+	return a.composeGrowingBody(sum)
+}
+
+// straightLoopCause is the root cause the composition reports for a body that
+// holds a loop and would otherwise grow.
+//
+// A loop's bound is the cost of one entry into it, so what the body around it costs
+// is exactly what the loop lifts decide: they read the statements before, between
+// and after the loop, and refuse the ones they cannot vouch for. Adding the loop's
+// per-entry bound to its neighbours here would state a whole-invocation bound the
+// loop's own proof never made.
+const straightLoopCause = "the body holds a loop and part of it grows with an input size, so what a body " +
+	"holding a loop costs is the decision of the loop lifts, which read the statements around the loop and " +
+	"settle what the growing part is worth beside it; this composition sums straight-line statements only"
+
+// trailingReturn reports whether a body's only return statement is its last one,
+// so every statement of the body is reached by an invocation that runs to the end.
+func trailingReturn(statements []ast.Stmt) bool {
+	for i, stmt := range statements {
+		if _, ok := stmt.(*ast.ReturnStmt); ok && i != len(statements)-1 {
+			return false
+		}
+	}
+	return true
+}
+
+// composeGrowingBody states one body whose statements add up to a bound that grows in a
+// single input size.
+//
+// The evidence states only what this composition settled: the shape it read, the class
+// its parts fall in, and the derivation from those parts to the sum. It says nothing
+// about how many parts grow or what the others cost, because the combination never
+// counted them and the bound does not need it — a part that grows in the same size adds
+// to the same Θ(1 + symbol), and a part that is constant adds a constant.
+func (a *analyzer) composeGrowingBody(sum straightLineSum) classification {
+	dimension := sum.dimension
+	symbol := dimension.Symbol
+	evidence := []string{
+		"the body holds no branch, loop, control transfer or call the rules did not prove, so every invocation " +
+			"reaches each statement in order and reaches none of them twice",
+		straightPartsClause(dimension),
+		"each part is charged once where it runs and pays a fixed setup of its own, so an empty input still " +
+			"costs Θ(1) and the bound holds there",
+		"no statement returns before the body's end and no part performs work that may not run to completion, " +
+			"so every invocation pays the whole sum",
+	}
+	reason := "the body is a straight line of supported operations, so its parts are charged once each where " +
+		"they run and add up to Θ(" + linearExpression(symbol) + ") where " + dimension.Definition
+	if len(sum.assumptions) > 0 {
+		return conditionalLinear(evidence, sum.assumptions, dimension, reason)
+	}
+	return linear(evidence, dimension, reason)
 }
 
 // compileTimeDecl reports whether stmt is a local type or constant

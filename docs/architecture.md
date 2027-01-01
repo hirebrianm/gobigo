@@ -322,9 +322,10 @@ a struct's layout, copy it or store into it keep the refusals of their own.
 
 The fallback can establish constant time only when every statement has
 constant cost. It combines assumptions, checks both sides of assignments
-and verifies result types. A growing or unsupported child prevents a
-constant-time conclusion for the whole body. Individual statements keep
-their own costs.
+and verifies result types. An unsupported child prevents any conclusion for
+the whole body, and a growing child prevents the constant one. Individual
+statements keep their own costs, and a straight line whose one growing part
+states the bound that part earned rather than losing it.
 
 For example, Go skips the second comparison below when `x < lo`. GoBigO
 checks both operands of `&&` and `||`. Both comparisons here take constant
@@ -391,6 +392,32 @@ argument stay refused, proved recursion stays proved, the mathematically
 necessary specialized proofs stay, and an honest unknown remains wherever the
 evidence cannot support a bound. A specialized path retires only on demonstrated
 equivalence, per the [replacement process](development.md#retire-and-consolidate).
+
+The first increment of that direction is one shared straight-line combination,
+not a summary per callable yet. It states the cost of an assignment, a short
+declaration, a `var` declaration, a return and one fixed-width arithmetic step
+from the costs of the parts it evaluates, and each of those five reads it instead
+of deciding on its own what a proved part contributes. Two call routes feed it
+and neither duplicates it. A call of a [proven slice
+scan](analysis/functions.md#returning-the-result-of-a-slice-scan) helper reads
+the same [scan helper index](#package-type-evidence) the specialized forwarding
+rule reads and states the bound that rule states, in the caller's own size, over
+the caller's own parameter that nothing in the body rewrites; a call of a
+[scalar leaf](analysis/functions.md#one-call-one-leaf) composes its arguments
+through the combination, so an argument that grows makes the call grow with it.
+Either way the traversal is charged once at the call that performs it, and a
+later read of the local holding the result stays constant.
+
+The combination keeps one dimension: parts growing in two different input sizes
+state no bound, and neither does a body holding a loop, which stays the loop
+rules' decision. It also refuses a growing claim over an operation that may not
+run to completion, because a bound states work every invocation pays for and a
+division that may divide by zero, a shift whose count may be negative, an index
+outside the storage it reads or an access through a nil pointer finish no such
+work. The premise is consulted only where a part grows, so constant work keeps
+the per-execution wording it always had. No specialized forwarding path was
+retired, and the reusable summary, the substitution of actual for formal
+dimensions and the effects and termination records above are still ahead.
 
 ### Value relationships and materialization
 
