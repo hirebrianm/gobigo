@@ -239,7 +239,7 @@ hashing assumptions the expected time requires. It leaves the implementation unc
 
 ## 7. Milestones
 
-**Completed through M35.3, with the owner review pending.** M30 repeated the
+**Completed through M35.4, with the owner review pending.** M30 repeated the
 usability review on the pinned projects
 and an independent sample. [M31](#m31--correctness-and-regression-review) audited
 proof correctness and regressions across the new rules and landed four fixes.
@@ -271,7 +271,14 @@ conditional Θ(1 + n) M34 already derived for its canonical clone to `byte` and
 `string` elements and a final store, and closed its independent engineering
 review at `e9e2610`, accepted independently through that revision;
 the owner review is pending and the milestone carries no owner acceptance,
-integration, readiness or release claim. M35.4 is next. The
+integration, readiness or release claim.
+[M35.4](#m354--architectural-consolidation-and-validation) evaluated every
+foundation on previously unseen combinations, subtracted the superseded operand,
+family and materialization machinery on its equivalence evidence, and recorded a
+positive readiness decision for M36 with its evidence, accepted independently
+under the separate owner authority that authorized this evaluation; the owner
+review is pending and the decision carries no owner acceptance, integration or
+release readiness claim. M36 is next. The
 [release decision](#release-decision) is separate. No candidate,
 date or version is assigned and the proposed benchmarks remain open.
 
@@ -282,10 +289,11 @@ and corrections behind each M10 to M35.1 row, and the
 independent engineering review is closed at `2a33cbd`, with its pinned
 comparisons recorded in its record and the owner review pending. M35.3's
 independent engineering review is closed at `e9e2610`, with its pinned
-comparisons recorded in its record and the owner review pending. M35.4 follows, and
-M36 depends on the M35.4 readiness decision. M37 to M40 stay conditional on the
-mandatory reassessment after M36 and owner approval. Approving the direction
-starts no work automatically and authorizes no candidate or release.
+comparisons recorded in its record and the owner review pending. M35.4's
+readiness decision for M36 is recorded positive in its record, and M37 to M40
+stay conditional on the mandatory reassessment after M36 and owner approval.
+Approving the direction starts no work automatically and authorizes no candidate
+or release.
 
 | Milestone | Outcome or planned work | Record |
 | --- | --- | --- |
@@ -332,7 +340,7 @@ starts no work automatically and authorizes no candidate or release.
 | M35.1 | [Semantic validity and declaration identity](#m351--semantic-validity-and-declaration-identity): ambiguous duplicate method evidence is refused consistently in both physical file orders, from one shared statement of semantic validity, with no pinned change. Accepted by the owner. | [M35.1](#m351--semantic-validity-and-declaration-identity) |
 | M35.2 | [Reusable callable summaries and cost composition](#m352--reusable-callable-summaries-and-cost-composition): compose proved callables through assignments, local variables and bounded call chains, and retire the specialized scan forwarding path on its equivalence evidence. Engineering review closed at `2a33cbd`; owner review pending. | [M35.2](#m352--reusable-callable-summaries-and-cost-composition) |
 | M35.3 | [Value relationships and materialization](#m353--value-relationships-and-materialization): grounded logical copy counts in complete rooted operand paths, derived the canonical clone's logical storage from one materialization proof and extended the conditional Θ(1 + n) M34 already derived for its canonical clone to `byte` and `string` elements and a final store. Engineering review closed at `e9e2610`; owner review pending. | [M35.3](#m353--value-relationships-and-materialization) |
-| M35.4 | [Architectural consolidation and validation](#m354--architectural-consolidation-and-validation): evaluate every foundation on unseen combinations, subtract superseded machinery and decide M36 readiness for the owner. | — |
+| M35.4 | [Architectural consolidation and validation](#m354--architectural-consolidation-and-validation): evaluated every foundation on unseen combinations, retired the superseded operand, family and materialization machinery, weighed the burden against a narrow whole-declaration gain and recorded a positive M36 readiness decision for the owner. Accepted independently under the separate owner authority that authorized this evaluation; owner review pending. | [M35.4](#m354--architectural-consolidation-and-validation) |
 | M36 | [Loops, searches and traversals](#m36--loops-searches-and-traversals), composing the M35 foundations after the M35.4 readiness decision, followed by a mandatory reassessment before M37 to M40. | — |
 | M37 | [Package evidence and common operations](#m37--package-evidence-and-common-operations), pending the mandatory reassessment after M36. | — |
 | M38 | [Complexity change detection](#m38--complexity-change-detection) from the M32 outcomes. | — |
@@ -878,20 +886,96 @@ Evaluate the whole increment independently before M36 starts. Depends on the
 accepted M35.1 to M35.3. The scope is evaluation and subtraction only. M36 does
 not start on a readiness decision alone.
 
-- [ ] Independently evaluate every foundation from M35.1 to M35.3 on previously
+- [x] Independently evaluate every foundation from M35.1 to M35.3 on previously
   unseen combinations drawn from authorized development material beyond the
   motivating examples, following the [proof rule controls](development.md#support-a-new-proof-rule).
-- [ ] Remove superseded implementation, obsolete recognizers and redundant checks
+- [x] Remove superseded implementation, obsolete recognizers and redundant checks
   where equivalence is demonstrated, and name the responsibility each removal
   retires, following the [replacement process](development.md#retire-and-consolidate).
-- [ ] Assess maintainability and measured payoff explicitly, including
+- [x] Assess maintainability and measured payoff explicitly, including
   architectural burden, growth, correctness, effectiveness, performance and
   generalization, with production and test growth and the tool's runtime, memory
   and output cost under the shared measurement baseline, and explain any
   machinery the consolidation retains.
-- [ ] Decide whether sound generalization beyond the motivating examples makes
+- [x] Decide whether sound generalization beyond the motivating examples makes
   M36 ready to start, or record the blockers for the owner. Record the decision
   with its evidence in this roadmap.
+
+**Evaluation.** Twenty-five combinations beyond the motivating examples, each in
+both physical file orders and through package `check`, `explain` and `analyze`
+plus an isolated `explain`, give 200 byte- and exit-equal comparisons, and eight
+more against a separate routing fixture. `Pipe` passes the result of a linear
+`Acc` scan into the constant-time `Digit.Shift` method, and `Relay` reorders the
+arguments of `Pipe`, so binding its result costs linear time and reading the local
+again costs constant time, while nested `(k.L.D).Shift(Acc(x))` is linear and its
+promoted and indirect forms are refused. A competing pointer method reached
+through an alias invalidates the dependent chain in both orders while the
+independent scan stays over and the healthy neighbor stays constant. A cycle, an
+early return, a missing body, a rejected alias and an empty trap are each
+refused. A clean `MapRead(m map[int]int)` returning `Clear(len(m))` is not
+unknown: it carries a conditional constant bound that retains the map
+entry-count assumption. For copying, a `copy(k.L.A, k.R.A)` of two full paths
+counts the minimum of the two lengths and compares against a self-copy over the
+same path at its own length, a nested `byte` field plus a store is weaker
+only, and a wrong path or a hidden selector is refused; anonymous, named and
+aliased struct fields keep weaker facts and pointer roots fail. The earlier
+tables, the M35.2 table-trap and method controls and the M35.3 copy and
+materialization controls hold.
+
+**Subtraction.** At `65bd777`, `scalarReceiverReference`'s `rootedVariable` plus
+its second directness walk is retired in favor of the `operandReference` single
+direct field walk that copying and materialization already use, and the general
+`rootedVariable` stays where promotion or indirection can be admitted.
+`familyValues` replaces both `slotValues` and `materializationRoot`. It resolves
+one root and an optional store parameter, and `composeClone` selects one reader
+from the root type, dropping the retry of a make-copy-return on a field path and
+the forwarding
+`fieldMaterialization` wrapper. The distinct ordinary and extra slot syntax, type
+and lifetime gates stay necessary, because aliases, a parenthesized source, an
+explicit capacity and `n` against `1 + n` each still need their own gate, and
+specialized mathematical proofs are still required where the termination and case
+premises differ.
+
+**Measurements.** The measurement driver, group pin, repeat protocol,
+environment and historical qualifications are the ones
+[M35.2](#m352--reusable-callable-summaries-and-cost-composition) records, over
+`dbab951..65bd777`. All three groups are byte and exit identical under `check`
+and `explain` across that range, with no gains, losses or transitions; see
+[M35.3](#m353--value-relationships-and-materialization) for the exact totals and
+for the per-group gains against M10 at `e004d9b`, replayed independently and
+unchanged, with no losses. Across M35.1 to M35.4 against M35 the movement is
+4 established, 1 conditional, 8 bounded statements and 3 storage rows added,
+with no losses and still 3,130 unknown of 3,515 declarations. The 40 frozen pairs
+were frozen in their inputs and expectations at `7b30583` and replay identically
+between `dbab951` and `65bd777`, including the protected comparisons per the
+prior procedure, and `compare` emits no explicit growth detection. No claim is
+made about the reserved sample. `make qa`, `make build` and `make test-cover`
+pass (94.3% overall, 94.5% for the analysis package), with deterministic CLI and
+JSON output and exit codes, verdict precedence and byte-exact LF and CRLF
+repeated refresh and exact removal verified.
+
+**Tool cost.** In the same separate group 3 timing procedure,
+`dbab951..65bd777` holds `check` at a 60 ms median with maximum RSS from 40.23 to
+40.09 MiB and stdout unchanged at 732,719 bytes, and moves `explain` from 100 ms
+to 90 ms with maximum RSS from 36.17 to 41.31 MiB and stdout unchanged at
+3,689,059 bytes. No trend is claimed.
+
+**Burden.** The range `dbab951..65bd777` adds 134 and removes 195 non-test Go
+lines with the Go test lines unchanged, while the whole M35.1 to M35.4 range
+`340db10..65bd777` adds 3,193 and removes 581 non-test Go lines plus 5,299 added
+and 253 removed Go test lines. That is a significant maintenance burden against a
+few whole gains, offset in part by sound refusals, shared responsibilities and
+reusable local evidence.
+
+**Decision.** Positive: sound generalization beyond the motivating examples makes
+M36 ready to start, within the approved direction and under the separate owner
+authority that authorized this evaluation. The owner review is pending and no
+owner acceptance, integration or release readiness claim is made, and no broad
+payoff is claimed. The evidence warrants testing composition across the existing
+mathematical families rather than more
+narrow clone forms, and the public contracts stand. M36 should evaluate mixed
+traversals and the effect on proof preservation, and the mandatory reassessment
+stands before any M37 to M40 work.
 
 #### M36 — Loops, searches and traversals
 
