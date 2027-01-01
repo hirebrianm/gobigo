@@ -239,7 +239,7 @@ hashing assumptions the expected time requires. It leaves the implementation unc
 
 ## 7. Milestones
 
-**Completed through M35.2, with the owner review pending.** M30 repeated the
+**Completed through M35.3, with the owner review pending.** M30 repeated the
 usability review on the pinned projects
 and an independent sample. [M31](#m31--correctness-and-regression-review) audited
 proof correctness and regressions across the new rules and landed four fixes.
@@ -264,7 +264,14 @@ chains, retired the specialized scan forwarding path on its equivalence
 evidence, and closed its independent engineering review at `2a33cbd`, accepted
 independently through that revision; the owner review is pending and the
 milestone carries no owner acceptance, integration, readiness or release claim.
-M35.3 is next. The
+[M35.3](#m353--value-relationships-and-materialization) grounded logical copy and
+materialization counts in complete rooted operand paths, derived the canonical
+clone's logical storage from one materialization proof and extended the
+conditional Θ(1 + n) M34 already derived for its canonical clone to `byte` and
+`string` elements and a final store, and closed its independent engineering
+review at `e9e2610`, accepted independently through that revision;
+the owner review is pending and the milestone carries no owner acceptance,
+integration, readiness or release claim. M35.4 is next. The
 [release decision](#release-decision) is separate. No candidate,
 date or version is assigned and the proposed benchmarks remain open.
 
@@ -273,8 +280,9 @@ The table lists completed outcomes and planned work in order. The
 and corrections behind each M10 to M35.1 row, and the
 [planned milestones](#planned-milestones) detail M35.2 to M40. M35.2's
 independent engineering review is closed at `2a33cbd`, with its pinned
-comparisons recorded in its record and the owner review pending. M35.3 and
-M35.4 follow, and
+comparisons recorded in its record and the owner review pending. M35.3's
+independent engineering review is closed at `e9e2610`, with its pinned
+comparisons recorded in its record and the owner review pending. M35.4 follows, and
 M36 depends on the M35.4 readiness decision. M37 to M40 stay conditional on the
 mandatory reassessment after M36 and owner approval. Approving the direction
 starts no work automatically and authorizes no candidate or release.
@@ -323,7 +331,7 @@ starts no work automatically and authorizes no candidate or release.
 | M35 | [Branches and control flow](#m35--branches-and-control-flow): a guard that skips an `n`-element scan states the declaration's best Θ(1) and worst Θ(1 + n) cases, with no pinned change. | [M35](#m35--branches-and-control-flow) |
 | M35.1 | [Semantic validity and declaration identity](#m351--semantic-validity-and-declaration-identity): ambiguous duplicate method evidence is refused consistently in both physical file orders, from one shared statement of semantic validity, with no pinned change. Accepted by the owner. | [M35.1](#m351--semantic-validity-and-declaration-identity) |
 | M35.2 | [Reusable callable summaries and cost composition](#m352--reusable-callable-summaries-and-cost-composition): compose proved callables through assignments, local variables and bounded call chains, and retire the specialized scan forwarding path on its equivalence evidence. Engineering review closed at `2a33cbd`; owner review pending. | [M35.2](#m352--reusable-callable-summaries-and-cost-composition) |
-| M35.3 | [Value relationships and materialization](#m353--value-relationships-and-materialization): lengths, capacities, offsets, provenance, aliasing, copying and logical storage along rooted access paths. | — |
+| M35.3 | [Value relationships and materialization](#m353--value-relationships-and-materialization): grounded logical copy counts in complete rooted operand paths, derived the canonical clone's logical storage from one materialization proof and extended the conditional Θ(1 + n) M34 already derived for its canonical clone to `byte` and `string` elements and a final store. Engineering review closed at `e9e2610`; owner review pending. | [M35.3](#m353--value-relationships-and-materialization) |
 | M35.4 | [Architectural consolidation and validation](#m354--architectural-consolidation-and-validation): evaluate every foundation on unseen combinations, subtract superseded machinery and decide M36 readiness for the owner. | — |
 | M36 | [Loops, searches and traversals](#m36--loops-searches-and-traversals), composing the M35 foundations after the M35.4 readiness decision, followed by a mandatory reassessment before M37 to M40. | — |
 | M37 | [Package evidence and common operations](#m37--package-evidence-and-common-operations), pending the mandatory reassessment after M36. | — |
@@ -743,23 +751,30 @@ compose the result through the accepted M35.1 and M35.2 machinery. The scope is
 relationships and measures over existing evidence only. No new public shape
 joins without a compatibility review, and no claim states physical allocation.
 
-- [ ] Cover lengths, capacities, offsets, provenance and rooted access paths, with
+- [x] Cover lengths, capacities, offsets, provenance and rooted access paths, with
   aliasing, mutation, copying and materialization as explicit relationships. Track
-  hidden operand work, integer boundaries and empty-input behavior.
-- [ ] State additional peak, output and cumulative logical storage and lifetimes
-  as distinct measures, and claim no physical allocation.
-- [ ] Carry the disposable investigation's examples as conservative controls.
+  hidden operand work, integer boundaries and empty-input behavior. The offset `n`
+  is proved for the final store only, and no arbitrary offset, alias or mutation
+  propagation is claimed.
+- [x] State additional peak, output and cumulative logical storage and lifetimes
+  as distinct measures, and claim no physical allocation. Each of output and
+  cumulative reads the same backing storage and is never summed, and the
+  additional peak stays distinct.
+- [x] Carry the disposable investigation's examples as conservative controls.
   The canonical clone conditions and the guarded `bytes.Clone` storage proof stay
   beside them.
-- [ ] Turn the investigation's failures into conservative controls. Conflating
+- [x] Turn the investigation's failures into conservative controls. Conflating
   `a.S` with `b.S`, collapsing `n + n`, missing a selector call or a quadratic
   store right-hand side, and misstating the self-copy logical count and the empty
   output were each caught by narrowing.
 
-The analyzer stays unknown at M35 even in reduced units. A disposable
-investigation at `340db10` ran a standard-library probe. In isolated reductions
-the probe combined shared operation facts to suggest a conditional Θ(1 + n)
-under logical per-element costs, representable lengths and successful allocation
+The analyzer stayed unknown at M35 even in reduced units. The disposable
+investigation recorded below is historical: it ran at `340db10`, before this
+milestone's implementation, and is kept as the feasibility evidence and control
+source rather than as current behavior. It ran a standard-library probe. In
+isolated reductions the probe combined shared operation facts to suggest a
+conditional Θ(1 + n) under logical per-element costs, representable lengths and
+successful allocation
 for `jsonparser` `CompiledPath.Parts`, which copies `n` string descriptors from
 `c.parts` into a fresh length `n`, and for `toml` `Key.add`, which copies `n`,
 stores at `n` into `n + 1` and holds one slot even when `n` is 0, plus a
@@ -775,6 +790,87 @@ Acceptance requires demonstrated reuse beyond the motivating fixture, a copy
 count kept distinct from the returned result, and new failures refused safely,
 without panicking or suppressing healthy neighbors, beside the
 shadowed-built-in controls and the intact M34 transfer and clone proofs.
+
+**Progress at the first increment (`f4dbcbc`).** A built-in copy over a rooted
+operand now reads the operand as its object plus its complete direct field path,
+so the copy counts logical elements over existing storage instead of restating a
+length. A self-copy states the logical count equal to its own length and makes no
+claim about actual data movement. `jsonparser` `WriteToBuffer` stays unknown: the
+`min(len(buffer), len(str))` bytes-copied measure stays distinct from the
+separate returned `len(str)`.
+
+**Progress at the second increment (`262fca5`).** One materialization proof now
+derives the canonical clone's cost and its field copy evidence together, over
+equal lengths with an explicit equal capacity and `int`, `byte` and `string`
+elements.
+
+**Progress at the closing increment (`e9e2610`).** The same reader now proves the
+exact final store at `n` into a fresh `n + 1` allocation, including `toml`
+`Key.add`, as a conditional Θ(1 + n) in time, where `n` is the source length,
+with logical output and cumulative storage each a conditional Θ(1 + n) of their
+own and two distinct measures of one backing, never summed, beside an additional
+peak of Θ(1), a successful allocation, built-in premises, `len < MaxInt` and the
+empty input retaining one slot. A plain clone states output and cumulative Θ(n)
+and no physical claim.
+`jsonparser` `CompiledPath.Parts` and the combined field-plus-store case stay
+explanations only: no public field dimension and no bound or space claim.
+Offset `n` is proved for the final store, an existing subslice descriptor shares
+its storage, and no arbitrary offset, alias or mutation propagation follows. The
+guarded `bytes.Clone` storage proof, the scratch and lifetime evidence and the
+M34 controls are retained.
+
+The relationship carries no value substitution through arbitrary calls. On the
+independent probe, a scalar method wrapper `Via(n, x)` calling a scan is linear
+locally while a later read of its result stays constant, and a copy between them
+keeps the declaration unknown; using `Via` for the store is still refused even
+though the call's cost is known. M35.1's shared semantic validity and M35.2's
+composition are reused as recorded, with no new growth classes.
+
+**Measurements.** The measurement driver, group pin, repeat protocol,
+environment and historical qualifications are the ones
+[M35.2](#m352--reusable-callable-summaries-and-cost-composition) records, over
+`70951b6..e9e2610` against the immediate predecessor. Against that predecessor
+the only movement is `toml` `Key.add` in group 3 moving from unknown to
+conditional, with one added additional, output and cumulative storage row, and
+no losses and no budget changes. Totals are 251 established, 134 conditional and
+3,130 unknown of 3,515 declarations, 4,878 bounded statements of 25,734
+four-space statement headers, the same 3 case-only results, 49 storage rows on
+23 declarations, and 249 within, 2 over and 3,264 inconclusive constant-budget
+verdicts.
+
+Against the audited M10 at `e004d9b`, per-group established gains are 6/14/4 and
+conditional gains 1/0/20, statement gains 725/146/408 (654 established and 625
+conditional overall), storage rows 3/7/9, case-only results 0/3/0 and
+within-budget gains 4/14/4 and over-budget gains 2/0/0, with no losses. The
+payoff is narrow.
+
+**Controls.** Forty-eight extra-slot package probes (24 variants in each of two
+physical file orders), 36 field controls and 18 plain controls hold. Distinct
+roots and fields, `len` plus `len`, a wrong store, a hidden selector, a quadratic
+store right-hand side, an empty trap, a rebind, a reslice, aliases, mixed defined
+slices, duplicate methods, rejected dependencies, opaque sources and shadowed
+built-ins are each refused as applicable, and healthy neighbors stand.
+
+**Frozen corpus replay.** The 40 frozen M32 pairs replay with outputs and status
+identical to `70951b6` across every command, repeated per the M35.2 protocol
+including the protected comparisons. `compare` emits no explicit growth
+detection. `make qa`, `make build` and `make test-cover` pass (94.3% overall,
+94.5% for the analysis package), with deterministic CLI and JSON output and exit
+codes, verdict precedence and byte-exact LF and CRLF repeated refresh and exact
+removal verified.
+
+**Tool cost.** In the same separate group 3 timing procedure, `70951b6..e9e2610`
+holds `check` at a 60 ms median with maximum RSS from 39.62 to 38.80 MiB and
+stdout from 731,634 to 732,719 bytes, and moves `explain` from 90 ms to 100 ms
+with maximum RSS from 36.78 to 36.58 MiB and stdout from 3,683,223 to 3,689,059
+bytes. No trend is claimed.
+
+**Burden and closure.** The range `70951b6..e9e2610` adds 1,180 and removes 132
+non-test Go lines plus 1,568 added and no removed Go test lines. That burden is
+substantial against the narrow gain, and M35.4 should prioritize subtraction.
+The independent engineering review is closed through `e9e2610`; the owner review
+is pending, no owner acceptance, integration, readiness or release claim is
+made, and M35.4 is next.
 
 #### M35.4 — Architectural consolidation and validation
 
