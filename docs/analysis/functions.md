@@ -103,9 +103,10 @@ func Twice(x int) int {
 ```
 
 `Double` is a wrapper. Its body holds no branch, loop, label, goroutine or deferred
-call and no function literal, it stores only in the parameters and locals it declares,
-it reaches its own end, and the only call it makes is one to a scalar leaf. The ordinary
-rules already bound that whole declaration, so the call reads that bound: the invocation,
+call and no function literal, it assigns only to its own locals or to the blank
+identifier and references no package variable directly, it reaches its own end, and the only
+call it makes is one to a scalar leaf. The ordinary rules already bound that whole
+declaration, so the call reads that bound: the invocation,
 the evaluation of the arguments and the fixed-width result each add a constant, and a
 growing argument carries its own growth. A second wrapper over `Double` composes the same
 bound, and a chain of wrappers terminates because a declaration whose proof is already
@@ -116,13 +117,24 @@ and publishes the record it always did, and nothing here states storage, resolut
 dispatch. A call through an interface names no declaration, so it is refused rather than
 reasoned about.
 
+The calls a body may hold are the ones the rules already admit: a scalar leaf, a scalar
+value-receiver method leaf, a plain scan helper, another proved wrapper, or the predeclared
+`len` or `cap`. A method leaf is read the one way the method rule reads it — the checker's
+own selection, the scalar value receiver and the shared slot index — so a name the source
+declares twice over, a pointer or interface receiver and a method that is no leaf stay
+refused. Admitting a callee says only that the body holds nothing this rule refuses; what
+the declaration costs is still the whole-declaration bound the ordinary rules proved for
+it, so a receiver form that rule refuses leaves the candidate no summary either.
+
 The call evaluates every argument, so an argument the rules can cost but cannot bound
 unconditionally is composed like any other and the call keeps the precondition that
 argument carries. A call of a wrapper over a `len` helper is therefore conditional on
 the predeclared name not being shadowed wherever the analysis cannot show otherwise,
-and established under a clean active package. A precondition nothing can settle — a map's
-entry count, say — keeps the call conditional however clean the directory is, and an
-argument the rules cannot cost at all refuses the call instead of riding up onto it.
+and established under a clean active package. A wrapper over a `cap` read carries the same
+capacity precondition, and a method call whose argument reads a map's length carries that
+map's own premises instead. A precondition nothing can settle — a map's entry count, say —
+keeps the call conditional however clean the directory is, and an argument the rules cannot
+cost at all refuses the call instead of riding up onto it.
 
 A wrapper whose own work grows states the caller's own size, and only over the actual
 that stands in the position of the parameter that size belongs to — never over the first
@@ -160,11 +172,15 @@ func sum(items []int) int {
 A reslice, a derived slice, a package variable, a field and a rewritten parameter are not the
 unchanged plain `[]int` parameter the wrapper's size is stated over, so the length correspondence
 that size would need is unproved for them whatever length they happen to hold, and a body that
-moves storage outside its declaration states an effect the bound says nothing about, so the call
-stays unknown. So does another argument that grows in a second input size, which is a sum no
-single bound here states, and so does an argument the rules cannot cost. So does a body that may
-not reach its own end or returns before its last statement, however constant the declaration's
-own bound looks: a caller reads a bound as work every invocation pays for.
+stores through a shape that is not its own local or the blank identifier, or that names a
+package variable, states no bound here, so the call stays unknown. So does another argument that
+grows in a second input size, which is a sum no single bound here states, and so does an
+argument the rules cannot cost. So does a body that may not reach its own end or returns before
+its last statement, however constant the declaration's own bound looks: a caller reads a bound
+as work every invocation pays for.
+
+A proved scan a body calls may still read or write the elements a slice argument shares; only
+the length the caller's own size counts is preserved by handing a descriptor over.
 
 This excerpt comes from `gobigo analyze wrapper.go`.
 

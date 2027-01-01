@@ -56,12 +56,15 @@ type analyzer struct {
 	transforms *wordChain
 	// wrappers settles, by checker object, which free functions of the analyzed scope
 	// are wrappers a caller may compose: declarations whose straight-line body makes no
-	// call but one to a scalar leaf, a plain scan helper, another such wrapper or the
-	// predeclared len, keeps its own storage and reaches its own end, and whose whole
-	// declaration the ordinary rules already bound. One chain is shared by the whole
-	// selection, and each candidate keeps the analyzer of the file that declares it,
-	// so a proof reads its own declaration's syntax and diagnostics whichever file
-	// asks for it. The proof is lazy, so it runs after every helper index is built.
+	// call but one to a scalar leaf, a scalar value-receiver method leaf, a plain scan
+	// helper, another such wrapper or the predeclared len or cap, assigns only to its
+	// own locals or to the blank identifier, references no package variable directly and
+	// reaches its own end, and whose whole declaration the ordinary rules already bound.
+	// The gate reads that shape and no effect of the calls the body holds.
+	// One chain is shared by the whole selection, and each candidate keeps the
+	// analyzer of the file that declares it, so a proof reads its own declaration's
+	// syntax and diagnostics whichever file asks for it. The proof is lazy, so it runs
+	// after every helper index is built.
 	wrappers *wrapperChain
 	// tables settles, by checker object, which free functions of the analyzed scope
 	// are constant-table reads: fixed-width scalar helpers whose whole body reads

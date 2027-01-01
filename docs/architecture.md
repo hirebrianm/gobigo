@@ -433,13 +433,22 @@ termination records above are still ahead.
 The second increment is the first reusable callable summary, the wrapper chain.
 A [free-function wrapper](analysis/functions.md#one-call-one-wrapper) is a
 declaration the ordinary rules already bound whose straight-line body makes no
-call but one to a scalar leaf, a plain scan helper, another proved wrapper or the
-predeclared `len`, keeps its storage to itself and reaches its own end. The chain
-settles each candidate lazily and at most once, by checker object, over the whole
-selection, and a call reads the bound that declaration already states instead of
-re-deriving it: the invocation and the fixed-width result each add a
-constant, and a growing actual is charged at its own cost rather than as a
-constant. The whole-declaration verdict is memoized per declaration, so the
+call but one to a scalar leaf, a scalar value-receiver method leaf, a plain scan
+helper, another proved wrapper or the predeclared `len` or `cap`, assigns only to its
+own locals or to the blank identifier, references no package variable directly and
+reaches its own end. A method leaf is read the one way the method rule reads it, through
+the checker's own selection and the shared slot index, so a name the
+source declares twice over, a pointer or interface receiver and a method that is no
+leaf each stay refused. The chain settles each candidate lazily and at most once, by
+checker object, over the whole selection, and a call reads the bound that declaration
+already states instead of re-deriving it: the invocation and the fixed-width result
+each add a constant, and a growing actual is charged at its own cost rather than as a
+constant. A precondition the declaration's own bound carries — a length or capacity
+read no unchecked file can settle, a map's entry count — rides onto the call
+unchanged. That gate reads the body's own shape and no effect of the calls it holds: a
+proved scan a wrapper calls may read or write the elements of a slice it is handed, and
+only the length a caller's size is stated over is preserved by handing a descriptor
+over. The whole-declaration verdict is memoized per declaration, so the
 chain and the walk over the tree read one derivation of it either way round.
 A wrapper whose own work grows states the caller's own size, and only
 over the actual that stands in the position of the parameter that size belongs
@@ -453,8 +462,9 @@ word-transform, table and forwarded-scan rules keep their own indexes, wording a
 evidence, and a wrapper's own declaration keeps publishing the bound it already
 earned. A cycle is refused by the chain's own in-progress record rather than by a
 termination argument, a call through an interface names no declaration to settle,
-and a body that moves storage outside its declaration, returns before its last
-statement or may not reach its own end states no bound a caller may charge,
+and a body that stores through a shape that is not its own local or the blank identifier,
+names a package variable or returns before its last statement or may not reach its own end
+states no bound a caller may charge,
 however constant the declaration's own classification looks. The substitution of
 actual for formal dimensions is carried only where a wrapper's size is the length
 of one such parameter, and then only through the actual that stands in that

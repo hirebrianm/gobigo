@@ -1049,3 +1049,291 @@ func Double(x int, y int) int { return Pair(x, y) }
 		t.Errorf("the two arguments lost their established clause: %v", double.Time.Evidence)
 	}
 }
+
+// methodLeafHelpers are the method route beside the free callees wrapperHelpers
+// already holds: a named scalar receiver, one leaf over it, and a wrapper of that
+// leaf whose own bound is the constant the method call states.
+const methodLeafHelpers = `type Num int
+
+func (n Num) Id(x int) int { return x }
+
+func Number(n Num, x int) int { return n.Id(x) }
+`
+
+// TestWrapperCarriesAMethodLeafBound covers a wrapper whose body holds a call the
+// ordinary rules prove to a scalar value-receiver method leaf.
+//
+// Reasoning: the chain admits that callee the one way the method rule resolves it, so
+// the wrapper is a declaration the ordinary rules already bound and a call of it reads
+// that bound like any other. The size stays the caller's own parameter, the statement
+// that holds the call states the same bound, and the later read of the result stays the
+// constant read of one local, so nothing is charged twice.
+func TestWrapperCarriesAMethodLeafBound(t *testing.T) {
+	for _, tc := range []struct {
+		name, caller, anchor string
+		// statement is the statement that holds the anchored call and later is the
+		// statement that reads its result again, each empty when the case holds none.
+		statement, later string
+		// holder is the declaration the call sits in, and callee with calleeBound the
+		// declaration the call composes and the bound it keeps for itself.
+		holder, callee, calleeBound string
+		bound                       string
+		dimension                   analysis.Dimension
+	}{
+		{
+			name: "a hop over a wrapper of a method leaf and a scan",
+			caller: "func Use(n Num, xs []int) int { return n.Id(Sum(xs)) }\n" +
+				"func Via(n Num, xs []int) int { return Use(n, xs) }\n" +
+				"func Outer(ys []int, n Num) int { total := Via(n, ys)\nreturn total + total }",
+			anchor:      "Via(n, ys)",
+			statement:   "total := Via(n, ys)",
+			later:       "return total + total",
+			holder:      "Outer",
+			callee:      "Use",
+			calleeBound: linearBound,
+			bound:       linearBound,
+			dimension:   analysis.Dimension{Name: "ys", Symbol: "n", Definition: "n = len(ys)"},
+		},
+		{
+			name:        "a growing argument under a wrapper of a constant method leaf",
+			caller:      "func Use(n Num, xs []int) int { return Number(n, Sum(xs)) }",
+			anchor:      "Number(n, Sum(xs))",
+			holder:      "Use",
+			callee:      "Number",
+			calleeBound: establishedBound,
+			bound:       linearBound,
+			dimension:   wrapperSize,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := decl(wrapperHelpers, methodLeafHelpers, tc.caller)
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped {
+				t.Fatalf("invalid fixture: %v", report.TypeErrors)
+			}
+			call := onlyResultAt(t, report, src, tc.anchor, analysis.TargetExpression, "")
+			if got := describeBound(call); got != tc.bound {
+				t.Errorf("the call is %s, want %s\n  reason: %s", got, tc.bound, call.Reason)
+			}
+			if call.Time.Dimension != tc.dimension {
+				t.Errorf("the call states %+v, want %+v", call.Time.Dimension, tc.dimension)
+			}
+			if !containsEvidence(call.Time.Evidence, wrapperClause) {
+				t.Errorf("the call evidence lacks the wrapper clause: %v", call.Time.Evidence)
+			}
+			if carriesAForeignFact(call) {
+				t.Error("the composed call carries a storage measure, a count or an advice record")
+			}
+			if tc.statement != "" {
+				if got := describeBound(wantResult(t, report, src, analysis.TargetStatement, tc.statement)); got != tc.bound {
+					t.Errorf("the statement is %s, want %s", got, tc.bound)
+				}
+			}
+			if tc.later != "" {
+				reread := wantResult(t, report, src, analysis.TargetStatement, tc.later)
+				if got := describeBound(reread); got != establishedBound {
+					t.Errorf("the later read of the result is %s, want %s\n  reason: %s", got, establishedBound,
+						reread.Reason)
+				}
+			}
+			if got := describeBound(declarationOf(t, report, tc.holder)); got != tc.bound {
+				t.Errorf("%s is %s, want %s\n  reason: %s", tc.holder, got, tc.bound,
+					declarationOf(t, report, tc.holder).Reason)
+			}
+			// The callee keeps the bound its own declaration earned, which is what the
+			// call reads rather than a second derivation of it.
+			if got := describeBound(declarationOf(t, report, tc.callee)); got != tc.calleeBound {
+				t.Errorf("%s is %s, want %s\n  reason: %s", tc.callee, got, tc.calleeBound,
+					declarationOf(t, report, tc.callee).Reason)
+			}
+		})
+	}
+}
+
+// TestWrapperCarriesThePreconditionItsCalleeHolds keeps a premise a method-leaf wrapper
+// cannot settle from disappearing at the call of it.
+//
+// Reasoning: a wrapper composes the bound its own declaration states, and that bound
+// carries whatever premises the calls inside it could not settle. A capacity read is
+// conditional on the predeclared cap not being shadowed wherever the analysis cannot
+// show otherwise and established under a clean active package, exactly as the length
+// read beside it is. A map's entry count is a premise no directory can settle, so the
+// call of a wrapper over it stays conditional however clean the directory is.
+func TestWrapperCarriesThePreconditionItsCalleeHolds(t *testing.T) {
+	const capacity = `
+func Capacity(n Num, xs []int) int { return n.Id(cap(xs)) }
+
+func ViaCap(n Num, xs []int) int { return Capacity(n, xs) }
+`
+	src := methodLeafHelpers + capacity
+	isolated, _ := analyzeSource(t, "package demo\n"+src)
+	if isolated.IllTyped {
+		t.Fatalf("invalid fixture: %v", isolated.TypeErrors)
+	}
+	for _, name := range []string{"Capacity", "ViaCap"} {
+		result := declarationOf(t, isolated, name)
+		if describeBound(result) != conditionalBound ||
+			!slices.Equal(result.Time.Assumptions, []string{capAssumption}) {
+			t.Errorf("isolated %s: %s, assumptions %q", name, describeBound(result), result.Time.Assumptions)
+		}
+	}
+
+	settled := directoryReport(t, directoryLoad(t, packageInput("capacity.go", src)), "capacity.go")
+	for _, name := range []string{"Capacity", "ViaCap"} {
+		result := declarationOf(t, settled, name)
+		if describeBound(result) != establishedBound || len(result.Time.Assumptions) != 0 {
+			t.Errorf("directory %s: %s, assumptions %q", name, describeBound(result), result.Time.Assumptions)
+		}
+		if !strings.Contains(strings.Join(result.Time.Evidence, " "), directorySettledCap) {
+			t.Errorf("directory %s evidence lacks the settled clause: %v", name, result.Time.Evidence)
+		}
+	}
+
+	const mapped = `
+func Count(n Num, entries map[string]int) int { return n.Id(len(entries)) }
+
+func ViaCount(n Num, entries map[string]int) int { return Count(n, entries) }
+`
+	mappedReport := directoryReport(t,
+		directoryLoad(t, packageInput("mapped.go", methodLeafHelpers+mapped)), "mapped.go")
+	for _, name := range []string{"Count", "ViaCount"} {
+		result := declarationOf(t, mappedReport, name)
+		if describeBound(result) != conditionalBound ||
+			!slices.Contains(result.Time.Assumptions, directoryMapCount) {
+			t.Errorf("directory over a map, %s: %s, assumptions %q", name, describeBound(result),
+				result.Time.Assumptions)
+		}
+	}
+}
+
+// TestWrapperMethodRouteAcrossFiles covers a method-leaf chain over two files, in both
+// physical orders, beside the one refusal the resolution itself makes.
+//
+// Reasoning: the chain is keyed by the checker's own object and each candidate keeps the
+// analyzer of the file that declares it, so a wrapper over a method leaf composes the
+// same bound whichever file declares it. A name the source declares over one receiver's
+// type twice answers to no one method, so the slot gate refuses both copies and the
+// propagated proof stays unknown in either order, while the healthy declarations of the
+// selection keep the bounds they earned.
+func TestWrapperMethodRouteAcrossFiles(t *testing.T) {
+	// Both cases declare the receiver type and the leaf it holds in one file and the
+	// callers in the other, so the duplicate below is the only difference: the second
+	// case adds a second Id and nothing else.
+	const callers = "func Use(n Num, xs []int) int { return n.Id(Sum(xs)) }\n\n" +
+		"func Via(n Num, xs []int) int { return Use(n, xs) }"
+	const peer = "func Healthy(x int) int { return x + 1 }"
+
+	t.Run("the chain composes beside a healthy peer", func(t *testing.T) {
+		checkSelection(t, []validityWant{
+			{"Sum", linearBound, ""}, {"Number", establishedBound, ""}, {"Use", linearBound, ""},
+			{"Via", linearBound, ""}, {"Healthy", establishedBound, ""},
+		}, wrapperHelpers+"\n\n"+methodLeafHelpers, callers+"\n\n"+peer)
+	})
+
+	t.Run("a method name the source declares twice", func(t *testing.T) {
+		checkSelection(t, []validityWant{
+			{"Sum", linearBound, ""}, {"Twice", establishedBound, ""}, {"Healthy", establishedBound, ""},
+			{"Use", boundUnknown, "call through Id is not resolved to a supported operation"},
+			{"Via", boundUnknown, "not a scalar leaf"},
+		}, wrapperHelpers+"\n\n"+methodLeafHelpers,
+			"func (n Num) Id(x int) int { return x + 1 }\n\n"+callers+"\n\n"+peer)
+	})
+}
+
+// TestWrapperMethodRouteRefusesWhatItsDeclarationRefuses keeps the callees and the
+// bodies the chain does not carry.
+//
+// Reasoning: admitting a callee decides only that a body holds nothing this rule
+// refuses. What the declaration costs is still the whole-declaration verdict, so a
+// receiver form the method rule refuses, a shadowed built-in, work that may not run to
+// completion and a bound over two input sizes each leave the propagated proof unknown,
+// and no bound leaks into the caller. The indirect receiver is the sharpest of them:
+// the shared resolution admits the selector, and the method rule's own receiver gate
+// refuses the declaration, which is where the refusal belongs.
+func TestWrapperMethodRouteRefusesWhatItsDeclarationRefuses(t *testing.T) {
+	for _, tc := range []struct {
+		name, declarations string
+		wants              []validityWant
+	}{
+		{
+			name: "a pointer receiver",
+			declarations: "type Ptr int\n\nfunc (n *Ptr) Poke(x int) int { return x }\n\n" +
+				"func Via(n *Ptr, xs []int) int { return n.Poke(1) + Sum(xs) }",
+			wants: []validityWant{
+				{"Via", boundUnknown, "call through Poke is not resolved to a supported operation"},
+			},
+		},
+		{
+			name: "an indirect receiver",
+			declarations: "func Via(n *Num, xs []int) int { return n.Id(1) + Sum(xs) }\n\n" +
+				"func Down(n *Num, xs []int) int { return Via(n, xs) }",
+			wants: []validityWant{
+				{"Via", boundUnknown, "the receiver of Num.Id must be a variable or direct field path"},
+				{"Down", boundUnknown, "not a scalar leaf"},
+			},
+		},
+		{
+			name: "a callee that dispatches through an interface",
+			declarations: "type counter interface{ Next() int }\n\n" +
+				"func Via(c counter, xs []int) int { return c.Next() + Sum(xs) }",
+			wants: []validityWant{
+				{"Via", boundUnknown, "call through Next is not resolved to a supported operation"},
+			},
+		},
+		{
+			name: "a method that is no leaf",
+			declarations: "func (n Num) Many(xs []int) int { total := 0; for range xs { total++ }; return total }\n\n" +
+				"func Via(n Num, xs []int) int { return n.Many(xs) }\n\n" +
+				"func Down(n Num, xs []int) int { return Via(n, xs) }",
+			wants: []validityWant{
+				{"Via", boundUnknown, "not a scalar leaf"},
+				{"Down", boundUnknown, "not a scalar leaf"},
+			},
+		},
+		{
+			name: "a shadowed cap",
+			declarations: "type readCap func([]int) int\n\n" +
+				"func Shadow(n Num, xs []int, cap readCap) int { return n.Id(cap(xs)) }\n\n" +
+				"func Via(n Num, xs []int, cap readCap) int { return Shadow(n, xs, cap) }",
+			wants: []validityWant{
+				{"Shadow", boundUnknown, "the name is shadowed here"},
+				{"Via", boundUnknown, "not a scalar leaf"},
+			},
+		},
+		{
+			name: "a division that may divide by zero before the scan",
+			declarations: "func Hazard(n Num, d int, xs []int) int { return n.Id(10/d) + Sum(xs) }\n\n" +
+				"func Via(n Num, d int, xs []int) int { return Hazard(n, d, xs) }",
+			wants: []validityWant{
+				{"Hazard", boundUnknown, "may not run to completion"},
+				{"Via", boundUnknown, "not a scalar leaf"},
+			},
+		},
+		{
+			// Pair is proved over one size, and Same hands it one argument that grows in
+			// that same size, so the composition stays linear. Two hands it an argument
+			// that grows in a second size, which no bound here states, and the wrapper
+			// below it keeps the refusal that follows.
+			name: "two input sizes",
+			declarations: "func Pair(n Num, k int, x []int) int { return n.Id(k) + Sum(x) }\n\n" +
+				"func Same(n Num, x []int) int { return Pair(n, Sum(x), x) }\n\n" +
+				"func Two(n Num, x, y []int) int { return Pair(n, Sum(y), x) }\n\n" +
+				"func Via(n Num, x, y []int) int { return Two(n, x, y) }",
+			wants: []validityWant{
+				{"Pair", linearBound, ""},
+				{"Same", linearBound, ""},
+				{"Two", boundUnknown, "more than one input size"},
+				{"Via", boundUnknown, "not a scalar leaf"},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := decl(wrapperHelpers, methodLeafHelpers, tc.declarations)
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped {
+				t.Fatalf("invalid fixture: %v", report.TypeErrors)
+			}
+			checkRows(t, []analysis.Report{report}, tc.wants)
+		})
+	}
+}

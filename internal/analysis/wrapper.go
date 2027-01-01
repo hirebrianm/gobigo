@@ -214,19 +214,21 @@ func wrapperParameters(parameters *types.Tuple) bool {
 }
 
 // wrapperBodyIsAdmissible reports whether one wrapper body is the straight-line work
-// this rule admits over storage its own declaration owns: no branch, loop, label,
-// goroutine or deferred call and no function literal, at least one call and every call
-// of it to a callable the rule already admits, every store landing in a parameter or a
-// local the declaration declares and no read reaching storage outside it.
+// this rule admits: no branch, loop, label, goroutine or deferred call and no function
+// literal, at least one call and every call of it to a callable the rule already
+// admits, and every direct store landing in a local the declaration declares or in the
+// blank identifier while no read names a package variable.
 //
 // The control-flow refusal keeps this rule off the bounds a whole-body loop or guard
 // rule proves for the same declaration, and the callee gate keeps a wrapper from
 // becoming a route to a callable the rest of the package refuses. A body has to make a
 // call because one that calls nothing composes nothing, and the shape of such a
-// declaration is the scalar-leaf rule's to decide. A call composes the work one
-// invocation of the callee performs and nothing else, so the storage states — an effect
-// outside the declaration, a result another declaration may change between two calls,
-// and work no single invocation composes — are each refused rather than reasoned about.
+// declaration is the scalar-leaf rule's to decide.
+//
+// What the gate reads is the body's own shape and nothing else. It states no purity and
+// no absence of effects: a proved scan helper a body calls may read or write the
+// elements of a slice it is handed, and only the length a caller's size is stated over
+// is preserved by handing one descriptor over.
 //
 // One walk answers all of it: the statement shapes the body may hold are settled from
 // its own list, and every node below is read once for the shape, the calls and the
@@ -268,10 +270,11 @@ func (a *analyzer) wrapperBodyIsAdmissible(declaration *ast.FuncDecl) bool {
 	return admissible && made
 }
 
-// wrapperStoresIntoOwnStorage reports whether one assignment destination is storage the
-// enclosing declaration owns: a bare name of a parameter or a local, or the blank
+// wrapperStoresIntoOwnStorage reports whether one direct assignment destination is the
+// enclosing declaration's own: a bare name of a parameter or a local, or the blank
 // identifier, which stores into no storage at all. A selector, an index, a
-// dereference and every other shape name storage the declaration does not own.
+// dereference and every other shape are refused, which is what keeps the gate to the
+// body's own stores and leaves the effects of the calls it makes to their own rules.
 func (a *analyzer) wrapperStoresIntoOwnStorage(target ast.Expr) bool {
 	ident, ok := ast.Unparen(target).(*ast.Ident)
 	if !ok {
@@ -294,20 +297,32 @@ func wrapperStorageIsPackageWide(variable *types.Var) bool {
 }
 
 // wrapperCalleeIsAdmitted reports whether one call inside a wrapper body resolves to a
-// scalar leaf, to a plain scan helper the index holds a traversal for, to another
-// wrapper this chain has proved, or to the predeclared length of a slice.
+// scalar leaf, to a scalar value-receiver method leaf, to a plain scan helper the
+// index holds a traversal for, to another wrapper this chain has proved, or to the
+// predeclared len or cap over whatever storage they read.
 //
 // The callee is the checker's own object, so a shadowing name, a function value, a
-// method, a conversion and a call through an interface are each refused rather than
-// reasoned about. The predeclared len is the one built-in a body may read: the ordinary
-// rules already cost it from the slice descriptor, and every claim it makes keeps the
-// shadow assumption it carries. A seeded byte scan is refused with the rest of the
-// seeded shapes, which hand over a second argument this rule does not map. A call of
-// the declaration being proved reaches the chain while that proof is running and is
-// refused there, so no cycle proves itself.
+// conversion and a call through an interface are each refused rather than reasoned
+// about. A selector is read the one way the method-call rule reads it, so the same
+// selection, receiver and slot gates answer here and there and no second copy of them
+// exists. The predeclared len and cap are the built-ins a body may read: the ordinary
+// rules already cost them from the descriptor they read the count from, and every claim
+// either makes keeps the shadow assumption it carries. A seeded byte scan is refused
+// with the rest of the seeded shapes, which hand over a second argument this rule does
+// not map. A call of the declaration being proved reaches the chain while that proof is
+// running and is refused there, so no cycle proves itself.
+//
+// Admitting a callee here decides only that the body holds nothing this rule refuses.
+// What the declaration costs is the whole-declaration verdict the proof reads beside
+// this gate, which has already classified every call the body holds, so a receiver form
+// or an argument shape the method rule refuses leaves the candidate no summary.
 func (a *analyzer) wrapperCalleeIsAdmitted(call *ast.CallExpr) bool {
 	if call.Ellipsis.IsValid() {
 		return false
+	}
+	if selector, ok := call.Fun.(*ast.SelectorExpr); ok {
+		_, held, leaf := a.selectedMethodLeaf(selector)
+		return held && leaf
 	}
 	ident, ok := ast.Unparen(call.Fun).(*ast.Ident)
 	if !ok {
@@ -315,7 +330,7 @@ func (a *analyzer) wrapperCalleeIsAdmitted(call *ast.CallExpr) bool {
 	}
 	callee, ok := a.evidence.object(ident).(*types.Func)
 	if !ok {
-		return ident.Name == "len" && a.evidence.isBuiltin(ident)
+		return (ident.Name == "len" || ident.Name == "cap") && a.evidence.isBuiltin(ident)
 	}
 	if leaf, declared := a.scalarLeaves[callee]; declared && leaf {
 		return true
@@ -498,11 +513,11 @@ func wrapperScanRefusal(name string) string {
 
 // wrapperDeclarationClause states what the chain proved about the callee's own
 // declaration, which is the whole of what a call of it rests on.
-const wrapperDeclarationClause = "that declaration is a free-function wrapper: its body is straight-line and " +
-	"holds no branch, loop, label, goroutine or deferred call and no function literal, stores only in the " +
-	"parameters and locals it declares and reads no storage outside them, reaches its own end, and makes no " +
-	"call but one to a scalar leaf, a plain scan helper, another wrapper this rule already proved or the " +
-	"predeclared len, so the ordinary rules bound its whole declaration and this call reads that bound"
+const wrapperDeclarationClause = "that declaration is a free-function wrapper: its body runs straight-line to " +
+	"its own end over calls this rule already proved, assigns only to its parameters, its own locals or the " +
+	"blank identifier and references no package variable directly, so the ordinary rules bound that whole " +
+	"declaration and this call reads that bound, and a scan it holds may change the elements a slice argument " +
+	"shares without changing the length of that slice"
 
 // wrapperKind names the callee in the reason of one supported call of it.
 const wrapperKind = "free-function wrapper"
