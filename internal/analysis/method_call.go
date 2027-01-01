@@ -75,34 +75,20 @@ func (a *analyzer) selectedMethodLeaf(selector *ast.SelectorExpr) (method *types
 	return callee, declared, declared && isLeaf
 }
 
-// Require the declared value type and an unconditional receiver cost.
+// Require the declared value type and an unconditional receiver cost. The receiver
+// has to be one direct reference the shared walk resolves, the same one the copy
+// and materialization rules read, so a promoted or indirect path states nothing.
 func (a *analyzer) methodReceiver(receiver ast.Expr, want types.Type) bool {
-	if !a.evidence.resolved(receiver) || !a.scalarReceiverReference(receiver) {
+	if !a.evidence.resolved(receiver) {
+		return false
+	}
+	if _, ok := a.operandReference(receiver); !ok {
 		return false
 	}
 	if !types.Identical(a.evidence.typeOf(receiver), want) {
 		return false
 	}
 	return constantPerExecution(a.classifyExpr(receiver))
-}
-
-// rootedVariable verifies each field and the variable at the root.
-// Also exclude promotion and implicit dereferences at every step.
-func (a *analyzer) scalarReceiverReference(expr ast.Expr) bool {
-	if a.rootedVariable(expr) == nil {
-		return false
-	}
-	for {
-		selector, ok := ast.Unparen(expr).(*ast.SelectorExpr)
-		if !ok {
-			return true
-		}
-		selection := a.evidence.selections[selector]
-		if selection == nil || len(selection.Index()) != 1 || selection.Indirect() {
-			return false
-		}
-		expr = selector.X
-	}
 }
 
 // Only a non-generic, named scalar value qualifies. The receiver is one input the

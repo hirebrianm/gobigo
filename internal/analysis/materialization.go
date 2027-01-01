@@ -385,14 +385,18 @@ func (a *analyzer) readFinalStore(statement ast.Stmt, proved materialization,
 	return value, true
 }
 
-// slotValues reports the two values the extra-slot member names and nothing else does:
-// the one value its source path roots in — the declaration's single parameter, or its
-// direct value receiver beside one parameter — and the one parameter its final slot
-// stores. A generic declaration, a pointer receiver, a variadic parameter, a blank
-// name and any other signature state no such pair.
-func (a *analyzer) slotValues(declaration *ast.FuncDecl) (root, value *types.Var, ok bool) {
-	if declaration.Body == nil || declaration.Type.TypeParams != nil ||
-		a.isGenericReceiver(declaration.Recv) {
+// familyValues resolves the one value the family's shape roots in and, when the
+// declaration holds exactly the pair the extra-slot member reads, the element
+// parameter its final slot stores beside that root.
+//
+// The receiver and the parameter list together name the root: the receiver for a
+// method, the first parameter for a free function. The element parameter is the one
+// value beside that root the extra-slot shape stores and stays nil for the one-value
+// shapes the plain members read, so a caller tells the two shapes apart by whether
+// value is nil. A generic declaration, a variadic signature and a blank or grouped
+// parameter name state nothing this family may rest on.
+func (a *analyzer) familyValues(declaration *ast.FuncDecl) (root, value *types.Var, ok bool) {
+	if declaration.Type.TypeParams != nil || a.isGenericReceiver(declaration.Recv) {
 		return nil, nil, false
 	}
 	function, ok := a.evidence.defs[declaration.Name].(*types.Func)
@@ -400,51 +404,55 @@ func (a *analyzer) slotValues(declaration *ast.FuncDecl) (root, value *types.Var
 		return nil, nil, false
 	}
 	signature := function.Signature()
-	if signature.TypeParams().Len() != 0 || signature.Variadic() || signature.Results().Len() != 1 {
+	if signature.TypeParams().Len() != 0 || signature.Variadic() {
 		return nil, nil, false
 	}
-	// Every parameter has to name exactly one value under one nonblank name, and the
-	// declaration has to hold exactly the two the shape reads: a receiver beside one
-	// parameter, or the source parameter and the stored value's.
-	params := declaration.Type.Params
-	if params == nil || len(params.List) == 0 {
-		return nil, nil, false
-	}
-	for _, field := range params.List {
-		if len(field.Names) != 1 || field.Names[0].Name == "_" {
-			return nil, nil, false
+	// Every parameter has to name exactly one value under one nonblank name.
+	if params := declaration.Type.Params; params != nil {
+		for _, field := range params.List {
+			if len(field.Names) != 1 || field.Names[0].Name == "_" {
+				return nil, nil, false
+			}
 		}
 	}
 	if declaration.Recv != nil {
 		if signature.Recv() == nil || len(declaration.Recv.List) != 1 ||
-			len(declaration.Recv.List[0].Names) != 1 || declaration.Recv.List[0].Names[0].Name == "_" ||
-			len(params.List) != 1 || signature.Params().Len() != 1 {
+			len(declaration.Recv.List[0].Names) != 1 || declaration.Recv.List[0].Names[0].Name == "_" {
 			return nil, nil, false
 		}
-		// A pointer receiver is an indirection the copy path refuses on its own, and
-		// the member states the length of one value it holds, so only a direct value
-		// receiver names the value this relation reads.
-		if _, pointer := types.Unalias(signature.Recv().Type()).(*types.Pointer); pointer {
+		switch signature.Params().Len() {
+		case 0:
+			return signature.Recv(), nil, true
+		case 1:
+			return signature.Recv(), signature.Params().At(0), true
+		default:
 			return nil, nil, false
 		}
-		return signature.Recv(), signature.Params().At(0), true
 	}
-	if signature.Recv() != nil || len(params.List) != 2 || signature.Params().Len() != 2 {
+	if signature.Recv() != nil {
 		return nil, nil, false
 	}
-	return signature.Params().At(0), signature.Params().At(1), true
+	switch signature.Params().Len() {
+	case 1:
+		return signature.Params().At(0), nil, true
+	case 2:
+		return signature.Params().At(0), signature.Params().At(1), true
+	default:
+		return nil, nil, false
+	}
 }
 
-// storedSlotValue reports whether one operand the final store names is a value the
-// extra-slot member may charge for: the very parameter the declaration's own reading
-// named for that slot, under a real name the checker did not reject, and of exactly
-// the fixed element type the destination holds and not an alias over it. Any other
-// operand — a conversion, a call, a selector, a package variable, a parameter of
-// another element type — states work this shape does not prove.
+// storedSlotValue reports whether the operand the proved shape's final store names
+// is a value the extra-slot member may charge for: the very parameter the family
+// resolved for that slot, under a real name the checker did not reject, and of
+// exactly the fixed element type the destination holds and not an alias over it. Any
+// other operand — a conversion, a call, a selector, a package variable, a parameter
+// of another element type — states work this shape does not prove.
 //
 // The straight line of statements is what leaves that parameter unchanged: no other
 // statement can write it, and the store reads it by the checker's own object.
-func (a *analyzer) storedSlotValue(proved materialization, value, stored *types.Var) bool {
+func (a *analyzer) storedSlotValue(proved materialization, value *types.Var) bool {
+	stored := proved.value
 	if stored == nil || stored != value || stored.Name() == "_" || a.evidence.brokenVariables[stored] {
 		return false
 	}
@@ -468,60 +476,29 @@ const (
 	fieldRelationSilent = " states no bound and no storage measure from it"
 )
 
-// fieldMaterialization reads the family's shape over one field of one value and words
-// the relation it proves, reporting false for every declaration it does not read.
-//
-//	func Parts(c CompiledPath) []string {
-//	    parts := make([]string, len(c.parts))
-//	    copy(parts, c.parts)
-//	    return parts
-//	}
-//
-// The relation is the clone member's over storage the declaration does not own, so it
-// stays an explanation. The source is one field of one value, so its length is an
-// input size this declaration cannot name as a parameter dimension; the destination's
-// own element decides the unit, and a string element copies descriptors while the
-// bytes behind them stay shared; and nothing here composes the relation into a cost.
-//
-// The gates are the clone member's own — the one unnamed plain slice result of the
-// same element and both operands existing storage of a shape the predeclared copy
-// reads — beside three of the field's: the source has to be one direct field of the
-// one value the declaration names, and the field's own slice type and element have to
-// be the plain types the checker resolved, with no alias standing over either.
-//
-// The extra-slot member's shape over the same field states the same relation with one
-// more slot and one more write, and it stays this weak explanation for the same
-// reason: the count is still one field's length and no parameter dimension names it.
-func (a *analyzer) fieldMaterialization(declaration *ast.FuncDecl) (string, bool) {
-	proved, ok := a.readFieldRelation(declaration)
-	if !ok {
-		return "", false
-	}
-	return fieldMaterializationReason(declaration.Name.Name, proved), true
-}
-
 // readFieldRelation reads either member of the family's shape over one direct field of
-// the one value the declaration names, and reports what the shape proved.
-func (a *analyzer) readFieldRelation(declaration *ast.FuncDecl) (materialization, bool) {
-	proved, ok := a.readMaterialization(declaration.Body, a.copyReference, a.plainSliceOf)
+// the one value the caller's familyValues resolved, and reports what the shape proved.
+// The field's own length is an input size this declaration does not own, so it cannot
+// back a public parameter dimension.
+func (a *analyzer) readFieldRelation(declaration *ast.FuncDecl, root, value *types.Var) (materialization, bool) {
+	proved, ok := a.readMaterialization(declaration.Body, a.operandReference, a.plainSliceOf)
 	if !ok {
 		return materialization{}, false
 	}
-	root, single := a.materializationRoot(declaration)
+	// The extra-slot member reads the same field relation with the destination one
+	// slot longer, so it is held to the very same gates and its store names the one
+	// element parameter the family resolved; the plain member reads a single value and
+	// stores nothing, so a second parameter states nothing here.
 	if proved.slot {
-		// The extra-slot member reads the same field relation with the destination one
-		// slot longer, so its source, its result and its field are held to the very
-		// same gates and only the store is new. Its two values are the shape's own
-		// reading, because the field relation's root names one value alone.
-		slotRoot, value, pair := a.slotValues(declaration)
-		if !pair || !a.storedSlotValue(proved, value, proved.value) {
+		if value == nil || !a.storedSlotValue(proved, value) {
 			return materialization{}, false
 		}
-		root, single = slotRoot, true
+	} else if value != nil {
+		return materialization{}, false
 	}
 	// The source has to be one direct field of that very value: a different root, the
 	// value itself and a path this shape cannot resolve all state nothing here.
-	if !single || proved.source.root != root || len(proved.source.fields) == 0 {
+	if proved.source.root != root || len(proved.source.fields) == 0 {
 		return materialization{}, false
 	}
 	handed, ok := a.plainResult(declaration)
@@ -546,43 +523,6 @@ func (a *analyzer) readFieldRelation(declaration *ast.FuncDecl) (materialization
 		return materialization{}, false
 	}
 	return proved, true
-}
-
-// materializationRoot reports the one value a field materialization reads its field
-// out of: the declaration's single parameter, or its receiver when the source spells
-// a method and no parameter.
-//
-// Together the receiver and the parameter list have to name exactly one value, each
-// under one nonblank name, and a generic declaration states nothing this rule may
-// rest on. A pointer root needs no check of its own: a field reached through one is
-// an indirection, which copyReference refuses, so the source path never resolves and
-// the shape stays unread.
-func (a *analyzer) materializationRoot(declaration *ast.FuncDecl) (*types.Var, bool) {
-	if declaration.Type.TypeParams != nil || a.isGenericReceiver(declaration.Recv) {
-		return nil, false
-	}
-	function, ok := a.evidence.defs[declaration.Name].(*types.Func)
-	if !ok || function == nil {
-		return nil, false
-	}
-	signature := function.Signature()
-	if signature.TypeParams().Len() != 0 || signature.Variadic() {
-		return nil, false
-	}
-	if receiver := signature.Recv(); receiver != nil {
-		if len(declaration.Recv.List) != 1 || len(declaration.Recv.List[0].Names) != 1 ||
-			declaration.Recv.List[0].Names[0].Name == "_" || signature.Params().Len() != 0 {
-			return nil, false
-		}
-		return receiver, true
-	}
-	if declaration.Recv != nil || signature.Params().Len() != 1 ||
-		declaration.Type.Params == nil || len(declaration.Type.Params.List) != 1 ||
-		len(declaration.Type.Params.List[0].Names) != 1 ||
-		declaration.Type.Params.List[0].Names[0].Name == "_" {
-		return nil, false
-	}
-	return signature.Params().At(0), true
 }
 
 // fieldMaterializationReason words one proved field relation: the condition it rests

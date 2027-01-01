@@ -917,26 +917,19 @@ func (a *analyzer) copyIntoIntSlice(expr ast.Expr, destination, source *types.Va
 // back beside the record so the time rule words its own bound in the same unit
 // and states the same conditions. The extra-slot member beside it states its own
 // record, so this member refuses a destination one slot longer than its source.
-func (a *analyzer) cloneSpace(declaration *ast.FuncDecl) (*Space, materialization, bool) {
-	if declaration.Recv != nil || declaration.Type.TypeParams != nil {
+//
+// The caller has already resolved the family's root and value over the
+// declaration, and a value==nil shape routes here: the root is the one parameter
+// the signature declares, the one object len and copy must both read.
+func (a *analyzer) cloneSpace(declaration *ast.FuncDecl, root *types.Var) (*Space, materialization, bool) {
+	if declaration.Recv != nil {
 		return nil, materialization{}, false
 	}
 	if a.declarationHasProblems(declaration) {
 		return nil, materialization{}, false
 	}
-	params := declaration.Type.Params.List
-	if len(params) != 1 || len(params[0].Names) != 1 {
-		return nil, materialization{}, false
-	}
-	element, ok := a.plainSliceOf(params[0].Type)
+	element, ok := a.plainSliceOf(declaration.Type.Params.List[0].Type)
 	if !ok {
-		return nil, materialization{}, false
-	}
-	// The parameter is the very object the signature declares, taken from the
-	// definition of the parameter's own name, and never a blank. It is the one
-	// object len and copy must both read.
-	parameter, ok := a.evidence.defs[params[0].Names[0]].(*types.Var)
-	if !ok || parameter == nil || parameter.Name() == "_" {
 		return nil, materialization{}, false
 	}
 	if handed, ok := a.plainResult(declaration); !ok || !handed.is(element) {
@@ -946,11 +939,11 @@ func (a *analyzer) cloneSpace(declaration *ast.FuncDecl) (*Space, materializatio
 	// from the parameter itself and handed back, so the proof can never mistake
 	// the input for the result or read another slice for either.
 	proved, ok := a.readMaterialization(declaration.Body, a.barePath, a.plainSliceOf)
-	if !ok || proved.slot || proved.destination == parameter ||
-		!proved.source.names(copyReference{root: parameter}) || !proved.element.is(element) {
+	if !ok || proved.slot || proved.destination == root ||
+		!proved.source.names(copyReference{root: root}) || !proved.element.is(element) {
 		return nil, materialization{}, false
 	}
-	return cloneRecord(parameter.Name(), proved), proved, true
+	return cloneRecord(root.Name(), proved), proved, true
 }
 
 // slotSpace proves the storage of the family's extra-slot member, the one-slot-longer
@@ -964,16 +957,12 @@ func (a *analyzer) cloneSpace(declaration *ast.FuncDecl) (*Space, materializatio
 // type by the checker's own identity, with no alias over it, which is what admits a
 // defined slice type spelled the same way in all three places and refuses every shape
 // whose halves disagree.
-func (a *analyzer) slotSpace(declaration *ast.FuncDecl) (*Space, materialization, bool) {
-	root, value, ok := a.slotValues(declaration)
-	if !ok {
-		return nil, materialization{}, false
-	}
+func (a *analyzer) slotSpace(declaration *ast.FuncDecl, root, value *types.Var) (*Space, materialization, bool) {
 	if _, valid := a.semanticValidity(declaration); !valid {
 		return nil, materialization{}, false
 	}
-	proved, ok := a.readMaterialization(declaration.Body, a.copyReference, a.materialElementOf)
-	if !ok || !proved.slot || !a.storedSlotValue(proved, value, proved.value) ||
+	proved, ok := a.readMaterialization(declaration.Body, a.operandReference, a.materialElementOf)
+	if !ok || !proved.slot || !a.storedSlotValue(proved, value) ||
 		!proved.source.names(copyReference{root: root}) || len(proved.source.fields) != 0 {
 		return nil, materialization{}, false
 	}
@@ -1083,31 +1072,47 @@ func cloneEvidence(dimension Dimension, proved materialization) []string {
 		"and no promise about the Go run-time")
 }
 
-// composeClone proves the conditional whole-declaration time of the slice
-// allocation and copying family on the one recognition the storage rule states:
-// the conditional Θ(1 + n) of the logical per-element cost model. The bound and
-// the storage record come from the one cloneSpace call, so they state one size
-// and rest on one set of conditions, and the declaration keeps its storage
-// record even though its time is conditional. The model claims no promise about
-// the Go run-time, its allocation behavior or an exact instruction count, and
-// it never sums the setup and the element work into a second size: the bound is
-// the inclusive Θ(1 + n). The statements and expressions of the body keep their
-// own independent judgments, and the conditional budget stays inconclusive,
-// because a conditional bound decides nothing.
-//
-// The same shape over one field of one value is the family's weaker fallback, read
-// here rather than as a lift of its own: it earns no bound and no measure, so it
-// answers with the explanation alone and the declaration keeps the unknown its body
-// would have earned anyway.
+// composeClone routes one declaration to the single member that reads it by the
+// root's underlying type: a struct states only the field relation, and a slice the
+// plain member (cloneSpace) or the extra-slot member (slotSpace). Each slice reader
+// returns the conditional Θ(1 + n) bound beside the record's three conditional
+// measures — constant working storage, the proved size and the pair of growing
+// measures — all conditional on the one premise list clonePremises names. The
+// struct reader earns no bound and no measure: it answers with the field relation's
+// explanation alone. The model claims no promise about the Go run-time and never
+// sums the setup and the element work into a second size.
 func (a *analyzer) composeClone(declaration *ast.FuncDecl) (classification, bool) {
-	space, proved, ok := a.cloneSpace(declaration)
-	if !ok {
-		space, proved, ok = a.slotSpace(declaration)
+	if declaration.Body == nil || len(declaration.Body.List) < 3 || len(declaration.Body.List) > 4 {
+		return classification{}, false
 	}
+	// The root's underlying type routes the declaration to the one member that can
+	// read it — a struct only ever states the field relation, and a slice the plain
+	// or the extra-slot member — so no member re-reads another's refusal.
+	root, value, ok := a.familyValues(declaration)
 	if !ok {
-		if reason, ok := a.fieldMaterialization(declaration); ok {
-			return unknown(reason), true
+		return classification{}, false
+	}
+	var (
+		space  *Space
+		proved materialization
+	)
+	switch underlyingOf(root.Type()).(type) {
+	case *types.Struct:
+		proved, ok := a.readFieldRelation(declaration, root, value)
+		if !ok {
+			return classification{}, false
 		}
+		return unknown(fieldMaterializationReason(declaration.Name.Name, proved)), true
+	case *types.Slice:
+		if value == nil {
+			space, proved, ok = a.cloneSpace(declaration, root)
+		} else {
+			space, proved, ok = a.slotSpace(declaration, root, value)
+		}
+		if !ok {
+			return classification{}, false
+		}
+	default:
 		return classification{}, false
 	}
 	element := proved.element
@@ -1119,7 +1124,7 @@ func (a *analyzer) composeClone(declaration *ast.FuncDecl) (classification, bool
 			", copies every element of the source once into it, stores one more element in the slot that " +
 			"remains and returns the fresh slice"
 	}
-	class := conditionalLinear(cloneTimeEvidence(dimension, element, proved), clonePremises(proved),
+	class := conditionalLinear(cloneTimeEvidence(dimension, proved), clonePremises(proved),
 		dimension, reason+", so each invocation takes Θ(1 + "+dimension.Symbol+
 			") under the logical per-element cost model")
 	class.space = space
@@ -1141,7 +1146,8 @@ func (a *analyzer) composeClone(declaration *ast.FuncDecl) (classification, bool
 // a receiver rather than a parameter, so it names the source and not the signature, and
 // it names the destination as a fresh slice rather than by the element's spelling, which
 // a defined slice type does not share.
-func cloneTimeEvidence(dimension Dimension, element materialElement, proved materialization) []string {
+func cloneTimeEvidence(dimension Dimension, proved materialization) []string {
+	element := proved.element
 	length := cloneLength(dimension, proved)
 	spelling := "[]" + element.name
 	source := "one copy of the parameter into that destination, and the return of the destination"

@@ -66,30 +66,37 @@ func (a *analyzer) copyOperandsOf(expr ast.Expr) (copyOperands, bool) {
 	if !ok {
 		return copyOperands{}, false
 	}
-	destination, ok := a.copyReference(call.Args[0])
+	destination, ok := a.operandReference(call.Args[0])
 	if !ok {
 		return copyOperands{}, false
 	}
-	source, ok := a.copyReference(call.Args[1])
+	source, ok := a.operandReference(call.Args[1])
 	if !ok {
 		return copyOperands{}, false
 	}
 	return copyOperands{destination: destination, source: source}, true
 }
 
-// copyReference resolves one operand of a built-in copy to the storage it
-// names, in one walk from the whole operand down to its root. The walk refuses
-// a selection that is not one direct field reached without an indirection: the
-// checker holds a field object for a promoted or an indirect selection too, and
-// that object alone does not show the operand reads one field of the value the
-// source names.
-func (a *analyzer) copyReference(expr ast.Expr) (copyReference, bool) {
+// operandReference resolves one operand expression to the storage it names, in one
+// walk from the whole operand down to its root: the variable the path roots in and
+// the direct field objects it selects on the way, outermost first.
+//
+// The walk refuses a selection that is not one direct field reached without an
+// indirection: the checker holds a field object for a promoted or an indirect
+// selection too, and that object alone does not show the operand reads one field
+// of the value the source names. A promoted selection traverses an embedded field
+// and so carries more than one index, and a pointer-rooted path is an indirection;
+// both are refused here. The method receiver rule and the copy and materialization
+// rules read this one walk, so they share one answer to what a rooted reference
+// names.
+func (a *analyzer) operandReference(expr ast.Expr) (copyReference, bool) {
 	var fields []*types.Var
 	for {
 		switch node := ast.Unparen(expr).(type) {
 		case *ast.SelectorExpr:
 			selection := a.evidence.selections[node]
-			if selection == nil || len(selection.Index()) != 1 || selection.Indirect() {
+			if selection == nil || selection.Kind() != types.FieldVal ||
+				len(selection.Index()) != 1 || selection.Indirect() {
 				return copyReference{}, false
 			}
 			field, ok := selection.Obj().(*types.Var)
@@ -248,7 +255,7 @@ func copyUnit(destination types.Type) string {
 // copyOperandName renders one operand the way a reader would name it, from the
 // checker's own objects: the variable at the root and each field the path
 // selects through it. It words the explanation and is never an identity test,
-// which copyReference settles by object.
+// which operandReference settles by object.
 func copyOperandName(reference copyReference) string {
 	var out strings.Builder
 	out.WriteString(reference.root.Name())
