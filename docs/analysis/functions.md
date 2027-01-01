@@ -124,10 +124,14 @@ and established under a clean active package. A precondition nothing can settle 
 entry count, say — keeps the call conditional however clean the directory is, and an
 argument the rules cannot cost at all refuses the call instead of riding up onto it.
 
-A wrapper whose own work grows states the caller's own size, and only when the argument
-denotes, by the checker's own object, an unchanged plain `[]int` parameter of the
-declaration that holds the call. `Span` below hands `values` to `Count`, which forwards
-the scan helper of [Returning the result of a slice
+A wrapper whose own work grows states the caller's own size, and only over the actual
+that stands in the position of the parameter that size belongs to — never over the first
+slice in the list and never over a matching spelling. That actual has to denote, by the
+checker's own object, an unchanged plain `[]int` parameter of the declaration that holds
+the call. A call may carry any number of arguments, and each one is charged once where
+the call evaluates it: an actual the wrapper never reads is still charged, and one that
+grows in the same size adds to the bound beside it. `Span` below hands `values` to
+`Count`, which forwards the scan helper of [Returning the result of a slice
 scan](#returning-the-result-of-a-slice-scan), and all three state **Θ(1 + n)** in their
 own parameter:
 
@@ -153,11 +157,14 @@ func sum(items []int) int {
 }
 ```
 
-A reslice, a derived slice, a package variable, a field, a rewritten parameter, a second
-size and a body that moves storage outside its declaration each state a different length
-or an effect the bound says nothing about, so the call stays unknown. So does a body that
-may not reach its own end or returns before its last statement, however constant the
-declaration's own bound looks: a caller reads a bound as work every invocation pays for.
+A reslice, a derived slice, a package variable, a field and a rewritten parameter are not the
+unchanged plain `[]int` parameter the wrapper's size is stated over, so the length correspondence
+that size would need is unproved for them whatever length they happen to hold, and a body that
+moves storage outside its declaration states an effect the bound says nothing about, so the call
+stays unknown. So does another argument that grows in a second input size, which is a sum no
+single bound here states, and so does an argument the rules cannot cost. So does a body that may
+not reach its own end or returns before its last statement, however constant the declaration's
+own bound looks: a caller reads a bound as work every invocation pays for.
 
 This excerpt comes from `gobigo analyze wrapper.go`.
 

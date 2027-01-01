@@ -1,7 +1,6 @@
 package analysis
 
 import (
-	"fmt"
 	"go/ast"
 	"go/types"
 )
@@ -31,6 +30,10 @@ type wrapperSummary struct {
 	// formal is the wrapper's own parameter object a growing bound is stated over,
 	// and is nil for a bound that states no input size.
 	formal *types.Var
+	// formalPosition is the index of formal in that parameter list, which is where a
+	// call's actual for the size sits. The proof that resolves formal settles both
+	// together, and formalPosition states nothing while formal is nil.
+	formalPosition int
 }
 
 // wrapperChain settles, by checker object, which free functions of the analyzed
@@ -149,11 +152,11 @@ func (a *analyzer) proveWrapper(function *types.Func, declaration *ast.FuncDecl)
 		if !statableGrowth(class) {
 			return nil
 		}
-		formal, ok := a.wrapperFormal(function, bound.Dimension)
+		formal, position, ok := a.wrapperFormal(function, bound.Dimension)
 		if !ok {
 			return nil
 		}
-		return &wrapperSummary{bound: class, formal: formal}
+		return &wrapperSummary{bound: class, formal: formal, formalPosition: position}
 	default:
 		// A logarithmic, nested, sequential or triangular bound states a growth this
 		// rule cannot carry across a call, so the call keeps the ordinary refusal.
@@ -162,23 +165,23 @@ func (a *analyzer) proveWrapper(function *types.Func, declaration *ast.FuncDecl)
 }
 
 // wrapperFormal resolves the one parameter object a growing wrapper bound is stated
-// over. The definition ties the symbol to a slice length and the symbol is the one a
-// single size is written in, so the size is that parameter's length and no other
-// quantity; a parameter that name states it, and Go gives one signature no two
-// parameters of one name.
-func (a *analyzer) wrapperFormal(function *types.Func, dimension Dimension) (*types.Var, bool) {
+// over, with the position that object holds in the parameter list. The definition ties
+// the symbol to a slice length and the symbol is the one a single size is written in, so
+// the size is that parameter's length and no other quantity; a parameter that name states
+// it, and Go gives one signature no two parameters of one name.
+func (a *analyzer) wrapperFormal(function *types.Func, dimension Dimension) (*types.Var, int, bool) {
 	if dimension.Symbol != dimensionSymbolFor(dimension.Name) ||
 		dimension.Definition != dimension.Symbol+" = len("+dimension.Name+")" {
-		return nil, false
+		return nil, 0, false
 	}
 	parameters := function.Signature().Params()
 	for index := 0; index < parameters.Len(); index++ {
 		parameter := parameters.At(index)
 		if parameter.Name() == dimension.Name {
-			return parameter, true
+			return parameter, index, true
 		}
 	}
-	return nil, false
+	return nil, 0, false
 }
 
 // wrapperSignature reports whether one free function declares the shape a wrapper may
@@ -338,13 +341,16 @@ func (a *analyzer) wrapperCall(callee *types.Func, summary *wrapperSummary,
 	if refused, ok := a.unsoundCallForm(call); ok {
 		return refused
 	}
+	// The invocation form is a question about the call and no callee, so both routes
+	// read it before either reads an argument: the growing route reads the actual that
+	// stands in the wrapper's size parameter, which is an index this gate sizes.
+	if refused, ok := a.malformedCallForm(name, callee.Signature().Params().Len(), call); ok {
+		return refused
+	}
 	if summary.formal == nil {
 		// A wrapper takes what its own parameters take, so the width requirement of
 		// the scalar rules is not this rule's: each argument is cost by classifying
 		// it, and an unsupported one refuses the sum below rather than the call here.
-		if refused, ok := a.malformedCallForm(name, callee.Signature().Params().Len(), call); ok {
-			return refused
-		}
 		arguments := make([]classification, 0, len(call.Args))
 		for _, argument := range call.Args {
 			arguments = append(arguments, a.wrapperArgument(argument))
@@ -352,64 +358,92 @@ func (a *analyzer) wrapperCall(callee *types.Func, summary *wrapperSummary,
 		return a.provedConstantCalleeCall(name, call, arguments, wrapperDeclarationClause, wrapperKind,
 			summary.bound.assumptions)
 	}
-	// A growing wrapper is handed the one slice its size is stated over, so the
-	// argument is a slice descriptor and not one of the fixed-width scalars the
-	// shared argument gate reads. The arity, the ellipsis and the identity of what
-	// is handed over are the growing rule's own questions, and it asks them below.
-	if len(call.Args) != 1 || call.Ellipsis.IsValid() {
-		return unknown(fmt.Sprintf("the work of %s grows in the length of one slice it is handed, and this rule "+
-			"maps that size only over a call of exactly one argument, so the call states no bound", name))
-	}
+	// A growing wrapper is handed the one slice its size is stated over, so that one
+	// argument is a slice descriptor and not one of the fixed-width scalars the shared
+	// argument gate reads. Which actual stands for that parameter, and what it denotes,
+	// are the growing rule's own questions, and wrapperScanCall asks them below.
 	return a.wrapperScanCall(name, callee, summary, call)
 }
 
 // wrapperScanCall states the cost of one call of a wrapper whose own work grows in one
 // input size, in the caller's own size.
 //
-// The two sizes are the same storage only when the argument denotes, by the checker's
-// own object, a plain []int parameter of the free declaration that lexically holds the
-// call, that nothing in that declaration rewrote, and that the checker holds as the
-// wrapper's parameter's own type. Every other actual — a reslice, a local, a package
-// variable, a rewritten parameter, a method, a closure, a second size — states no
-// bound, because the length the wrapper counts is then not the length the caller has.
+// That size belongs to one of the wrapper's own parameters, so the call carries it over
+// only through the actual that stands in the position of that parameter — never through
+// the first slice in the list and never through a matching spelling — and the two sizes
+// are the same storage only when that actual denotes, by the checker's own object, a
+// plain []int parameter of the free declaration that lexically holds the call, that
+// nothing in that declaration rewrote, and that the checker holds as the wrapper's
+// parameter's own type. Every other actual is an ordinary argument of the call: each is
+// cost once, where the call evaluates it, so an actual the wrapper's body never reads is
+// still charged what its own rules state for it, and one that grows adds its own cost
+// beside the callee's.
+//
+// The call is then the one straight-line sum the rest of the package shares over those
+// parts, which keeps a single size, gathers the preconditions of every part and refuses
+// the whole over an operation that may not run to completion.
 func (a *analyzer) wrapperScanCall(name string, callee *types.Func, summary *wrapperSummary,
 	call *ast.CallExpr,
 ) classification {
-	caller, parameter, field, ok := a.enclosingScanParameter(call, call.Args[0])
+	sized := call.Args[summary.formalPosition]
+	caller, parameter, field, ok := a.enclosingScanParameter(call, sized)
 	if !ok || caller == callee || !a.plainIntSlice(field.Type) ||
 		!types.Identical(parameter.Type(), summary.formal.Type()) {
 		return unknown(wrapperScanRefusal(name))
 	}
-	// A growing bound states work every invocation pays for, so it rests on the call
-	// running to completion like every other growing claim in this package.
-	if !a.completes(call) {
-		return unknown(wrapperScanRefusal(name))
-	}
 	dimension := scanDimension(parameter)
+	arguments := make([]classification, 0, len(call.Args))
+	for position, argument := range call.Args {
+		if position == summary.formalPosition {
+			arguments = append(arguments, wrapperSize(summary, dimension))
+			continue
+		}
+		arguments = append(arguments, a.wrapperArgument(argument))
+	}
+	sum, cause, ok := a.combineStraightLine(call, arguments)
+	if !ok {
+		return unsupported(calleeCallRefusal(name, arguments), cause)
+	}
 	evidence := a.resolvedCallee(name, wrapperDeclarationClause,
-		"the argument "+describe(call.Args[0])+" denotes "+parameter.Name()+", a plain []int parameter of the "+
+		"the argument "+describe(sized)+" denotes "+parameter.Name()+", a plain []int parameter of the "+
 			"declaration that holds this call and one nothing in it rewrites, so handing it over copies one slice "+
 			"descriptor and preserves the length the wrapper counts")
 	// The body may hold more than one admitted call and may read the argument more
 	// than once, so the claim is the bound the declaration states rather than a count
-	// of the work inside it.
+	// of the work inside it, and the call's other arguments enter the same sum beside
+	// it instead of being replaced by it.
 	evidence = append(evidence,
-		"the wrapper's own work is the bound its declaration states and the call charges it once, while "+
-			"evaluating the argument, paying the invocation and reading back the fixed-width result each add a "+
-			"constant, so the call keeps that bound and charges nothing twice",
+		"the wrapper's own work is the bound its declaration states and the call charges it once, while paying "+
+			"the invocation and reading back the fixed-width result each add a constant, so the call keeps that "+
+			"bound and charges nothing twice",
+		straightPartsClause(dimension),
 		"a call pays its setup even when the slice it is handed is nil or empty, so an empty "+parameter.Name()+
 			" still pays that setup and the whole body walks nothing, and the bound holds there")
 	reason := "the invocation hands " + parameter.Name() + " over to " + name + ", whose own inclusive cost is " +
 		"Θ(1 + " + dimension.Symbol + ") over the length the descriptor carries, so the whole call costs Θ(1 + " +
 		dimension.Symbol + ") where " + dimension.Definition
-	if len(summary.bound.assumptions) > 0 {
-		return conditionalLinear(evidence, summary.bound.assumptions, dimension, reason)
+	if len(sum.assumptions) > 0 {
+		return conditionalLinear(evidence, sum.assumptions, dimension, reason)
 	}
 	return linear(evidence, dimension, reason)
 }
 
-// wrapperArgument states the per-execution cost of one argument of a call of a
-// constant wrapper.
+// wrapperSize states the part of one call of a growing wrapper that the wrapper's own
+// bound contributes: the bound its declaration proved, read in the size the mapped
+// actual carries, and keeping the preconditions that bound carries so a call of a
+// wrapper that rests on one stays conditional. The call states the composed bound and
+// never this part's own reason.
+func wrapperSize(summary *wrapperSummary, dimension Dimension) classification {
+	reason := "the wrapper's own work is the bound its declaration states, over the length the mapped argument " +
+		"hands it"
+	if len(summary.bound.assumptions) > 0 {
+		return conditionalLinear(nil, summary.bound.assumptions, dimension, reason)
+	}
+	return linear(nil, dimension, reason)
+}
+
+// wrapperArgument states the per-execution cost of one argument of a call of a wrapper,
+// which is what every argument but the one carrying the wrapper's own size is charged.
 //
 // A scalar argument is cost by the ordinary expression rules, and that is what carries
 // the growth of an argument whose own cost grows with an input size. An argument the
@@ -458,8 +492,8 @@ const descriptorCopyClause = "copying the fixed-size value or descriptor does no
 // wrapperScanRefusal states why one call of a growing wrapper states no bound.
 func wrapperScanRefusal(name string) string {
 	return "the call to " + name + " is not a supported operation: the length its own work counts belongs to one " +
-		"of its parameters, and the argument of this call does not denote an unchanged plain []int parameter of " +
-		"the declaration that holds the call"
+		"of its parameters, and the argument of this call that stands in that parameter's position does not denote " +
+		"an unchanged plain []int parameter of the declaration that holds the call"
 }
 
 // wrapperDeclarationClause states what the chain proved about the callee's own

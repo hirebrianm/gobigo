@@ -148,12 +148,12 @@ func TestWrapperBodyComposesEveryCallItMakes(t *testing.T) {
 // TestWrapperCallAccountsForOneEvaluation keeps the accounting the composed call states.
 //
 // Reasoning: a growing wrapper is handed the one slice its size is stated over, and the
-// call charges the bound the wrapper's own declaration states once, then adds a constant
-// for evaluating the argument, paying the invocation and reading the fixed-width result
-// back. The claim is the declaration's bound and not a count of the work inside it,
-// because a body may hold more than one admitted call. The size is the caller's own
-// parameter and never the callee's spelling, which is what a renamed caller parameter
-// checks.
+// call charges the bound the wrapper's own declaration states once beside a constant for
+// paying the invocation and reading the fixed-width result back, with every argument
+// charged exactly once in the same sum. The claim is the declaration's bound and not a
+// count of the work inside it, because a body may hold more than one admitted call. The
+// size is the caller's own parameter and never the callee's spelling, which is what a
+// renamed caller parameter checks.
 func TestWrapperCallAccountsForOneEvaluation(t *testing.T) {
 	const src = `package demo
 
@@ -171,9 +171,10 @@ func Use(xs []int) int { return Count(xs) }
 		"the argument xs denotes xs, a plain []int parameter of the declaration that holds this call",
 		"copies one slice descriptor and preserves the length the wrapper counts",
 		"the wrapper's own work is the bound its declaration states and the call charges it once",
-		"evaluating the argument, paying the invocation and reading back the fixed-width result each add a " +
-			"constant",
+		"paying the invocation and reading back the fixed-width result each add a constant",
 		"charges nothing twice",
+		"every part is constant-time work with real evidence or linear in the one size n, so the parts add to one " +
+			"Θ(1 + n) and not to a sum of two sizes",
 		"so an empty xs still pays that setup and the whole body walks nothing, and the bound holds there",
 	} {
 		if !strings.Contains(text, clause) {
@@ -424,6 +425,284 @@ func TestWrapperCallRefusesWhatItCannotMap(t *testing.T) {
 			wantUnknown(t, declarationOf(t, report, "Use"), tc.reason)
 		})
 	}
+}
+
+// wrapperMulti are the helpers the multi-argument route composes: a plain scan, a
+// wrapper over one scan beside a scalar, and a wrapper over two scans whose own size is
+// its second parameter's.
+const wrapperMulti = `func Sum(items []int) int {
+	total := 0
+	for _, v := range items {
+		total += v
+	}
+	return total
+}
+
+func Multi(k int, xs []int) int { return k + Sum(xs) }
+
+func Both(xs, ys []int) int { return Sum(ys) + Sum(ys) }
+`
+
+// wrapperPartsClause is the fact one composed call rests on beside its mapped size: the
+// call's parts add up to one bound rather than to a sum of two sizes.
+const wrapperPartsClause = "every part is constant-time work with real evidence or linear in the one size"
+
+// TestWrapperCallCarriesItsSizeOverSeveralArguments covers a call that hands a growing
+// wrapper more than one argument.
+//
+// Reasoning: the wrapper's size belongs to one of its own parameters, so the call reads
+// the actual that stands in that parameter's position and composes it with the cost of
+// every other argument, each charged once where the call evaluates it. A scalar beside
+// the sized slice adds a constant, an argument that grows in the caller's own size adds
+// to the same bound, and a hop further out reads the bound the middle declaration
+// already states. The size stays the caller's own parameter, so a caller whose parameter
+// the source names n states its size in the symbol that name leaves free.
+func TestWrapperCallCarriesItsSizeOverSeveralArguments(t *testing.T) {
+	for _, tc := range []struct {
+		name, caller, anchor, bound string
+		// statement is the statement that holds the call, empty when the caller
+		// returns the call and no statement of its own holds it.
+		statement string
+		// later is the statement that reads the result again, empty when none does.
+		// It stays the constant read of one scalar, because the size is charged where
+		// the call runs and never beside it.
+		later     string
+		dimension analysis.Dimension
+	}{
+		{
+			name:      "a scalar beside the sized slice",
+			caller:    "func Use(ys []int, k int) int { return Multi(k, ys) }",
+			anchor:    "Multi(k, ys)",
+			bound:     linearBound,
+			dimension: analysis.Dimension{Name: "ys", Symbol: "n", Definition: "n = len(ys)"},
+		},
+		{
+			name: "a local between the sized call and the return",
+			caller: "func Use(ys []int, k int) int { total := Multi(k, ys)\n" +
+				"return total + total }",
+			anchor:    "Multi(k, ys)",
+			statement: "total := Multi(k, ys)",
+			later:     "return total + total",
+			bound:     linearBound,
+			dimension: analysis.Dimension{Name: "ys", Symbol: "n", Definition: "n = len(ys)"},
+		},
+		{
+			name: "a hop further out through the same wrapper",
+			caller: "func Middle(ys []int, k int) int { return Multi(k, ys) }\n" +
+				"func Use(n []int) int { return Middle(n, 5) }",
+			anchor:    "Middle(n, 5)",
+			bound:     "Θ(1 + m)/established",
+			dimension: analysis.Dimension{Name: "n", Symbol: "m", Definition: "m = len(n)"},
+		},
+		{
+			name:      "an argument that grows in the caller's own size",
+			caller:    "func Use(x []int) int { return Multi(Sum(x), x) }",
+			anchor:    "Multi(Sum(x), x)",
+			bound:     linearBound,
+			dimension: analysis.Dimension{Name: "x", Symbol: "n", Definition: "n = len(x)"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := decl(wrapperMulti, tc.caller)
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped {
+				t.Fatalf("invalid fixture: %v", report.TypeErrors)
+			}
+			call := onlyResultAt(t, report, src, tc.anchor, analysis.TargetExpression, "")
+			if got := describeBound(call); got != tc.bound {
+				t.Errorf("the call is %s, want %s\n  reason: %s", got, tc.bound, call.Reason)
+			}
+			if call.Time.Dimension != tc.dimension {
+				t.Errorf("the call states %+v, want %+v", call.Time.Dimension, tc.dimension)
+			}
+			if !containsEvidence(call.Time.Evidence, wrapperClause) ||
+				!containsEvidence(call.Time.Evidence, wrapperPartsClause) {
+				t.Errorf("the call evidence lacks the declaration or the parts clause: %v", call.Time.Evidence)
+			}
+			if !containsEvidence(call.Time.Evidence,
+				"so an empty "+tc.dimension.Name+" still pays that setup and the whole body walks nothing") {
+				t.Errorf("the call evidence does not keep the empty input: %v", call.Time.Evidence)
+			}
+			if carriesAForeignFact(call) {
+				t.Error("the composed call carries a storage measure, a count or an advice record")
+			}
+			if tc.statement != "" {
+				statement := wantResult(t, report, src, analysis.TargetStatement, tc.statement)
+				if got := describeBound(statement); got != tc.bound {
+					t.Errorf("the statement is %s, want %s\n  reason: %s", got, tc.bound, statement.Reason)
+				}
+			}
+			if tc.later != "" {
+				reread := wantResult(t, report, src, analysis.TargetStatement, tc.later)
+				if got := describeBound(reread); got != establishedBound {
+					t.Errorf("the later read of the result is %s, want %s\n  reason: %s", got, establishedBound,
+						reread.Reason)
+				}
+			}
+			if got := describeBound(declarationOf(t, report, "Use")); got != tc.bound {
+				t.Errorf("Use is %s, want %s\n  reason: %s", got, tc.bound,
+					declarationOf(t, report, "Use").Reason)
+			}
+		})
+	}
+}
+
+// TestWrapperCallTiesItsSizeToTheFormalPosition keeps the mapping off the shape of the
+// argument list.
+//
+// Reasoning: Both states its own size over its second parameter, so a call of it states
+// the caller's size over whichever actual stands in that position and over no other.
+// Exchanging the two actuals exchanges the stated size, which neither the first slice in
+// the list nor the first slice of the caller's own list can do, and neither caller slice
+// is rewritten, so the two reads differ in position alone.
+func TestWrapperCallTiesItsSizeToTheFormalPosition(t *testing.T) {
+	for _, tc := range []struct {
+		name, caller, anchor string
+		dimension            analysis.Dimension
+	}{
+		{"the sized position carries the caller's first parameter",
+			"func Use(x, y []int) int { return Both(y, x) }", "Both(y, x)",
+			analysis.Dimension{Name: "x", Symbol: "n", Definition: "n = len(x)"}},
+		{"and exchanging the actuals exchanges the size",
+			"func Use(x, y []int) int { return Both(x, y) }", "Both(x, y)",
+			analysis.Dimension{Name: "y", Symbol: "n", Definition: "n = len(y)"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := decl(wrapperMulti, tc.caller)
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped {
+				t.Fatalf("invalid fixture: %v", report.TypeErrors)
+			}
+			call := onlyResultAt(t, report, src, tc.anchor, analysis.TargetExpression, "")
+			if got := describeBound(call); got != linearBound {
+				t.Fatalf("the call is %s, want %s\n  reason: %s", got, linearBound, call.Reason)
+			}
+			if call.Time.Dimension != tc.dimension {
+				t.Errorf("the call states %+v, want %+v", call.Time.Dimension, tc.dimension)
+			}
+			if !containsEvidence(call.Time.Evidence, "the argument "+tc.dimension.Name+" denotes "+
+				tc.dimension.Name+", a plain []int parameter of the declaration that holds this call") {
+				t.Errorf("the call does not name the actual that carries the size: %v", call.Time.Evidence)
+			}
+			if got := describeBound(declarationOf(t, report, "Use")); got != linearBound {
+				t.Errorf("Use is %s, want %s\n  reason: %s", got, linearBound,
+					declarationOf(t, report, "Use").Reason)
+			}
+		})
+	}
+}
+
+// TestWrapperCallRefusesSeveralArgumentsItCannotAdd keeps the refusals beside the
+// multi-argument calls the rule composes.
+//
+// Reasoning: the call is one straight-line sum over its arguments, so an argument the
+// rules cannot cost refuses the whole, an argument that grows in a second input size is
+// a sum no bound here states, and an operation that may not run to completion states no
+// work every invocation pays for. The sized argument keeps the gate it always had: an
+// actual that is not the unchanged plain []int parameter the wrapper's size is stated
+// over states no bound, whichever position it stands in and whatever length it holds.
+func TestWrapperCallRefusesSeveralArgumentsItCannotAdd(t *testing.T) {
+	for _, tc := range []struct{ name, declarations, call, reason string }{
+		{"a second argument grows in another size",
+			"func Use(x, y []int) int { return Multi(Sum(y), x) }", "Multi(Sum(y), x)",
+			"more than one input size"},
+		{"an argument that may not run to completion",
+			"func Use(d int, x []int) int { return Multi(1/d, x) }", "Multi(1/d, x)",
+			"may not run to completion"},
+		{"an argument the rules cannot cost",
+			"func Use(p *int, x []int) int { return Multi(*p, x) }", "Multi(*p, x)",
+			"a pointer type is not a supported expression shape"},
+		{"an argument the callee never reads",
+			"var next func() int\nfunc Unused(k int, xs []int) int { return Sum(xs) }\n" +
+				"func Use(x []int) int { return Unused(next(), x) }", "Unused(next(), x)",
+			"call to next is not a supported operation"},
+		{"the sized argument is changed before the call",
+			"func Use(x []int) int { x = append(x, 1); return Multi(0, x) }", "Multi(0, x)",
+			wrapperScanRefusal},
+		{"the sized argument is a derived slice",
+			"func Use(x []int) int { return Multi(0, x[1:]) }", "Multi(0, x[1:])",
+			wrapperScanRefusal},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := decl(wrapperMulti, tc.declarations)
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped {
+				t.Fatalf("invalid fixture: %v", report.TypeErrors)
+			}
+			// The call itself has to refuse, so a caller the ordinary rules refuse
+			// for another reason cannot stand in for the argument the call reads.
+			wantUnknown(t, onlyResultAt(t, report, src, tc.call, analysis.TargetExpression, ""), tc.reason)
+			wantUnknown(t, declarationOf(t, report, "Use"), tc.reason)
+		})
+	}
+
+	// The same callee composes when the argument it never reads is a constant, so the
+	// refusals above are the arguments and not the declaration.
+	src := decl(wrapperMulti, "func Unused(k int, xs []int) int { return Sum(xs) }\n"+
+		"func Use(x []int) int { return Unused(0, x) }")
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("invalid fixture: %v", report.TypeErrors)
+	}
+	if got, want := describeBound(declarationOf(t, report, "Use")), linearBound; got != want {
+		t.Errorf("Use is %s, want %s\n  reason: %s", got, want, declarationOf(t, report, "Use").Reason)
+	}
+}
+
+// TestWrapperCallKeepsAConditionalArgumentBesideItsSize keeps a precondition an
+// argument carries from disappearing at a wrapper that also states a size.
+//
+// Reasoning: the call evaluates every argument, so an argument the rules can cost but
+// not bound unconditionally is composed like any other and rides up onto the call beside
+// the size the mapped actual states. The entry count of a map is a premise no directory
+// can settle, so the call stays conditional however clean the directory is, and it stays
+// a bound rather than a refusal because the premise is one the rules can state.
+func TestWrapperCallKeepsAConditionalArgumentBesideItsSize(t *testing.T) {
+	const src = wrapperMulti + `
+
+func Use(xs []int, counts map[string]int) int { return Multi(len(counts), xs) }
+`
+	report := directoryReport(t, directoryLoad(t, packageInput("multi.go", src)), "multi.go")
+	call := declarationOf(t, report, "Use")
+	if got := describeBound(call); got != "Θ(1 + n)/conditional" {
+		t.Fatalf("Use is %s, want Θ(1 + n)/conditional\n  reason: %s", got, call.Reason)
+	}
+	if call.Time.Dimension != (analysis.Dimension{Name: "xs", Symbol: "n", Definition: "n = len(xs)"}) {
+		t.Errorf("Use states %+v, want the length of xs", call.Time.Dimension)
+	}
+	if !slices.Contains(call.Time.Assumptions, directoryMapCount) {
+		t.Errorf("Use dropped the map premise: %v", call.Time.Assumptions)
+	}
+}
+
+// TestWrapperChainAcrossFilesWithSeveralArguments covers a multi-argument chain over two
+// files, in both physical orders, beside a callee the chain refuses.
+//
+// Reasoning: the chain is keyed by the checker's own object and each candidate keeps the
+// analyzer of the file that declares it, so a wrapper that states its size over its
+// second parameter composes the same bound whichever file declares it, and no
+// declaration earns or loses a bound by the order the checker reads the trees. A body
+// that dispatches through an interface names no declaration, so the call of it keeps the
+// refusal that follows from it however many arguments it carries.
+func TestWrapperChainAcrossFilesWithSeveralArguments(t *testing.T) {
+	t.Run("the chain composes in either order", func(t *testing.T) {
+		checkSelection(t, []validityWant{
+			{"Sum", linearBound, ""}, {"Multi", linearBound, ""}, {"Middle", linearBound, ""},
+			{"Use", linearBound, ""},
+		}, wrapperMulti,
+			"func Middle(ys []int, k int) int { return Multi(k, ys) }\n\n"+
+				"func Use(ys []int, k int) int { return Middle(ys, k) }")
+	})
+
+	t.Run("a callee that dispatches through an interface", func(t *testing.T) {
+		checkSelection(t, []validityWant{
+			{"Sum", linearBound, ""},
+			{"Via", boundUnknown, "call through Next is not resolved to a supported operation"},
+			{"Use", boundUnknown, "not a scalar leaf"},
+		}, wrapperMulti, "type counter interface{ Next() int }\n\n"+
+			"func Via(c counter, xs []int) int { return c.Next() }\n\n"+
+			"func Use(c counter, xs []int) int { return Via(c, xs) }")
+	})
 }
 
 // TestWrapperChainRefusesUnprovedCallees keeps the callees the chain does not settle.

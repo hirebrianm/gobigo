@@ -426,13 +426,16 @@ call but one to a scalar leaf, a plain scan helper, another proved wrapper or th
 predeclared `len`, keeps its storage to itself and reaches its own end. The chain
 settles each candidate lazily and at most once, by checker object, over the whole
 selection, and a call reads the bound that declaration already states instead of
-re-deriving it: the invocation, the evaluation of the arguments and the
-fixed-width result each add a constant, and a growing argument carries its own
-growth. The whole-declaration verdict is memoized per declaration, so the chain
-and the walk over the tree read one derivation of it either way round. A
-wrapper whose own work grows states the caller's own size, and only
-over an argument that denotes, by the checker's own object, an unchanged plain
-`[]int` parameter of the declaration that holds the call.
+re-deriving it: the invocation and the fixed-width result each add a
+constant, and a growing actual is charged at its own cost rather than as a
+constant. The whole-declaration verdict is memoized per declaration, so the
+chain and the walk over the tree read one derivation of it either way round.
+A wrapper whose own work grows states the caller's own size, and only
+over the actual that stands in the position of the parameter that size belongs
+to, when that actual denotes, by the checker's own object, an unchanged plain
+`[]int` parameter of the declaration that holds the call. Every other argument
+is charged once where the call evaluates it, and the call is the one
+straight-line sum those parts add up to.
 
 The chain adds no recognition engine and retires no path. The leaf, method,
 word-transform, table and forwarded-scan rules keep their own indexes, wording and
@@ -443,7 +446,8 @@ and a body that moves storage outside its declaration, returns before its last
 statement or may not reach its own end states no bound a caller may charge,
 however constant the declaration's own classification looks. The substitution of
 actual for formal dimensions is carried only where a wrapper's size is the length
-of one such parameter.
+of one such parameter, and then only through the actual that stands in that
+parameter's own position.
 
 ### Value relationships and materialization
 
