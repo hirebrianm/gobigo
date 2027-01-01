@@ -146,6 +146,10 @@ func TestSpaceProvesSliceClone(t *testing.T) {
 // Clone with a single edit, and every one of them states neither storage nor a time
 // bound: the time rule reads the very shape match the storage rule does, so a shape
 // the family refuses states nothing on the declaration.
+//
+// The last rows are the family's own near misses: a capacity the source does not prove
+// equal to the length, a length that is not the source's length at all, a variadic
+// parameter, and an element the family does not admit.
 func TestSpaceCloneRefusals(t *testing.T) {
 	tests := []struct{ name, src string }{
 		{"different length source", "var other []int\nfunc Clone(values []int) []int { out:=make([]int,len(other)); copy(out,values); return out }"},
@@ -161,6 +165,13 @@ func TestSpaceCloneRefusals(t *testing.T) {
 		{"no len", "func Clone(values []int) []int { out := make([]int, 10); copy(out, values); return out }"},
 		{"no copy", "func Clone(values []int) []int { out := make([]int, len(values)); return out }"},
 		{"ill-typed", "func Clone(values []int) []int { out := make([]int, len(values)); copy(out, values); return out + \"x\" }"},
+		{"capacity from cap", "func Clone(values []int) []int { out := make([]int, len(values), cap(values)); copy(out, values); return out }"},
+		{"longer capacity", "func Clone(values []int) []int { out := make([]int, len(values), 2*len(values)); copy(out, values); return out }"},
+		{"length plus one", "func Clone(values []int) []int { out := make([]int, len(values)+1); copy(out, values); return out }"},
+		{"doubled length", "func Clone(values []int) []int { out := make([]int, len(values)+len(values)); copy(out, values); return out }"},
+		{"variadic parameter", "func Clone(values ...int) []int { out := make([]int, len(values)); copy(out, values); return out }"},
+		{"named element", "type Word string\nfunc Clone(values []Word) []Word { out := make([]Word, len(values)); copy(out, values); return out }"},
+		{"unadmitted element", "func Clone(values []uint8) []uint8 { out := make([]uint8, len(values)); copy(out, values); return out }"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -175,6 +186,133 @@ func TestSpaceCloneRefusals(t *testing.T) {
 				if result.Kind == analysis.TargetFunction && result.Name == "Clone" && result.Time.Supported() {
 					t.Errorf("the refused shape states a time bound:\n%s", dumpResults(report))
 				}
+			}
+		})
+	}
+}
+
+// TestCloneFamilyStatesTheElementAndTheCapacity covers what the family proves beside
+// the canonical []int case: the same three conditional measures and the same
+// conditional Θ(1 + symbol) time over a plain []byte, a plain []string and a make that
+// spells the capacity out as the same length call, each worded in the unit the
+// destination's own element fixes.
+//
+// Reasoning: the element decides what one counted element holds, so the record counts
+// bytes, string descriptors or fixed-width elements and says which. A string element is
+// one descriptor, so the bytes behind it stay shared with the source and are counted
+// nowhere. A make with a third argument proves the capacity equals the length only when
+// that argument is the same length call, and only then does the record name a proved
+// capacity. Every case keeps the constant setup an empty or nil parameter still pays,
+// the two linear measures over the one size, no total, and the disclaimer that the
+// figures are logical and claim no physical byte.
+func TestCloneFamilyStatesTheElementAndTheCapacity(t *testing.T) {
+	tests := []struct {
+		name      string
+		decl      string
+		dimension analysis.Dimension
+		unit      string
+		capacity  bool
+	}{
+		{
+			name:      "bytes",
+			decl:      "func Clone(values []byte) []byte { out := make([]byte, len(values)); copy(out, values); return out }",
+			dimension: analysis.Dimension{Name: "values", Symbol: "n", Definition: "n = len(values)"},
+			unit:      "bytes",
+		},
+		{
+			name:      "string descriptors",
+			decl:      "func Clone(values []string) []string { out := make([]string, len(values)); copy(out, values); return out }",
+			dimension: analysis.Dimension{Name: "values", Symbol: "n", Definition: "n = len(values)"},
+			unit:      "string descriptors",
+		},
+		{
+			name:      "a proved capacity",
+			decl:      "func Clone(values []int) []int { out := make([]int, len(values), len(values)); copy(out, values); return out }",
+			dimension: analysis.Dimension{Name: "values", Symbol: "n", Definition: "n = len(values)"},
+			unit:      "elements", capacity: true,
+		},
+		{
+			name: "an empty parameter",
+			// The parameter owns the name n, so the size takes the next symbol the
+			// closed set offers and the definition names the same quantity.
+			decl:      "func Clone(n []byte) []byte { out := make([]byte, len(n)); copy(out, n); return out }",
+			dimension: analysis.Dimension{Name: "n", Symbol: "m", Definition: "m = len(n)"},
+			unit:      "bytes",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			report, _ := analyzeSource(t, "package demo\n\n"+tt.decl)
+			if report.IllTyped {
+				t.Fatalf("fixture is ill typed: %v", report.TypeErrors)
+			}
+			clone := declarationOf(t, report, "Clone")
+			if got, want := describeBound(clone), "Θ(1 + "+tt.dimension.Symbol+")/conditional"; got != want {
+				t.Errorf("Clone reports %s, want %s:\n  %s", got, want, clone.Reason)
+			}
+			space := clone.Space
+			if space == nil || !space.Supported() {
+				t.Fatalf("Clone states no supported record:\n%s", dumpResults(report))
+			}
+			if space.Additional.Growth != analysis.GrowthConstant ||
+				space.Additional.Certainty != analysis.CertaintyConditional {
+				t.Errorf("additional = %+v, want the conditional constant", space.Additional)
+			}
+			// The record states the allocation the returned result retains, so it is
+			// read beside the output measure and never dereferenced before it exists.
+			if space.CumulativeAllocation == nil {
+				t.Fatalf("the record states no cumulative allocation:\n%s", dumpResults(report))
+			}
+			for label, measure := range map[string]analysis.Bound{
+				"output":                space.Output,
+				"cumulative allocation": *space.CumulativeAllocation,
+			} {
+				if measure.Growth != analysis.GrowthLinearElements || measure.Expression != tt.dimension.Symbol ||
+					measure.Dimension != tt.dimension || measure.Certainty != analysis.CertaintyConditional {
+					t.Errorf("%s = %+v, want the conditional Θ(%s) over %+v", label, measure,
+						tt.dimension.Symbol, tt.dimension)
+				}
+				if !containsEvidence(measure.Evidence, "logical result "+tt.unit) &&
+					!containsEvidence(measure.Evidence, "logical backing "+tt.unit) {
+					t.Errorf("%s carries no evidence in the element's unit: %v", label, measure.Evidence)
+				}
+				wantCloneAssumptions(t, label, measure.Assumptions)
+			}
+			if space.CumulativeAllocation.Dimension != space.Output.Dimension {
+				t.Errorf("cumulative allocation states %+v, want the output's %+v",
+					space.CumulativeAllocation.Dimension, space.Output.Dimension)
+			}
+			if space.Total != nil {
+				t.Error("the family states a total, want none")
+			}
+			// The record names the element it counted, the two figures the shape proves
+			// and the three it does not claim, and it names the proved capacity only
+			// where the make proved one.
+			joined := strings.Join(space.Evidence, " ")
+			for _, want := range []string{
+				"the " + tt.dimension.Symbol + " logical result " + tt.unit + " allocated by make",
+				"the destination's length and capacity are both " + tt.dimension.Symbol,
+				"an empty or nil parameter copies nothing and still pays the constant frame",
+				"claiming no physical heap byte",
+			} {
+				if !strings.Contains(joined, want) {
+					t.Errorf("the record does not state %q:\n%s", want, joined)
+				}
+			}
+			if got, want := strings.Contains(joined, "no spare element sits behind the length"), tt.capacity; got != want {
+				t.Errorf("the record states a proved capacity = %v, want %v:\n%s", got, want, joined)
+			}
+			if got, want := strings.Contains(joined, "stay shared with the source"), tt.unit == "string descriptors"; got != want {
+				t.Errorf("the record states the shared bytes = %v, want %v:\n%s", got, want, joined)
+			}
+			// The time bound states the same shape in the same unit, and the two records
+			// agree on the one size and the one set of conditions.
+			if clone.Time.Dimension != space.Output.Dimension ||
+				!slices.Equal(clone.Time.Assumptions, space.Output.Assumptions) {
+				t.Errorf("the time bound and the record disagree:\n%s", dumpResults(report))
+			}
+			if !containsEvidence(clone.Time.Evidence, "destination of "+tt.dimension.Symbol+" "+tt.unit+", one copy") {
+				t.Errorf("the time bound does not name the element:\n%v", clone.Time.Evidence)
 			}
 		})
 	}

@@ -239,7 +239,9 @@ func (a *analyzer) scratchBufferSpace(declaration *ast.FuncDecl) (*Space, bool) 
 	// elements is the slice clone proof's own measure: one make over this size,
 	// counted once per invocation.
 	dimension := cloneDimension(values.Name())
-	allocation := cloneAllocationMeasure(dimension)
+	// The buffer is the plain int slice the shape bound proved, so its allocation is
+	// the clone measure's own, over this proof's size.
+	allocation := cloneAllocationMeasure(dimension, materialInt)
 	return &Space{
 		Additional:           scratchBufferWorking(dimension),
 		Output:               lifetimeOutputMeasure(),

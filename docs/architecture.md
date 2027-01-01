@@ -478,7 +478,12 @@ materialization tracked beside hidden operand work, integer boundaries and
 empty-input behavior. Additional peak, output and cumulative logical storage
 stay distinct measures with their lifetimes, and no claim states physical
 allocation. The existing transfer and clone proofs and their conditions stay,
-and shadowed built-ins remain conservative controls.
+and shadowed built-ins remain conservative controls. The clone proof now reads
+the plain-slice family through one recognition — `int`, `byte` and `string`
+elements in their own unit, plus a capacity the `make` proves equal to the
+length — and the same relationship reaches one direct field of one value as
+weaker evidence only, explaining the relation while claiming no bound and no
+measure.
 
 ### Consolidation and the M36 decision
 

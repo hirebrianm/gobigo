@@ -377,6 +377,17 @@ descriptor the return hands back. The model claims no promise about the Go run-t
 allocation behavior or an exact instruction count, and it states the inclusive Θ(1 + n), never a
 sum of the setup, the initialization and the copies into a second cost.
 
+The rule reads one family and not one spelling. The element must be the predeclared `int`, `byte` or
+`string`, spelled plainly in the parameter, the result and the `make` alike, and each element keeps its own unit in
+the evidence and the explanation: elements, bytes and string descriptors. A `make` may spell the capacity out as a
+third argument only when that argument is the same `len` call as the length, and the record then adds that no spare
+element sits behind the length; a capacity read from `cap`, or one the source does not prove equal to the length,
+states nothing. A `[]string` destination copies descriptors and leaves the bytes behind them shared with the source,
+so the record says so rather than counting them. `byte` is unsigned, so the family admits it; a `[]uint8` element
+is refused by its spelling rather than by its signedness. A variadic parameter, a named or absent result, an
+aliased or named element type, an element outside the three, parenthesized operands of the `copy`, and every
+other near miss of the family state no measure and no bound.
+
 A sibling file could shadow any of the three built-ins. The time bound and the space estimates
 assume the built-ins are available and the allocation succeeds. Total space remains unknown. The
 following excerpt comes from `gobigo analyze clone.go`.
@@ -709,3 +720,48 @@ not one rooted slice value, a source the rules cannot resolve, an indirect or pr
 the predeclared `copy` does not take, a generic declaration, a copy in a closure, an element type the operation
 would reject and any declaration the shared semantic premise refuses — a name the checker rejected beneath the
 operands included — keep the ordinary unknown and state none of this.
+
+## The materialization of one direct field
+
+Save this example as `compiledpath.go`.
+
+```go
+package demo
+
+type CompiledPath struct{ parts []string }
+
+// Parts returns a copy of the compiled path's own segments.
+func (c CompiledPath) Parts() []string {
+    out := make([]string, len(c.parts), len(c.parts))
+    copy(out, c.parts)
+    return out
+}
+```
+
+This is the clone relationship one level down: one `len` over a direct field of one value, one fresh destination of
+exactly that length, one `copy` of that field into the destination and the destination handed back. Over storage the
+declaration does not own the relationship is weaker evidence and stays an explanation. The count is a legitimate
+input size, but it is the length of one field of one value and no parameter dimension of this declaration names
+it, so `Parts` keeps its unknown and states no bound and no storage measure, while the copy keeps its own
+explanation where the operation stands.
+
+The declaration reason states the relation, the unit the field's own element fixes, the destination's length and
+capacity and why no whole bound follows:
+
+```text
+assuming make, len and copy resolve to the built-ins and the allocation succeeds, Parts builds one fresh
+destination of len(c.parts) string descriptors, copies exactly that many out of c.parts into it once and hands
+it back, so the destination's length and capacity are both len(c.parts) and nothing else is written, and the
+make spells that same len(c.parts) as the capacity too; the count is one field's length, which no parameter
+dimension of this declaration names, so Parts states no bound and no storage measure from it
+```
+
+The relation needs the whole checker root and the direct field path to match at the length, an ordinary single value
+parameter or value receiver with no other argument, the one unnamed plain slice result of the same element, and an
+element the operation would accept. The field's own slice type and element have to be the plain types the checker
+resolved, so an alias over either states nothing. A pointer parameter or pointer receiver, a promoted field, a
+second value, a generic declaration, a length taken over another path or altered by arithmetic, a capacity read from
+`cap` or proved longer, hidden work inside either operand, a selector call, a shadowed built-in, a type declared
+twice, a rejected element, an aliased destination type, a named or interface result, a mutated or reassigned
+destination, a copy into the destination itself, a second declaration of the method and a return of another value
+all keep the ordinary unknown and state none of this wording.
