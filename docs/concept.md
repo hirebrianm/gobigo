@@ -239,7 +239,8 @@ hashing assumptions the expected time requires. It leaves the implementation unc
 
 ## 7. Milestones
 
-**Completed through M35.1.** M30 repeated the usability review on the pinned projects
+**Completed through M35.2, with the owner review pending.** M30 repeated the
+usability review on the pinned projects
 and an independent sample. [M31](#m31--correctness-and-regression-review) audited
 proof correctness and regressions across the new rules and landed four fixes.
 [M32](#m32--analytical-effectiveness-baseline) measured the frozen revision-pair
@@ -258,18 +259,22 @@ remains the accepted engineering baseline. The owner has accepted the incrementa
 direction of M35.1 to M35.4 recorded below, which the [demonstrated
 findings](#demonstrated-findings-at-340db10) motivate, M35.1 has landed under it
 and the owner has accepted it. [M35.2](#m352--reusable-callable-summaries-and-cost-composition)
-is underway on its two independently accepted increments `0b87c86` and `c4baacf`;
-the milestone itself is not accepted and stays underway pending the broader
-composition and the owner review. The
+composed proved callables through assignments, local variables and bounded call
+chains, retired the specialized scan forwarding path on its equivalence
+evidence, and closed its independent engineering review at `2a33cbd`, accepted
+independently through that revision; the owner review is pending and the
+milestone carries no owner acceptance, integration, readiness or release claim.
+M35.3 is next. The
 [release decision](#release-decision) is separate. No candidate,
 date or version is assigned and the proposed benchmarks remain open.
 
 The table lists completed outcomes and planned work in order. The
 [historical records](#historical-milestone-records) hold the goals, measurements
 and corrections behind each M10 to M35.1 row, and the
-[planned milestones](#planned-milestones) detail M35.2 to M40. M35.2 is underway
-on two accepted increments, its pinned comparisons are recorded in its progress
-notes, and its remaining chains and owner review are still open. M35.3 and M35.4 follow, and
+[planned milestones](#planned-milestones) detail M35.2 to M40. M35.2's
+independent engineering review is closed at `2a33cbd`, with its pinned
+comparisons recorded in its record and the owner review pending. M35.3 and
+M35.4 follow, and
 M36 depends on the M35.4 readiness decision. M37 to M40 stay conditional on the
 mandatory reassessment after M36 and owner approval. Approving the direction
 starts no work automatically and authorizes no candidate or release.
@@ -317,7 +322,7 @@ starts no work automatically and authorizes no candidate or release.
 | M34 | [Values, storage and copying](#m34--values-storage-and-copying): a direct transfer of an existing value states an established Θ(1) with constant additional and output storage, and the canonical slice clone earns a conditional Θ(1 + n) from its storage proof. | [M34](#m34--values-storage-and-copying) |
 | M35 | [Branches and control flow](#m35--branches-and-control-flow): a guard that skips an `n`-element scan states the declaration's best Θ(1) and worst Θ(1 + n) cases, with no pinned change. | [M35](#m35--branches-and-control-flow) |
 | M35.1 | [Semantic validity and declaration identity](#m351--semantic-validity-and-declaration-identity): ambiguous duplicate method evidence is refused consistently in both physical file orders, from one shared statement of semantic validity, with no pinned change. Accepted by the owner. | [M35.1](#m351--semantic-validity-and-declaration-identity) |
-| M35.2 | [Reusable callable summaries and cost composition](#m352--reusable-callable-summaries-and-cost-composition): compose proved callables through assignments, local variables and bounded call chains. Underway on its two independently accepted increments `0b87c86` and `c4baacf`. | — |
+| M35.2 | [Reusable callable summaries and cost composition](#m352--reusable-callable-summaries-and-cost-composition): compose proved callables through assignments, local variables and bounded call chains, and retire the specialized scan forwarding path on its equivalence evidence. Engineering review closed at `2a33cbd`; owner review pending. | [M35.2](#m352--reusable-callable-summaries-and-cost-composition) |
 | M35.3 | [Value relationships and materialization](#m353--value-relationships-and-materialization): lengths, capacities, offsets, provenance, aliasing, copying and logical storage along rooted access paths. | — |
 | M35.4 | [Architectural consolidation and validation](#m354--architectural-consolidation-and-validation): evaluate every foundation on unseen combinations, subtract superseded machinery and decide M36 readiness for the owner. | — |
 | M36 | [Loops, searches and traversals](#m36--loops-searches-and-traversals), composing the M35 foundations after the M35.4 readiness decision, followed by a mandatory reassessment before M37 to M40. | — |
@@ -455,10 +460,10 @@ validity premise of every callee it reads. The scope is composition of existing
 callable facts plus any justified internal facts they need. No new public shape
 joins without a compatibility review.
 
-- [ ] Carry a callable's summary through ordinary expressions, assignments, local
+- [x] Carry a callable's summary through ordinary expressions, assignments, local
   variables and bounded call chains, so a proved result composes wherever the
   existing evidence reaches.
-- [ ] Preserve the actual and formal dimension correspondence, receiver, argument
+- [x] Preserve the actual and formal dimension correspondence, receiver, argument
   and result evaluation, effects, assumptions and the termination argument across
   every composition step, and propagate residual assumptions and the derivation
   to the existing consumers of the bound.
@@ -477,7 +482,7 @@ joins without a compatibility review.
 - [x] Refuse ambiguous or dynamic dispatch and cycles without a termination
   argument, while preserving proved recursion such as the halving rule and
   proved nested-loop bounds such as the equal-pair scan.
-- [ ] Retire a specialized forwarding path only after the composition is shown
+- [x] Retire a specialized forwarding path only after the composition is shown
   equivalent on its own fixtures and near misses, and name each responsibility
   the retired path carried.
 
@@ -655,9 +660,81 @@ non-test Go lines, plus 1,969 added and 166 removed Go test lines. The burden is
 substantial against the narrow pinned gain, and this record asserts no final
 signoff.
 
-Still open for this milestone: the remaining chains of the checklist and the
-broader composition they cover, the conditional retirement and its equivalence
-evidence, and the owner review.
+**Progress at the closing increments (`366527f` to `2a33cbd`).** Independently
+accepted through `2a33cbd`; the owner review is pending and no owner
+acceptance, integration, readiness or release claim follows. The composition now
+covers the remaining checklist chains. `366527f` composes conditional arguments
+consistently through free-function leaf and wrapper calls, so a direct
+`Leaf(Size(xs))` is established in a clean package, closing the partial coverage
+the second increment record named. `82450cd` maps a growing free wrapper's cost
+through the corresponding argument by formal position and checker identity, even
+through reordered chains, charges even unused actuals and retains the
+assumptions, and refuses mixed sizes. `740090b` withholds a growing bound across
+a table-indexed callee that may panic before the scan: four false over verdicts
+become inconclusive in a separate synthetic package in each file order, an
+independent over is retained, and safe table indices are conservatively blocked
+too. `d2e0e4a` shares the constant-callee argument composition with the scalar
+method leaves, the unsigned word transforms and the constant tables, and
+`2a33cbd` carries a scalar value method leaf and a capacity read through a free
+wrapper while keeping the map premise: `n.Id(Sum(x))` is locally linear through
+the wrapper and later reads stay constant, while a duplicate method and an
+indirect receiver are refused. A scan can write shared elements without
+altering its size. There are no arbitrary method chains and no new growth
+classes.
+
+The retirement landed in `7a5a62b`, which removed `forwardedScanCall` and the
+separate direct forward cost construction: the resolved non-self call reuses
+`scanHelperForward` with unchanged caller parameter, type, validity and pass
+count, and `classifyScanHelperCall` covers the direct binding. The shape and
+publication to declaration, return, call, the specialized seeded, repeated, sum
+and other math proofs are retained with their distinct evidence, so each
+responsibility the retired path carried names the proof that keeps it. Eighty
+eight byte-equal comparisons ran from `d2e0e4a` to `7a5a62b` — 11 controls,
+including repeated, mutation, alias, reslice, cycle, rejected helper, shadowed
+`len` and nested chain, each in 2 file orders across package check, explain and
+analyze plus isolated explain — beside the existing fixtures.
+
+**Measurements across the closing increments.** The measurement driver used the
+same environment, pin fingerprints, historical caveat and repeat protocol as
+the preceding record, over `c379e21..2a33cbd` against the immediate predecessor
+and `709282a..2a33cbd` against the accepted M35.1 revision. Per group
+(established/conditional/unknown; bounded statements; within/over/inconclusive
+verdicts): group 1 66/92/1,536, 2,428, 64/2/1,628; group 2 67/4/405, 987,
+67/0/409; group 3 118/37/1,190, 1,463, 118/0/1,227. Totals are 251 established,
+133 conditional and 3,131 unknown of 3,515 declarations, 4,878 bounded
+statements of 25,734 four-space statement headers, and 249 within, 2 over and
+3,264 inconclusive verdicts. The only movements are +1/+3/+0 unknown to
+established declarations and inconclusive to within verdicts
+(`noEdgeWhitespace`, `math/bits` `Reverse`, `ReverseBytes` and `Len`) and
++1/+7/+0 unknown to established statements, with no losses, the same 3 case-only
+results and 46 storage rows on 22 declarations. Against the audited M10 at
+`e004d9b`, per-group established gains are 6/14/4 and conditional gains 1/0/19,
+statement gains 725/146/408 (654 established and 625 conditional overall),
+within-budget gains 4/14/4 and over verdicts 2/0/0, with the same storage and
+case gains as the M35.1 comparison against M10 and no losses. The payoff is
+narrow.
+
+The 40 frozen pairs replay identical outputs and statuses from `c379e21` to
+`2a33cbd` across every command, twice per pair as the preceding replay
+describes, including the protected comparisons; the per-pair results refer to
+the preceding record. `compare` emits no explicit growth detection. All prior
+synthetic and pinned controls hold, the halving `Depth` and equal-pair
+`CountEqualPairs` proofs are preserved, and `make qa`, `make build` and
+`make test-cover` (94.2% overall, 94.5% for the analysis package) pass, with
+deterministic JSON and CLI exits, verdict precedence and byte-exact LF and CRLF
+refresh and removal verified. In the same separate group 3 timing procedure from
+`c379e21` to `2a33cbd`, `check` holds a 60 ms median with maximum RSS from
+40.12 to 39.72 MiB and 731,634 stdout bytes unchanged, and `explain` holds a
+90 ms median with maximum RSS from 36.47 to 40.11 MiB and stdout from 3,682,562
+to 3,683,223 bytes. No trend is claimed.
+
+**Burden and closure.** The net diff since `c379e21` adds 395 and removes 310
+non-test Go lines plus 1,173 added and 53 removed Go test lines; the full range
+since `709282a` adds 1,569 and removes 246 non-test Go lines plus 3,133 added
+and 210 removed Go test lines. Weigh this burden at M35.4. The independent
+engineering review is closed through `2a33cbd`; the owner review is pending, no
+owner acceptance, integration, readiness or release claim is made, and M35.3 is
+next.
 
 #### M35.3 — Value relationships and materialization
 
