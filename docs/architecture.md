@@ -483,7 +483,11 @@ the plain-slice family through one recognition — `int`, `byte` and `string`
 elements in their own unit, plus a capacity the `make` proves equal to the
 length — and the same relationship reaches one direct field of one value as
 weaker evidence only, explaining the relation while claiming no bound and no
-measure.
+measure. One further member of that family reads the destination one slot
+longer than its source, the single store at that index filling the last slot:
+it earns the inclusive Θ(1 + symbol) of those slots over the same size under
+one further condition, that the source length is less than `MaxInt` so adding
+one cannot overflow, and over a field it stays that same weaker explanation.
 
 ### Consolidation and the M36 decision
 

@@ -408,6 +408,62 @@ The [generated summary](../annotations/examples.md#76-slice-allocation-and-copyi
 conditional time bound, the input size, all three conditional measures and both assumptions. It
 omits total space.
 
+## One extra slot in a materialized slice
+
+Save this example as `grow.go`.
+
+```go
+package demo
+
+// Grow appends one piece to a fresh slice holding the whole input.
+func Grow(values []int, piece int) []int {
+    out := make([]int, len(values)+1)
+    copy(out, values)
+    out[len(values)] = piece
+    return out
+}
+```
+
+The clone family's shape with one slot more. The destination holds `n + 1` slots, `copy` fills the first `n` of
+them and the single store at the index `n` fills the last, so the destination is exactly full at a proved length
+and capacity of `n + 1`. The declaration earns the same inclusive Θ(1 + n) as the plain member, and so do its
+two growing measures: the record counts the `n + 1` slots the destination holds with the fixed setup beside them,
+because the pure element class Θ(n) the plain member states would understate an empty input, which still retains
+that one slot. The working measure stays the conditional Θ(1) and the record states no total.
+
+The member reads the same three element types the ordinary clone reads — plain `int`, `byte` and `string` — and
+admits a direct value receiver, so a method over a defined slice type is proved too. There the slice type the
+`make`, the result and the source share has to be one and the same type by
+the checker's own identity, with no alias over the slice, over its element or over the stored value, which is what
+a defined slice type is admitted by and what a result of another defined type is refused by; the ordinary clone
+still admits the plain spellings alone. The stored operand has to be one bare parameter of the declaration and of
+exactly the element type, so a conversion, a call, a selector, a package variable and an operand that panics on an
+empty input state nothing.
+
+One further condition joins the two shared ones: the source length is less than `MaxInt`, so adding one cannot
+overflow. The bound and every measure state it alike.
+
+A length that is not the source's length plus one, a capacity the `make` spells out, a store at another index or
+into another slice, a compound assignment, an extra statement, a shadowed built-in, a defined element type, an
+alias over the slice, the element or the stored value, an interface or a named result, a pointer receiver, a
+variadic parameter, a generic declaration and a method the source declares twice over state no measure and no
+bound.
+
+The following excerpt comes from `gobigo analyze grow.go`.
+
+```text
+grow.go
+  func Grow, line 4: Θ(1 + n) (conditional)
+    size: n = len(values), measured over one invocation of the declaration
+    conditional on:
+        make, len and copy resolve to the built-ins
+        allocation succeeds
+        the source length is less than MaxInt, so adding one cannot overflow
+    additional space: Θ(1) (conditional) per invocation
+    output space: Θ(1 + n) (conditional) per invocation
+    cumulative allocation: Θ(1 + n) (conditional) per invocation
+```
+
 ## Conditional storage for the frequency map
 
 Save this example as `pairs.go`.
@@ -756,12 +812,20 @@ make spells that same len(c.parts) as the capacity too; the count is one field's
 dimension of this declaration names, so Parts states no bound and no storage measure from it
 ```
 
+The extra-slot member states the same relation over the same field with the destination one slot longer and one
+store at the index `len(c.parts)`, and it stays this explanation for the same reason: the count is still one
+field's length and no parameter dimension of this declaration names it. Its premise names the third condition
+too, that the source length is less than `MaxInt` so adding one cannot overflow, and it is named as the condition
+the relation rests on rather than carried as the assumptions of a bound this declaration never states. Of the
+gates below it keeps every one except two: the length has to be exactly that length plus one, and the
+declaration's second value is the operand that one store writes.
+
 The relation needs the whole checker root and the direct field path to match at the length, an ordinary single value
 parameter or value receiver with no other argument, the one unnamed plain slice result of the same element, and an
 element the operation would accept. The field's own slice type and element have to be the plain types the checker
 resolved, so an alias over either states nothing. A pointer parameter or pointer receiver, a promoted field, a
-second value, a generic declaration, a length taken over another path or altered by arithmetic, a capacity read from
-`cap` or proved longer, hidden work inside either operand, a selector call, a shadowed built-in, a type declared
-twice, a rejected element, an aliased destination type, a named or interface result, a mutated or reassigned
-destination, a copy into the destination itself, a second declaration of the method and a return of another value
-all keep the ordinary unknown and state none of this wording.
+second value, a generic declaration, a length taken over another path or altered by arithmetic the one extra slot
+does not read, a capacity read from `cap` or proved longer, hidden work inside either operand, a selector call, a
+shadowed built-in, a type declared twice, a rejected element, an aliased destination type, a named or interface
+result, a mutated or reassigned destination, a copy into the destination itself, a second declaration of the
+method and a return of another value all keep the ordinary unknown and state none of this wording.

@@ -138,22 +138,36 @@ func StackTimeMatches(bound Bound, want Dimension) bool {
 	return growth != GrowthNone && recursionMeasure(bound, want, growth)
 }
 
-// cloneSupported checks the clone's constant working storage and matching
-// output and allocation bounds over the same input length.
+// cloneSupported checks the clone's constant working storage and its two growing
+// measures over the same input length.
+//
+// The plain member counts logical elements alone, so both growing measures are the
+// element class Θ(symbol). The extra-slot member proves the destination holds n+1
+// slots and charges the fixed setup beside them, so both are the inclusive class
+// Θ(1 + symbol) and the record states one further condition. Each premise list admits
+// only its own class, so a record that pairs the slot's conditions with the element
+// class, or the plain conditions with the inclusive one, fails both and states nothing.
 func (s Space) cloneSupported() bool {
 	if s.Total != nil {
 		return false
 	}
-	if !cloneConstant(s.Additional) {
+	return s.cloneRecordSupported(sliceAssumptions(), conditionalElements) ||
+		s.cloneRecordSupported(slotAssumptions(), provedScratchWorking)
+}
+
+// cloneRecordSupported validates one complete record against one premise list and the
+// one growth class that list admits: the constant working measure, the proved size and
+// the pair of growing measures over that same size, every one of them conditional on
+// exactly those conditions.
+func (s Space) cloneRecordSupported(premises []string, class func(Bound, Dimension, []string) bool) bool {
+	if !conditionalStorageConstant(s.Additional, premises) {
 		return false
 	}
 	dimension := s.Output.Dimension
-	if !provedSize(dimension) {
+	if !provedSize(dimension) || s.CumulativeAllocation == nil {
 		return false
 	}
-	shared := sliceAssumptions()
-	return conditionalElements(s.Output, dimension, shared) &&
-		conditionalElements(*s.CumulativeAllocation, dimension, shared)
+	return class(s.Output, dimension, premises) && class(*s.CumulativeAllocation, dimension, premises)
 }
 
 // scalarOrSumSupported admits the two records that carry no cumulative
@@ -186,13 +200,6 @@ func scalarStorage(measure Bound) bool {
 	}
 	return measure.Certainty == CertaintyEstablished && len(measure.Assumptions) == 0 &&
 		measure.Supported()
-}
-
-// cloneConstant reports whether one measure is the slice clone's constant working
-// storage: a tight Θ(1) with no input size, conditional on the two shared
-// assumptions, and carrying evidence of its own.
-func cloneConstant(measure Bound) bool {
-	return conditionalStorageConstant(measure, sliceAssumptions())
 }
 
 // conditionalStorageConstant reports whether one measure is the constant working
@@ -846,6 +853,29 @@ func sliceAssumptions() []string {
 	return []string{sliceBuiltinAssumption, sliceAllocationAssumption}
 }
 
+// slotOverflowAssumption is the one further condition the extra-slot member states:
+// the length it reads one slot beyond has to be a representable count, which no single
+// file can show for every input. It is the length that overflows, never the
+// allocation, and the member states it for its time and its storage alike.
+const slotOverflowAssumption = "the source length is less than MaxInt, so adding one cannot overflow"
+
+// slotAssumptions is the family's premise list where the make read one slot beyond
+// the source's own length: the two shared facts beside the representability of that
+// extra length.
+func slotAssumptions() []string {
+	return append(sliceAssumptions(), slotOverflowAssumption)
+}
+
+// clonePremises names the conditions one proved shape states, so the record and the
+// bound it earns agree on them. Every caller takes a fresh list, so no two records
+// share one and drift apart.
+func clonePremises(proved materialization) []string {
+	if !proved.slot {
+		return sliceAssumptions()
+	}
+	return slotAssumptions()
+}
+
 // copyIntoIntSlice reports whether one expression is a call to the predeclared
 // copy writing into destination from source, both matched by the checker's own
 // object and neither spelled with an ellipsis.
@@ -883,51 +913,132 @@ func (a *analyzer) copyIntoIntSlice(expr ast.Expr, destination, source *types.Va
 // The element is one of the three the materialization family admits, spelled
 // plainly in the parameter, the result and the make alike, and a make may spell
 // the capacity out as a third argument only when it is the same length call,
-// which is what proves the destination holds no spare element. The element comes
-// back beside the record so the time rule words its own bound in the same unit.
-func (a *analyzer) cloneSpace(declaration *ast.FuncDecl) (*Space, materialElement, bool) {
+// which is what proves the destination holds no spare element. The shape comes
+// back beside the record so the time rule words its own bound in the same unit
+// and states the same conditions. The extra-slot member beside it states its own
+// record, so this member refuses a destination one slot longer than its source.
+func (a *analyzer) cloneSpace(declaration *ast.FuncDecl) (*Space, materialization, bool) {
 	if declaration.Recv != nil || declaration.Type.TypeParams != nil {
-		return nil, materialElement{}, false
+		return nil, materialization{}, false
 	}
 	if a.declarationHasProblems(declaration) {
-		return nil, materialElement{}, false
+		return nil, materialization{}, false
 	}
 	params := declaration.Type.Params.List
 	if len(params) != 1 || len(params[0].Names) != 1 {
-		return nil, materialElement{}, false
+		return nil, materialization{}, false
 	}
 	element, ok := a.plainSliceOf(params[0].Type)
 	if !ok {
-		return nil, materialElement{}, false
+		return nil, materialization{}, false
 	}
 	// The parameter is the very object the signature declares, taken from the
 	// definition of the parameter's own name, and never a blank. It is the one
 	// object len and copy must both read.
 	parameter, ok := a.evidence.defs[params[0].Names[0]].(*types.Var)
 	if !ok || parameter == nil || parameter.Name() == "_" {
-		return nil, materialElement{}, false
+		return nil, materialization{}, false
 	}
 	if handed, ok := a.plainResult(declaration); !ok || !handed.is(element) {
-		return nil, materialElement{}, false
+		return nil, materialization{}, false
 	}
 	// The destination is the fresh definition make's result is bound to, filled
 	// from the parameter itself and handed back, so the proof can never mistake
 	// the input for the result or read another slice for either.
-	proved, ok := a.readMaterialization(declaration.Body, a.barePath)
-	if !ok || proved.destination == parameter || !proved.source.names(copyReference{root: parameter}) ||
-		!proved.element.is(element) {
-		return nil, materialElement{}, false
+	proved, ok := a.readMaterialization(declaration.Body, a.barePath, a.plainSliceOf)
+	if !ok || proved.slot || proved.destination == parameter ||
+		!proved.source.names(copyReference{root: parameter}) || !proved.element.is(element) {
+		return nil, materialization{}, false
 	}
-	dimension := cloneDimension(parameter.Name())
-	allocation := cloneAllocationMeasure(dimension, proved.element)
+	return cloneRecord(parameter.Name(), proved), proved, true
+}
+
+// slotSpace proves the storage of the family's extra-slot member, the one-slot-longer
+// shape the family's header spells. The copy fills the first n of the n+1 slots and the
+// store at index n fills the last, which leaves the destination exactly full, so both
+// growing measures state that count with the fixed setup beside them: the inclusive
+// Θ(1 + symbol) the reused buffer proof states, under the same conditional certainty
+// and one further condition the extra length adds.
+//
+// The slice type the make, the result and the source share has to be one and the same
+// type by the checker's own identity, with no alias over it, which is what admits a
+// defined slice type spelled the same way in all three places and refuses every shape
+// whose halves disagree.
+func (a *analyzer) slotSpace(declaration *ast.FuncDecl) (*Space, materialization, bool) {
+	root, value, ok := a.slotValues(declaration)
+	if !ok {
+		return nil, materialization{}, false
+	}
+	if _, valid := a.semanticValidity(declaration); !valid {
+		return nil, materialization{}, false
+	}
+	proved, ok := a.readMaterialization(declaration.Body, a.copyReference, a.materialElementOf)
+	if !ok || !proved.slot || !a.storedSlotValue(proved, value, proved.value) ||
+		!proved.source.names(copyReference{root: root}) || len(proved.source.fields) != 0 {
+		return nil, materialization{}, false
+	}
+	handed, ok := a.unnamedResult(declaration)
+	if !ok || !a.slotSliceShared(root, handed, proved) {
+		return nil, materialization{}, false
+	}
+	return cloneRecord(root.Name(), proved), proved, true
+}
+
+// slotSliceShared reports whether the source, the make and the result name one and the
+// same slice of one admitted element: the checker's own identity over all three, each
+// of them the type itself and no alias over the slice or over its element.
+func (a *analyzer) slotSliceShared(root *types.Var, result ast.Expr, proved materialization) bool {
+	declared := a.evidence.typeOf(result)
+	if declared == nil || !types.Identical(declared, proved.slice) || !types.Identical(root.Type(), proved.slice) {
+		return false
+	}
+	return slotSliceIsPlain(proved.slice) && slotSliceIsPlain(root.Type()) && slotSliceIsPlain(declared)
+}
+
+// slotSliceIsPlain reports whether one type is a slice of one admitted element with no
+// alias over the type itself or over its element, so the record never names the
+// destination in two spellings at once. The underlying type is read for the slice shape
+// alone; the identity of the three stays the checker's own.
+func slotSliceIsPlain(typ types.Type) bool {
+	if _, aliased := typ.(*types.Alias); aliased {
+		return false
+	}
+	slice, ok := underlyingOf(typ).(*types.Slice)
+	if !ok {
+		return false
+	}
+	_, aliased := slice.Elem().(*types.Alias)
+	return !aliased
+}
+
+// cloneRecord builds the storage record both members of the family state over one
+// proved shape: the conditional constant frame beyond the result, the two growing
+// measures over the one size the source's length takes, and the evidence naming what
+// the shape proves and what it does not claim.
+func cloneRecord(rootName string, proved materialization) *Space {
+	dimension := cloneDimension(rootName)
+	length := cloneLength(dimension, proved)
+	allocation := cloneGrowingMeasure(dimension, proved, clonePremises(proved),
+		"the "+length+" logical backing "+proved.element.unit+" make allocates once per invocation")
 	return &Space{
-		Additional:           cloneConstantMeasure(),
-		Output:               cloneOutputMeasure(dimension, proved.element),
+		Additional: cloneConstantMeasure(clonePremises(proved)),
+		Output: cloneGrowingMeasure(dimension, proved, clonePremises(proved),
+			"the "+length+" logical result "+proved.element.unit+" allocated by make"),
 		CumulativeAllocation: &allocation,
 		Total:                nil,
 		Scope:                SpaceScope,
 		Evidence:             cloneEvidence(dimension, proved),
-	}, element, true
+	}
+}
+
+// cloneLength names the count the record's two growing measures state: the source's
+// own length for the plain member, and that length plus one for the extra-slot member,
+// whose destination holds the one slot the store fills.
+func cloneLength(dimension Dimension, proved materialization) string {
+	if !proved.slot {
+		return dimension.Symbol
+	}
+	return dimension.Symbol + "+1"
 }
 
 // cloneEvidence names what the record rests on, one short clause per fact, in the
@@ -937,13 +1048,25 @@ func (a *analyzer) cloneSpace(declaration *ast.FuncDecl) (*Space, materialElemen
 // count alone, with no physical heap byte, no spare element and no promise about the
 // Go run-time. A string element copies descriptors and leaves the bytes behind them
 // shared with the source, so the record says so rather than counting them.
+//
+// The extra-slot member names the slot its one store fills instead of the length the
+// copy alone reaches, and states the length and the capacity as that length plus one.
 func cloneEvidence(dimension Dimension, proved materialization) []string {
+	length := dimension.Symbol
+	writes := "so the copy writes exactly that many " + proved.element.unit + " into it and nothing else"
+	empty := "an empty or nil parameter copies nothing and still pays the constant frame"
+	if proved.slot {
+		length += "+1"
+		writes = "so the copy writes " + dimension.Symbol + " of those " + proved.element.unit +
+			" and the one store at the index " + dimension.Symbol + " writes the last, and nothing else"
+		empty = "an empty or nil parameter copies nothing, so the one store writes the destination's only " +
+			"element and the record keeps that one slot, and the invocation still pays the constant frame"
+	}
 	facts := []string{
 		spaceAdditionalFact,
-		"the " + dimension.Symbol + " logical result " + proved.element.unit + " allocated by make",
+		"the " + length + " logical result " + proved.element.unit + " allocated by make",
 		"make allocates the result backing store, copy writes into it without allocating",
-		"the destination's length and capacity are both " + dimension.Symbol +
-			", so the copy writes exactly that many " + proved.element.unit + " into it and nothing else",
+		"the destination's length and capacity are both " + length + ", " + writes,
 		"the returned destination retains that one allocation, so the output and cumulative allocation " +
 			"measures name the same " + proved.element.unit + " and are never added together",
 	}
@@ -955,7 +1078,7 @@ func cloneEvidence(dimension Dimension, proved materialization) []string {
 		facts = append(facts, "a string element is one fixed-width descriptor, so the copy moves descriptors "+
 			"and the bytes behind them stay shared with the source instead of being counted")
 	}
-	return append(facts, "an empty or nil parameter copies nothing and still pays the constant frame, and the "+
+	return append(facts, empty+", and the "+
 		"record counts logical "+proved.element.unit+" only, claiming no physical heap byte, no spare capacity "+
 		"and no promise about the Go run-time")
 }
@@ -977,18 +1100,28 @@ func cloneEvidence(dimension Dimension, proved materialization) []string {
 // answers with the explanation alone and the declaration keeps the unknown its body
 // would have earned anyway.
 func (a *analyzer) composeClone(declaration *ast.FuncDecl) (classification, bool) {
-	space, element, ok := a.cloneSpace(declaration)
+	space, proved, ok := a.cloneSpace(declaration)
+	if !ok {
+		space, proved, ok = a.slotSpace(declaration)
+	}
 	if !ok {
 		if reason, ok := a.fieldMaterialization(declaration); ok {
 			return unknown(reason), true
 		}
 		return classification{}, false
 	}
+	element := proved.element
 	dimension := space.Output.Dimension
-	class := conditionalLinear(cloneTimeEvidence(dimension, element), sliceAssumptions(), dimension,
-		"the declaration allocates one fresh slice of "+dimension.Symbol+" "+element.unit+", copies every "+
-			"element once into it and returns the fresh slice, so each invocation takes Θ(1 + "+
-			dimension.Symbol+") under the logical per-element cost model")
+	reason := "the declaration allocates one fresh slice of " + dimension.Symbol + " " + element.unit +
+		", copies every element once into it and returns the fresh slice"
+	if proved.slot {
+		reason = "the declaration allocates one fresh slice of " + dimension.Symbol + "+1 " + element.unit +
+			", copies every element of the source once into it, stores one more element in the slot that " +
+			"remains and returns the fresh slice"
+	}
+	class := conditionalLinear(cloneTimeEvidence(dimension, element, proved), clonePremises(proved),
+		dimension, reason+", so each invocation takes Θ(1 + "+dimension.Symbol+
+			") under the logical per-element cost model")
 	class.space = space
 	return class, true
 }
@@ -1001,18 +1134,40 @@ func (a *analyzer) composeClone(declaration *ast.FuncDecl) (classification, bool
 // initialization and the copies into a second cost. The element fixes the
 // spelling of the destination and the unit the count is read in, so the same
 // shape states the same bound whatever it holds.
-func cloneTimeEvidence(dimension Dimension, element materialElement) []string {
+//
+// The extra-slot member names the destination as one slot longer than the source, the
+// copy as the n element copies it fills and the store as the one further write that
+// completes it, which is the same order of work and so the same bound. Its source may be
+// a receiver rather than a parameter, so it names the source and not the signature, and
+// it names the destination as a fresh slice rather than by the element's spelling, which
+// a defined slice type does not share.
+func cloneTimeEvidence(dimension Dimension, element materialElement, proved materialization) []string {
+	length := cloneLength(dimension, proved)
+	spelling := "[]" + element.name
+	source := "one copy of the parameter into that destination, and the return of the destination"
+	initialized := dimension.Symbol
+	copies := "the destination and the source have equal length " + dimension.Symbol +
+		", so copy performs exactly " + dimension.Symbol +
+		" fixed-cost element copies and no others, whatever the elements hold"
+	setup := "the three statements"
+	if proved.slot {
+		spelling = "slice"
+		source = "one copy of the source into that destination, one store that fills the slot that " +
+			"remains, and the return of the destination"
+		initialized = dimension.Symbol + "+1"
+		copies = "the destination holds one slot more than the source, so copy performs exactly " +
+			dimension.Symbol + " fixed-cost element copies and the store performs one more, whatever the elements hold"
+		setup = "the four statements"
+	}
 	return []string{
-		"the source is one make of a fresh []" + element.name + " destination of " + dimension.Symbol +
-			" " + element.unit + ", one copy of the parameter into that destination, and the return of the destination",
+		"the source is one make of a fresh " + spelling + " destination of " + length +
+			" " + element.unit + ", " + source,
 		"the logical per-element cost model charges the work below and claims no promise about the " +
 			"Go run-time, its allocation behavior or an exact instruction count",
-		"make initializes the fresh destination at most linearly in its length " + dimension.Symbol,
-		"the destination and the source have equal length " + dimension.Symbol +
-			", so copy performs exactly " + dimension.Symbol +
-			" fixed-cost element copies and no others, whatever the elements hold",
+		"make initializes the fresh destination at most linearly in its length " + initialized,
+		copies,
 		"the return hands back the destination's one fixed-width descriptor",
-		"an empty input copies no element but still pays the fixed setup of the three statements",
+		"an empty input copies no element but still pays the fixed setup of " + setup,
 	}
 }
 
@@ -1021,40 +1176,47 @@ func cloneDimension(parameterName string) Dimension {
 	return Dimension{Name: parameterName, Symbol: symbol, Definition: symbol + " = len(" + parameterName + ")"}
 }
 
-func cloneConstantMeasure() Bound {
+// The three measures the family's record states, each conditional on the premise
+// list clonePremises names for the shape it proved. Each caller passes a fresh list,
+// so no two measures share one.
+func cloneConstantMeasure(assumptions []string) Bound {
 	return Bound{
 		Kind:        Theta,
 		Expression:  "1",
 		Growth:      GrowthConstant,
 		Certainty:   CertaintyConditional,
 		Evidence:    []string{spaceAdditionalFact},
-		Assumptions: sliceAssumptions(),
+		Assumptions: assumptions,
 	}
 }
 
-func cloneOutputMeasure(dimension Dimension, element materialElement) Bound {
+// cloneGrowingMeasure states one of the record's two growing measures over the one
+// size the source's length takes. The plain member counts logical elements alone, so
+// its measure is the pure element class Θ(symbol); the extra-slot member counts the
+// destination's slots with the fixed setup beside them, so its measure is the
+// inclusive class Θ(1 + symbol). Each caller passes a fresh premise list, so no two
+// measures share one.
+func cloneGrowingMeasure(dimension Dimension, proved materialization, assumptions []string, evidence string) Bound {
+	growth, expression := GrowthLinearElements, dimension.Symbol
+	if proved.slot {
+		growth, expression = GrowthLinear, linearExpression(dimension.Symbol)
+	}
 	return Bound{
 		Kind:        Theta,
-		Expression:  dimension.Symbol,
-		Growth:      GrowthLinearElements,
+		Expression:  expression,
+		Growth:      growth,
 		Dimension:   dimension,
 		Certainty:   CertaintyConditional,
-		Evidence:    []string{"the " + dimension.Symbol + " logical result " + element.unit + " allocated by make"},
-		Assumptions: sliceAssumptions(),
+		Evidence:    []string{evidence},
+		Assumptions: assumptions,
 	}
 }
 
-func cloneAllocationMeasure(dimension Dimension, element materialElement) Bound {
-	return Bound{
-		Kind:       Theta,
-		Expression: dimension.Symbol,
-		Growth:     GrowthLinearElements,
-		Dimension:  dimension,
-		Certainty:  CertaintyConditional,
-		Evidence: []string{
-			"the " + dimension.Symbol + " logical backing " + element.unit + " make allocates once per invocation"},
-		Assumptions: sliceAssumptions(),
-	}
+// cloneAllocationMeasure states the reused buffer proof's allocation of one plain int
+// slice: the plain member's element class over that proof's own size.
+func cloneAllocationMeasure(dimension Dimension, element materialElement, assumptions []string) Bound {
+	return cloneGrowingMeasure(dimension, materialization{element: element}, assumptions,
+		"the "+dimension.Symbol+" logical backing "+element.unit+" make allocates once per invocation")
 }
 
 func (a *analyzer) builtinCall(call *ast.CallExpr, name string) bool {

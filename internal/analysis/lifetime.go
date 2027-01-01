@@ -241,7 +241,7 @@ func (a *analyzer) scratchBufferSpace(declaration *ast.FuncDecl) (*Space, bool) 
 	dimension := cloneDimension(values.Name())
 	// The buffer is the plain int slice the shape bound proved, so its allocation is
 	// the clone measure's own, over this proof's size.
-	allocation := cloneAllocationMeasure(dimension, materialInt)
+	allocation := cloneAllocationMeasure(dimension, materialInt, sliceAssumptions())
 	return &Space{
 		Additional:           scratchBufferWorking(dimension),
 		Output:               lifetimeOutputMeasure(),
@@ -316,18 +316,20 @@ func (s Space) scratchBufferSupported() bool {
 	}
 	// Working and allocation are checked against the one size, so a record whose
 	// two growing measures name different sizes is refused.
-	if !provedScratchWorking(s.Additional, dimension) {
+	if !provedScratchWorking(s.Additional, dimension, sliceAssumptions()) {
 		return false
 	}
 	return conditionalStorageConstant(s.Output, sliceAssumptions()) &&
 		conditionalElements(*s.CumulativeAllocation, dimension, sliceAssumptions())
 }
 
-// provedScratchWorking reports whether one measure is the reused buffer proof's
-// peak over the very size the record names: a tight Θ(1 + symbol) in the setup
-// class, in that size and no second one, conditional on exactly the shared
-// assumptions in their stated order, and carrying evidence of its own.
-func provedScratchWorking(measure Bound, want Dimension) bool {
+// provedScratchWorking reports whether one measure is a conditional proof's inclusive
+// bound over the very size the record names: a tight Θ(1 + symbol) in the setup class,
+// in that size and no second one, conditional on exactly the stated assumptions in
+// their stated order, and carrying evidence of its own. The reused buffer proof states
+// it over the shared assumptions and the materialization family's extra-slot member
+// over its own one further condition, so the caller names the list.
+func provedScratchWorking(measure Bound, want Dimension, assumptions []string) bool {
 	if measure.Kind != Theta || measure.Growth != GrowthLinear {
 		return false
 	}
@@ -337,7 +339,7 @@ func provedScratchWorking(measure Bound, want Dimension) bool {
 	if !noSize(measure.InnerDimension) {
 		return false
 	}
-	if measure.Certainty != CertaintyConditional || !slices.Equal(measure.Assumptions, sliceAssumptions()) {
+	if measure.Certainty != CertaintyConditional || !slices.Equal(measure.Assumptions, assumptions) {
 		return false
 	}
 	return hasEvidence(measure.Evidence) && measure.Supported()
