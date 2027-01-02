@@ -7,9 +7,9 @@ import (
 )
 
 // appendCloneFixture holds the append-clone family in all of its supported spellings
-// beside one declaration that states no storage of its own. The three direct forms
-// carry a conditional time bound and the same conditional storage record; the guarded
-// form carries the record alone, because no rule composes the guard's branches.
+// beside one declaration that states no storage of its own. All four carry a
+// conditional time bound and the same conditional storage record; the guarded form
+// splits that bound across the two paths its guard decides between.
 const appendCloneFixture = `package demo
 
 // Snapshot copies a byte slice into a fresh one.
@@ -37,8 +37,8 @@ func Twice(x int) int {
 `
 
 // appendCloneDeclarations are the four spellings the family proves, each with the
-// size line its own parameter's byte length produces and whether its time bound is
-// proved. The guarded spelling is the one whose time stays unknown.
+// size line its own parameter's byte length produces and the time bound it states.
+// The guarded spelling is the one whose guard splits that bound across two paths.
 var appendCloneDeclarations = []struct {
 	heading   string
 	function  string
@@ -65,7 +65,7 @@ var appendCloneDeclarations = []struct {
 	{
 		heading: "func Clone,", function: "Clone", parameter: "b",
 		size: "size: n = len(b) in bytes, measured over one invocation of the declaration",
-		time: "unknown", guarded: true,
+		time: "Θ(1 + n) (conditional)", guarded: true,
 	},
 }
 
@@ -161,6 +161,11 @@ func TestAnalyzeReportsAppendCloneSpace(t *testing.T) {
 // argument never reaches the copy and a string parameter can never be nil. The
 // guarded spelling adds the two facts only it has: that the guard leaves before
 // any byte is copied, and that a nil argument therefore writes none.
+//
+// The guarded entry also carries the time evidence beside its measures, and that
+// evidence keeps every claim on the branch that earns it: the guard's constant-time
+// exit, the copy the fall-through runs and the setup an empty non-nil argument
+// still pays.
 func TestExplainReportsAppendCloneSpaceEvidence(t *testing.T) {
 	workspace(t, map[string]string{"demo.go": appendCloneFixture})
 	stdout, stderr, code := execute(t, "explain", "demo.go")
@@ -189,6 +194,21 @@ func TestExplainReportsAppendCloneSpaceEvidence(t *testing.T) {
 			guard := strings.Contains(flat, "the guard returns the predeclared nil before the copy runs")
 			if guard != declaration.guarded {
 				t.Errorf("the entry states the guard = %v, want %v:\n%s", guard, declaration.guarded, entry)
+			}
+			if declaration.guarded {
+				for _, want := range []string{
+					"because:",
+					"leaves in constant time, evaluates neither the append nor the destination",
+					"on the executions whose guard falls through",
+					"empty non-nil argument still pays",
+					"the caller declares no loop",
+				} {
+					if !strings.Contains(flat, want) {
+						t.Errorf("the guarded entry does not carry the time evidence %q:\n%s", want, entry)
+					}
+				}
+			} else if strings.Contains(flat, "behind a guard that compares the parameter with the predeclared nil") {
+				t.Errorf("the direct entry states a branch the copy does not have:\n%s", entry)
 			}
 			if guarded := strings.Contains(flat,
 				"a nil argument writes none because the guard exits before the copy"); guarded != declaration.guarded {
@@ -252,11 +272,10 @@ func TestAnnotateCarriesAppendCloneStorageAtEveryDetail(t *testing.T) {
 			annotated := readFileString(t, path)
 			for _, declaration := range appendCloneDeclarations {
 				block := summaryBlock(t, annotated, "// gobigo| Function: "+declaration.function+"\n")
-				// The educational detail states the reason of a supported bound as a
-				// field of its own. The guarded declaration's time is unknown, so it
-				// carries no such field and the two summaries differ by exactly that.
+				// The educational detail states the reason behind every supported
+				// bound as a field of its own, and all four spellings are supported.
 				labels := want
-				if detail == "educational" && !declaration.guarded {
+				if detail == "educational" {
 					labels += ",Reason"
 				}
 				if got := fieldLabels(block); got != labels {
@@ -275,23 +294,26 @@ func TestAnnotateCarriesAppendCloneStorageAtEveryDetail(t *testing.T) {
 						t.Errorf("%s's summary lacks %q:\n%s", declaration.function, line, block)
 					}
 				}
-				if declaration.guarded {
-					if !strings.Contains(block, "// gobigo| Time: unknown (Clone is not a supported constant-time function:") {
-						t.Errorf("the guarded summary does not preserve its unknown-time reason:\n%s", block)
-					}
-				} else if !strings.Contains(block, "// gobigo| Time: Θ(1 + n) (conditional)") {
+				if !strings.Contains(block, "// gobigo| Time: Θ(1 + n) (conditional)") {
 					t.Errorf("%s's summary lacks its time bound:\n%s", declaration.function, block)
 				}
 				if strings.Contains(block, "Total space:") {
 					t.Errorf("%s's summary states Total space:\n%s", declaration.function, block)
 				}
 			}
+			// The guarded copy's closing return and its append call state a bound of
+			// their own, so every detail that annotates inside the body carries one
+			// more size and one more condition block than the two summary details.
+			carriers := 4
+			if detail != "summary" && detail != "blocks" {
+				carriers = 5
+			}
 			for _, tc := range []struct {
 				label string
 				want  int
 			}{
-				{"Input size:", 4}, {"Assumptions:", 4}, {"Cumulative allocation:", 4}, {"Total space:", 0},
-				{"Additional space:", 5}, {"Output space:", 5},
+				{"Input size:", carriers}, {"Assumptions:", carriers}, {"Cumulative allocation:", 4},
+				{"Total space:", 0}, {"Additional space:", 5}, {"Output space:", 5},
 			} {
 				if count := strings.Count(annotated, tc.label); count != tc.want {
 					t.Errorf("%q appears %d times in the file, want %d:\n%s", tc.label, count, tc.want, annotated)
@@ -321,9 +343,8 @@ func TestAnnotateCarriesAppendCloneStorageAtEveryDetail(t *testing.T) {
 }
 
 // TestCheckIsInconclusiveForAppendCloneStorage keeps the budget command out of the
-// storage fact. The direct forms are conditional and the guarded form is unknown, so
-// every declaration of the family is inconclusive and no storage label reaches the
-// report.
+// storage fact. Every spelling of the family is conditional, so each is inconclusive
+// against a constant budget and no storage label reaches the report.
 func TestCheckIsInconclusiveForAppendCloneStorage(t *testing.T) {
 	workspace(t, map[string]string{"demo.go": appendCloneFixture})
 	stdout, stderr, code := execute(t, "check", "--max-time=constant", "demo.go")

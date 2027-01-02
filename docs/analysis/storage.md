@@ -662,10 +662,12 @@ func Clone(b []byte) []byte {
 }
 ```
 
-The [append copy rule](functions.md#copying-bytes-from-a-slice-or-string-with-append) proves `Snapshot`'s time.
-`Clone`'s time stays unknown: its two branches are the ones GoBigO does not combine, because branch costs are
-combined only when the surrounding function or loop is one it recognizes. Its storage is proved by a second rule
-of the same shape, which states one size and one set of conditions for both.
+The [append copy rule](functions.md#copying-bytes-from-a-slice-or-string-with-append) proves both spellings'
+time. `Clone`'s bound is the same conditional `Θ(1 + n)`, and one invocation of it takes that bound in total as
+well, because its guard leaves exactly one of two paths and the paths are never added together: a nil argument
+leaves in constant time and evaluates neither the `append` nor the destination, and every other argument, an empty
+one included, pays the fixed setup and the copy of its bytes. Its storage is proved by a second rule of the same
+shape, which states one size and one set of conditions for both.
 
 Let `n = len(data)` in bytes, and `n = len(b)` for `Clone`. Both destination spellings start at zero length and
 zero capacity, so the `append` writes exactly the parameter's bytes and nothing else.
@@ -704,14 +706,8 @@ snapshot.go
     additional space: Θ(1) (conditional) per invocation
     output space: Θ(n) (conditional) per invocation
     cumulative allocation: Θ(n) (conditional) per invocation
-  func Clone, line 7: unknown
-    Clone is not a supported constant-time function: GoBigO combines branch costs only
-    when it recognizes the surrounding function or loop; no time bound is established
-    here for the built-in append as resolved in the checked source
+  func Clone, line 7: Θ(1 + n) (conditional)
     size: n = len(b) in bytes, measured over one invocation of the declaration
-    additional space: Θ(1) (conditional) per invocation
-    output space: Θ(n) (conditional) per invocation
-    cumulative allocation: Θ(n) (conditional) per invocation
     conditional on:
         append resolves to the built-in
         no unchecked source shadows the predeclared type byte
@@ -720,12 +716,17 @@ snapshot.go
         the append completes successfully and its result is representable, and the
         byte-copy cost model charges the allocation and copy work linear in the bytes
         copied, claiming no guarantee about Go allocation or run-time behavior
+    additional space: Θ(1) (conditional) per invocation
+    output space: Θ(n) (conditional) per invocation
+    cumulative allocation: Θ(n) (conditional) per invocation
 ```
 
 `explain` adds the evidence behind the three measures. It names the logical bytes both linear figures count from
 either side, states that an input holding no byte copies none, and repeats the disclaimer that no figure claims
 spare capacity, a physical byte, a number of allocations or a lifetime. For the guarded spelling it adds that
-the guard exits before the copy, so a nil argument writes none.
+the guard exits before the copy, so a nil argument writes none, and beside the measures it states the time
+evidence, which keeps every claim on the branch that earns it: the guard's constant-time exit, the copy the
+fall-through runs and the fixed setup an empty non-nil argument still pays.
 
 A preexisting destination, a literal that already holds elements, a parameter type the source does not spell as
 the plain `[]byte` or the predeclared `string`, a conversion of the parameter, extra work, a shadowed `append`,

@@ -79,32 +79,77 @@ type appendCloneShape struct {
 // parameter, extra work, a shadowed built-in and any declaration the checker
 // reported a problem in. It claims no exact capacity, no allocation count, no
 // space, no promise about whether either form's result is nil and nothing
-// about any modeled import. The guarded spelling states no time bound here: no
-// rule composes its branch, so its declaration stays unknown while the storage
-// rule of the same shape still proves what one invocation sets aside.
+// about any modeled import. The guarded spelling takes the same bound, and one
+// invocation of it takes that bound in total as well, because the guard leaves
+// exactly one of the two paths and the nil path is the one whose symbol is zero.
 func (a *analyzer) composeAppendClone(declaration *ast.FuncDecl) (classification, bool) {
 	shape, closing, call, ok := a.appendCloneFamily(declaration)
-	if !ok || shape.guarded {
+	if !ok {
 		return classification{}, false
 	}
-	nilForm, stringForm := shape.nilForm, shape.stringForm
-	dimension := shape.dimension
+	nilForm, stringForm := shape.nilForm || shape.guarded, shape.stringForm
+	dimension, symbol := shape.dimension, shape.dimension.Symbol
 	input := "byte slice parameter"
 	if stringForm {
 		input = "string parameter"
 	}
-	classify := func(reason string) classification {
-		return conditionalLinear(appendCloneEvidence(dimension, stringForm),
-			appendCloneAssumptions(nilForm, stringForm), dimension, reason)
+	// The guard decides which of the two paths one execution takes: a nil argument
+	// leaves in constant time and every other argument reaches the copy, so the
+	// guarded spelling names the branch each of its targets sits on. A string
+	// parameter can never equal the predeclared nil, so that spelling is ill typed
+	// and the guarded branch always copies a byte slice.
+	var facts func() []string
+	var declarationReason, closingReason, callReason string
+	if shape.guarded {
+		facts = func() []string { return appendCloneGuardedEvidence(dimension) }
+		declarationReason = "the declaration copies its whole byte slice parameter into one fresh slice behind a nil " +
+			"guard, and one invocation takes Θ(1 + " + symbol + ") under the byte-copy model: a nil argument leaves " +
+			"in constant time and every other argument pays the setup and the copy of " + symbol + " bytes"
+		closingReason = "the return hands back the fresh slice the append built on the executions whose argument is " +
+			"not nil, Θ(1 + " + symbol + ") under the byte-copy model"
+		callReason = "building the result copies all " + symbol + " input bytes into the fresh destination on the " +
+			"executions whose guard falls through, Θ(1 + " + symbol + ") under the byte-copy model"
+	} else {
+		facts = func() []string { return appendCloneEvidence(dimension, stringForm) }
+		declarationReason = "the declaration copies its whole " + input + " into one fresh slice and returns it, " +
+			"so each invocation takes Θ(1 + " + symbol + ") under the byte-copy model"
+		closingReason = "the return hands back the fresh slice the append built, Θ(1 + " + symbol +
+			") under the byte-copy model"
+		callReason = "building the result copies all " + symbol + " input bytes into the fresh destination, " +
+			"Θ(1 + " + symbol + ") under the byte-copy model"
 	}
-	class := classify("the declaration copies its whole " + input + " into one fresh slice and returns it, " +
-		"so each invocation takes Θ(1 + " + dimension.Symbol + ") under the byte-copy model")
+	// Each target gets its own evidence and assumption slices, so no consumer
+	// mutation of one reaches another.
+	classify := func(reason string) classification {
+		return conditionalLinear(facts(), appendCloneAssumptions(nilForm, stringForm), dimension, reason)
+	}
+	class := classify(declarationReason)
 	// The walk visits the return and the call after the declaration.
-	a.statements[closing] = classify("the return hands back the fresh slice the append built, Θ(1 + " +
-		dimension.Symbol + ") under the byte-copy model")
-	a.expressions[call] = classify("building the result copies all " + dimension.Symbol +
-		" input bytes into the fresh destination, Θ(1 + " + dimension.Symbol + ") under the byte-copy model")
+	a.statements[closing] = classify(closingReason)
+	a.expressions[call] = classify(callReason)
 	return class, true
+}
+
+// appendCloneGuardedEvidence names what the guarded bound rests on: the guarded
+// source, the constant-time exit a nil argument takes, the copy the fall-through
+// runs, the setup an empty non-nil argument still pays and the one charge the model
+// makes for that copy. It says nothing about any loop inside the built-in, and it
+// is built fresh per call, so the declaration, its return and the call never share
+// one.
+func appendCloneGuardedEvidence(dimension Dimension) []string {
+	symbol := dimension.Symbol
+	return []string{
+		"the source is one append that spreads the byte slice parameter itself into a fresh destination spelled " +
+			"[]byte(nil) or []byte{} behind a guard that compares the parameter with the predeclared nil",
+		"the guard exits with the predeclared nil, so an invocation whose argument is nil leaves in constant time, " +
+			"evaluates neither the append nor the destination and takes " + symbol + " to be zero",
+		"on the executions whose guard falls through the destination starts at zero length and zero capacity, so " +
+			"exactly those " + symbol + " bytes are the ones copied into the storage the append builds",
+		"the caller declares no loop, so an execution that reaches the copy pays it once, together with the fixed " +
+			"setup an empty non-nil argument still pays",
+		"the byte-copy model charges that copy linear in the bytes copied only when the append completes " +
+			"successfully",
+	}
 }
 
 // appendCloneFamily matches the whole of one declaration of the family and reports
@@ -290,8 +335,8 @@ func appendCloneEvidence(dimension Dimension, stringForm bool) []string {
 // Every measure is conditional on the preconditions the time rule states for the
 // same shape, and each carries a fresh copy of them, so the two records rest on
 // one set of conditions and a consumer states that set once. Time is proved apart
-// from storage, and the guarded spelling keeps its unknown time, so this record
-// states storage exactly where the time rule states none for it.
+// from storage: the guarded spelling states the same time bound, and this record
+// still states what one invocation sets aside.
 //
 // No measure names spare capacity, a physical heap byte, a number of allocations
 // or how long the result lives.

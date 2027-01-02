@@ -350,9 +350,15 @@ func F(data []byte) []byte {
 }
 
 // TestAppendCloneGuardedIsSupported keeps the two-statement spelling on the same
-// conditions as the direct one: the guard proves nothing about time, so the
-// declaration stays unknown, while the storage rule of the same shape still proves
-// what one invocation sets aside.
+// conditions as the direct one: the declaration reports the same conditional
+// Θ(1 + n) bound over its own parameter's byte length, and the storage rule of the
+// same shape still proves what one invocation sets aside.
+//
+// The guard decides which of two paths one invocation takes, so one invocation
+// takes the bound in total and each of the three targets names the branch it sits
+// on: the declaration states the constant-time nil exit beside the copy, and the
+// return and the append call state the copy only for the executions that reach it.
+// Nothing is claimed for the guard's own statements, which run no append.
 func TestAppendCloneGuardedIsSupported(t *testing.T) {
 	const src = `package demo
 
@@ -365,9 +371,80 @@ func Clone(data []byte) []byte {
 `
 	checkFixtureClean(t, src)
 	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("unexpected type errors: %v", report.TypeErrors)
+	}
+	if report.ModeledOperation {
+		t.Error("the report claims a modeled operation")
+	}
 	declaration := declarationOf(t, report, "Clone")
-	if got := describeBound(declaration); got != boundUnknown {
-		t.Errorf("Clone reports %s, want the guard to leave time unknown\n  reason: %s", got, declaration.Reason)
+	if got := describeBound(declaration); got != "Θ(1 + n)/conditional" {
+		t.Fatalf("Clone reports %s, want the conditional linear bound\n  reason: %s", got, declaration.Reason)
+	}
+	bound := declaration.Time
+	if bound.Growth != analysis.GrowthLinear {
+		t.Errorf("Clone growth = %v, want the linear class", bound.Growth)
+	}
+	if dimension := bound.Dimension; dimension != (analysis.Dimension{
+		Name: "data", Symbol: "n", Definition: "n = len(data) in bytes",
+	}) {
+		t.Errorf("Clone dimension = %+v, want the parameter's byte length", dimension)
+	}
+	// The guard reads the predeclared nil even though the destination is the empty
+	// literal, so the bound states that precondition too.
+	if shadow := strings.Join(bound.Assumptions, " | "); !strings.Contains(shadow, "predeclared nil") {
+		t.Errorf("the guarded bound does not carry the nil shadow:\n%s", shadow)
+	}
+	// The declaration is the one target that may state both paths, because one
+	// invocation takes exactly one of them, and its evidence is what carries the
+	// nil exit and the setup an empty non-nil argument still pays.
+	for _, phrase := range []string{"nil guard", "constant time", "every other argument", "one invocation takes"} {
+		if !strings.Contains(declaration.Reason, phrase) {
+			t.Errorf("the declaration reason does not state %q:\n%s", phrase, declaration.Reason)
+		}
+	}
+	text := strings.Join(declaration.Time.Evidence, " ")
+	for _, phrase := range []string{"leaves in constant time", "exactly those n bytes",
+		"empty non-nil argument still pays", "the caller declares no loop",
+		"only when the append completes successfully"} {
+		if !strings.Contains(text, phrase) {
+			t.Errorf("the declaration evidence does not state %q:\n%s", phrase, text)
+		}
+	}
+	// The return and the call sit on the fall-through alone, so neither may claim
+	// the guard's exit and both have to say which executions they describe.
+	for _, tc := range []struct{ anchor, phrase string }{
+		{"return append", "argument is not nil"},
+		{"append([]byte{}, data...)", "guard falls through"},
+	} {
+		result := resultAt(t, report, src, tc.anchor)
+		if got := describeBound(result); got != "Θ(1 + n)/conditional" {
+			t.Errorf("the target at %q reports %s, want the conditional linear bound\n  reason: %s",
+				tc.anchor, got, result.Reason)
+		}
+		if !strings.Contains(result.Reason, tc.phrase) {
+			t.Errorf("the target at %q does not state %q:\n%s", tc.anchor, tc.phrase, result.Reason)
+		}
+		// The copy is charged only on the executions that reach it, so neither may
+		// claim the guard's exit or an unconditional invocation cost.
+		for _, phrase := range []string{"constant time", "one invocation", "each invocation"} {
+			if strings.Contains(result.Reason, phrase) {
+				t.Errorf("the target at %q states %q, which its branch does not earn:\n%s",
+					tc.anchor, phrase, result.Reason)
+			}
+		}
+	}
+	// The guard's own statements run no append, so no result on them carries the
+	// family's precondition: the two statements of the guard keep their own unknown
+	// causes and state no copy.
+	for _, anchor := range []string{"if data == nil", "return nil"} {
+		result := resultAt(t, report, src, anchor)
+		if got := describeBound(result); got != boundUnknown {
+			t.Errorf("the guard's %q reports %s, want %s\n  reason: %s", anchor, got, boundUnknown, result.Reason)
+		}
+		if strings.Contains(strings.Join(result.Time.Assumptions, " | "), appendCloneBuiltIn) {
+			t.Errorf("the guard's %q carries the append proof:\n%s", anchor, dumpResults(report))
+		}
 	}
 	if declaration.Space == nil || !declaration.Space.Supported() {
 		t.Fatalf("Clone states no supported storage record:\n%s", dumpResults(report))

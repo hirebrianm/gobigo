@@ -266,9 +266,10 @@ func TestAppendCloneSpaceIsConditional(t *testing.T) {
 // names. A consumer therefore states the size and the conditions once for both
 // proofs, and the two can never drift apart on the page.
 //
-// The guarded spelling keeps its unknown time, so it has no bound to agree with
-// and states its conditions on its own; the scan at the end is what proves the
-// guard earns no time claim of its own.
+// The guarded spelling agrees all the same, over both destination forms and the
+// reversed comparison, and the scan at the end is what proves the guard's own
+// statements earn no time claim: exactly the three targets the time rule records
+// carry the family's precondition, and none of the statements of the guard does.
 func TestAppendCloneSpaceSharesTheTimeConditions(t *testing.T) {
 	for _, shape := range appendCloneShapes() {
 		t.Run(shape.name, func(t *testing.T) {
@@ -277,31 +278,32 @@ func TestAppendCloneSpaceSharesTheTimeConditions(t *testing.T) {
 			lists := [][]string{
 				space.Additional.Assumptions, space.Output.Assumptions, space.CumulativeAllocation.Assumptions,
 			}
-			if shape.guarded {
-				if got := describeBound(declaration); got != boundUnknown {
-					t.Errorf("the guarded declaration reports %s, want the guard to leave time unknown", got)
+			if !declaration.Time.Supported() {
+				t.Fatalf("the %s declaration states no time bound, so the agreement is not the one under test", shape.name)
+			}
+			if declaration.Time.Dimension != space.Output.Dimension {
+				t.Errorf("time dimension = %+v, want the record's %+v",
+					declaration.Time.Dimension, space.Output.Dimension)
+			}
+			for _, list := range lists {
+				if !slices.Equal(list, declaration.Time.Assumptions) {
+					t.Errorf("record assumptions = %q, want the time bound's %q",
+						list, declaration.Time.Assumptions)
 				}
-				// Nothing inside the guarded body earns the append's time claim, so
-				// the storage record stands alone and is the only proof on it.
+			}
+			if shape.guarded {
+				// The declaration, its closing return and the append call are the
+				// only targets the time rule records, so a fourth carrier would be
+				// a claim on the guard's own statements.
+				var claims int
 				for _, result := range report.Results {
 					if strings.Contains(strings.Join(result.Time.Assumptions, " | "), "append resolves to the built-in") {
-						t.Errorf("the %s %v result %q carries an append time claim:\n%s",
-							shape.name, result.Kind, result.Name, dumpResults(report))
+						claims++
 					}
 				}
-			} else {
-				if !declaration.Time.Supported() {
-					t.Fatalf("the direct declaration states no time bound, so the agreement is not the one under test")
-				}
-				if declaration.Time.Dimension != space.Output.Dimension {
-					t.Errorf("time dimension = %+v, want the record's %+v",
-						declaration.Time.Dimension, space.Output.Dimension)
-				}
-				for _, list := range lists {
-					if !slices.Equal(list, declaration.Time.Assumptions) {
-						t.Errorf("record assumptions = %q, want the time bound's %q",
-							list, declaration.Time.Assumptions)
-					}
+				if claims != 3 {
+					t.Errorf("the %s report states %d append time claims, want the three targets:\n%s",
+						shape.name, claims, dumpResults(report))
 				}
 			}
 			// Every measure carries its own copies, so a consumer editing one

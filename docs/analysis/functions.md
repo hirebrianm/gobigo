@@ -1802,25 +1802,40 @@ operand, Go's `append` copies all the bytes, including any invalid UTF-8,
 without decoding runes.
 
 GoBigO reports **conditional Θ(1 + n)** for the function, the return and the
-`append` call, where `n = len(data)` in bytes, or `n = len(s)` for the string
-parameter. The model assumes `append` resolves to the built-in, that no
-unchecked file shadows `byte`, that the append completes successfully with a
+`append` call, where `n = len(data)` in bytes, `n = len(s)` for the string
+parameter and `n = len(b)` for `Clone`. The model assumes `append` resolves to the
+built-in, that no unchecked file shadows `byte`, that the append completes
+successfully with a
 representable result, and that the byte-copy model charges the allocation and
 copy work linear in the bytes copied. The spelling also assumes no unchecked file
 shadows `nil` whenever the source reads the predeclared nil — the `[]byte(nil)`
 destination, and the guard, which reads it in its own condition — and the string
-parameter adds the assumption that no unchecked file shadows `string`. An empty
-string or a nil or empty slice still incurs the fixed setup cost. The time bound
-makes no claim about the result's capacity or nilness.
+parameter adds the assumption that no unchecked file shadows `string`. A direct
+form always reaches the copy, so an empty string or a nil or empty slice still
+incurs the fixed setup cost. The time bound makes no claim about the result's
+capacity or nilness.
 
 The guarded spelling `Clone` adds a `nil` guard ahead of the copy, which is the
-[bytes.Clone](https://pkg.go.dev/bytes#Clone) shape. No rule composes its
-branches, so its **time** stays unknown and carries the reason that names the
-unsupported `append` call. The three direct spellings above carry no such reason,
-because their time is proved. Its **storage** is proved all the same, because the
-guard returns the predeclared nil before any byte is copied and changes no
-measure: additional space `Θ(1)`, output space `Θ(n)` and cumulative allocation
-`Θ(n)`, all conditional on the same preconditions and stated over the same `n`.
+[bytes.Clone](https://pkg.go.dev/bytes#Clone) shape, where `n = len(b)` in bytes.
+Its **time** is the same conditional **Θ(1 + n)**, and one invocation of it takes
+that bound in total as well, because the guard leaves exactly one of the two paths
+and the paths are never added together:
+
+- A nil argument leaves through the guard, and that exit is the whole of its path.
+  It evaluates neither the `append` nor the destination, costs constant time and
+  leaves `n` at zero.
+- Every other argument, an empty one included, falls through, pays the fixed setup
+  and copies its `n` bytes.
+
+The declaration states both paths, because they are the two an invocation chooses
+between. The closing return and the `append` call are reached only by the executions
+that fall through, so each of those two targets states the bound for the executions
+it runs on. The guard's own `return nil` states nothing, because it runs no
+`append`. Its **storage** is proved all the same, because the guard returns the
+predeclared nil before any byte is copied and changes no measure: additional space
+`Θ(1)`, output space `Θ(n)` and cumulative allocation `Θ(n)`, all conditional on
+the same preconditions and stated over the same `n`.
+
 The [logical storage guide](storage.md#conditional-storage-for-the-append-clone)
 covers the three measures, what they count once and what they claim about none
 of the other quantities.
