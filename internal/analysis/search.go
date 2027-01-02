@@ -131,7 +131,7 @@ func (f SearchCases) Valid() bool {
 	}
 	if f.Strategy == SearchRuneRange || f.Strategy == SearchPalindrome ||
 		f.Strategy == SearchByteScan || f.Strategy == SearchByteRange ||
-		f.Strategy == SearchTrim {
+		f.Strategy == SearchByteSetRange || f.Strategy == SearchTrim {
 		if !validByteLengthDimension(f.Size) {
 			return false
 		}
@@ -142,7 +142,7 @@ func (f SearchCases) Valid() bool {
 	var expression string
 	switch f.Strategy {
 	case SearchScan, SearchRange, SearchRuneRange, SearchPalindrome, SearchByteScan, SearchByteRange,
-		SearchTrim, SearchGuardedScan:
+		SearchByteSetRange, SearchTrim, SearchGuardedScan:
 		growth, expression = GrowthLinear, linearExpression(f.Size.Symbol)
 	case SearchBisect:
 		growth, expression = GrowthLogarithmic, binarySearchWorstExpression(f.Size.Symbol)
@@ -152,7 +152,14 @@ func (f SearchCases) Valid() bool {
 	if !f.Worst.valid(searchWorst, growth, expression) || f.Best.Expression == f.Worst.Expression {
 		return false
 	}
-	if f.Strategy.readsDescriptorDirectly() {
+	if f.LengthRead && f.Strategy != SearchByteSetRange {
+		return false
+	}
+	// A byte set range reads the descriptor itself, so it joins the established
+	// family unless its exhaustion fallback reads the built-in len, which puts it
+	// with the conditional ones. The recorded read and the stated precondition
+	// therefore have to agree in both directions.
+	if f.Strategy.readsDescriptorDirectly() || (f.Strategy == SearchByteSetRange && !f.LengthRead) {
 		return f.Certainty == CertaintyEstablished && len(f.Assumptions) == 0
 	}
 	return f.Certainty == CertaintyConditional && len(f.Assumptions) == 1 &&
@@ -194,6 +201,12 @@ func (a *analyzer) searchCase(declaration *ast.FuncDecl) (classification, bool) 
 		class := searchClassification(fact, rangeSearchReason, rangeSearchCause)
 		class.space = fixedLocalSpace(rangeSearchSpaceFact)
 		return class, true
+	}
+	if fact, ok := a.byteSetRangeFacts(declaration); ok {
+		// The range reason, and not one of this rule's own: the pair is established
+		// for a literal fallback and conditional for a len one, and the reason is
+		// printed beside both.
+		return searchClassification(fact, rangeSearchReason, byteSetRangeCause), true
 	}
 	if fact, ok := a.stringSelectionFacts(declaration); ok {
 		return searchClassification(fact, stringSelectionReason, stringSelectionCause), true
@@ -308,39 +321,65 @@ type firstMatchShape struct {
 // second statement elsewhere, a break, an initializer, an else and any other
 // operator fall outside it.
 func firstMatchBody(loop *ast.ForStmt) (firstMatchShape, bool) {
-	if loop == nil || loop.Body == nil || len(loop.Body.List) < 1 || len(loop.Body.List) > 2 {
+	if loop == nil {
 		return firstMatchShape{}, false
 	}
-	list := loop.Body.List
-	guard, ok := list[0].(*ast.IfStmt)
-	if !ok || guard.Init != nil || guard.Else != nil || guard.Body == nil ||
-		len(guard.Body.List) != 1 {
+	guard, branch, match, ok := guardBody(loop.Body)
+	if !ok {
 		return firstMatchShape{}, false
 	}
 	condition, ok := guard.Cond.(*ast.BinaryExpr)
 	if !ok {
 		return firstMatchShape{}, false
 	}
-	shape := firstMatchShape{loop: loop, guard: guard, op: condition.Op}
-	if len(list) == 1 {
+	// The continue is what separates the two forms, and each admits exactly one
+	// operator: == with the match inside the if, != with the bare continue and the
+	// match after it.
+	want := token.NEQ
+	if branch == nil {
+		want = token.EQL
+	}
+	if condition.Op != want {
+		return firstMatchShape{}, false
+	}
+	return firstMatchShape{loop: loop, guard: guard, match: match, op: condition.Op, branch: branch}, true
+}
+
+// guardBody is the structural decision the two first-match forms and the byte set
+// range share: a loop body of one if with no initializer and no else, whose body is
+// either exactly one return of one result or exactly one bare unlabeled continue with
+// a return of one result immediately after it.
+//
+// It returns the guard, the bare continue when the body holds one and nil for the
+// equality form, and the return that follows the guard or sits inside it. It decides
+// that structure and nothing else: each caller keeps its own operator, operand and
+// object checks, which is what keeps the keyed, indexed and byte set scans exactly as
+// narrow as they were.
+func guardBody(body *ast.BlockStmt) (*ast.IfStmt, *ast.BranchStmt, *ast.ReturnStmt, bool) {
+	if body == nil || len(body.List) < 1 || len(body.List) > 2 {
+		return nil, nil, nil, false
+	}
+	guard, ok := body.List[0].(*ast.IfStmt)
+	if !ok || guard.Init != nil || guard.Else != nil || guard.Body == nil ||
+		len(guard.Body.List) != 1 {
+		return nil, nil, nil, false
+	}
+	if len(body.List) == 1 {
 		match, ok := guard.Body.List[0].(*ast.ReturnStmt)
-		if !ok || len(match.Results) != 1 || condition.Op != token.EQL {
-			return firstMatchShape{}, false
+		if !ok || len(match.Results) != 1 {
+			return nil, nil, nil, false
 		}
-		shape.match = match
-		return shape, true
+		return guard, nil, match, true
 	}
 	branch, ok := guard.Body.List[0].(*ast.BranchStmt)
 	if !ok || branch.Tok != token.CONTINUE || branch.Label != nil {
-		return firstMatchShape{}, false
+		return nil, nil, nil, false
 	}
-	match, ok := list[1].(*ast.ReturnStmt)
-	if !ok || len(match.Results) != 1 || condition.Op != token.NEQ {
-		return firstMatchShape{}, false
+	match, ok := body.List[1].(*ast.ReturnStmt)
+	if !ok || len(match.Results) != 1 {
+		return nil, nil, nil, false
 	}
-	shape.match = match
-	shape.branch = branch
-	return shape, true
+	return guard, branch, match, true
 }
 
 // indexFirstMatch builds the conditional statement counts of one proved indexed
@@ -584,48 +623,33 @@ func (a *analyzer) firstMatchOrSkip(body *ast.BlockStmt, want types.Object) (*as
 	return a.firstMatchShape(body, want, token.EQL, true)
 }
 
-// Both forms require a plain if with one statement and no initializer or else.
+// The structural decision is the shared guardBody one: a plain if with one
+// statement, no initializer and no else, whose body returns want or holds the bare
+// continue with the return of want after it.
 //
 // The one-statement body returns want when the condition tests op. The
 // two-statement body admits the skip form only when allowSkip is set: its
-// condition then tests the opposite of op, its body holds the bare continue,
-// and the return of want follows the if.
+// condition then tests the opposite of op.
 func (a *analyzer) firstMatchShape(body *ast.BlockStmt, want types.Object, op token.Token, allowSkip bool) (*ast.BinaryExpr, bool) {
-	if body == nil || len(body.List) < 1 || len(body.List) > 2 {
+	guard, branch, match, ok := guardBody(body)
+	if !ok || (branch != nil && !allowSkip) {
 		return nil, false
 	}
-	statement, ok := body.List[0].(*ast.IfStmt)
-	if !ok || statement.Init != nil || statement.Else != nil || statement.Body == nil ||
-		len(statement.Body.List) != 1 {
-		return nil, false
-	}
-	match := statement.Body.List[0]
-	if len(body.List) == 2 {
-		if !allowSkip || !isUnlabeledContinue(match) {
-			return nil, false
-		}
-		match = body.List[1]
+	if branch != nil {
 		if op == token.EQL {
 			op = token.NEQ
 		} else {
 			op = token.EQL
 		}
 	}
-	returnStatement, ok := match.(*ast.ReturnStmt)
-	if !ok || len(returnStatement.Results) != 1 || !a.objectIs(returnStatement.Results[0], want) {
+	if !a.objectIs(match.Results[0], want) {
 		return nil, false
 	}
-	condition, ok := statement.Cond.(*ast.BinaryExpr)
+	condition, ok := guard.Cond.(*ast.BinaryExpr)
 	if !ok || condition.Op != op {
 		return nil, false
 	}
 	return condition, true
-}
-
-// Restrict the proof to a continue that implicitly targets the current loop.
-func isUnlabeledContinue(statement ast.Stmt) bool {
-	branch, ok := statement.(*ast.BranchStmt)
-	return ok && branch.Tok == token.CONTINUE && branch.Label == nil
 }
 
 // Compare objects because a declaration can shadow true or false.

@@ -89,6 +89,81 @@ palindrome check and string selection state no such record.
 `gobigo check --max-time=constant find.go` exits 3. A budget requires one
 established bound for the whole declaration. Neither case alone covers every input.
 
+### Skipping a set of bytes
+
+One guard can skip a whole set of bytes and hand back the index of the first
+byte it does not skip. Save this as `delims.go` and run `gobigo explain delims.go`.
+
+```go
+package demo
+
+func TokenEnd(data []byte) int {
+    for i, c := range data {
+        if c == ' ' || c == '\n' || c == '\r' || c == '\t' {
+            continue
+        }
+        return i
+    }
+    return len(data)
+}
+```
+
+`TokenEnd([]byte(" hi"))` returns the index **1**. `TokenEnd([]byte("  "))`
+skips every byte and hands back the length, **2**. Let `n` count the bytes at
+entry. GoBigO states two cases.
+
+- **Best Θ(1).** The first byte is one the guard admits, which ends the scan
+  after one step at any positive length. An empty or nil slice takes no step
+  and still pays the setup and the closing return.
+- **Worst Θ(1 + n).** Every byte is skipped until the last one, which the guard
+  admits, or no byte is admitted and the closing return runs. One step visits
+  one byte.
+
+Neither case covers every input, so the declaration states no single bound and
+`gobigo check --max-time=constant delims.go` exits 3. Both witnesses are at
+every positive length: an arbitrarily long skipped prefix only adds steps to the
+worst case, and a byte the guard admits at the front ends the scan in one step.
+
+**The guard.** A term is `==` or `!=` between the loop's element and an integer
+or rune literal, on either side, that the checker resolves to a constant inside
+the byte range. `&&` and `||` combine terms under parentheses, but the element
+itself is read as a plain identifier, so a parenthesized operand such as
+`(c) == 0` is refused. Both sets of byte values must be nonempty: a guard that
+skips every byte leaves no front hit to state and one that admits every byte
+leaves no exhaustion, so each states a single family and falls outside this
+rule. Any other term — an ordering comparison, a call, a named constant, an
+indexed read, a conversion — refuses the shape even behind a short circuit,
+because both sides of `&&` or `||` are always decided. One proof covers every
+guard of this shape, whatever the delimiters, the operator spellings and the
+literal values.
+
+**Certainty.** The closing return reads the built-in `len` over the same
+parameter, so both cases are conditional on one named precondition: a
+declaration in another file could shadow the name, which the checked set does
+not always read. The same precondition survives `--package`, where it is
+restated as naming the checked files; nothing here settles it. A plain integer
+literal, negated or not, such as `return -1`, reads no input, so the same guard
+states both cases established with no precondition. Any other closing
+expression — an index, a call, a conversion, a variable — falls outside the
+rule.
+
+**The scan.** The range must walk one plainly spelled `[]byte` parameter, denoted
+by object rather than by spelling, with a fresh index and a fresh byte element
+that neither bears that parameter's name. Further parameters are ignored,
+including a blank one and an unused callback, because nothing the proof reads
+can reach them; a loop variable may bear the name of one of those unused
+formals, because the range declares it fresh. The hit must return the loop's own
+index. A store into the input, a rewrite before the scan, a labeled `continue`,
+an `else`, another statement between the loop and the closing return, a
+single-index range over `data[i]`, a range over a `string`, a named slice type,
+a named result, a method, a generic and a declaration the checker diagnosed each
+fall outside this rule.
+
+The record claims no comparison count. The guard short circuits, so one step
+performs a number of comparisons the byte decides, and every step is costed as
+constant work instead. The rule states no statement counts and no space record;
+the first-match range above states constant logical storage for its own scans.
+
 ### Selecting an existing string
 
 Save this as `choose.go` and run `gobigo analyze choose.go`.

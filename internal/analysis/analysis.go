@@ -501,6 +501,12 @@ const (
 	// SearchByteRange compares each byte of a []byte range with the key until the
 	// first match. The index gives the byte offset of that position.
 	SearchByteRange
+	// SearchByteSetRange ranges over a []byte and skips every byte one membership
+	// guard names, returning the index of the first byte the guard does not name.
+	// The guard is built from literals over the element alone, so its two reachable
+	// byte sets are what make the front hit and the exhaustion the two cases. The
+	// scan reads no key parameter and claims no comparison count.
+	SearchByteSetRange
 	// SearchTrim shrinks a string or a byte slice by one matching byte at one
 	// fixed end until the guard fails, then returns the shared descriptor.
 	SearchTrim
@@ -531,6 +537,12 @@ type SearchCases struct {
 	// Assumptions lists the preconditions both cases share. It is empty exactly when
 	// Certainty is CertaintyEstablished.
 	Assumptions []string
+	// LengthRead states that the worst path reads the predeclared len over the
+	// searched input, which is the only reason a byte set range is conditional
+	// while its own range reads the descriptor directly. No other strategy sets
+	// it, so the gate reads it to keep the one len precondition and the pair's
+	// certainty tied to the read that motivates them.
+	LengthRead bool
 }
 
 // SearchCase describes one extreme over all inputs of a given size.
