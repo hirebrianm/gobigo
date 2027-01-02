@@ -149,21 +149,27 @@ func TestStringSelectionCases(t *testing.T) {
 // TestStringSelectionGate forges the shared record gate against the pair one
 // selection states. Every corruption must fail Valid.
 func TestStringSelectionGate(t *testing.T) {
-	src := stringSelectionFixture()
+	checkSearchCasesGate(t, stringSelectionFixture())
+}
+
+// checkSearchCasesGate forges the shared record gate against the pair the
+// anchor declaration states. Every corruption must fail Valid.
+func checkSearchCasesGate(t *testing.T, src string) {
+	t.Helper()
 	report, _ := analyzeSource(t, src)
 	pair := resultAt(t, report, src, "func ").Cases()
 	if pair == nil {
 		t.Fatalf("missing cases:\n%s", dumpResults(report))
 	}
-	for name, change := range map[string]func(*analysis.SearchCases){
+	corruptions := map[string]func(*analysis.SearchCases){
 		"conditional": func(f *analysis.SearchCases) {
 			f.Certainty = analysis.CertaintyConditional
 			f.Assumptions = []string{scanLenPrecondition}
 		},
 		"assumption":       func(f *analysis.SearchCases) { f.Assumptions = []string{scanLenPrecondition} },
 		"strategy scan":    func(f *analysis.SearchCases) { f.Strategy = analysis.SearchScan },
-		"strategy byte":    func(f *analysis.SearchCases) { f.Strategy = analysis.SearchByteRange },
 		"strategy bisect":  func(f *analysis.SearchCases) { f.Strategy = analysis.SearchBisect },
+		"strategy byte":    func(f *analysis.SearchCases) { f.Strategy = analysis.SearchByteRange },
 		"unknown strategy": func(f *analysis.SearchCases) { f.Strategy = analysis.SearchStrategy(99) },
 		"worst":            func(f *analysis.SearchCases) { f.Worst.Growth = analysis.GrowthLogarithmic },
 		"best":             func(f *analysis.SearchCases) { f.Best.Expression = "1 + n" },
@@ -172,7 +178,8 @@ func TestStringSelectionGate(t *testing.T) {
 		"equal":            func(f *analysis.SearchCases) { f.Worst.Expression = f.Best.Expression },
 		"another scope":    func(f *analysis.SearchCases) { f.Scope = "per execution" },
 		"no evidence":      func(f *analysis.SearchCases) { f.Worst.Evidence = nil },
-	} {
+	}
+	for name, change := range corruptions {
 		forged := *pair
 		change(&forged)
 		if forged.Valid() {

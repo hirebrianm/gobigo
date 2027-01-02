@@ -10,8 +10,11 @@ const stringSelectionCause = "a string selection has separate best and worst cas
 
 const stringSelectionReason = "a first match can stop the selection early, so no single tight bound covers every input"
 
-// stringSelectionFacts recognizes the first-match selection of an existing
-// string from a []string or ...string parameter by object identity.
+// stringSelectionFacts is the one entry of the two first-match string rules,
+// sharing one traversal: the declaration restrictions, the single string-slice
+// parameter, the two-statement body and the range iterating the parameter. The
+// result shape picks the rule and keeps each rule's own policy, guard and
+// fallback apart.
 //
 //	func Choose(parts ...string) string {
 //	    for _, part := range parts {
@@ -22,29 +25,71 @@ const stringSelectionReason = "a first match can stop the selection early, so no
 //	    return ""
 //	}
 //
-// The guard compares the element with one fixed string literal, in either
-// operand order, and the body ends with one source-fixed string literal
-// fallback. Unequal byte lengths settle such a comparison at once and equal
-// lengths cost at most the literal's byte length, so its cost does not grow
-// with the input, and returning an existing element copies only its string
-// descriptor. The model covers one invocation inside the callee only; it makes
-// no claim for the variadic argument setup at the caller.
-func (a *analyzer) stringSelectionFacts(declaration *ast.FuncDecl) (SearchCases, bool) {
+// The selection hands back an existing string. Its guard compares the element
+// with one fixed string literal, in either operand order, and the body ends
+// with one source-fixed string literal fallback. Unequal byte lengths settle
+// such a comparison at once and equal lengths cost at most the literal's byte
+// length, so its cost does not grow with the input, and returning an existing
+// element copies only its string descriptor. The selection admits the variadic
+// spelling and requires the blank index.
+//
+// The index search hands back the position of the first fixed string, over a
+// plain []string with the named index the match returns; a blank name provides
+// no callable binding for its cases to attach to, which the trim rule refuses
+// the same way. The proof covers one invocation inside the callee for both
+// rules; the selection's variadic caller assembles its arguments outside it.
+func (a *analyzer) stringSelectionFacts(declaration *ast.FuncDecl) (classification, bool) {
 	if !a.searchDeclarationReady(declaration) {
-		return SearchCases{}, false
+		return classification{}, false
 	}
-	values, ok := a.stringSelectionParameter(declaration)
+	byIndex := a.resultIsPlainInt(declaration)
+	if !byIndex && !a.stringSelectionResult(declaration) {
+		return classification{}, false
+	}
+	if byIndex && declaration.Name.Name == "_" {
+		return classification{}, false
+	}
+	values, ok := a.stringSliceValues(declaration, !byIndex)
 	if !ok {
-		return SearchCases{}, false
+		return classification{}, false
 	}
 	body := declaration.Body.List
 	if len(body) != 2 {
-		return SearchCases{}, false
+		return classification{}, false
 	}
 	loop, ok := body[0].(*ast.RangeStmt)
 	if !ok || loop.Tok != token.DEFINE || a.objectOf(loop.X) != values {
-		return SearchCases{}, false
+		return classification{}, false
 	}
+	if byIndex {
+		fact, ok := a.fixedStringSearchMatch(loop, values, body)
+		if !ok {
+			return classification{}, false
+		}
+		class := searchClassification(fact, rangeSearchReason, rangeSearchCause)
+		class.space = fixedLocalSpace(fixedStringSearchSpaceFact)
+		return class, true
+	}
+	fact, ok := a.stringSelectionMatch(loop, values, body)
+	if !ok {
+		return classification{}, false
+	}
+	return searchClassification(fact, stringSelectionReason, stringSelectionCause), true
+}
+
+// stringSelectionResult requires the single unnamed predeclared string result
+// the selection hands back.
+func (a *analyzer) stringSelectionResult(declaration *ast.FuncDecl) bool {
+	results := declaration.Type.Results
+	return results != nil && len(results.List) == 1 && len(results.List[0].Names) == 0 &&
+		a.isPredeclared(results.List[0].Type, types.Typ[types.String])
+}
+
+// stringSelectionMatch checks the selection's own shape over the shared
+// traversal: the blank index, the fresh element distinct from the parameter,
+// the guard comparing the element with one fixed string literal in either
+// order and the source-fixed string literal fallback.
+func (a *analyzer) stringSelectionMatch(loop *ast.RangeStmt, values *types.Var, body []ast.Stmt) (SearchCases, bool) {
 	element, ok := a.stringSelectionVariables(loop)
 	if !ok || element.Name() == values.Name() {
 		return SearchCases{}, false
@@ -60,13 +105,21 @@ func (a *analyzer) stringSelectionFacts(declaration *ast.FuncDecl) (SearchCases,
 	return stringSelectionCases(values, symbol), true
 }
 
-// stringSelectionParameter reports the one parameter a string selection ranges
-// over. It requires exactly one named nonblank field spelled []string or
-// ...string over the predeclared string, resolving to the slice of the
-// predeclared string, and the single unnamed predeclared string result.
-func (a *analyzer) stringSelectionParameter(declaration *ast.FuncDecl) (*types.Var, bool) {
+// stringSliceValues reports the one parameter a string traversal ranges over:
+// exactly one named nonblank field spelled []string or, when allowVariadic is
+// set, ...string over the predeclared string, resolving to the slice of the
+// predeclared string. The caller checks the declaration's own result shape.
+func (a *analyzer) stringSliceValues(declaration *ast.FuncDecl, allowVariadic bool) (*types.Var, bool) {
 	fields := declaration.Type.Params.List
-	if len(fields) != 1 || !a.stringSliceType(fields[0].Type) {
+	if len(fields) != 1 {
+		return nil, false
+	}
+	if !allowVariadic {
+		if _, ok := fields[0].Type.(*ast.Ellipsis); ok {
+			return nil, false
+		}
+	}
+	if !a.stringSliceType(fields[0].Type) {
 		return nil, false
 	}
 	values, ok := a.searchParameter(fields[0])
@@ -75,11 +128,6 @@ func (a *analyzer) stringSelectionParameter(declaration *ast.FuncDecl) (*types.V
 	}
 	slice, ok := types.Unalias(values.Type()).(*types.Slice)
 	if !ok || types.Unalias(slice.Elem()) != types.Typ[types.String] {
-		return nil, false
-	}
-	results := declaration.Type.Results
-	if results == nil || len(results.List) != 1 || len(results.List[0].Names) != 0 ||
-		!a.isPredeclared(results.List[0].Type, types.Typ[types.String]) {
 		return nil, false
 	}
 	return values, true
@@ -97,14 +145,22 @@ func (a *analyzer) stringSliceType(expr ast.Expr) bool {
 	return ok && slice.Len == nil && a.isPredeclared(slice.Elt, types.Typ[types.String])
 }
 
-// stringSelectionVariables reports the fresh element of the range header. The
-// index is the blank identifier and the element a fresh nonblank variable the
-// range itself defines; the type of the ranged slice makes it a string.
+// stringSelectionVariables reports the fresh element of the selection's range
+// header. The index is the blank identifier and the element the shared fresh
+// element check reports; the type of the ranged slice makes it a string.
 func (a *analyzer) stringSelectionVariables(loop *ast.RangeStmt) (*types.Var, bool) {
 	blank, ok := loop.Key.(*ast.Ident)
-	if !ok || blank.Name != "_" || loop.Value == nil {
+	if !ok || blank.Name != "_" {
 		return nil, false
 	}
+	return a.stringSelectionElement(loop)
+}
+
+// stringSelectionElement reports the fresh element both string rules share:
+// the nonblank variable the range header names as its value, resolved through
+// the checker's definition, so an assignment to existing storage cannot pass
+// as fresh. A nil loop value fails the same type assertion.
+func (a *analyzer) stringSelectionElement(loop *ast.RangeStmt) (*types.Var, bool) {
 	ident, ok := loop.Value.(*ast.Ident)
 	if !ok || ident.Name == "_" {
 		return nil, false
@@ -188,4 +244,85 @@ func stringSelectionBestReason() string {
 
 func stringSelectionWorstReason() string {
 	return "a last-position match or an input with no match requires a full scan"
+}
+
+// fixedStringSearchMatch checks the index search's own shape over the shared
+// traversal: the named fresh index and element, the guard whose match returns
+// the index and whose other operand is one fixed string — a literal or a sound
+// named string constant — in either order, admitted by the comparison evidence
+// the scalar rules already state, and the -1 miss. The equality form returns
+// the loop's index; the skip form continues on a mismatch and returns the
+// index after the guard.
+func (a *analyzer) fixedStringSearchMatch(loop *ast.RangeStmt, values *types.Var, body []ast.Stmt) (SearchCases, bool) {
+	index, ok := a.freshIntegerLocal(loop.Key, types.Int)
+	if !ok || index.Name() == "_" {
+		return SearchCases{}, false
+	}
+	element, ok := a.stringSelectionElement(loop)
+	if !ok || element == index || element.Name() == index.Name() ||
+		index.Name() == values.Name() || element.Name() == values.Name() {
+		return SearchCases{}, false
+	}
+	condition, ok := a.firstMatchOrSkip(loop.Body, index)
+	if !ok {
+		return SearchCases{}, false
+	}
+	// One operand is the element by object identity and the other is the fixed
+	// string the scalar rules already bound: a literal or a sound named string
+	// constant, never two runtime strings.
+	other, ok := a.nonKeyOperand(condition, element)
+	if !ok {
+		return SearchCases{}, false
+	}
+	if _, ok := a.classifyStringComparison(condition); !ok {
+		return SearchCases{}, false
+	}
+	if !searchReturnsMissing(body[1]) {
+		return SearchCases{}, false
+	}
+	// The size symbol stays distinct from every name the source states, the
+	// fixed string's constant identifier included.
+	taken := []string{values.Name(), index.Name(), element.Name()}
+	if ident, ok := ast.Unparen(other).(*ast.Ident); ok {
+		taken = append(taken, ident.Name)
+	}
+	symbol := searchSymbolFor(taken...)
+	return fixedStringSearchCases(values, symbol), true
+}
+
+// fixedStringSearchCases writes the two cases of one proved fixed-string index
+// search in the source's own names. The size counts the strings at entry, and
+// the range reads the descriptor directly, so the cases are established.
+func fixedStringSearchCases(values *types.Var, symbol string) SearchCases {
+	return searchCasesPair(SearchRange, searchDimension(values, symbol),
+		SearchCase{Evidence: fixedStringSearchBestEvidence(), Reason: fixedStringSearchBestReason()},
+		SearchCase{Growth: GrowthLinear, Expression: linearExpression(symbol),
+			Evidence: fixedStringSearchWorstEvidence(symbol), Reason: stringSelectionWorstReason()})
+}
+
+// fixedStringSearchBestEvidence reuses the range search's first facts — the
+// one descriptor read and the attainable first match — and adds the two the
+// fixed text and the scalar return demand.
+func fixedStringSearchBestEvidence() []string {
+	return append(rangeSearchBestEvidence(),
+		"unequal byte lengths settle that comparison at once, and equal lengths compare at most the fixed text's bytes",
+		"returning the index hands back one scalar, never a string")
+}
+
+// fixedStringSearchWorstEvidence states the full-scan paths with the exact
+// inputs that reach them and what each path hands back.
+func fixedStringSearchWorstEvidence(symbol string) []string {
+	return []string{
+		"a nonempty slice needs 1 to " + symbol + " comparisons, each reading one string descriptor",
+		"unequal byte lengths settle each comparison at once, and equal lengths compare at most the fixed text's bytes",
+		"an early match stops the search sooner",
+		"for every positive size, put the only match last or use only nonmatching strings, " +
+			"so either input needs all " + symbol + " comparisons",
+		"a hit returns its in-range index and a miss returns -1",
+		"the initial descriptor read still takes constant time on an empty or nil slice",
+	}
+}
+
+func fixedStringSearchBestReason() string {
+	return "a match at the first element ends the search after one comparison, and an empty or nil slice performs no comparison at all"
 }

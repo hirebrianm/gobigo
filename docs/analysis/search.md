@@ -200,6 +200,64 @@ caller's work to assemble the arguments.
 `gobigo check --max-time=constant choose.go` exits 3. Neither case alone
 provides a tight bound for every input.
 
+### Finding a fixed string
+
+A search can hand back the index of the first string equal to fixed text.
+Save this as `find.go` and run `gobigo analyze find.go`.
+
+```go
+package demo
+
+const marker = "ok"
+
+func Find(words []string) int {
+    for i, word := range words {
+        if word == marker {
+            return i
+        }
+    }
+    return -1
+}
+```
+
+`Find([]string{"a", "ok", "b"})` returns **1**. Let `n` count the strings at
+entry. GoBigO establishes two cases.
+
+- **Best Θ(1).** The first element matches, or the slice is empty or nil.
+- **Worst Θ(1 + n).** Only the last element matches, or no element matches.
+
+The size `n = len(words)` counts the strings at entry. The `range` reads the
+slice descriptor directly, so a function named `len` cannot change this
+traversal.
+
+The guard compares the element with one fixed string, in either operand order.
+The fixed string may be a string literal or a named string constant the checker
+accepts; a constant the checker rejected does not fix its text. A length
+mismatch settles the comparison immediately. When lengths match, the comparison
+examines at most as many bytes as the fixed text holds, so its cost does not
+grow with the input. Two runtime strings could share an arbitrarily long
+prefix, so the same reasoning would fail.
+
+The equality form returns the index. The guard may also skip unwanted elements
+with a bare `continue` on `!=`, followed immediately after the `if` by
+`return i`. A miss returns `-1`. This rule covers a plain `[]string`
+parameter; the variadic `...string` spelling falls outside it. An
+initializer, an `else`,
+extra work, a mutation, a wrong operand, a shadowing range variable and a
+declaration the checker diagnosed fall outside it as well.
+
+This search also proves constant logical storage. `analyze`, `explain` and the
+annotation summary report Θ(1) additional space and Θ(1) output space per
+invocation, both established and unconditional. The scan keeps only a
+fixed-width index and one string descriptor live and never copies the payload
+behind a descriptor or duplicates the input backing storage, so a miss or an
+empty slice add nothing and an early return changes neither bound. The record claims no
+total, stack or allocation measure, and no statement inside the declaration
+carries one.
+
+`gobigo check --max-time=constant find.go` exits 3. Neither case alone provides
+a tight bound for every input.
+
 ### Scanning by index
 
 Indexing a string reads one byte, and the explicit loop calls `len` directly.

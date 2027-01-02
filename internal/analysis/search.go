@@ -201,6 +201,15 @@ func (c SearchCase) valid(caseName string, growth Growth, expression string) boo
 const rangeSearchSpaceFact = "the scan keeps only a fixed number of scalar values live and never duplicates " +
 	"the input backing storage, even with an early return or rune decoding"
 
+// fixedStringSearchSpaceFact is the clause a proved fixed-string index search
+// adds to the two storage facts every fixedLocalSpace record carries. The range
+// reads each element as a string descriptor and the match hands back one
+// integer, so the clause names the fixed-width index and the descriptor without
+// claiming anything about what copies the payload elsewhere, and claims no
+// identity for the source variables across iterations.
+const fixedStringSearchSpaceFact = "the scan keeps only a fixed-width index and one string descriptor live and " +
+	"never duplicates the input backing storage or copies the payload behind a descriptor, even with an early return"
+
 // Only a matching declaration can carry cases. Its single time stays unknown.
 func (a *analyzer) searchCase(declaration *ast.FuncDecl) (classification, bool) {
 	if fact, ok := a.searchFacts(declaration); ok {
@@ -220,8 +229,11 @@ func (a *analyzer) searchCase(declaration *ast.FuncDecl) (classification, bool) 
 		// printed beside both.
 		return searchClassification(fact, rangeSearchReason, byteSetRangeCause), true
 	}
-	if fact, ok := a.stringSelectionFacts(declaration); ok {
-		return searchClassification(fact, stringSelectionReason, stringSelectionCause), true
+	// One entry carries both first-match string rules: the selection handing
+	// back an existing string and the index search handing back a position,
+	// each with its own reason and the search's own storage clause.
+	if class, ok := a.stringSelectionFacts(declaration); ok {
+		return class, true
 	}
 	if fact, ok := a.palindromeSearchFacts(declaration); ok {
 		return searchClassification(fact, palindromeSearchReason,
