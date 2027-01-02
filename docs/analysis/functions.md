@@ -603,6 +603,15 @@ is a residual this rule leaves, not one it promotes; directory settlement promot
 a conditional constant only, so the bound stays conditional in a checked directory
 as well as in a file.
 
+The eager unary and comparison rules compose the same sum: `-sum(values)`,
+`^sum(values)`, `sum(values) == 0`, `!(sum(values) == 0)` and an ordering of the
+scan against a scalar each state **Θ(1 + n)**, the operator adding only its own
+fixed-width step, and a comparison of two scans over two parameters states the
+same **Θ(1 + n + m)** the arithmetic sum states, with two calls over one object
+charged once each into that one size. A short circuit is not eager: `&&` and
+`||` may skip their right operand, so the boolean rule keeps refusing a growing
+operand on either side and states no bound for the skipped growth.
+
 The bound carries the input sizes the growing parts add up to. Two operands that grow in two
 different parameters state the sum of the two lengths, so
 `func Two(a, b []int) int { return Leaf(sum(a)) + sum(b) }` takes **Θ(1 + n + m)** with

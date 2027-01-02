@@ -146,6 +146,46 @@ func TestStraightLineComposition(t *testing.T) {
 	return Sum(x) + Sum(x)
 }`,
 		},
+		{
+			// The eager unary and comparison rules compose a growing operand through
+			// the same shared straight-line sum the arithmetic rule reads, so the
+			// shapes below state the scan's own bound and nothing else.
+			name:   "a negation sits around the scan",
+			caller: "func Negated(x []int) int { return -Sum(x) }",
+		},
+		{
+			name:   "a plus sits around the scan",
+			caller: "func Posed(x []int) int { return +Sum(x) }",
+		},
+		{
+			name:   "a complement sits around the scan",
+			caller: "func Complemented(x []int) int { return ^Sum(x) }",
+		},
+		{
+			name: "the negation is stored and returned",
+			caller: `func StoredNegation(x []int) int {
+	v := -Sum(x)
+	return v
+}`,
+		},
+		{
+			name:   "the scan is compared with a constant",
+			caller: "func EqualZero(x []int) bool { return Sum(x) == 0 }",
+		},
+		{
+			name:   "the comparison is negated",
+			caller: "func NotZero(x []int) bool { return !(Sum(x) == 0) }",
+		},
+		{
+			name:   "the scan is ordered against a parameter",
+			caller: "func Ordered(x []int, k int) bool { return Sum(x) < k }",
+		},
+		{
+			// The healthy inner comparison the short-circuit refusals carry on
+			// their other side stays linear on its own.
+			name:   "the scan is ordered above zero",
+			caller: "func AboveZero(x []int) bool { return Sum(x) > 0 }",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := compositionSource(tc.caller)
@@ -838,6 +878,149 @@ func TestCompositionKeepsAConditionalPartConditionalOverTwoSizes(t *testing.T) {
 	}
 }
 
+// TestScalarWorkKeepsAConditionalPartConditional holds the residual premise over the
+// eager comparison: the conditional `len(x)` rides up onto the comparison's bound the
+// same way it does over the arithmetic sum, so the declaration stays conditional on
+// the shadowed-name premise rather than settling as established.
+func TestScalarWorkKeepsAConditionalPartConditional(t *testing.T) {
+	const caller = `func CondLen(x []int) bool { return Sum(x) == len(x) }
+`
+	src := compositionSource(caller)
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("invalid fixture: %v", report.TypeErrors)
+	}
+	declared := declarationOf(t, report, "CondLen")
+	if got := describeBound(declared); got != "Θ(1 + n)/conditional" {
+		t.Errorf("CondLen is %s, want Θ(1 + n)/conditional\n  reason: %s", got, declared.Reason)
+	}
+	if len(declared.Time.Assumptions) == 0 {
+		t.Error("CondLen carries no assumption, want the shadowed-name premise")
+	}
+	if declared.Time.Dimension != compositionSize {
+		t.Errorf("CondLen dimension = %+v, want %+v", declared.Time.Dimension, compositionSize)
+	}
+}
+
+// TestScalarWorkRefusals keeps the refused neighbours beside the admitted eager
+// unary and comparison work. Each shape breaks a premise the composition needs —
+// a third input size, a withdrawn length, a part that may not run to completion,
+// an unsupported call, the short circuit that may skip its right operand, or a type
+// the checker recovered for a declaration it rejected — and each stays at the
+// ordinary unknown.
+func TestScalarWorkRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		name, caller, reason string
+		// types holds declarations the fixture states beside the helpers, ahead of
+		// the caller, so the caller stays the one declaration compositionName reads.
+		types string
+		// broken marks a fixture whose source the checker rejects, which is the
+		// premise the case is about and not an invalid fixture.
+		broken bool
+	}{
+		{
+			name:   "a third size joins the comparison",
+			caller: "func Three(x, y, z []int) bool { return (Sum(x) + Sum(y)) == Sum(z) }",
+			reason: "more than one input size",
+		},
+		{
+			name: "a rewritten length withdraws the scan beside the comparison",
+			caller: `func Rewritten(x, y []int) bool {
+	x = y
+	return Sum(x) == 0
+}`,
+			reason: "the call to Sum is not a supported operation",
+		},
+		{
+			// The index may fall outside the storage it reads, so the rules cannot
+			// state that this invocation runs to completion, and a growing claim
+			// needs that premise.
+			name:   "a trap beside the growth refuses the completion",
+			caller: "func Trapped(x []int) bool { return Sum(x) == x[0] }",
+			reason: "the operation may not run to completion",
+		},
+		{
+			name:   "an unsupported call stays refused beside the comparison",
+			caller: "func Dyn(x []int, f func([]int) int) bool { return f(x) == 0 }",
+			reason: "call to f is not a supported operation",
+		},
+		{
+			// The comparison is eager, but the short circuit is not: `&&` may skip
+			// its right operand, so the boolean rule keeps refusing a growing
+			// operand and charges no skipped growth.
+			name:   "the short circuit keeps refusing the growing operand",
+			caller: "func Short(x []int) bool { return (Sum(x) == 0) && len(x) > 0 }",
+			reason: "does not carry a tight constant cost per evaluation",
+		},
+		{
+			// The growth may sit on the side `&&` skips instead. The same
+			// constant-per-evaluation check refuses it there: the independent flag
+			// may skip the right comparison at any size, so the skipped part is a
+			// real possibility rather than an artefact of an empty slice.
+			name:   "the short circuit refuses growth on the side it may skip",
+			caller: "func ShortRight(x []int, ok bool) bool { return ok && Sum(x) == 0 }",
+			reason: "does not carry a tight constant cost per evaluation",
+		},
+		{
+			// `||` skips its right operand the other way around, and the growing
+			// comparison there is refused the same way: the flag may skip it at any
+			// size rather than only beside an empty slice.
+			name:   "the short circuit under `||` refuses growth too",
+			caller: "func OrSkip(x []int, ok bool) bool { return ok || Sum(x) > 0 }",
+			reason: "does not carry a tight constant cost per evaluation",
+		},
+		{
+			// `!` is not defined on an integer, so the checker rejects the source
+			// and the early gate refuses the scan inside the rejected expression
+			// before any unary composition is reached. This control keeps that
+			// early gate beside the new unary work; it does not exercise the
+			// composition itself.
+			name:   "a unary operator the operand type invalidates",
+			caller: "func BadOp(x []int) bool { return !Sum(x) }",
+			reason: "the call to Sum is not a supported operation",
+			broken: true,
+		},
+		{
+			// The alias is declared twice over, so go/types still holds a usable
+			// int for it and the comparison itself stays well typed, and the read
+			// of the parameter resting on the rejected name refuses before any
+			// composition can credit the scan.
+			name:   "a comparison over a type the checker rejected",
+			caller: "func Bad(xs []int, b Broken) bool { return Sum(xs) == b }",
+			types:  "type Broken = int\n\ntype Broken = int",
+			reason: "b rests on a name the type checker rejected",
+			broken: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := compositionSource(tc.caller)
+			if tc.types != "" {
+				src = compositionSource(tc.types + "\n\n" + tc.caller)
+			}
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped != tc.broken {
+				t.Fatalf("invalid fixture: ill typed = %v, want %v: %v",
+					report.IllTyped, tc.broken, report.TypeErrors)
+			}
+			wantUnknown(t, declarationOf(t, report, compositionName(tc.caller)), tc.reason)
+		})
+	}
+}
+
+// TestScalarWorkSingleAliasComparison keeps the healthy half beside the duplicate
+// above: one sound `type Broken = int` alias states the same shape the duplicate
+// fixture does and the rules admit it, so the refusal is the rejected declaration
+// and not the alias, the parameter or the comparison.
+func TestScalarWorkSingleAliasComparison(t *testing.T) {
+	const caller = "func Aliased(x []int, b Broken) bool { return Sum(x) == b }"
+	src := compositionSource("type Broken = int\n\n" + caller)
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("invalid fixture: %v", report.TypeErrors)
+	}
+	wantComposition(t, "the declaration", declarationOf(t, report, "Aliased"))
+}
+
 // compositionSizeOf states one input size over a caller's own slice parameter, in the
 // symbol the composition assigns it.
 func compositionSizeOf(name, symbol string) analysis.Dimension {
@@ -953,6 +1136,21 @@ func TestStraightLineCompositionOverTwoIndependentSizes(t *testing.T) {
 	return x + x + y + 1
 }`,
 			sizes: [2]analysis.Dimension{size("a", "n"), size("b", "m")},
+		},
+		{
+			// The eager comparison composes the same sum: two distinct parameters are
+			// two independent lengths even where the two scans share backing storage,
+			// and each side is charged once where the comparison evaluates it.
+			name:   "two scans are compared over two parameters",
+			caller: "func Compared(a, b []int) bool { return Sum(a) == Sum(b) }",
+			sizes:  [2]analysis.Dimension{size("a", "n"), size("b", "m")},
+		},
+		{
+			// Two calls over one object are two executed evaluations of one length:
+			// the sum states that one size and no second term.
+			name:   "one scan is compared with itself",
+			caller: "func SelfCompared(a []int) bool { return Sum(a) == Sum(a) }",
+			sizes:  [2]analysis.Dimension{size("a", "n")},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -395,9 +395,10 @@ equivalence, per the [replacement process](development.md#retire-and-consolidate
 
 The first increment of that direction is one shared straight-line combination,
 not a summary per callable yet. It states the cost of an assignment, a short
-declaration, a `var` declaration, a return and one fixed-width arithmetic step
-from the costs of the parts it evaluates, and each of those five reads it instead
-of deciding on its own what a proved part contributes. Two call routes feed it
+declaration, a `var` declaration, a return, one fixed-width arithmetic step and
+the eager fixed-width scalar unary step and comparison from the costs of the
+parts it evaluates, and each of those reads it instead of deciding on its own
+what a proved part contributes. Two call routes feed it
 and neither duplicates it. A call of a [proven slice
 scan](analysis/functions.md#returning-the-result-of-a-slice-scan) helper reads
 the same [scan helper index](#package-type-evidence) the specialized forwarding

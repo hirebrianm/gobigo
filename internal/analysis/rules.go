@@ -864,9 +864,10 @@ func (a *analyzer) classifyBinary(binary *ast.BinaryExpr) classification {
 	left := a.classifyExpr(binary.X)
 	right := a.classifyExpr(binary.Y)
 	// Only the parts the rules did not prove are refused here. An operand whose
-	// own cost grows is still a proved part: the arithmetic rule below adds it up
-	// through the shared combination, while the boolean, comparison and unsupported
-	// operator rules keep refusing it through promote.
+	// own cost grows is still a proved part: the arithmetic and comparison rules
+	// below add it up through the shared combination, while the boolean rule
+	// refuses it through its constant-per-evaluation check and the unsupported
+	// operator branch stays unknown.
 	if cause := unsupportedParts(left, right); cause != "" {
 		return unsupported("binary operation is not a supported constant-time operation", cause)
 	}
@@ -965,6 +966,12 @@ func (a *analyzer) classifyBoolean(binary *ast.BinaryExpr, left, right classific
 // Comparing integers, floats, booleans, or runes compares fixed-width values.
 // Comparing strings, interfaces, or anything else is not: string comparison can
 // scan the operands, and an interface comparison may dispatch dynamically.
+//
+// An operand whose own cost grows composes through the shared straight-line sum,
+// the same way arithmetic does: the comparison is one fixed amount of work over
+// its two operands, so each operand is charged once where it runs and the two
+// lengths add to one bound. The operation is eager, so no operand is ever
+// skipped; a short circuit stays the boolean rule's refusal.
 func (a *analyzer) classifyComparison(binary *ast.BinaryExpr, left, right classification) classification {
 	resultType := a.evidence.typeOf(binary)
 	basic, ok := resultType.(*types.Basic)
@@ -977,9 +984,15 @@ func (a *analyzer) classifyComparison(binary *ast.BinaryExpr, left, right classi
 				describe(operand)))
 		}
 	}
-	return promote(
-		[]string{"comparison of two resolved fixed-width scalars"},
+	// The shared combination already promotes with the same evidence and reason
+	// when no part grows, so the constant path stays one call.
+	return a.composeStraightLine(
+		binary,
+		"comparison",
 		"comparison of fixed-width scalar values",
+		[]string{"comparison of two resolved fixed-width scalars"},
+		"the comparison performs one fixed-width comparison step over its two operands and evaluates each of "+
+			"them once, so the operands carry the whole of its cost",
 		left, right,
 	)
 }
@@ -1020,6 +1033,13 @@ func (a *analyzer) classifyArithmetic(binary *ast.BinaryExpr, left, right classi
 // and receiving from a channel are excluded by that test: an address is a pointer,
 // and a receive waits for a peer. Neither produces a fixed-width scalar value the
 // rules account for.
+//
+// An operand whose own cost grows composes through the shared straight-line sum,
+// the same way arithmetic does: the unary step is one fixed amount of work over
+// its operand, so the operand carries the whole of the cost. Where the operand
+// grows, the operator's own validity is checked against the operand's type
+// before the composition, because the checker can recover a usable type for a
+// declaration it rejected.
 func (a *analyzer) classifyUnary(unary *ast.UnaryExpr) classification {
 	if unary.Op == token.ARROW {
 		return unknown("a channel receive is not a supported operand; waiting for a peer is not a " +
@@ -1032,11 +1052,45 @@ func (a *analyzer) classifyUnary(unary *ast.UnaryExpr) classification {
 	if operand.failed() {
 		return unsupported(fmt.Sprintf("unary operator %s cannot be classified", unary.Op), operand.cause)
 	}
-	return promote(
-		[]string{"unary operator applied to a resolved fixed-width scalar"},
+	if operand.growing() && !a.unaryOperandValid(unary.Op, unary.X) {
+		return unknown(fmt.Sprintf("unary operator %s is not a supported fixed-width scalar operation on %s",
+			unary.Op, describe(unary.X)))
+	}
+	// The shared combination already promotes with the same evidence and reason
+	// when no part grows, so the constant path stays one call.
+	return a.composeStraightLine(
+		unary,
+		"unary operation",
 		"fixed-width scalar unary operation",
+		[]string{"unary operator applied to a resolved fixed-width scalar"},
+		"the operation performs one fixed-width unary step over its operand and evaluates it once, so the "+
+			"operand carries the whole of its cost",
 		operand,
 	)
+}
+
+// unaryOperandValid reports whether the operand's recovered type is one the
+// operator computes over: `+` and `-` over numeric, `^` over integer and `!`
+// over boolean, each written with a name the checker accepted.
+//
+// A growing operand arrives proved, but the operator's own validity rests on the
+// type alone, and go/types keeps a usable type for a declaration the checker
+// rejected, so the sound name is read here too. The integer and boolean classes
+// read the rules' own predicates; the numeric class has no predicate of its own.
+func (a *analyzer) unaryOperandValid(op token.Token, expr ast.Expr) bool {
+	typ := a.evidence.typeOf(expr)
+	if typ == nil || a.typeRestsOnBrokenName(typ) {
+		return false
+	}
+	switch op {
+	case token.XOR:
+		return isInteger(typ)
+	case token.NOT:
+		return isBooleanType(typ)
+	default:
+		basic, ok := underlyingOf(typ).(*types.Basic)
+		return ok && basic.Info()&types.IsNumeric != 0
+	}
 }
 
 // isScalarUnary reports whether an operator computes a value from a scalar.
