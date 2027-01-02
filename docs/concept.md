@@ -320,7 +320,7 @@ engineering review at `5984938`. The reassessment below covers the implementatio
 at `5984938`. The owner review is pending and the milestone carries no
 acceptance, integration, readiness or release claim.
 [M39.1](#m391--reusing-the-verified-guarded-copy) to
-[M39.8](#m398--composing-a-fixed-width-scalar-conversion-over-proved-scan-work)
+[M39.9](#m399--checked-scalar-conversions-in-wrapper-bodies)
 are its sub-milestones, and the table below carries the current state of each.
 None of the sub-milestones carries owner acceptance, integration, readiness or
 release claim.
@@ -416,7 +416,8 @@ or release.
 | M39.5 | [Internal comparator string support](#m395--internal-comparator-string-support): an internal-only trial admitting one plain predeclared string at position 0 with a constant or established linear bound in its validated byte length, without changing any public contract. Engineering review closed at `bf4da35`; owner review pending. | [M39.5](#m395--internal-comparator-string-support) |
 | M39.6 | [Reverse indexed scan over a plain byte slice](#m396--reverse-indexed-scan-over-a-plain-byte-slice): extend the byte-set search path to one reverse indexed scan over a plain `[]byte` parameter, so `jsonparser.tokenStart` and `lastToken` state conditional best Θ(1) and worst Θ(1 + n) cases, with no new whole lift and no public change. Engineering review closed at `f3d6285`; owner review pending. | [M39.6](#m396--reverse-indexed-scan-over-a-plain-byte-slice) |
 | M39.7 | [Composing fixed-width scalar work over proved scans](#m397--composing-fixed-width-scalar-work-over-proved-scans): extend `classifyUnary` and `classifyComparison` through the shared straight-line composition for eager fixed-width scalar work over proved scan results, with no new lift and no public change. Engineering review closed at `575de0f`; owner review pending. | [M39.7](#m397--composing-fixed-width-scalar-work-over-proved-scans) |
-| M39.8 | [Composing a fixed-width scalar conversion over proved scan work](#m398--composing-a-fixed-width-scalar-conversion-over-proved-scan-work): carry an input size through the existing conversion step by composing that step through the shared straight-line composition, with no broadened `len` settlement, no new whole lift, no new wrapper eligibility and no public change. Not started, every task unchecked. | — |
+| M39.8 | [Composing a fixed-width scalar conversion over proved scan work](#m398--composing-a-fixed-width-scalar-conversion-over-proved-scan-work): carry an input size through the existing conversion step by adding that step to the shared straight-line composition, with its own type-shadow key that the step alone can discharge, and with no broadened `len` settlement, no new whole lift, no new wrapper eligibility and no public change. Engineering review closed at `c2c39e5`; owner review pending. | [M39.8](#m398--composing-a-fixed-width-scalar-conversion-over-proved-scan-work) |
+| M39.9 | [Checked scalar conversions in wrapper bodies](#m399--checked-scalar-conversions-in-wrapper-bodies): admit checked fixed-width scalar conversions, conversion-only bodies included, through the existing scalar conversion validation and the wrapper summary, completion, actual and formal mapping, with no broadened settlement, no new whole lift and no public change. Predeclared, not started, every task unchecked. | — |
 | M40 | [Independent validation and release readiness](#m40--independent-validation-and-release-readiness) on fresh unseen inputs, and it needs separate owner authorization. | — |
 
 The [analysis topics](analysis.md#the-supported-rules) group the supported patterns,
@@ -2307,38 +2308,100 @@ No additional commitments.
 
 #### M39.8 — Composing a fixed-width scalar conversion over proved scan work
 
-This is a predeclared plan, not started. Every task below stays unchecked.
+This was a predeclared focused milestone. It closed as an engineering increment
+at `c2c39e5`. The owner review is pending, and the milestone carries no owner
+acceptance, integration, readiness or release claim.
 
 At `575de0f` the same clean example establishes `Sum(xs)` as linear. The
 conversion, its return and its declaration stay unknown for `int64(Sum(xs))`
 even in a clean active package. After validating the conversion,
 `classifyConversion` passes the growing operand to `promote`, which accepts only
-constant costs. The plan composes that one conversion step through
+constant costs. The increment composes that one conversion step through
 `composeStraightLine`, reusing the existing `conversionOperands` validation, the
 broken-name defenses, the predeclared type shadow assumption and the existing
 evidence that can discharge that assumption in a complete active set, with no
 broadened `len` settlement, no M38.3 dependency, no new whole lift and no new
 wrapper eligibility.
 
-- [ ] Compose the conversion step through `composeStraightLine` alone, reusing
+- [x] Compose the conversion step through `composeStraightLine` alone, reusing
   `conversionOperands`, the broken-name defenses, the shadow assumption and the
   existing complete active-set evidence on that step only.
-- [ ] Predict Θ(1 + n) with n = len(xs) for a declared `Count int32` result
+- [x] Predict Θ(1 + n) with n = len(xs) for a declared `Count int32` result
   reached through `Count(Sum(xs))`, and `int64(Sum(xs))` conditional in
   isolation and established once the clean complete active set holds.
-- [ ] Keep two independent lengths summed, charge repeated scans individually,
+- [x] Keep two independent lengths summed, charge repeated scans individually,
   state empty input and a narrowing conversion as cost only, and preserve the
   other premises.
-- [ ] Refuse a third size, traps before the scans, broken aliases, function
+- [x] Refuse a third size, traps before the scans, broken aliases, function
   shadows, invalid types and unknown operands.
-- [ ] Keep the constant neighbors and the storage behavior, and expect no pinned
+- [x] Keep the constant neighbors and the storage behavior, and expect no pinned
   or frozen classification shift.
-- [ ] Require small reuse, the guide, regression sensitivity, `make qa` and
+- [x] Require small reuse, the guide, regression sensitivity, `make qa` and
   independent measurements, and stop on an unsupported upgrade, an unexplained
   loss, excessive complexity or a contract change.
 
-Calling a proved `Narrow(x int64) uint { return uint(x) }` is retained as a
-later candidate only. No additional commitments.
+The predicted bounds held. The existing `composeStraightLine` carries the new
+fixed-width conversion step with its own type-shadow key, and only that step can
+discharge that key while composing growth under an intact set. A third size, a
+trap before the scans, a broken alias, a function shadow, an invalid type and an
+unknown operand each kept the whole result unknown. `int64(Sum(xs) + len(xs))`
+stays conditional in the directory case, which rests on the built-in slice length
+alone, so no broadened `len` settlement is claimed. The constant neighbors and
+the storage behavior are unchanged.
+
+Three regression suites failed against the previous production implementation and
+pass now. Both physical shadow file orders, annotation refresh and byte-exact
+removal under LF and CRLF, and the developer `make qa` passed.
+
+**Pinned comparison.** The comparison follows the M39 protocol and pin, at
+`8291e0e` before and `c2c39e5` after. There is no movement on the pinned
+Groups 1 to 3: the stock and the historical M10 gains are the same as recorded
+for M39.7, with no withdrawals and no classification shifts. No fresh timings are
+claimed. Net Go lines grew by 26 for production and 242 for tests. All 40 frozen
+classifications and the repeated CLI streams and exits are unchanged from M39.7.
+
+No new wrapper admission landed. Admitting a proved fixed-width scalar conversion
+to the existing wrapper path is the next candidate and is predeclared below. No
+additional commitments.
+
+#### M39.9 — Checked scalar conversions in wrapper bodies
+
+This is a predeclared plan, not started. Every task below stays unchecked.
+
+At `c2c39e5` a clean active directory establishes `Narrow(x int64) uint` returning
+`uint(x)` as a constant, while `Via(x int64) uint` returning `Narrow(x)` stays
+unknown. Likewise `Wrap(d int, x []int) int64` returning `int64(Sum(x) + d)` is
+established linear, but `Wrap(Sum(xs), ys)` stays unknown.
+`wrapperCalleeIsAdmitted` rejects conversion syntax, although that syntax names a
+type and dispatches nothing. The plan admits checked fixed-width scalar
+conversions, including conversion-only bodies, through the existing
+`scalarConversion` validation and the wrapper summary, completion, actual and
+formal mapping, with no broad settlement and no public change.
+
+- [ ] Admit checked fixed-width scalar conversions, conversion-only bodies
+  included, through the existing `scalarConversion` validation and the wrapper
+  summary, completion, actual and formal mapping.
+- [ ] Predict that `Via(x int64) uint` states a constant conditional on the
+  `uint` conversion in isolation and an established constant in a clean complete
+  directory, and that for a defined `Count int` with `F(v int) Count` returning
+  `Count(v)`, `F(Sum(xs))` is established linear.
+- [ ] Expect `Wrap(Sum(xs), ys)` at Θ(1 + n + m) over the two independent
+  lengths, established in a clean active set, a repeated object contributing one
+  size, and each actual charged once.
+- [ ] Preserve the original `F(x)` regression source and the no-storage and
+  no-scalar-leaf requirements by checking wrapper evidence, and add one nearby
+  unsupported control.
+- [ ] Keep the trap refusals, including shifts, and the refusals for unsupported
+  arguments, broken names, recursive shadows, mutation and multi-size callees,
+  and preserve the leaf, word and table paths.
+- [ ] Predict no pinned or frozen classification shift, and verify any unexpected
+  movement.
+- [ ] Require a small shared change, the guide, regression sensitivity, the
+  developer `make qa` and independent review and measurements, and stop on
+  leakage, unaccounted evidence loss, a contract change or disproportionate
+  complexity.
+
+No further commitments.
 
 #### M40 — Independent validation and release readiness
 
