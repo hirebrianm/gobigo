@@ -239,7 +239,8 @@ hashing assumptions the expected time requires. It leaves the implementation unc
 
 ## 7. Milestones
 
-**Completed through M38.2, with the owner review pending.** M30 repeated the
+**Completed through M38.2, with the owner review of M38.1 and M38.2 complete.**
+M30 repeated the
 usability review on the pinned projects
 and an independent sample. [M31](#m31--correctness-and-regression-review) audited
 proof correctness and regressions across the new rules and landed four fixes.
@@ -301,22 +302,28 @@ contract, closed its engineering review at
 [M38.1](#m381--composable-paths-and-cases) composed typed pure literal guards
 over all 256 byte outcomes for the two pinned `jsonparser` paths, stating a
 tight Θ(1) best and Θ(1 + n) worst in bytes for each named scan with no new
-storage and no new counts, and closed its engineering review at `f096cb2`; the
-owner review is pending and the milestone carries no owner acceptance,
-integration, readiness or release claim.
+storage and no new counts, and closed its engineering review at `f096cb2`,
+recorded at `ddbd266`; the owner has approved it and the milestone carries no
+integration or readiness or release claim.
 [M38.2](#m382--value-identity-and-multidimensional-costs) carried the typed identity
 of each input size through the shared straight-line combination, so two completed
 scans over two unchanged plain `[]int` parameters state Θ(1 + n + m) with the two
 lengths independent and each scan charged once, while a store, a swap or an address
 of a parameter withdraws the facts that rested on its old length. It was
-independently accepted at `5c2b5cb`, the owner review is pending and the milestone
-carries no owner acceptance, integration, readiness or release claim. The
+independently accepted at `5c2b5cb`, recorded at `99135d5`; the owner has
+approved it and the milestone carries no integration or readiness or release
+claim.
+The
 [2027-01-01 reconciliation](#post-m36-reconciliation-of-2027-01-01) records what
 the pinned population holds after M36 and proposes a revised order for the work
 that follows, which charges a call's actual evaluation and states completion and
 effects first in M37 and brings a limited internal change-detection trial in M38
-next. M38.3 remains conditional on a demonstrated dependency and has not
-started. The [release decision](#release-decision) is separate. No candidate,
+next. The [M38.3 dependency
+assessment](#m383--narrow-package-evidence-and-len-settlement) defers M38.3,
+since neither the M38.1 nor the M38.2 proof, nor the M39 guidance obligation,
+needs broader package or `len` settlement, so it stays conditional on a
+demonstrated dependency and has not started. The [release
+decision](#release-decision) is separate. No candidate,
 date or version is assigned and the proposed benchmarks remain open.
 
 The table lists completed outcomes and planned work in order, and the planned
@@ -331,8 +338,8 @@ comparisons recorded in its record and the owner review pending. M35.4's
 readiness decision for M36 is recorded positive in its record, M36 is complete
 with its mandatory reassessment recorded there, M37's engineering review is closed
 at `e18897a`, M38's at `3ec6927` with the owner approval recorded at `8a5d3d9`
-and M38.1's at `f096cb2` and M38.2's at `5c2b5cb` with their owner reviews
-pending, M39 stays pending under
+and M38.1's at `f096cb2` and M38.2's at `5c2b5cb`, both approved by the owner,
+M38.3 stays deferred under its dependency assessment, M39 stays pending under
 the revised order the reconciliation proposes and M40 is
 separately authorized only in future.
 Approving the direction starts no work automatically and authorizes no candidate
@@ -387,9 +394,9 @@ or release.
 | M36 | [Loops, searches and traversals](#m36--loops-searches-and-traversals): a new mixed indexed and range traversal pair composing the M35 foundations, stated as Θ(1 + n·(m + 1)) over the declaration and outer loop with Θ(1 + m) inner work per outer entry, checked against the existing independent sequential Θ(1 + n + m) and pure nested Θ(1 + n·(m + 1)) pass controls, with no new storage or counts, and the mandatory reassessment is complete. Engineering review closed at `1156162`; owner review pending. | [M36](#m36--loops-searches-and-traversals) |
 | M37 | [Callable costs, normal completion and effects](#m37--callable-costs-normal-completion-and-effects): charge a call's actual evaluation once through one ordinary typed mechanism and state completion and effects beside the cost, proving whole callers by reusing an existing established constant bound on a same-package free function at one direct hop. Engineering review closed at `e18897a`; owner review pending. | [M37](#m37--callable-costs-normal-completion-and-effects) |
 | M38 | [Complexity change detection](#m38--complexity-change-detection) as a limited internal trial over the 40 frozen pairs, scoring the tight growth of the same work through one internal comparator and changing no public contract. Engineering review closed at `3ec6927`; owner approved at `8a5d3d9`. | [M38](#m38--complexity-change-detection) |
-| M38.1 | [Composable paths and cases](#m381--composable-paths-and-cases), stating attainable front-hit and exhaustion families for the `jsonparser` `tokenEnd` and `nextTokenConfig` paths through typed guards over all 256 byte outcomes, giving a tight Θ(1) best and Θ(1 + n) worst in bytes for each named scan with no new storage or counts. Engineering review closed at `f096cb2`; owner review pending. | [M38.1](#m381--composable-paths-and-cases) |
-| M38.2 | [Value identity and multidimensional costs](#m382--value-identity-and-multidimensional-costs), carrying the identity of each input size through the shared straight-line combination, so four forms of two independent completed scans state Θ(1 + n + m) over unchanged plain `[]int` parameters, each scan charged once and no more, while a store, a swap or an address of a parameter withdraws the facts that rested on its old length and element contents need not be preserved. Independently accepted at `5c2b5cb`; owner review pending. | [M38.2](#m382--value-identity-and-multidimensional-costs) |
-| M38.3 | [Narrow package evidence and `len` settlement](#m383--narrow-package-evidence-and-len-settlement), the former M37 scope, taken only where a proof needs it and it may be pulled forward. | — |
+| M38.1 | [Composable paths and cases](#m381--composable-paths-and-cases), stating attainable front-hit and exhaustion families for the `jsonparser` `tokenEnd` and `nextTokenConfig` paths through typed guards over all 256 byte outcomes, giving a tight Θ(1) best and Θ(1 + n) worst in bytes for each named scan with no new storage or counts. Engineering review closed at `f096cb2`; owner approved. | [M38.1](#m381--composable-paths-and-cases) |
+| M38.2 | [Value identity and multidimensional costs](#m382--value-identity-and-multidimensional-costs), carrying the identity of each input size through the shared straight-line combination, so four forms of two independent completed scans state Θ(1 + n + m) over unchanged plain `[]int` parameters, each scan charged once and no more, while a store, a swap or an address of a parameter withdraws the facts that rested on its old length and element contents need not be preserved. Independently accepted at `5c2b5cb`; owner approved. | [M38.2](#m382--value-identity-and-multidimensional-costs) |
+| M38.3 | [Narrow package evidence and `len` settlement](#m383--narrow-package-evidence-and-len-settlement), the former M37 scope, taken only where a proof needs it and it may be pulled forward. Deferred by its dependency assessment, with every task unchecked. | — |
 | M39 | [Explanations and optimization guidance](#m39--explanations-and-optimization-guidance) with defensible alternatives, delivered with each increment. | — |
 | M40 | [Independent validation and release readiness](#m40--independent-validation-and-release-readiness) on fresh unseen inputs, and it needs separate owner authorization. | — |
 
@@ -516,8 +523,8 @@ and meeting or missing any figure here changes no verdict.
 M38.2 has been executed and its tasks below are checked, as are M38.1's. The planned
 sections after M38.2 follow the priority the [2027-01-01 reconciliation](#post-m36-reconciliation-of-2027-01-01)
 proposes. M38.3 remains conditional on a demonstrated dependency and has not
-started, and none of the M38.2 proofs needed it. Every future task below stays
-unchecked. Each increment delivers a useful
+started, and none of the M38.1 or M38.2 proofs, nor the M39 guidance obligation,
+needs it. Every future task below stays unchecked. Each increment delivers a useful
 explanation beside its evidence, so the M39 obligations are worked throughout
 rather than saved for the end and a reassessment checkpoint stands before M40.
 M40 stays last and needs separate owner authorization.
@@ -1699,7 +1706,15 @@ unstarted and conditional on a demonstrated need, which none of these proofs req
 Follows the M38.2 values by default, but is taken only where a proof needs it,
 and may be pulled forward so a dependent proof is never blocked by the order.
 This is the former M37 scope, demoted because the reassessment above attaches
-no forecast of gain to it. A disposable narrow trial strengthened only the after
+no forecast of gain to it.
+The owner approved M38.1 and M38.2 with this scope deferred, and every task
+below stays unchecked. Neither of those proofs, nor the M39 guidance obligation,
+needs a broader package set or a settled `len`: the analyzer's `composeTriangular`
+and `OptimizationAdvice` already require `ValidTriangularTime`, the one conditional
+form that rests on exactly the built-in `len` premise and on a proved dimension
+matching the guidance dimension, so advice preserves that premise rather than
+needing settlement. Reopen this scope only where a later proof depends on it
+demonstrably. A disposable narrow trial strengthened only the after
 sides of pairs 15 and 36 from conditional to established, and it demonstrated no
 direction. It requires both sides to be checked. A broader disposable variant
 must stay out of production. Its reports failed round trips on the after side of
