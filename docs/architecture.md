@@ -417,12 +417,18 @@ and publishes the established linear bound at declaration, return and call —
 while only the ordinary call dispatch reads the built-in first, so a shadowed
 local, `k := len(n)`, stays unknown. Beyond the premise each route adds the shape
 its own body needs: the repeated scan's fixed count, zeroed accumulator and
-returned local, the composition's single dimension.
+returned local, the composition's own input sizes.
 
-The combination keeps one dimension: parts growing in two different input sizes
-state no bound, and neither does a body holding a loop, which stays the loop
-rules' decision. It also refuses a growing claim over an operation that may not
-run to completion, because a bound states work every invocation pays for and a
+The combination states the sizes the growing parts add up to, and at most two of
+them. Each size carries the `*types.Var` whose length it counts beside the
+dimension it renders in, so two parts state one size only when they name the
+same parameter object: one object read by two parts adds no second term, and two
+parameters that share a symbol stay two sizes. The checker object decides
+identity. Printed symbols do not. A third distinct size refuses the whole rather
+than stating two of the three. A body holding a loop states no bound here, which
+stays the loop rules' decision. It also refuses a growing claim over an operation
+that may not run to completion, because a bound states work every invocation pays
+for and a
 division that may divide by zero, a shift whose count may be negative, an index
 outside the storage it reads or an access through a nil pointer finish no such
 work. The premise is consulted only where a part grows, so constant work keeps
@@ -520,17 +526,22 @@ specialized math proofs and the existing protections stay where their terminatio
 and case premises differ.
 
 Methods, the mathematical rules, the wider eligibility and the `composeScanSum`
-special handling stay preserved until equivalence is shown. Typed value identities
-and write and alias invalidation stay future work the landed route does not
-implement: they are meant to retain independent terms and invalidate stale ones,
-so each completed scan keeps its own term and a write or an alias withdraws the
-facts that rested on the old value. The [M38 trial](concept.md#m38--complexity-change-detection) compares
+special handling stay preserved until equivalence is shown. Typed size identity
+landed with the two-size composition, which retains independent terms and
+invalidates stale ones: a size carries the `*types.Var` whose length it counts
+beside the dimension it renders in, so each distinct length contributes one term,
+even when two scans traverse the same parameter, and the existing whole-body
+rewrite and address gates withdraw the facts that rested on a descriptor a store,
+a swap or an address has reached, however late in the body that escape sits. That
+is no general alias engine, it claims nothing over
+the elements and it retires no rule. The
+[M38 trial](concept.md#m38--complexity-change-detection) compares
 established invocation times internally. The [M38.1](concept.md#m381--composable-paths-and-cases)
 case composition now reaches the two pinned `jsonparser` paths, where typed pure
 literal guards over all 256 byte outcomes state a tight Θ(1) best and Θ(1 + n)
 worst in bytes for each named scan, and the single bound stays unknown when both
-cases are proved. Typed value identity and the composition of case evidence
-beyond those families remain open.
+cases are proved. The composition of case evidence beyond those families remains
+open.
 The eligibility and guard checks the scalar leaf, the wrapper chain and the scan
 proofs repeat, and
 the `composeScanSum` special handling that sums a scan's addends, remain

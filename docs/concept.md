@@ -239,7 +239,7 @@ hashing assumptions the expected time requires. It leaves the implementation unc
 
 ## 7. Milestones
 
-**Completed through M38.1, with the owner review pending.** M30 repeated the
+**Completed through M38.2, with the owner review pending.** M30 repeated the
 usability review on the pinned projects
 and an independent sample. [M31](#m31--correctness-and-regression-review) audited
 proof correctness and regressions across the new rules and landed four fixes.
@@ -303,13 +303,20 @@ over all 256 byte outcomes for the two pinned `jsonparser` paths, stating a
 tight Θ(1) best and Θ(1 + n) worst in bytes for each named scan with no new
 storage and no new counts, and closed its engineering review at `f096cb2`; the
 owner review is pending and the milestone carries no owner acceptance,
-integration, readiness or release claim. The
+integration, readiness or release claim.
+[M38.2](#m382--value-identity-and-multidimensional-costs) carried the typed identity
+of each input size through the shared straight-line combination, so two completed
+scans over two unchanged plain `[]int` parameters state Θ(1 + n + m) with the two
+lengths independent and each scan charged once, while a store, a swap or an address
+of a parameter withdraws the facts that rested on its old length. It was
+independently accepted at `5c2b5cb`, the owner review is pending and the milestone
+carries no owner acceptance, integration, readiness or release claim. The
 [2027-01-01 reconciliation](#post-m36-reconciliation-of-2027-01-01) records what
 the pinned population holds after M36 and proposes a revised order for the work
 that follows, which charges a call's actual evaluation and states completion and
 effects first in M37 and brings a limited internal change-detection trial in M38
-next. The M38.2 and the dependent M38.3 are now authorized and have started no
-work. The [release decision](#release-decision) is separate. No candidate,
+next. M38.3 remains conditional on a demonstrated dependency and has not
+started. The [release decision](#release-decision) is separate. No candidate,
 date or version is assigned and the proposed benchmarks remain open.
 
 The table lists completed outcomes and planned work in order, and the planned
@@ -324,7 +331,8 @@ comparisons recorded in its record and the owner review pending. M35.4's
 readiness decision for M36 is recorded positive in its record, M36 is complete
 with its mandatory reassessment recorded there, M37's engineering review is closed
 at `e18897a`, M38's at `3ec6927` with the owner approval recorded at `8a5d3d9`
-and M38.1's at `f096cb2` with its owner review pending, M39 stays pending under
+and M38.1's at `f096cb2` and M38.2's at `5c2b5cb` with their owner reviews
+pending, M39 stays pending under
 the revised order the reconciliation proposes and M40 is
 separately authorized only in future.
 Approving the direction starts no work automatically and authorizes no candidate
@@ -380,7 +388,7 @@ or release.
 | M37 | [Callable costs, normal completion and effects](#m37--callable-costs-normal-completion-and-effects): charge a call's actual evaluation once through one ordinary typed mechanism and state completion and effects beside the cost, proving whole callers by reusing an existing established constant bound on a same-package free function at one direct hop. Engineering review closed at `e18897a`; owner review pending. | [M37](#m37--callable-costs-normal-completion-and-effects) |
 | M38 | [Complexity change detection](#m38--complexity-change-detection) as a limited internal trial over the 40 frozen pairs, scoring the tight growth of the same work through one internal comparator and changing no public contract. Engineering review closed at `3ec6927`; owner approved at `8a5d3d9`. | [M38](#m38--complexity-change-detection) |
 | M38.1 | [Composable paths and cases](#m381--composable-paths-and-cases), stating attainable front-hit and exhaustion families for the `jsonparser` `tokenEnd` and `nextTokenConfig` paths through typed guards over all 256 byte outcomes, giving a tight Θ(1) best and Θ(1 + n) worst in bytes for each named scan with no new storage or counts. Engineering review closed at `f096cb2`; owner review pending. | [M38.1](#m381--composable-paths-and-cases) |
-| M38.2 | [Value identity and multidimensional costs](#m382--value-identity-and-multidimensional-costs), composing two independent scans without double charging and invalidating facts on writes and aliases. After M38.1. | — |
+| M38.2 | [Value identity and multidimensional costs](#m382--value-identity-and-multidimensional-costs), carrying the identity of each input size through the shared straight-line combination, so four forms of two independent completed scans state Θ(1 + n + m) over unchanged plain `[]int` parameters, each scan charged once and no more, while a store, a swap or an address of a parameter withdraws the facts that rested on its old length and element contents need not be preserved. Independently accepted at `5c2b5cb`; owner review pending. | [M38.2](#m382--value-identity-and-multidimensional-costs) |
 | M38.3 | [Narrow package evidence and `len` settlement](#m383--narrow-package-evidence-and-len-settlement), the former M37 scope, taken only where a proof needs it and it may be pulled forward. | — |
 | M39 | [Explanations and optimization guidance](#m39--explanations-and-optimization-guidance) with defensible alternatives, delivered with each increment. | — |
 | M40 | [Independent validation and release readiness](#m40--independent-validation-and-release-readiness) on fresh unseen inputs, and it needs separate owner authorization. | — |
@@ -505,13 +513,11 @@ population, not readings of it. They are separate from the proposed reference
 points and the Go test coverage in the [release decision](#release-decision),
 and meeting or missing any figure here changes no verdict.
 
-M38.1 has been executed and its tasks below are checked. The planned sections
-after M38.1 follow the priority the [2027-01-01 reconciliation](#post-m36-reconciliation-of-2027-01-01)
-proposes. The M38.2 values and the dependent M38.3 are authorized and have
-started no work. Every future task below stays unchecked. The M38.2 values come
-first, then the M38.3 narrow
-settlement, which is taken only where a proof needs it and may
-be pulled forward. Each increment delivers a useful
+M38.2 has been executed and its tasks below are checked, as are M38.1's. The planned
+sections after M38.2 follow the priority the [2027-01-01 reconciliation](#post-m36-reconciliation-of-2027-01-01)
+proposes. M38.3 remains conditional on a demonstrated dependency and has not
+started, and none of the M38.2 proofs needed it. Every future task below stays
+unchecked. Each increment delivers a useful
 explanation beside its evidence, so the M39 obligations are worked throughout
 rather than saved for the end and a reassessment checkpoint stands before M40.
 M40 stays last and needs separate owner authorization.
@@ -1611,23 +1617,82 @@ M38.2 and M38.3 remain unstarted.
 After M38.1. This composes value identity with the multidimensional costs the
 M36 traversals already state.
 
-- [ ] State the same Θ(1 + n + m) with n the length of `a` and m the length of
+- [x] State the same Θ(1 + n + m) with n the length of `a` and m the length of
   `b` for all four forms, a direct `Scan(a) + Scan(b)`, the same scans saved to
   locals and then added, that sum plus one, and a nested scalar
   `Leaf(Scan(a)) + Scan(b)` over a fixed completed `Leaf` that performs no
   second scan, charging each completed scan once and no more.
-- [ ] Keep the two input sizes independent unless a stated relationship links
+- [x] Keep the two input sizes independent unless a stated relationship links
   them.
-- [ ] Invalidate the facts that rested on an old value when a write or an alias
+- [x] Invalidate the facts that rested on an old value when a write or an alias
   reaches it, so a competing write through a pointer method withdraws the
   dependent chain while the healthy neighbour keeps its proof.
-- [ ] Retain the M36 sequential, nested and mixed, empty, overflow and progress
+- [x] Retain the M36 sequential, nested and mixed, empty, overflow and progress
   controls and the frozen controls, and retire only through the
   equivalence-gated candidates the [architecture](architecture.md#callable-costs-completion-and-effects)
   names.
 
 Stop and reassess if two sizes cannot stay independent or a write cannot
 invalidate the facts that depend on it, and report the limit as unknown.
+
+**Engineering record.** On 2027-01-01 the shared
+[straight-line combination](../internal/analysis/composition.go) began carrying the
+identity of each input size it adds up. A `scanSize` holds the `*types.Var` whose
+length the size counts beside the `Dimension` that size renders in, and two parts state
+one size only when they name the same parameter object. No printed symbol decides
+it, so two parameters that would each render as n in isolation stay two sizes and
+one object read by two parts stays one. A completed scan reaches that identity
+over an unchanged plain `[]int` parameter, and repeated evaluations each still cost
+work while one asymptotic term is stated per distinct length.
+
+Four forms state Θ(1 + n + m) with `n = len(a)` and `m = len(b)` independent: a direct
+`Scan(a) + Scan(b)`, the same scans saved to locals and then added, that sum plus one,
+and `Leaf(Scan(a)) + Scan(b)` over a fixed completed scalar leaf that performs no
+second scan. The direct form was already proved at `ddbd266`; the other three are new
+in focused examples. A saved read is constant, either empty input leaves the other's
+length, both empty pay setup, and backing overlap is allowed since nothing claims the
+elements are unchanged. A constant sum states no size, two distinct lengths are the
+most a rendered bound carries, and a third refuses the whole. The two sizes share the
+`GrowthSequentialRanges` representation, the pair naming and the bound construction
+the sequential rule already uses. The `composeScanSum` special handling stays: its
+coordinated per-call symbols and helper and pass evidence are not shown replaceable.
+No new public policy and no general alias engine follow from this. A wrapper may charge
+a second length in its actuals while still mapping one growing formal of its own, and
+no general two-size wrapper substitution is claimed.
+
+Withdrawal reuses the existing whole-body rewrite and address gates, so a scan loses
+its proof when a store, a swap or an address of its parameter reaches it, even where
+the escape sits after the scan, while a healthy neighbour keeps its own. The contested
+slot controls, the completion gates and the residual assumptions, including a
+conditional `len`, are unchanged, and the M36 controls stand.
+
+The increment adds 260 net production Go lines, 387 added and 127 removed, and 768 net
+Go test lines. The cost is carrying object identity through the participating scan
+calls and combining sizes in one place. Repeated scans are charged each time they
+run, with one asymptotic term per distinct length.
+
+**Pinned comparison.** The [M38.1](#m381--composable-paths-and-cases) protocol,
+environment and M32 fingerprints, with `ddbd266` and the audited M10 at `e004d9b`
+against `5c2b5cb` on pin `28de361`. The group 1 to 3 repeated streams and statuses are
+byte identical to the M38.1 record, with no identity gain or withdrawal, and the
+historical gains over M10 are the same ones M38.1 records, still without a historical
+group 2 or 3 hash. Under the one-warmup-plus-three-timed protocol on group 3 the
+`check` and `explain` medians hold at 60 and 90 ms, median maximum RSS moves 39.39 to
+38.94 and 37.23 to 37.23 MiB, and stdout holds at 732,512 and 3,696,745 bytes. No
+trend is claimed.
+
+**Frozen pairs and verification.** All 40 frozen pairs were repeated twice with
+statuses and classifications unchanged from M38.1. Only pair 15 differs, and only
+on its after side, where the evidence prose the JSON and `explain` reports now
+carry changed wording; its before side is unchanged, and the pair stays conditional
+on `len` and scores no ordering. The internal trial holds at 2 of 8 increases, 2 of 8
+reductions, 4 of 10 equivalent and 32 abstentions with no false claim, pairs 04 and 05
+stay unchanged and unscored as directions, and public `compare` reports no growth
+direction.
+A cross-version saved JSON compare passed in both modes, the summary and educational
+annotation refresh repeated twice and stripped byte exactly for LF and CRLF, `make build`
+passed, coverage measured 94.2% overall and developer `make qa` passed. M38.3 stays
+unstarted and conditional on a demonstrated need, which none of these proofs required.
 
 #### M38.3 — Narrow package evidence and `len` settlement
 
