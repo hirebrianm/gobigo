@@ -317,6 +317,11 @@ Reserve tags for releases and significant project milestones.
   results at each required checkpoint before giving the next commands. Private
   recovery artifacts may supplement these instructions. Never require a
   separate instruction file.
+- **Owner reports** are authoritative for the current maintenance checkpoint,
+  including CI. Do not ask for evidence or confirmation, or independently
+  recheck a reported result through a browser, API or CLI, unless the owner
+  explicitly requests it. Keep required Git safety checks. Treat each new
+  revision or distinct checkpoint separately.
 - **Stacking** during authorized uninterrupted or overnight work may build on
   accepted tips. At owner review, identify each accepted milestone as an
   integration candidate, proactively recommend consolidating verified stacks
