@@ -325,10 +325,12 @@ reuse the verified foundations the reassessment lists for `bytes.Clone`, the
 guarded byte slice and `jsonparser.wildcardIndex`,
 [M39.4](#m394--full-string-counters) extends the string count proof to indexed
 bytes and guarded byte and rune counts and closed its engineering review at
-`76ee81b`, and [M39.5](#m395--internal-comparator-string-support) is
-predeclared before M40. The table below carries the current state of each, and
-none of the sub-milestones carries owner acceptance, integration, readiness or
-release claim.
+`76ee81b`, [M39.5](#m395--internal-comparator-string-support) admits one plain
+predeclared string to the internal comparator trial in its validated byte length
+and closed its engineering review at `bf4da35`, and
+[M39.6](#m396--reverse-indexed-scan-over-a-plain-byte-slice) is predeclared
+before M40. The table below carries the current state of each, and none of the
+sub-milestones carries owner acceptance, integration, readiness or release claim.
 The
 [2027-01-01 reconciliation](#post-m36-reconciliation-of-2027-01-01) records what
 the pinned population holds after M36 and proposes a revised order for the work
@@ -418,7 +420,8 @@ or release.
 | M39.2 | [Extending the shared trim proof to the guarded byte slice](#m392--extending-the-shared-trim-proof-to-the-guarded-byte-slice): the trailing `len` guard admitted on the existing trim path, so `bytes.trimLeftByte` states conditional best Θ(1) and worst Θ(1 + n) cases over n bytes beside one established per-execution reslice. Engineering review closed at `9c3a39e`; owner review pending. | [M39.2](#m392--extending-the-shared-trim-proof-to-the-guarded-byte-slice) |
 | M39.3 | [Reusing typed fixed-string comparison in a range search returning the index](#m393--reusing-typed-fixed-string-comparison-in-a-range-search-returning-the-index): `jsonparser.wildcardIndex` states one established case pair and constant additional and output space, its single bound staying unknown. Engineering review closed at `2f3573c`; owner review pending. | [M39.3](#m393--reusing-typed-fixed-string-comparison-in-a-range-search-returning-the-index) |
 | M39.4 | [Full string counters](#m394--full-string-counters): extend the string count proof to indexed bytes and guarded byte and rune counts by extending `composeStringRange`, with the after side of frozen pair 08 and both sides of pair 31 moving to established linear time in package mode. Engineering review closed at `76ee81b`; owner review pending. | [M39.4](#m394--full-string-counters) |
-| M39.5 | [Internal comparator string support](#m395--internal-comparator-string-support), predeclared before M40: an internal-only trial admitting one plain predeclared string at position 0 with a constant or established linear bound in its validated byte length, without changing any public contract. Not started, every task unchecked. | — |
+| M39.5 | [Internal comparator string support](#m395--internal-comparator-string-support): an internal-only trial admitting one plain predeclared string at position 0 with a constant or established linear bound in its validated byte length, without changing any public contract. Engineering review closed at `bf4da35`; owner review pending. | [M39.5](#m395--internal-comparator-string-support) |
+| M39.6 | [Reverse indexed scan over a plain byte slice](#m396--reverse-indexed-scan-over-a-plain-byte-slice): extend the byte-set search path to one reverse indexed scan over a plain `[]byte` parameter, so `jsonparser.tokenStart` and `lastToken` state conditional best Θ(1) and worst Θ(1 + n) cases, with no new whole lift and no public change. Not started, every task unchecked. | — |
 | M40 | [Independent validation and release readiness](#m40--independent-validation-and-release-readiness) on fresh unseen inputs, and it needs separate owner authorization. | — |
 
 The [analysis topics](analysis.md#the-supported-rules) group the supported patterns,
@@ -2135,33 +2138,95 @@ sensitivity, and annotation refresh and byte-exact removal, and the developer
 
 #### M39.5 — Internal comparator string support
 
-This is a predeclared plan, not started. Every task below stays unchecked. It
-takes the independently reviewed byte-domain comparison that follows full string
-counters in the [rolling opportunity](#m39--explanations-and-optimization-guidance)
+This was a predeclared focused milestone. It closed as an engineering increment
+at `bf4da35`. It carries no owner acceptance, integration, readiness or release
+claim. It took the independently reviewed byte-domain comparison that follows
+full string counters in the [rolling opportunity](#m39--explanations-and-optimization-guidance)
 list, as an internal trial only, with no public contract change.
 
-The existing established time, single-file review, positional binding in
+The gap this predeclared at `9609b3d` was that the comparator refused a
+string-typed parameter, and that a name alone could not ensure a unit, while the
+existing established time, single-file review, positional binding in
 `internal/checkreport/growth.go`, shared `boundOf`/`FactOf` validation and growth
-ranks suffice. What is missing is that the comparator refuses a string-typed
-parameter, and that a name alone cannot ensure a unit.
+ranks already sufficed. The increment routes the trial's binding through the one
+existing byte-length definition, `complexityqa.ByteLengthConsistent`, which the
+growth binding now requires before it takes a bound from a string parameter's
+length.
 
-- [ ] Narrowly support one plain predeclared string on both sides at position 0,
+- [x] Narrowly support one plain predeclared string on both sides at position 0,
   with a constant or established linear bound in that parameter's validated byte
   length. Take no rank from prose.
-- [ ] Review the task and completion independently: 08 counts bytes both ways,
+- [x] Review the task and completion independently: 08 counts bytes both ways,
   and 31 counts ASCII spaces by byte and by rune even on malformed strings,
   where multibyte sequences never contain 0x20 and an invalid decoding advances
   one. n bytes, with counts fitting `MaxInt`.
-- [ ] Predict only that 08 increases and 31 additionally becomes equivalent,
+- [x] Predict only that 08 increases and 31 additionally becomes equivalent,
   giving 5 of 16 directional, 5 of 10 equivalent and 30 abstentions, with no
   other classification and no pinned or public changes.
-- [ ] Require both directions, renamed and colliding symbols, unchanged slice
+- [x] Require both directions, renamed and colliding symbols, unchanged slice
   neighbors, and refusal of aliases, shadows, wrong units, wrong positions,
   assumptions and unreviewed evidence. Preserve the old regression hazards and
   the immutable frozen predictions, and take no scoring input from labels.
-- [ ] Keep the change a small shared check, with no new framework. Require `make
+- [x] Keep the change a small shared check, with no new framework. Require `make
   qa`, independent checks and a full replay, and stop on leakage, unsoundness,
   withdrawals, disproportionate expansion or a contract change.
+
+The predeclared predictions held in full. The internal trial alone moved: pair 08
+gained an increase and pair 31 became equivalent, leaving 3 of 8 increases and 2
+of 8 reductions, 5 of 10 equivalences, no incorrect claim and 30 reasoned
+abstentions, with the predicted evidence losses and gains each still standing at
+4 of 5. The frozen check JSON and the package explanations repeated
+deterministically, and both public comparisons are unchanged, each public mode
+still exiting 0/2/3 on 11/7/22 pairs. No corpus, expectation, pinned
+classification, gate or public contract changed, and no claim is made about CLI
+timing.
+
+**Pinned comparison.** The comparison follows the M39 protocol and pin, at
+`9609b3d` before and `bf4da35` after. There is no movement on the pinned
+Groups 1 to 3: the stock and the historical M10 gains are the same as recorded
+for M39.4, with no gains and no losses between `9609b3d` and `bf4da35`; the
+historical M10 gains still stand. Net Go lines grew by 55 for production
+and 198 for tests. The work shares one byte-length check, adds no new growth
+rank, changes nothing public and retires no baseline path.
+
+The trial reads the bound from the report. The controls verified that the trial
+checks the declaration belongs to the supplied source before reading its
+parameters. They covered both directions, renamed parameters and symbol
+collisions on real sources and regression sensitivity against the previous
+implementation. The developer `make qa` passed.
+
+#### M39.6 — Reverse indexed scan over a plain byte slice
+
+This is a predeclared plan, not started. Every task below stays unchecked.
+
+`byteSetRangeFacts` accepts only a range, so Group 3's `jsonparser.tokenStart`
+and `lastToken` still report unknown despite constant work per step. The plan
+extends that same search path to one reverse indexed scan over a single plain
+`[]byte` parameter, with no new whole lift and no public change.
+
+- [ ] Demonstrate the gap first: show `tokenStart` and `lastToken` lacking cases
+  on the pinned sources, and confirm `byteSetRangeFacts` refuses a reverse scan.
+- [ ] Support `for i := len(data) - 1; i >= 0; i--` reading `c := data[i]`, where
+  a literal membership guard continues on skipped bytes and otherwise returns
+  `i`, with a literal fallback. Reuse `indexedInclusiveHeader`, `boundedBytesBody`
+  and its fresh byte reads, `guardBody`, `guardByteSet`, `bothReachable`,
+  `byteSetFallback`, the symbols and `SearchCases` validation.
+- [ ] Require the same objects, fresh locals, signed progress that safely reaches
+  -1, and no step at all on nil or empty input. Keep indexed time conditional on
+  the built-in `len` even in package mode, with no settlement.
+- [ ] For n bytes, state the best case Θ(1) at every positive n where the last
+  byte is admitted, and the worst case Θ(1 + n) where only the first byte is
+  admitted or none is, as constant work per step rather than an exact
+  comparison count.
+- [ ] Refuse a shadow, an offset, wrong objects or steps, effects and an
+  impossible partition, and preserve the range neighbors `tokenEnd` and
+  `nextTokenConfig`.
+- [ ] Predict only two new conditional case pairs, with the singles still unknown
+  and no other pinned or frozen classification shift.
+- [ ] Keep the shared checks and add no new framework. Require the guide, the
+  measurements, regression sensitivity, `make qa` and independent verification,
+  and stop on unsoundness, unexplained losses, a contract change or
+  disproportionate growth.
 
 #### M40 — Independent validation and release readiness
 
