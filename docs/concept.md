@@ -320,10 +320,10 @@ engineering review at `5984938`. The reassessment below covers the implementatio
 at `5984938`. The owner review is pending and the milestone carries no
 acceptance, integration, readiness or release claim.
 [M39.1](#m391--reusing-the-verified-guarded-copy) to
-[M39.13](#m3913--constant-operands-and-completion)
-are its sub-milestones, the latest closing at `b71e722` with the owner review
-pending, and [M39.14](#m3914--constant-operands-in-range-bodies) is predeclared
-and not started; the table below carries the current state of each.
+[M39.14](#m3914--constant-operands-in-range-bodies)
+are its sub-milestones, the latest closing at `127b077` with the owner review
+pending, and [M39.15](#m3915--constant-operands-in-traversal-returns) is
+predeclared and not started; the table below carries the current state of each.
 None of the sub-milestones carries owner acceptance, integration, readiness or
 release claim.
 The
@@ -424,7 +424,8 @@ or release.
 | M39.11 | [Binding comparison units to parameter types](#m3911--binding-comparison-units-to-parameter-types): enforce the comparison's unit per charged formal against the validated bounds, reusing the `complexityqa` dimension predicates at both positions, so a report whose bound unit contradicts its parameter type is refused with a cause, with no public contract, QA gate, scoring policy on valid inputs or analyzer change. Engineering review closed at `c52033b`; owner review pending. | [M39.11](#m3911--binding-comparison-units-to-parameter-types) |
 | M39.12 | [Mixed traversal guard evidence](#m3912--mixed-traversal-guard-evidence): discharged the shadow premise `composeMixedTraversal` reintroduced unconditionally on the declaration and both loops by reusing the object checks in `indexedHeader`, the strict termination checks, the fixed work proof and the existing settlement on the actual guard, only where the premise was discharged for the intact active checked set, stating Θ(1 + n·(1 + m)) over n = len(a) and m = len(b) including empty lengths, with M38.3 left deferred, no broad settlement and no new package machinery. Engineering review closed at `4aa9483`; owner review pending. | [M39.12](#m3912--mixed-traversal-guard-evidence) |
 | M39.13 | [Constant operands and completion](#m3913--constant-operands-and-completion): admit constant-count binary integer operations over proved work by reusing the shared `completes` and `haltedBy` facts and the checker-backed `wordConstant`, with a sound nonnegative integer literal or named constant count and a strictly positive such divisor for quotient and remainder, meeting the eight file and package forecasts of established Θ(1 + n) for one constant operation over an n-element scan and Θ(1 + n + m) for the two-slice form including empty inputs, while missing the zero pinned movement forecast, with no new lift, no policy or public change and compact reuse. Engineering review closed at `b71e722`; owner review pending. | [M39.13](#m3913--constant-operands-and-completion) |
-| M39.14 | [Constant operands in range bodies](#m3914--constant-operands-in-range-bodies): reuse the local binary decision while `traversalOf` has `inRangeBody` active, keeping the recursive operands and every object, type, key, completion, call/effect and constant-cost gate, so the five direct `[]int` range accumulators predicted as established Θ(1 + n) and the two sequential ranges as established Θ(1 + n + m) settle in file and package modes, with no canonical storage claim and no widening of compound assignments, surrounding returns, mixed or nested loops or callable gates, and no new lift, policy or public change. Predeclared, not started, every task unchecked. | — |
+| M39.14 | [Constant operands in range bodies](#m3914--constant-operands-in-range-bodies): reuse the local binary decision while `traversalOf` has `inRangeBody` active, keeping the recursive operands and every object, type, key, completion, call/effect and constant-cost gate, so the five direct `[]int` range accumulators predicted as established Θ(1 + n) and the two sequential ranges as established Θ(1 + n + m) settle in file and package modes, with no canonical storage claim and no widening of compound assignments, surrounding returns, mixed or nested loops or callable gates, and no new lift, policy or public change. All six bounds settled as forecast, plus a forwarding `Halved` caller, with zero pinned or frozen movement. Engineering review closed at `127b077`; owner review pending. | [M39.14](#m3914--constant-operands-in-range-bodies) |
+| M39.15 | [Constant operands in traversal returns](#m3915--constant-operands-in-traversal-returns): reuse the M39.13 local constant decision and the M39.14 recursive operand gates only in terminal returns of existing traversal lifts beside body use, preserving caller sizing with no new recognition path and no enabling of range keys, calls or conversions in returns or adjacent assignment expansion, predicting established Θ(1 + n) for the four constant-cost return forms and the forwarding caller and Θ(1 + n + m) for the sequential pair, with zero pinned and frozen movement. Predeclared, not started, every task unchecked. | — |
 | M40 | [Independent validation and release readiness](#m40--independent-validation-and-release-readiness) on fresh unseen inputs, and it needs separate owner authorization. | — |
 
 The [analysis topics](analysis.md#the-supported-rules) group the supported patterns,
@@ -2699,8 +2700,10 @@ No additional commitments.
 
 #### M39.14 — Constant operands in range bodies
 
-This is a predeclared plan, not started. Every task below stays unchecked, and
-the predictions below are recorded as originally stated and stay unchanged.
+This was a predeclared focused milestone. It closed as an engineering increment
+at `127b077`, covering the range from `c8ac8ff`. The owner review is pending,
+and the milestone carries no owner acceptance, integration, readiness or release
+claim. The predictions below are recorded as originally stated and stay unchanged.
 
 At `b71e722` each arithmetic update below already costs Θ(1) per execution,
 but `binaryCompletes` in `ranges.go` separately refuses every shift, division
@@ -2723,18 +2726,78 @@ every object, type, key, completion, call/effect and constant-cost gate. The
 existing `Halved` and the two key inputs become positive controls, and their
 refusal hazards are replaced with runtime divisors and counts.
 
-- [ ] Reuse the local binary decision only while `traversalOf` has
+- [x] Reuse the local binary decision only while `traversalOf` has
   `inRangeBody` active, keeping the recursive operands and all object, type,
   key, completion, call/effect and constant-cost gates, with the realizations
   matching the predeclared predictions above.
-- [ ] Preserve the existing `Halved` and the two key inputs as positive controls
+- [x] Preserve the existing `Halved` and the two key inputs as positive controls
   and replace their refusal hazards with runtime divisors and counts, with no
   canonical storage claim and no widening of compound assignments, surrounding
   returns, mixed or nested loops or callable gates.
-- [ ] Require negative and healthy controls, regression sensitivity, the guide,
+- [x] Require negative and healthy controls, regression sensitivity, the guide,
   the developer `make qa` and the independent review, with no new lift, policy
   or contract.
-- [ ] Stop for leakage, unexplained movement or disproportionate growth.
+- [x] Stop for leakage, unexplained movement or disproportionate growth.
+
+The exact forecast was met. All six bounds state their established results in
+file and package modes, and a forwarding caller of `Halved` settles beside
+them. Nine independent excluded variants leave both the helper and the
+forwarding caller unknown. Five focused tests fail against the prior production
+implementation and pass now; the original three fixtures plus two former
+negative inputs are preserved as positives, with their refusal hazards replaced
+by runtime operands. The independent review, the JSON comparisons, both public
+modes, the file annotation refresh and strip, the guide and the developer
+`make qa` passed after correcting a stale refusal expectation. There is zero
+movement in pinned Groups 1 to 3 or in the 40 frozen comparisons, in either
+public mode or internally. Net Go lines grew by 16 for production and 287 for
+tests, a substantial test cost.
+
+Constant operands in traversal returns is the next candidate and is predeclared
+below. No additional commitments.
+
+#### M39.15 — Constant operands in traversal returns
+
+This is a predeclared plan, not started. Every task below stays unchecked, and
+the predictions below are recorded before any implementation.
+
+At `127b077` a full range with one fixed-width scalar update already has an
+established linear loop and a constant final return, but
+`returnedOperandsComplete` still refuses the same binary operations there, so
+six independent file and package cases stay unknown.
+
+Predeclared predictions. For `n` the input entry length, predict established
+Θ(1 + n) for `Halved` adding `v/2` then returning `total/2`, `Direct` summing
+`v` then returning `total/2`, `Shift` summing `v` then returning `total>>(Step)`
+with `const Step = 2`, `Fold` summing `v` then returning `total<<0`, and a
+direct unchanged-slice forwarding caller of `Direct`. For two sequential ranges
+summing `xs` then `ys` and returning `total%2`, with `n = len(xs)` and
+`m = len(ys)`, predict established Θ(1 + n + m). The setup still applies for an
+empty input. Predict zero pinned and frozen movement.
+
+The increment reuses the local constant decision M39.13 added and the recursive
+operand gates M39.14 reused, only in terminal returns of existing traversal lifts
+beside body use, and preserves caller sizing with no new recognition path. Scope
+it carefully: the same helper is also used by `scalarSpace`, which must stay
+unchanged. Enable no range keys, calls or conversions in returns and no
+adjacent assignment expansion. The exact M39.14 return control becomes positive.
+A runtime divisor takes its place as a refusal. Controls cover division by total, invalid
+constants, the earlier trap, an unchanged neighbor and no storage change.
+
+- [ ] Reuse the M39.13 local constant decision and the M39.14 recursive operand
+  gates only in terminal returns of existing traversal lifts beside body use,
+  preserving caller sizing with no new recognition path and keeping
+  `scalarSpace` unchanged, with the realizations matching the predeclared
+  predictions above.
+- [ ] Enable no range keys, calls or conversions in returns and no adjacent
+  assignment expansion, turn the exact M39.14 return control into a positive case
+  and add a separate runtime divisor refusal, and add controls for division by total,
+  invalid constants, the earlier trap, an unchanged neighbor and no storage
+  change.
+- [ ] Require compact tests reusing the prior tables, regression sensitivity,
+  the guide, the developer `make qa`, the independent review and both
+  comparison modes, with no policy or contract changes.
+- [ ] Stop for evidence leakage, an unexplained shift or disproportionate
+  growth.
 
 No further commitments.
 
