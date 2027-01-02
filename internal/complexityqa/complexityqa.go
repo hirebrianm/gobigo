@@ -569,7 +569,7 @@ func lengthDimensionConsistent(dimension analysis.Dimension) bool {
 // Single linear bounds use a slice length, a nonnegative integer size, or the one
 // byte-length form the string-range rule states.
 func growingDimensionConsistent(dimension analysis.Dimension) bool {
-	if byteLengthConsistent(dimension) {
+	if ByteLengthConsistent(dimension) {
 		return true
 	}
 	if dimension.Symbol == approvedSymbol(dimension.Name) {
@@ -584,9 +584,15 @@ func growingDimensionConsistent(dimension analysis.Dimension) bool {
 	return dimension.Definition == dimension.Symbol+" = max(0, "+dimension.Name+")"
 }
 
-// The string counter may occupy the first available symbol. Both
-// permitted symbols still require an explicit byte-length definition.
-func byteLengthConsistent(dimension analysis.Dimension) bool {
+// ByteLengthConsistent reports the exact byte-length definition a dimension
+// states over its own parameter: the one "<symbol> = len(<parameter>) in bytes"
+// form the analyzer's string rules state, with the symbol drawn from the two
+// StringByteSymbols permits for that parameter name. The string counter may
+// occupy the first available symbol; both permitted symbols still require an
+// explicit byte-length definition. The internal growth trial reuses this
+// predicate to pair a byte dimension with a string parameter, so the two
+// readers cannot drift apart.
+func ByteLengthConsistent(dimension analysis.Dimension) bool {
 	if !namedSize(dimension.Name) {
 		return false
 	}

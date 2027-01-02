@@ -3,18 +3,22 @@ package checkreport
 import (
 	"fmt"
 	"go/ast"
+	"slices"
 	"strings"
 
 	"github.com/hirebrianm/gobigo/internal/analysis"
+	"github.com/hirebrianm/gobigo/internal/complexityqa"
 )
 
 // This file scores the tight growth of one declaration pair. It reads three
 // things and nothing else: the standing [index] states for each report entry, the
 // typed bound [boundOf] recovers from that entry, and the source declaration the
-// reviewer pairs with it. No expression, size definition, rendered symbol, reason
-// prose, display name or budget verdict takes part in a direction, and budget
-// transitions and evidence a report lost or gained stay with Compare and
-// CompareProtected, which own them.
+// reviewer pairs with it. The one validated dimension form, the byte-length
+// definition, checks correspondence between a bound's sizes and the parameters
+// their sources declare; no rank ever comes from that form, and no expression,
+// rendered symbol, reason prose, display name or budget verdict takes part in a
+// direction. Budget transitions and evidence a report lost or gained stay with
+// Compare and CompareProtected, which own them.
 
 // The three directions the trial scores, each stating how the later report's tight
 // growth stands against the earlier one's for work the reviewer tied together.
@@ -252,10 +256,20 @@ func growthSideOf(report Report, side GrowthSide, at string) (growthSide, string
 	if reason := settledReport(report, at); reason != "" {
 		return growthSide{}, reason, nil
 	}
+	if side.Source == nil || side.Decl == nil {
+		return growthSide{}, fmt.Sprintf("the %s side states no source declaration for %s", at, identityOf(side)), nil
+	}
+	// Provenance is settled before a single formal is read: [formalsOf] reads
+	// the declaration's signature, and [supported] refuses a declaration that
+	// is not the one its own file holds, before that signature exists to read.
 	if reason := supported(side, at); reason != "" {
 		return growthSide{}, reason, nil
 	}
 	names, types := formalsOf(side.Decl)
+	if shadowed(side.Source, slices.Contains(types, "string")) {
+		return growthSide{}, fmt.Sprintf("the %s side's file redeclares a predeclared type name, so its parameter types denote "+
+			"nothing this trial reads", at), nil
+	}
 	return growthSide{bound: bound, names: names, types: types}, "", nil
 }
 
@@ -297,11 +311,13 @@ func findingFor(findings []Finding, key declarationKey) (int, bool) {
 }
 
 // growthTypes are the parameter types this trial reads, each by the one spelling
-// its source writes: the two slice types whose lengths are read as slice lengths
-// and the one integer type whose size is read as a count. A named type, a pointer,
-// a map, an array or a qualified type is refused rather than guessed at, and a
-// string is refused because its length is stated in bytes under an assumption this
-// trial does not carry.
+// its source writes: the two slice types whose lengths are read as slice lengths,
+// the one integer type whose size is read as a count, and the one plain
+// predeclared string type. [bindInputs] reads a string only as the single
+// parameter at position 0 and its size only as the validated byte length, the
+// exact form the analyzer's string rules state, so a string carries no assumption
+// this trial does not state. A named type, a pointer, a map, an array or a
+// qualified type is refused rather than guessed at.
 //
 // A byte is refused beside them: its size is bounded by its own type, so no
 // unbounded count grows with it, and reading one as unbounded would be an
@@ -309,17 +325,18 @@ func findingFor(findings []Finding, key declarationKey) (int, bool) {
 // nonnegative n that grows without bound, with its arithmetic fitting the machine
 // word the reviewer's FittingArithmetic premise states; a slice length is
 // nonnegative by construction.
-var growthTypes = map[string]bool{"[]int": true, "[]byte": true, "int": true}
+var growthTypes = map[string]bool{"[]int": true, "[]byte": true, "int": true, "string": true}
 
 // supported states why the trial does not read one side's source, and is empty
-// when it does. The form it reads is narrow on purpose: a free function with no
-// type parameters, in a file with no imports and declaring no top-level name that
-// shadows a predeclared type, named by the entry the report carries. A parameter's
-// own name scopes to the body, so it cannot shadow a signature spelling.
+// when it does. The caller has settled that the side carries a source and a
+// declaration, and this is the pairing's provenance, settled before any formal is
+// read: the entry names the declaration, the file holds it once, and the form the
+// trial reads is narrow on purpose, a free function with no type parameters in a
+// file with no imports. The shadow check follows in the caller, because it reads
+// the formals this gate keeps ahead of it. A parameter's own name scopes to the
+// body, so it cannot shadow a signature spelling: a parameter named string does
+// not shadow the predeclared type its own signature writes.
 func supported(side GrowthSide, at string) string {
-	if side.Source == nil || side.Decl == nil {
-		return fmt.Sprintf("the %s side states no source declaration for %s", at, identityOf(side))
-	}
 	if want := "func " + side.Decl.Name.Name; side.Name != want {
 		return fmt.Sprintf("the %s entry names %q, which the source declares as %q", at, side.Name, want)
 	}
@@ -335,9 +352,6 @@ func supported(side GrowthSide, at string) string {
 	case len(side.Source.Imports) > 0:
 		return fmt.Sprintf("the %s side's file imports other sources, so its parameter types are not settled here",
 			at)
-	case shadowed(side.Source):
-		return fmt.Sprintf("the %s side's file redeclares a predeclared type name, so its parameter types denote "+
-			"nothing this trial reads", at)
 	}
 	return ""
 }
@@ -375,27 +389,30 @@ func declaredOnce(side GrowthSide, at string) string {
 // this trial reads its spellings: the supported parameter types themselves, and the
 // element type a []byte spelling names. A file declaring one of them at the top
 // level shadows the predeclared type, and the spelling then denotes something else
-// entirely.
+// entirely. "string" joins the set only where a comparison spells it: a string
+// declaration beside a comparison that reads no string settles nothing this trial
+// reads, so an unrelated one withdraws no slice or integer comparison.
 var growthPredeclared = map[string]bool{"int": true, "byte": true}
 
-// shadowed reports whether a file declares one of those names at the top level.
-func shadowed(file *ast.File) bool {
+// shadowed reports whether a file declares one of those names at the top level,
+// counting "string" as one of them only when a charged comparison spells it.
+func shadowed(file *ast.File, withString bool) bool {
 	for _, decl := range file.Decls {
 		switch node := decl.(type) {
 		case *ast.FuncDecl:
-			if growthPredeclared[node.Name.Name] {
+			if shadowsPredeclared(node.Name.Name, withString) {
 				return true
 			}
 		case *ast.GenDecl:
 			for _, spec := range node.Specs {
 				switch named := spec.(type) {
 				case *ast.TypeSpec:
-					if growthPredeclared[named.Name.Name] {
+					if shadowsPredeclared(named.Name.Name, withString) {
 						return true
 					}
 				case *ast.ValueSpec:
 					for _, name := range named.Names {
-						if growthPredeclared[name.Name] {
+						if shadowsPredeclared(name.Name, withString) {
 							return true
 						}
 					}
@@ -404,6 +421,15 @@ func shadowed(file *ast.File) bool {
 		}
 	}
 	return false
+}
+
+// shadowsPredeclared reports whether one top-level name shadows a predeclared type
+// name this trial reads over the given spellings.
+func shadowsPredeclared(name string, withString bool) bool {
+	if growthPredeclared[name] {
+		return true
+	}
+	return withString && name == "string"
 }
 
 // formalsOf lists a declaration's parameters in order, each with its name and the
@@ -441,7 +467,9 @@ func typeSpelling(expr ast.Expr) string {
 // bindInputs checks that the positions the match charges denote one input on each
 // side: a parameter each source declares at every position it states, of one type
 // on both sides, and the size each bound states for it naming the parameter
-// actually declared at that position.
+// actually declared at that position and stating the one unit that parameter's
+// type carries: a validated byte length over a string and no byte length over a
+// nonstring.
 //
 // Every parameter the two sources declare is read, not only the charged ones. A
 // position the match does not charge is still the same input on both sides, so a
@@ -463,6 +491,11 @@ func bindInputs(sides [2]growthSide, positions []int) string {
 			if !growthTypes[spelling] {
 				return fmt.Sprintf("the %s declaration states a parameter type at position %d this trial does "+
 					"not read", sideNames[index], position)
+			}
+			if spelling == "string" && (position != 0 || len(side.types) != 1) {
+				return fmt.Sprintf("the %s declaration states the string among %d parameter(s), and this trial "+
+					"reads one plain string as the single parameter at position 0", sideNames[index],
+					len(side.types))
 			}
 		}
 	}
@@ -493,9 +526,25 @@ func bindInputs(sides [2]growthSide, positions []int) string {
 			// sizes, so a dimension bound to a later position has the roles
 			// exchanged, and a size stated for a parameter moved elsewhere names a
 			// position that no longer holds it.
-			if declared := side.names[positions[rank]]; dimension.Name != declared {
+			declared := side.names[positions[rank]]
+			if dimension.Name != declared {
 				return fmt.Sprintf("the %s bound states the size %q where position %d is the parameter %q",
 					sideNames[index], dimension.Name, positions[rank], declared)
+			}
+			// The unit follows the parameter type, checked through the one predicate
+			// the QA rules use: a string states its validated byte length and nothing
+			// else, and a byte length states nothing over a nonstring. A name alone
+			// proves neither, so a validly encoded slice length or integer unit
+			// beside a string, or a byte dimension beside a nonstring, is refused
+			// here rather than scored over a unit the evidence does not carry.
+			if side.types[positions[rank]] == "string" {
+				if !complexityqa.ByteLengthConsistent(dimension) {
+					return fmt.Sprintf("the %s bound pairs the string parameter %q with the size %q, which is "+
+						"not its validated byte length", sideNames[index], declared, dimension.Definition)
+				}
+			} else if complexityqa.ByteLengthConsistent(dimension) {
+				return fmt.Sprintf("the %s bound states the byte length %q over the nonstring parameter %q, "+
+					"which this trial does not read", sideNames[index], dimension.Definition, declared)
 			}
 		}
 	}

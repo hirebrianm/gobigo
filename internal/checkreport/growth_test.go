@@ -66,6 +66,28 @@ func growthIntegerBound(parameter string) analysis.Bound {
 	}
 }
 
+// growthStringBound is the established Θ(1 + n) a traversal over a string's
+// validated byte length states, with the first symbol the analyzer's string rules
+// pick for the parameter's name.
+func growthStringBound(parameter string) analysis.Bound {
+	first, _ := analysis.StringByteSymbols(parameter)
+	return growthStringBoundWith(parameter, first)
+}
+
+// growthStringBoundWith states the same byte-length bound with the caller's
+// symbol, for the renamed and colliding dimension cases.
+func growthStringBoundWith(parameter, symbol string) analysis.Bound {
+	size := analysis.Dimension{
+		Name: parameter, Symbol: symbol,
+		Definition: symbol + " = len(" + parameter + ") in bytes",
+	}
+	return analysis.Bound{
+		Kind: analysis.Theta, Growth: analysis.GrowthLinear,
+		Expression: "1 + " + size.Symbol, Dimension: size,
+		Certainty: analysis.CertaintyEstablished, Evidence: growthEvidence,
+	}
+}
+
 // growthLogarithmicBound is the established Θ(1 + log₂ N) a halving loop states.
 func growthLogarithmicBound(parameter string) analysis.Bound {
 	size := analysis.Dimension{
@@ -179,6 +201,7 @@ const (
 	growthOneSlice   = "func F(xs []int) int { return 0 }"
 	growthOneCount   = "func F(count int) int { return 0 }"
 	growthOneHalf    = "func F(n int) int { return 0 }"
+	growthOneString  = "func F(text string) int { return 0 }"
 )
 
 // growthReviewed states the reviewer's premise for one pair over the charged
@@ -371,6 +394,153 @@ func TestCompareGrowthRefusesUnboundPositions(t *testing.T) {
 	}
 }
 
+// TestCompareGrowthScoresStringByteLengths covers the one plain string form the
+// trial reads: the constant length read against an indexed byte count and back,
+// the self comparison, a dimension under the other permitted symbol and a
+// parameter owning the first symbol. Each side states the same validated byte
+// length, and the rank comes from the growth class alone, never from prose.
+func TestCompareGrowthScoresStringByteLengths(t *testing.T) {
+	constant := growthFixture(t, growthConstantBound(), growthOneString)
+	traversal := growthFixture(t, growthStringBound("text"), growthOneString)
+	renamed := growthFixture(t, growthStringBoundWith("text", "m"), growthOneString)
+	colliding := growthFixture(t, growthStringBound("n"), "func F(n string) int { return 0 }")
+	// A parameter named string does not shadow its own signature: the parameter
+	// name scopes to the body, so the top-level shadow check leaves it alone.
+	ownName := growthFixture(t, growthStringBoundWith("string", "n"), "func F(string string) int { return 0 }")
+
+	cases := []struct {
+		name          string
+		before, after growthPair
+		want          string
+	}{
+		{name: "a length read against a byte count", before: constant, after: traversal,
+			want: checkreport.GrowthIncreased},
+		{name: "a byte count against a length read", before: traversal, after: constant,
+			want: checkreport.GrowthReduced},
+		{name: "the same byte count twice", before: traversal, after: traversal,
+			want: checkreport.GrowthEquivalent},
+		{name: "the other permitted symbol", before: traversal, after: renamed,
+			want: checkreport.GrowthEquivalent},
+		{name: "a parameter owning the first symbol", before: traversal, after: colliding,
+			want: checkreport.GrowthEquivalent},
+		{name: "a parameter named string", before: ownName, after: ownName,
+			want: checkreport.GrowthEquivalent},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			wantGrowthDirection(t, score(t, false, []int{0}, testCase.before, testCase.after), testCase.want)
+		})
+	}
+
+	// The string form licenses nothing by itself: one dropped premise stops the
+	// direction exactly as it does for a slice pair.
+	review := growthReviewed(false, []int{0}, traversal.side, traversal.side)
+	review.SameTask = false
+	comparison, err := checkreport.CompareGrowth(traversal.report, traversal.report, review)
+	if err != nil {
+		t.Fatalf("CompareGrowth: %v", err)
+	}
+	wantGrowthRefusal(t, comparison,
+		"the reviewer has not established that the two declarations do the same task")
+}
+
+// TestCompareGrowthRefusesStringUnits covers the pairing of unit and parameter
+// type in both directions. Each invalid bound is validly encoded and decodes: a
+// slice length or an integer unit beside a string, and a byte dimension beside a
+// nonstring. Only the typed pairing refuses them. Every pair states one signature
+// on both sides, so an earlier signature or type refusal cannot mask the unit
+// check under test.
+func TestCompareGrowthRefusesStringUnits(t *testing.T) {
+	traversal := growthFixture(t, growthStringBound("text"), growthOneString)
+	sliceUnit := growthFixture(t, growthLinearBound("text"), growthOneString)
+	integerUnit := growthFixture(t, growthIntegerBound("text"), growthOneString)
+	// The byte dimension beside a nonstring pairs with a slice side, not the
+	// string traversal, whose differing type would refuse first.
+	sliceSide := growthFixture(t, growthLinearBound("xs"), growthOneSlice)
+	byteOnSlice := growthFixture(t, growthStringBound("xs"), growthOneSlice)
+
+	cases := []struct {
+		name          string
+		before, after growthPair
+		reason        string
+	}{
+		{name: "a slice length beside a string, newer", before: traversal, after: sliceUnit,
+			reason: `the after bound pairs the string parameter "text" with the size "n = len(text)", which is not its validated byte length`},
+		{name: "a slice length beside a string, older", before: sliceUnit, after: traversal,
+			reason: `the before bound pairs the string parameter "text" with the size "n = len(text)", which is not its validated byte length`},
+		{name: "an integer unit beside a string, newer", before: traversal, after: integerUnit,
+			reason: `the after bound pairs the string parameter "text" with the size "N = max(0, text)", which is not its validated byte length`},
+		{name: "an integer unit beside a string, older", before: integerUnit, after: traversal,
+			reason: `the before bound pairs the string parameter "text" with the size "N = max(0, text)", which is not its validated byte length`},
+		{name: "a byte length beside a slice, newer", before: sliceSide, after: byteOnSlice,
+			reason: `the after bound states the byte length "n = len(xs) in bytes" over the nonstring parameter "xs", which this trial does not read`},
+		{name: "a byte length beside a slice, older", before: byteOnSlice, after: sliceSide,
+			reason: `the before bound states the byte length "n = len(xs) in bytes" over the nonstring parameter "xs", which this trial does not read`},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			wantGrowthRefusal(t, score(t, false, []int{0}, testCase.before, testCase.after), testCase.reason)
+		})
+	}
+}
+
+// TestCompareGrowthRefusesStringScope covers the single-string scope: the string
+// is read only as the one parameter at position 0, so a string beside another
+// parameter, spelled as an alias or as a []string, and a top-level declaration of
+// string beside a string comparison are each refused. A file declaring string
+// beside a comparison that reads no string settles nothing this trial reads, so
+// it withdraws no prior slice comparison, and a string bound resting on an
+// assumption abstains like every conditional bound.
+func TestCompareGrowthRefusesStringScope(t *testing.T) {
+	traversal := growthFixture(t, growthStringBound("text"), growthOneString)
+	sliceTraversal := growthFixture(t, growthLinearBound("xs"), growthOneSlice)
+	alias := growthFixture(t, growthStringBound("text"),
+		"type mystring = string\n\nfunc F(text mystring) int { return 0 }")
+	stringSlice := growthFixture(t, growthLinearBound("xs"), "func F(xs []string) int { return 0 }")
+	mixed := growthFixture(t, growthStringBound("text"),
+		"func F(text string, spare int) int { return 0 }")
+	neighbor := growthFixture(t, growthStringBound("text"), "func F(n int, text string) int { return 0 }")
+	shadowPair := growthFixture(t, growthStringBound("text"),
+		"type string = []byte\n\nfunc F(text string) int { return 0 }")
+	unrelated := growthFixture(t, growthLinearBound("xs"),
+		"type string = []byte\n\nfunc F(xs []int) int { return 0 }")
+	conditional := growthStringBound("text")
+	conditional.Certainty = analysis.CertaintyConditional
+	conditional.Assumptions = []string{triangularPrecondition}
+	conditionalPair := growthFixture(t, conditional, growthOneString)
+
+	cases := []struct {
+		name          string
+		before, after growthPair
+		reason        string
+	}{
+		{name: "an aliased string spelling", before: alias, after: traversal,
+			reason: "the before declaration states a parameter type at position 0 this trial does not read"},
+		{name: "a string slice", before: stringSlice, after: traversal,
+			reason: "the before declaration states a parameter type at position 0 this trial does not read"},
+		{name: "a string beside another parameter", before: traversal, after: mixed,
+			reason: "the after declaration states the string among 2 parameter(s), and this trial reads one " +
+				"plain string as the single parameter at position 0"},
+		{name: "a string at another position", before: traversal, after: neighbor,
+			reason: "the after declaration states the string among 2 parameter(s), and this trial reads one " +
+				"plain string as the single parameter at position 0"},
+		{name: "a shadowed string spelling", before: shadowPair, after: traversal,
+			reason: "the before side's file redeclares a predeclared type name, so its parameter types denote " +
+				"nothing this trial reads"},
+		{name: "a conditional string bound", before: traversal, after: conditionalPair,
+			reason: "the after bound for a.go: func F rests on assumptions"},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			wantGrowthRefusal(t, score(t, false, []int{0}, testCase.before, testCase.after), testCase.reason)
+		})
+	}
+
+	// The shadow control: the same string declaration beside a comparison that
+	// reads no string withdraws nothing, so the slice pair still scores.
+	wantGrowthDirection(t, score(t, false, []int{0}, unrelated, sliceTraversal), checkreport.GrowthEquivalent)
+}
+
 // TestCompareGrowthRefusesUnreadableSources covers the forms the trial does not
 // read, each beside the supported source the same fixtures score.
 func TestCompareGrowthRefusesUnreadableSources(t *testing.T) {
@@ -442,6 +612,19 @@ func TestCompareGrowthRefusesUnreadableSources(t *testing.T) {
 			wantGrowthRefusal(t, comparison, testCase.reason)
 		})
 	}
+}
+
+// TestCompareGrowthRefusesAnUnpairedSignaturelessDeclaration is the
+// foreign-source control above stated most sharply: provenance is settled before
+// a single formal is read. The after side brings a declaration that is not the
+// one its file holds and carries no signature at all, so the trial must refuse it
+// for provenance rather than read formals the declaration never stated.
+func TestCompareGrowthRefusesAnUnpairedSignaturelessDeclaration(t *testing.T) {
+	before := growthFixture(t, growthConstantBound(), growthOneSlice)
+	after := before
+	after.side.Decl = &ast.FuncDecl{Name: ast.NewIdent("F")}
+	wantGrowthRefusal(t, score(t, false, []int{0}, before, after),
+		"the after declaration was not parsed from the file it is paired with")
 }
 
 // TestCompareGrowthRefusesAWiderReport keeps the pairing to the one file its

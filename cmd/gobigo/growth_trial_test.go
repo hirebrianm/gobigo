@@ -31,10 +31,14 @@ import (
 // matching work and completion where both whole times are established and all
 // typed correspondence checks pass. These tasks count elements, count up to a
 // nonnegative limit, sum the integers below it, double a sum, sum directly or
-// through a helper, and count halvings. Inputs vary independently, integer sizes
-// are nonnegative and word arithmetic fits. No equality restriction or
-// case-specific proof is supplied. Changes to inputs or newly eligible
-// comparisons require review.
+// through a helper, count halvings, and count the bytes of one string: pair 08
+// reads the length and counts every byte by index, and pair 31 counts ASCII
+// spaces by byte and by rune, reviewed over malformed input too, where
+// multibyte sequences never contain 0x20 and an invalid decoding advances one.
+// Each traversal completes. Inputs vary independently, integer sizes are
+// nonnegative and word arithmetic fits. No equality restriction or case-specific
+// proof is supplied. Changes to inputs or newly eligible comparisons require
+// review.
 
 // growthTrialCorpus is the frozen M32 corpus, relative to the package directory
 // the test binary runs in.
@@ -243,11 +247,13 @@ func TestGrowthTrialScoresTheFrozenCorpus(t *testing.T) {
 	// and enter no scoring decision. Explicit directions exist only where the
 	// review found them; every other pair must stay a reasoned abstention.
 	// These regression assertions check each observation. They never enter
-	// scoring. Cases stay separate from established single times.
-	wantIncreased := map[string]bool{"m32-01": true, "m32-02": true}
+	// scoring. Cases stay separate from established single times. The two string
+	// byte comparisons joined these controls after the comparator admitted one
+	// plain string at position 0 and the independent review above covered them.
+	wantIncreased := map[string]bool{"m32-01": true, "m32-02": true, "m32-08": true}
 	wantReduced := map[string]bool{"m32-10": true, "m32-13": true}
 	wantEquivalent := map[string]bool{
-		"m32-32": true, "m32-35": true, "m32-39": true, "m32-40": true,
+		"m32-31": true, "m32-32": true, "m32-35": true, "m32-39": true, "m32-40": true,
 	}
 	// The four incomparable pairs refuse for the reasons the review attributed to
 	// them: a charged position that moved, a signature that changed arity, a unit
@@ -326,11 +332,20 @@ func TestGrowthTrialScoresTheFrozenCorpus(t *testing.T) {
 		verdictMoves[before.Verdict+"->"+after.Verdict]++
 
 		switch row.id {
-		case "m32-01", "m32-02":
-			// The focal budget crossing of the two scored increases.
+		case "m32-01", "m32-02", "m32-08":
+			// The focal budget crossing of the scored increases: the two
+			// original pairs, and the string length read against the indexed
+			// byte count, each within then over.
 			if before.Verdict != "within" || after.Verdict != "over" {
 				t.Errorf("%s: verdicts %s and %s, want within then over",
 					row.id, before.Verdict, after.Verdict)
+			}
+		case "m32-31":
+			// The byte and rune space counts stay equivalent over one budget both
+			// revisions exceed.
+			if before.Verdict != "over" || after.Verdict != "over" {
+				t.Errorf("m32-31: verdicts %s and %s, want over then over",
+					before.Verdict, after.Verdict)
 			}
 		case "m32-10", "m32-13":
 			// The focal budget crossing of the two scored reductions.
