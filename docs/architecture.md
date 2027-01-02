@@ -838,10 +838,13 @@ entries. It never opens a path taken from the report.
 [`CompareGrowth`](../internal/checkreport/growth.go) is an internal trial used by
 tests. It reuses the declaration index and the decoder's `analysis.Bound`. The
 decoder checks expressions and verdicts for consistency. Only typed growth and
-corresponding dimensions determine the order once the source checks and
-[review premises](concept.md#m38--complexity-change-detection) hold. Invalid reports return
-errors. Insufficient evidence yields a reason for abstaining. No CLI command
-uses the trial.
+corresponding dimensions determine the order, and each charged dimension must
+state the one unit its position's parameter type carries: a validated byte length
+over a string, the exact slice length over a slice, or a nonnegative or clamped
+integer unit over an integer. The order follows only once those unit pairings,
+the source checks and the [review premises](concept.md#m38--complexity-change-detection) hold.
+Invalid reports return errors. Insufficient evidence yields a reason for
+abstaining. No CLI command uses the trial.
 
 An excluded declaration is reported separately. A statement exclusion limits evaluation
 to the remaining direct statements and marks coverage as partial. Neither exclusion

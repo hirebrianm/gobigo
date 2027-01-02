@@ -560,9 +560,13 @@ func lengthDefinition(dimension analysis.Dimension) string {
 // definition of the same parameter.
 const byteDefinitionSuffix = " in bytes"
 
-// lengthDimensionConsistent checks the name and definition. The caller
-// checks the symbol because a nested pair reserves both parameter names.
-func lengthDimensionConsistent(dimension analysis.Dimension) bool {
+// SliceLengthConsistent reports the exact slice-length definition a dimension
+// states over its own parameter: the "<symbol> = len(<parameter>)" form over a
+// real, non-blank Go identifier. The caller checks the symbol because a nested
+// pair reserves both parameter names. The internal growth trial reuses this
+// predicate to pair a slice parameter with a slice length, so the two readers
+// cannot drift apart.
+func SliceLengthConsistent(dimension analysis.Dimension) bool {
 	return namedSize(dimension.Name) && sliceLengthConsistent(dimension)
 }
 
@@ -573,12 +577,25 @@ func growingDimensionConsistent(dimension analysis.Dimension) bool {
 		return true
 	}
 	if dimension.Symbol == approvedSymbol(dimension.Name) {
-		return lengthDimensionConsistent(dimension)
+		return SliceLengthConsistent(dimension)
 	}
-	if dimension.Symbol != integerSymbol(dimension.Name) {
-		return false
-	}
-	if !namedSize(dimension.Name) {
+	return linearIntegerSizeConsistent(dimension)
+}
+
+// IntegerUnitConsistent reports the plain integer units a dimension may state over
+// its own parameter: the nonnegative linear size and the clamped logarithmic size,
+// each with the one symbol the shared selection picks for that name and a real,
+// non-blank Go identifier. The internal growth trial reuses this predicate to pair
+// an integer parameter with a size of its type, so the two readers cannot drift
+// apart.
+func IntegerUnitConsistent(dimension analysis.Dimension) bool {
+	return linearIntegerSizeConsistent(dimension) || logarithmicDimensionConsistent(dimension)
+}
+
+// linearIntegerSizeConsistent is the nonnegative integer size a linear bound
+// states over its own parameter.
+func linearIntegerSizeConsistent(dimension analysis.Dimension) bool {
+	if dimension.Symbol != integerSymbol(dimension.Name) || !namedSize(dimension.Name) {
 		return false
 	}
 	return dimension.Definition == dimension.Symbol+" = max(0, "+dimension.Name+")"

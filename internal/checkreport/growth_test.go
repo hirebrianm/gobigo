@@ -1,6 +1,7 @@
 package checkreport_test
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -482,6 +483,75 @@ func TestCompareGrowthRefusesStringUnits(t *testing.T) {
 			wantGrowthRefusal(t, score(t, false, []int{0}, testCase.before, testCase.after), testCase.reason)
 		})
 	}
+}
+
+// TestCompareGrowthRefusesUnitsOfAnotherType covers the pairing of a bound's unit
+// with the parameter type its own charged position declares. Each invalid unit is
+// validly encoded and decodes: an integer unit over a slice, a slice length over
+// an integer, a clamped logarithmic unit over a slice, an integer unit over a
+// byte slice, a product length over a second, integer formal, and a sequential
+// length over a first, integer formal. Each stands beside a constant control
+// whose declaration states the same signature, so an earlier signature or type
+// refusal cannot mask the unit check under test. The old comparison scored an
+// increase from constant to the mismatched bound and a reduction in reverse,
+// except that it already abstained for an independent two-size bound. In that
+// case the unit refusal must precede the domain refusal. Both EqualLengths
+// values and both sides are covered, because the refusal is the unit's and not
+// the domain's.
+func TestCompareGrowthRefusesUnitsOfAnotherType(t *testing.T) {
+	cases := []struct {
+		name      string
+		source    string
+		bound     analysis.Bound
+		positions []int
+		reason    string
+	}{
+		{name: "an integer unit over a slice", source: growthOneSlice,
+			bound: growthIntegerBound("xs"), positions: []int{0},
+			reason: `pairs the slice parameter "xs" with the size "N = max(0, xs)", which is not its slice length`},
+		{name: "a slice length over an integer", source: growthOneCount,
+			bound: growthLinearBound("count"), positions: []int{0},
+			reason: `pairs the integer parameter "count" with the size "n = len(count)", which is not a nonnegative or clamped integer unit`},
+		{name: "a clamped unit over a slice", source: growthOneSlice,
+			bound: growthLogarithmicBound("xs"), positions: []int{0},
+			reason: `pairs the slice parameter "xs" with the size "N = max(1, xs)", which is not its slice length`},
+		{name: "an integer unit over a byte slice", source: "func F(data []byte) int { return 0 }",
+			bound: growthIntegerBound("data"), positions: []int{0},
+			reason: `pairs the slice parameter "data" with the size "N = max(0, data)", which is not its slice length`},
+		{name: "a product length over an integer formal", source: "func F(xs []int, ys int) int { return 0 }",
+			bound: growthNestedBound("xs", "ys"), positions: []int{0, 1},
+			reason: `pairs the integer parameter "ys" with the size "m = len(ys)", which is not a nonnegative or clamped integer unit`},
+		{name: "a sequential length over a first, integer formal", source: "func F(xs int, ys []int) int { return 0 }",
+			bound: growthSequentialBound("xs", "ys"), positions: []int{0, 1},
+			reason: `pairs the integer parameter "xs" with the size "n = len(xs)", which is not a nonnegative or clamped integer unit`},
+	}
+	for _, testCase := range cases {
+		constant := growthFixture(t, growthConstantBound(), testCase.source)
+		invalid := growthFixture(t, testCase.bound, testCase.source)
+		for _, equalLengths := range []bool{false, true} {
+			for _, newer := range []bool{true, false} {
+				side := "after"
+				before, after := constant, invalid
+				if !newer {
+					side = "before"
+					before, after = invalid, constant
+				}
+				t.Run(testCase.name+fmt.Sprintf(", equal lengths %t, %s unit", equalLengths, side),
+					func(t *testing.T) {
+						wantGrowthRefusal(t, score(t, equalLengths, testCase.positions, before, after),
+							"the "+side+" bound "+testCase.reason)
+					})
+			}
+		}
+	}
+
+	// The legal pairings beside the refusals still score: a slice length over a
+	// []byte parameter is the one unit that type carries, and the pair is one
+	// signature measured twice. The legal integer and slice scores are the
+	// controls in TestCompareGrowthOrdersTheClasses.
+	byteTraversal := growthFixture(t, growthLinearBound("data"), "func F(data []byte) int { return 0 }")
+	wantGrowthDirection(t, score(t, false, []int{0}, byteTraversal, byteTraversal),
+		checkreport.GrowthEquivalent)
 }
 
 // TestCompareGrowthRefusesStringScope covers the single-string scope: the string

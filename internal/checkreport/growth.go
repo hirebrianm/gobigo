@@ -13,12 +13,12 @@ import (
 // This file scores the tight growth of one declaration pair. It reads three
 // things and nothing else: the standing [index] states for each report entry, the
 // typed bound [boundOf] recovers from that entry, and the source declaration the
-// reviewer pairs with it. The one validated dimension form, the byte-length
-// definition, checks correspondence between a bound's sizes and the parameters
-// their sources declare; no rank ever comes from that form, and no expression,
-// rendered symbol, reason prose, display name or budget verdict takes part in a
-// direction. Budget transitions and evidence a report lost or gained stay with
-// Compare and CompareProtected, which own them.
+// reviewer pairs with it. The validated dimension forms, the byte-length,
+// slice-length and integer-unit definitions, check correspondence between a
+// bound's sizes and the parameters their sources declare; no rank ever comes from
+// those forms, and no expression, rendered symbol, reason prose, display name or
+// budget verdict takes part in a direction. Budget transitions and evidence a
+// report lost or gained stay with Compare and CompareProtected, which own them.
 
 // The three directions the trial scores, each stating how the later report's tight
 // growth stands against the earlier one's for work the reviewer tied together.
@@ -468,8 +468,9 @@ func typeSpelling(expr ast.Expr) string {
 // side: a parameter each source declares at every position it states, of one type
 // on both sides, and the size each bound states for it naming the parameter
 // actually declared at that position and stating the one unit that parameter's
-// type carries: a validated byte length over a string and no byte length over a
-// nonstring.
+// type carries: a validated byte length over a string, the exact slice length
+// over a slice, a nonnegative or clamped integer unit over an integer, and no
+// byte length over a nonstring.
 //
 // Every parameter the two sources declare is read, not only the charged ones. A
 // position the match does not charge is still the same input on both sides, so a
@@ -531,20 +532,32 @@ func bindInputs(sides [2]growthSide, positions []int) string {
 				return fmt.Sprintf("the %s bound states the size %q where position %d is the parameter %q",
 					sideNames[index], dimension.Name, positions[rank], declared)
 			}
-			// The unit follows the parameter type, checked through the one predicate
-			// the QA rules use: a string states its validated byte length and nothing
-			// else, and a byte length states nothing over a nonstring. A name alone
-			// proves neither, so a validly encoded slice length or integer unit
-			// beside a string, or a byte dimension beside a nonstring, is refused
-			// here rather than scored over a unit the evidence does not carry.
-			if side.types[positions[rank]] == "string" {
+			// The unit follows the parameter type, checked through the shared
+			// predicates the QA rules use: a string states its validated byte
+			// length and nothing else, a slice states its exact slice length, an
+			// integer states a nonnegative or clamped integer unit, and a byte
+			// length states nothing over a nonstring. A name alone proves none of
+			// these, so a validly encoded unit of one parameter type beside another
+			// is refused here rather than scored over a unit the evidence does not
+			// carry.
+			spelling := side.types[positions[rank]]
+			switch {
+			case spelling == "string":
 				if !complexityqa.ByteLengthConsistent(dimension) {
 					return fmt.Sprintf("the %s bound pairs the string parameter %q with the size %q, which is "+
 						"not its validated byte length", sideNames[index], declared, dimension.Definition)
 				}
-			} else if complexityqa.ByteLengthConsistent(dimension) {
+			case complexityqa.ByteLengthConsistent(dimension):
 				return fmt.Sprintf("the %s bound states the byte length %q over the nonstring parameter %q, "+
 					"which this trial does not read", sideNames[index], dimension.Definition, declared)
+			case spelling == "int":
+				if !complexityqa.IntegerUnitConsistent(dimension) {
+					return fmt.Sprintf("the %s bound pairs the integer parameter %q with the size %q, which is "+
+						"not a nonnegative or clamped integer unit", sideNames[index], declared, dimension.Definition)
+				}
+			case !complexityqa.SliceLengthConsistent(dimension):
+				return fmt.Sprintf("the %s bound pairs the slice parameter %q with the size %q, which is "+
+					"not its slice length", sideNames[index], declared, dimension.Definition)
 			}
 		}
 	}
