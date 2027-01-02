@@ -311,8 +311,12 @@ Reserve tags for releases and significant project milestones.
 - **Commits** land locally once the work is complete, validated and
   independently accepted within its assigned scope. Routine local commits need
   no further approval. Pushes, merges, rebases, tagging, publication, branch
-  deletion and Git cleanup stay with the repository owner. When integration or
-  cleanup is due, give the owner verified, copyable commands.
+  deletion and Git cleanup stay with the repository owner. At integration and
+  cleanup checkpoints, give the owner exact, verified commands directly in the
+  conversation, in copyable blocks in execution order. Wait for the owner's
+  results at each required checkpoint before giving the next commands. Private
+  recovery artifacts may supplement these instructions. Never require a
+  separate instruction file.
 - **Stacking** during authorized uninterrupted or overnight work may build on
   accepted tips. At owner review, identify each accepted milestone as an
   integration candidate, proactively recommend consolidating verified stacks

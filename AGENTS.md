@@ -88,6 +88,6 @@ the single source for branch naming, stacking, integration and cleanup gates.
 - Conclude development with a repository checkpoint listing the branch, HEAD,
   local commits and working tree status.
 - Leave pushes, merges, rebases, tagging, publication, branch deletion and
-  Git cleanup to the repository owner. Provide verified, copyable owner
-  commands, including cleanup when the branch is eligible, and recommend
-  cleanup only under the policy's gates.
+  Git cleanup to the repository owner. Give the owner exact, verified,
+  copyable commands directly in the conversation at integration and cleanup
+  checkpoints. Recommend cleanup only when the policy's gates are met.
