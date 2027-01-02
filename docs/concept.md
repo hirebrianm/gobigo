@@ -320,20 +320,10 @@ engineering review at `5984938`. The reassessment below covers the implementatio
 at `5984938`. The owner review is pending and the milestone carries no
 acceptance, integration, readiness or release claim.
 [M39.1](#m391--reusing-the-verified-guarded-copy) to
-[M39.3](#m393--reusing-typed-fixed-string-comparison-in-a-range-search-returning-the-index)
-reuse the verified foundations the reassessment lists for `bytes.Clone`, the
-guarded byte slice and `jsonparser.wildcardIndex`,
-[M39.4](#m394--full-string-counters) extends the string count proof to indexed
-bytes and guarded byte and rune counts and closed its engineering review at
-`76ee81b`, [M39.5](#m395--internal-comparator-string-support) admits one plain
-predeclared string to the internal comparator trial in its validated byte length
-and closed its engineering review at `bf4da35`,
-[M39.6](#m396--reverse-indexed-scan-over-a-plain-byte-slice) extends the
-byte-set search path to one reverse indexed scan over a plain `[]byte`
-parameter and closed its engineering review at `f3d6285`, and
-[M39.7](#m397--composing-fixed-width-scalar-work-over-proved-scans) is
-predeclared before M40. The table below carries the current state of each, and none of the
-sub-milestones carries owner acceptance, integration, readiness or release claim.
+[M39.8](#m398--composing-a-fixed-width-scalar-conversion-over-proved-scan-work)
+are its sub-milestones, and the table below carries the current state of each.
+None of the sub-milestones carries owner acceptance, integration, readiness or
+release claim.
 The
 [2027-01-01 reconciliation](#post-m36-reconciliation-of-2027-01-01) records what
 the pinned population holds after M36 and proposes a revised order for the work
@@ -425,7 +415,8 @@ or release.
 | M39.4 | [Full string counters](#m394--full-string-counters): extend the string count proof to indexed bytes and guarded byte and rune counts by extending `composeStringRange`, with the after side of frozen pair 08 and both sides of pair 31 moving to established linear time in package mode. Engineering review closed at `76ee81b`; owner review pending. | [M39.4](#m394--full-string-counters) |
 | M39.5 | [Internal comparator string support](#m395--internal-comparator-string-support): an internal-only trial admitting one plain predeclared string at position 0 with a constant or established linear bound in its validated byte length, without changing any public contract. Engineering review closed at `bf4da35`; owner review pending. | [M39.5](#m395--internal-comparator-string-support) |
 | M39.6 | [Reverse indexed scan over a plain byte slice](#m396--reverse-indexed-scan-over-a-plain-byte-slice): extend the byte-set search path to one reverse indexed scan over a plain `[]byte` parameter, so `jsonparser.tokenStart` and `lastToken` state conditional best Θ(1) and worst Θ(1 + n) cases, with no new whole lift and no public change. Engineering review closed at `f3d6285`; owner review pending. | [M39.6](#m396--reverse-indexed-scan-over-a-plain-byte-slice) |
-| M39.7 | [Composing fixed-width scalar work over proved scans](#m397--composing-fixed-width-scalar-work-over-proved-scans): extend `classifyUnary` and `classifyComparison` through the shared straight-line composition for eager fixed-width scalar work over proved scan results, with no new lift and no public change. Not started, every task unchecked. | — |
+| M39.7 | [Composing fixed-width scalar work over proved scans](#m397--composing-fixed-width-scalar-work-over-proved-scans): extend `classifyUnary` and `classifyComparison` through the shared straight-line composition for eager fixed-width scalar work over proved scan results, with no new lift and no public change. Engineering review closed at `575de0f`; owner review pending. | [M39.7](#m397--composing-fixed-width-scalar-work-over-proved-scans) |
+| M39.8 | [Composing a fixed-width scalar conversion over proved scan work](#m398--composing-a-fixed-width-scalar-conversion-over-proved-scan-work): carry an input size through the existing conversion step by composing that step through the shared straight-line composition, with no broadened `len` settlement, no new whole lift, no new wrapper eligibility and no public change. Not started, every task unchecked. | — |
 | M40 | [Independent validation and release readiness](#m40--independent-validation-and-release-readiness) on fresh unseen inputs, and it needs separate owner authorization. | — |
 
 The [analysis topics](analysis.md#the-supported-rules) group the supported patterns,
@@ -2262,38 +2253,92 @@ orders, and annotation refresh and byte-exact removal, and the developer
 
 #### M39.7 — Composing fixed-width scalar work over proved scans
 
-This is a predeclared plan, not started. Every task below stays unchecked.
+This was a predeclared focused milestone. It closed as an engineering increment
+at `575de0f`. The owner review is pending, and the milestone carries no owner
+acceptance, integration, readiness or release claim.
 
 A verified disposable clean example at `f3d6285` has `Sum` as the proved
 ordinary `[]int` sum by range. A `Sum(xs)` call is established linear, but
 returning `-Sum(xs)`, `^Sum(xs)` or `Sum(xs) == 0` each leaves the declaration
-unknown, even though arithmetic already composes. The plan extends
+unknown, even though arithmetic already composes. The increment extends
 `classifyUnary` and `classifyComparison` through `composeStraightLine` for
 eager fixed-width scalar work only, preserving the guards, type validity,
 completion, assumption and object identity checks, with no new lift, no general
 promote change and no short-circuit expansion.
 
-- [ ] Extend `classifyUnary` and `classifyComparison` via `composeStraightLine`
+- [x] Extend `classifyUnary` and `classifyComparison` via `composeStraightLine`
   for eager fixed-width scalar work only, preserving guards, type validity,
   completion, assumption and object identity checks. No new lift, no general
   promote change and no short-circuit expansion.
-- [ ] Predict that returning `-Sum(xs)`, `^Sum(xs)` and `Sum(xs) == 0`, and
+- [x] Predict that returning `-Sum(xs)`, `^Sum(xs)` and `Sum(xs) == 0`, and
   `!(Sum(xs) == 0)`, each establish Θ(1 + n) with n = len(xs), and that
   `Sum(xs) == Sum(ys)` establishes Θ(1 + n + m) with the two lengths
   independent, two scans over the same object still charged twice.
-- [ ] Refuse a third size, mutation, traps, unknown calls, invalid types and
+- [x] Refuse a third size, mutation, traps, unknown calls, invalid types and
   skipped growth behind `&&` or `||`.
-- [ ] Preserve the constant neighbors and predict no pinned or frozen
+- [x] Preserve the constant neighbors and predict no pinned or frozen
   classification shifts.
-- [ ] Require focused sensitivity, the guide, `make qa`, independent review and
+- [x] Require focused sensitivity, the guide, `make qa`, independent review and
   measurements, and stop on leakage, unexplained withdrawals, disproportionate
   complexity or a contract change.
 
-The backlog prefers reusable composition to more narrow scans; scalar
-conversions and wrapper calls are separate next candidates. Observed
-`int64(Sum(xs))` is unknown, and calling a proved `Narrow(x int64) uint {
-return uint(x) }` is also unknown; both need their own review of shadow
-assumptions and completion. No additional commitments.
+The predicted bounds held. A third size, mutation, a trap, an unknown call, an
+invalid type and possible short-circuiting each kept the whole result unknown.
+Independent boolean guards can skip the right scan at any size. Five regression
+suites failed against the previous production implementation. Both physical file
+orders, annotation refresh and byte-exact removal under LF and CRLF, and the
+developer `make qa` passed on the accepted implementation.
+
+**Pinned comparison.** The comparison follows the M39 protocol and pin, at
+`582b106` before and `575de0f` after. There is no movement on the pinned
+Groups 1 to 3: the stock and the historical M10 gains are the same as recorded
+for M39.6, with no withdrawals and no classification shifts. Group 3 measured
+`f3d6285` before and `575de0f` after under the M39 timing protocol: the medians
+of 60 ms for `check` and 90 ms for `explain` are unchanged, the median maximum
+RSS moved from 39.81 and 35.83 to 40.02 and 35.61 MiB, and stdout is unchanged.
+No trend is claimed. Net Go lines grew by 55 for production and 198 for tests.
+The work shares one `composeStraightLine` composition and retires no baseline
+proof. All 40 frozen classifications and the repeated CLI streams and exits are
+unchanged from M39.6.
+
+The backlog prefers reusable composition to more narrow scans. A proved scalar
+conversion over a proved scan is the next candidate and is predeclared below.
+No additional commitments.
+
+#### M39.8 — Composing a fixed-width scalar conversion over proved scan work
+
+This is a predeclared plan, not started. Every task below stays unchecked.
+
+At `575de0f` the same clean example establishes `Sum(xs)` as linear. The
+conversion, its return and its declaration stay unknown for `int64(Sum(xs))`
+even in a clean active package. After validating the conversion,
+`classifyConversion` passes the growing operand to `promote`, which accepts only
+constant costs. The plan composes that one conversion step through
+`composeStraightLine`, reusing the existing `conversionOperands` validation, the
+broken-name defenses, the predeclared type shadow assumption and the existing
+evidence that can discharge that assumption in a complete active set, with no
+broadened `len` settlement, no M38.3 dependency, no new whole lift and no new
+wrapper eligibility.
+
+- [ ] Compose the conversion step through `composeStraightLine` alone, reusing
+  `conversionOperands`, the broken-name defenses, the shadow assumption and the
+  existing complete active-set evidence on that step only.
+- [ ] Predict Θ(1 + n) with n = len(xs) for a declared `Count int32` result
+  reached through `Count(Sum(xs))`, and `int64(Sum(xs))` conditional in
+  isolation and established once the clean complete active set holds.
+- [ ] Keep two independent lengths summed, charge repeated scans individually,
+  state empty input and a narrowing conversion as cost only, and preserve the
+  other premises.
+- [ ] Refuse a third size, traps before the scans, broken aliases, function
+  shadows, invalid types and unknown operands.
+- [ ] Keep the constant neighbors and the storage behavior, and expect no pinned
+  or frozen classification shift.
+- [ ] Require small reuse, the guide, regression sensitivity, `make qa` and
+  independent measurements, and stop on an unsupported upgrade, an unexplained
+  loss, excessive complexity or a contract change.
+
+Calling a proved `Narrow(x int64) uint { return uint(x) }` is retained as a
+later candidate only. No additional commitments.
 
 #### M40 — Independent validation and release readiness
 
