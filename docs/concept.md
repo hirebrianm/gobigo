@@ -327,9 +327,12 @@ guarded byte slice and `jsonparser.wildcardIndex`,
 bytes and guarded byte and rune counts and closed its engineering review at
 `76ee81b`, [M39.5](#m395--internal-comparator-string-support) admits one plain
 predeclared string to the internal comparator trial in its validated byte length
-and closed its engineering review at `bf4da35`, and
-[M39.6](#m396--reverse-indexed-scan-over-a-plain-byte-slice) is predeclared
-before M40. The table below carries the current state of each, and none of the
+and closed its engineering review at `bf4da35`,
+[M39.6](#m396--reverse-indexed-scan-over-a-plain-byte-slice) extends the
+byte-set search path to one reverse indexed scan over a plain `[]byte`
+parameter and closed its engineering review at `f3d6285`, and
+[M39.7](#m397--composing-fixed-width-scalar-work-over-proved-scans) is
+predeclared before M40. The table below carries the current state of each, and none of the
 sub-milestones carries owner acceptance, integration, readiness or release claim.
 The
 [2027-01-01 reconciliation](#post-m36-reconciliation-of-2027-01-01) records what
@@ -421,7 +424,8 @@ or release.
 | M39.3 | [Reusing typed fixed-string comparison in a range search returning the index](#m393--reusing-typed-fixed-string-comparison-in-a-range-search-returning-the-index): `jsonparser.wildcardIndex` states one established case pair and constant additional and output space, its single bound staying unknown. Engineering review closed at `2f3573c`; owner review pending. | [M39.3](#m393--reusing-typed-fixed-string-comparison-in-a-range-search-returning-the-index) |
 | M39.4 | [Full string counters](#m394--full-string-counters): extend the string count proof to indexed bytes and guarded byte and rune counts by extending `composeStringRange`, with the after side of frozen pair 08 and both sides of pair 31 moving to established linear time in package mode. Engineering review closed at `76ee81b`; owner review pending. | [M39.4](#m394--full-string-counters) |
 | M39.5 | [Internal comparator string support](#m395--internal-comparator-string-support): an internal-only trial admitting one plain predeclared string at position 0 with a constant or established linear bound in its validated byte length, without changing any public contract. Engineering review closed at `bf4da35`; owner review pending. | [M39.5](#m395--internal-comparator-string-support) |
-| M39.6 | [Reverse indexed scan over a plain byte slice](#m396--reverse-indexed-scan-over-a-plain-byte-slice): extend the byte-set search path to one reverse indexed scan over a plain `[]byte` parameter, so `jsonparser.tokenStart` and `lastToken` state conditional best Θ(1) and worst Θ(1 + n) cases, with no new whole lift and no public change. Not started, every task unchecked. | — |
+| M39.6 | [Reverse indexed scan over a plain byte slice](#m396--reverse-indexed-scan-over-a-plain-byte-slice): extend the byte-set search path to one reverse indexed scan over a plain `[]byte` parameter, so `jsonparser.tokenStart` and `lastToken` state conditional best Θ(1) and worst Θ(1 + n) cases, with no new whole lift and no public change. Engineering review closed at `f3d6285`; owner review pending. | [M39.6](#m396--reverse-indexed-scan-over-a-plain-byte-slice) |
+| M39.7 | [Composing fixed-width scalar work over proved scans](#m397--composing-fixed-width-scalar-work-over-proved-scans): extend `classifyUnary` and `classifyComparison` through the shared straight-line composition for eager fixed-width scalar work over proved scan results, with no new lift and no public change. Not started, every task unchecked. | — |
 | M40 | [Independent validation and release readiness](#m40--independent-validation-and-release-readiness) on fresh unseen inputs, and it needs separate owner authorization. | — |
 
 The [analysis topics](analysis.md#the-supported-rules) group the supported patterns,
@@ -2197,36 +2201,99 @@ implementation. The developer `make qa` passed.
 
 #### M39.6 — Reverse indexed scan over a plain byte slice
 
-This is a predeclared plan, not started. Every task below stays unchecked.
+This was a predeclared focused milestone. It closed as an engineering increment
+at `f3d6285`. It carries no owner acceptance, integration, readiness or release
+claim.
 
-`byteSetRangeFacts` accepts only a range, so Group 3's `jsonparser.tokenStart`
-and `lastToken` still report unknown despite constant work per step. The plan
-extends that same search path to one reverse indexed scan over a single plain
-`[]byte` parameter, with no new whole lift and no public change.
+The gap this predeclared at `20d98ed` was that `byteSetRangeFacts` accepted
+only a range, so Group 3's `jsonparser.tokenStart` and `lastToken` still
+reported unknown despite constant work per step. The increment extends that
+same search path to one reverse indexed scan over a single plain `[]byte`
+parameter, with no new whole lift and no public change.
 
-- [ ] Demonstrate the gap first: show `tokenStart` and `lastToken` lacking cases
+- [x] Demonstrate the gap first: show `tokenStart` and `lastToken` lacking cases
   on the pinned sources, and confirm `byteSetRangeFacts` refuses a reverse scan.
-- [ ] Support `for i := len(data) - 1; i >= 0; i--` reading `c := data[i]`, where
+- [x] Support `for i := len(data) - 1; i >= 0; i--` reading `c := data[i]`, where
   a literal membership guard continues on skipped bytes and otherwise returns
   `i`, with a literal fallback. Reuse `indexedInclusiveHeader`, `boundedBytesBody`
   and its fresh byte reads, `guardBody`, `guardByteSet`, `bothReachable`,
   `byteSetFallback`, the symbols and `SearchCases` validation.
-- [ ] Require the same objects, fresh locals, signed progress that safely reaches
+- [x] Require the same objects, fresh locals, signed progress that safely reaches
   -1, and no step at all on nil or empty input. Keep indexed time conditional on
   the built-in `len` even in package mode, with no settlement.
-- [ ] For n bytes, state the best case Θ(1) at every positive n where the last
+- [x] For n bytes, state the best case Θ(1) at every positive n where the last
   byte is admitted, and the worst case Θ(1 + n) where only the first byte is
   admitted or none is, as constant work per step rather than an exact
   comparison count.
-- [ ] Refuse a shadow, an offset, wrong objects or steps, effects and an
+- [x] Refuse a shadow, an offset, wrong objects or steps, effects and an
   impossible partition, and preserve the range neighbors `tokenEnd` and
   `nextTokenConfig`.
-- [ ] Predict only two new conditional case pairs, with the singles still unknown
+- [x] Predict only two new conditional case pairs, with the singles still unknown
   and no other pinned or frozen classification shift.
-- [ ] Keep the shared checks and add no new framework. Require the guide, the
+- [x] Keep the shared checks and add no new framework. Require the guide, the
   measurements, regression sensitivity, `make qa` and independent verification,
   and stop on unsoundness, unexplained losses, a contract change or
   disproportionate growth.
+
+The prediction held. `jsonparser.tokenStart` and `lastToken` each state the
+predicted conditional best Θ(1) and worst Θ(1 + n) case pair, and both singles
+remain unknown; no claim is made that a case-only declaration gets a
+single-time summary. Ten case-only declarations remain within unknown, 0, 5 and
+5 by group, nine more than the audited M10. The 40 frozen classifications and
+the repeated CLI streams and exits are unchanged from M39.5.
+
+**Pinned comparison.** The comparison follows the M39 protocol and pin, at
+`20d98ed` before and `f3d6285` after. There is no movement on the pinned
+Groups 1 to 3 beyond the two predicted Group 3 case pairs: the stock and the
+historical M10 gains are the same as recorded for M39.4, with no withdrawals.
+Group 3 measured `76ee81b` before and `f3d6285` after under the M39 timing
+protocol: the medians of 60 ms for `check` and 90 ms for `explain` are
+unchanged, the median maximum RSS moved from 39.80 and 38.86 to 39.81 and
+35.83 MiB, and stdout moved from 728,367 and 3,670,315 to 728,304 and
+3,673,448 bytes. No trend is claimed. Net Go lines grew by 212 for production
+and 309 for tests. The work shares `byteSetFacts` between the range and
+descending scans and factors `freshIndexedByte` with its bounded validator,
+and retires no baseline proof.
+
+The controls verified the prior production overlay's regression sensitivity,
+with the new enum retained to compile, sibling shadowing in both physical file
+orders, and annotation refresh and byte-exact removal, and the developer
+`make qa` passed.
+
+#### M39.7 — Composing fixed-width scalar work over proved scans
+
+This is a predeclared plan, not started. Every task below stays unchecked.
+
+A verified disposable clean example at `f3d6285` has `Sum` as the proved
+ordinary `[]int` sum by range. A `Sum(xs)` call is established linear, but
+returning `-Sum(xs)`, `^Sum(xs)` or `Sum(xs) == 0` each leaves the declaration
+unknown, even though arithmetic already composes. The plan extends
+`classifyUnary` and `classifyComparison` through `composeStraightLine` for
+eager fixed-width scalar work only, preserving the guards, type validity,
+completion, assumption and object identity checks, with no new lift, no general
+promote change and no short-circuit expansion.
+
+- [ ] Extend `classifyUnary` and `classifyComparison` via `composeStraightLine`
+  for eager fixed-width scalar work only, preserving guards, type validity,
+  completion, assumption and object identity checks. No new lift, no general
+  promote change and no short-circuit expansion.
+- [ ] Predict that returning `-Sum(xs)`, `^Sum(xs)` and `Sum(xs) == 0`, and
+  `!(Sum(xs) == 0)`, each establish Θ(1 + n) with n = len(xs), and that
+  `Sum(xs) == Sum(ys)` establishes Θ(1 + n + m) with the two lengths
+  independent, two scans over the same object still charged twice.
+- [ ] Refuse a third size, mutation, traps, unknown calls, invalid types and
+  skipped growth behind `&&` or `||`.
+- [ ] Preserve the constant neighbors and predict no pinned or frozen
+  classification shifts.
+- [ ] Require focused sensitivity, the guide, `make qa`, independent review and
+  measurements, and stop on leakage, unexplained withdrawals, disproportionate
+  complexity or a contract change.
+
+The backlog prefers reusable composition to more narrow scans; scalar
+conversions and wrapper calls are separate next candidates. Observed
+`int64(Sum(xs))` is unknown, and calling a proved `Narrow(x int64) uint {
+return uint(x) }` is also unknown; both need their own review of shadow
+assumptions and completion. No additional commitments.
 
 #### M40 — Independent validation and release readiness
 
