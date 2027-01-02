@@ -77,7 +77,8 @@ GoBigO explains the time and space costs of Go code. Prefer an honest
 
 ## Git and branch management
 
-Follow the [branch management policy](docs/development.md#branch-management).
+Follow the [branch management policy](docs/development.md#branch-management),
+the single source for branch naming, stacking, integration and cleanup gates.
 
 - Local commits are authorized by default once the work is complete,
   validated and independently accepted within its assigned scope. Do not ask
@@ -87,10 +88,6 @@ Follow the [branch management policy](docs/development.md#branch-management).
 - Conclude development with a repository checkpoint listing the branch, HEAD,
   local commits and working tree status.
 - Leave pushes, merges, rebases, tagging, publication, branch deletion and
-  Git cleanup to the repository owner. Provide verified, copyable commands
-  when requested.
-- Recommend local branch cleanup only after verifying that the branch is
-  fully merged into `origin/main` and the corresponding GitLab pipeline on
-  `main` has passed. Preserve unmerged or unpublished work.
-- Never force-delete branches during routine cleanup. Retain remote branches
-  unless the operator chooses to delete them.
+  Git cleanup to the repository owner. Provide verified, copyable owner
+  commands, including cleanup when the branch is eligible, and recommend
+  cleanup only under the policy's gates.

@@ -304,20 +304,37 @@ subtracts instead of accumulating parallel paths.
 
 ## Branch management
 
-`main` is the integration branch. Give each development branch a descriptive
-name that identifies its purpose. Avoid reusing historical branch names.
+`main` is the integration branch. Give each independently reviewable milestone a
+distinct, purpose-named branch. Avoid reusing historical branch names.
 Reserve tags for releases and significant project milestones.
 
 - **Commits** land locally once the work is complete, validated and
   independently accepted within its assigned scope. Routine local commits need
   no further approval. Pushes, merges, rebases, tagging, publication, branch
-  deletion and Git cleanup stay with the repository owner.
-- **On GitLab**, keep published branches after merging so their names continue
-  to identify the original work. Deleting a remote branch requires an explicit
-  decision by the repository owner.
-- **Locally**, remove a development branch only after all its commits are in
-  `origin/main` and the [GitLab pipeline](#continuous-integration) for that
-  revision of `main` has passed. Preserve any unmerged or unpublished work.
+  deletion and Git cleanup stay with the repository owner. When integration or
+  cleanup is due, give the owner verified, copyable commands.
+- **Stacking** during authorized uninterrupted or overnight work may build on
+  accepted tips. At owner review, identify each accepted milestone as an
+  integration candidate, proactively recommend consolidating verified stacks
+  when appropriate, and keep the owner in control of every step.
+- **Integration** preserves history and prefers fast-forward-only merges once
+  the exact candidate revision passes [GitLab CI](#continuous-integration). A
+  feature pipeline or the GitHub mirror cannot substitute for main CI. Check
+  actual ancestry with Git and stop on any divergence.
+- **Cleanup gate** is separate from integration. Before recommending cleanup,
+  require local `main`, `origin/main` and live GitLab `main` to agree, the exact
+  main SHA to pass [GitLab CI](#continuous-integration), every candidate tip to
+  be contained in it, and no outstanding use. Protect `main`, branches checked
+  out in any worktree, open merge requests, other active branches, reserved or
+  protected branches, and unpublished, divergent or unmerged work.
+- **Historical names** outlive their branches. Before dropping a name, preserve
+  the name-to-full-commit mapping, check `tools/measure` and recorded
+  measurements for live-name dependencies, and retain any name still required by
+  tooling or historical replay until those resolve.
+- **Deletion** requires an explicit owner decision. Keep remote branches by
+  default. For remote deletion, use an explicit lease for each reviewed
+  branch and its expected full commit ID. For local deletion, use only
+  `git branch -d`. Never force-delete a branch.
 
 ## Continuous integration
 
