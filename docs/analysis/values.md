@@ -44,6 +44,24 @@ when the cost of `fetch` is unknown. This rule covers numeric and boolean scalar
 types, including named types and aliases. It excludes strings, slices, interfaces,
 pointers and type parameters. It gives no storage bound.
 
+The conversion composes a proved operand through the
+[straight-line sum](functions.md#the-scan-inside-ordinary-work): its own step is
+one fixed-width operation charged once, so `Count(sum(values))` for a declared
+`type Count int32` states **Θ(1 + n)** with `n = len(values)`. The `sum` here
+traverses a `[]int` and returns an `int`, so a conversion to `int32` may narrow
+the value depending on the platform width, and the bound states that as cost
+only, never as a guarantee about the converted value. Two independent lengths
+add to one bound, one object scanned by two parts stays one size, and a third
+distinct size refuses the whole. A conversion to a predeclared type carries the
+type-shadow premise on its own step alone: read as one file, `int64(sum(values))`
+is conditional on that premise, and an intact active directory discharges this
+one key so the same bound is established there with the active-set evidence in
+place of it, because settlement promotes a conditional `Θ(1)` and a growing
+bound is not that shape. A `len` the operand rests on keeps its premise in both
+readings only where the bound grows, as `int64(sum(values) + len(values))` does;
+a constant conversion operand is already within the promoted `Θ(1)`. The bound
+claims no storage and no value.
+
 ### Initializing a value through a pointer
 
 A free function can initialize one value through a pointer parameter and return

@@ -38,6 +38,12 @@ func predeclaredScalarTypeNames() []string {
 // restores the width its right-hand side has, so the recovered types of `A(n)`
 // can both be sound while A itself is a name the checker rejected, and the
 // written name is what the conversion rests on.
+//
+// The conversion's own work is one fixed-width step, so the whole reads the shared
+// straight-line combination over the step and the operand: one execution performs
+// the conversion step exactly once and evaluates the operand exactly once, so a
+// proved operand composes into one growing bound here and the conversion states a
+// cost whatever the two widths are relative to each other.
 func (a *analyzer) classifyConversion(ident *ast.Ident, call *ast.CallExpr) classification {
 	name := ident.Name
 	if typeName, ok := a.evidence.object(ident).(*types.TypeName); ok && a.evidence.brokenTypeNames[typeName] {
@@ -52,17 +58,37 @@ func (a *analyzer) classifyConversion(ident *ast.Ident, call *ast.CallExpr) clas
 	if operand.failed() {
 		return unsupported("the conversion cannot be classified because its operand cannot", operand.cause)
 	}
-	class := promote(conversionEvidence(name, argument), conversionReason, operand)
-	if class.failed() {
-		return class
-	}
+	// The shadow premise belongs to the conversion's own step and to that step alone:
+	// the operand keeps whatever premises it arrived with, so a len the operand rests
+	// on stays a residual however clean the directory is.
+	evidence := conversionEvidence(name, argument)
+	step := constant(evidence, conversionReason)
 	// An unchecked file can shadow a predeclared name with a function.
 	if object := a.evidence.object(ident); object != nil && object.Parent() == types.Universe {
-		return conditionalConstant(class.bound.Evidence,
-			appendAssumptions(operand.assumptions, conversionTypeShadowAssumption(name)),
-			class.reason)
+		key := conversionTypeShadowAssumption(name)
+		replacement, discharged := a.settled[key]
+		// The intact active-set evidence stands in for the step's premise only where
+		// the composed bound grows: settlement promotes a conditional Θ(1) at report
+		// time and a conditional growing bound is not that shape, so the growing
+		// composition discharges the key here, while a constant conversion keeps the
+		// assumption and the settlement that replaces it.
+		if !discharged || !operand.growing() {
+			step = conditionalConstant(evidence, []string{key}, conversionReason)
+		} else {
+			evidence = append(evidence, replacement)
+			step = constant(evidence, conversionReason)
+		}
 	}
-	return class
+	return a.composeStraightLine(
+		call,
+		"conversion",
+		conversionReason,
+		evidence,
+		"the conversion performs one fixed-width conversion step over its operand and evaluates the operand "+
+			"once, so the operand carries the whole of its cost, and the step states a cost whatever the two "+
+			"widths are relative to each other, never a guarantee about the converted value",
+		operand, step,
+	)
 }
 
 // Require a valid one-argument scalar conversion with complete type evidence.

@@ -612,6 +612,11 @@ charged once each into that one size. A short circuit is not eager: `&&` and
 `||` may skip their right operand, so the boolean rule keeps refusing a growing
 operand on either side and states no bound for the skipped growth.
 
+The explicit conversion rule composes the same sum: `Count(sum(values))` for a
+declared `type Count int32` states **Θ(1 + n)**, the conversion adding only its
+own fixed-width step. The [conversion guide](values.md#fixed-width-scalar-conversions)
+states how the operand, the type-shadow premise and a `len` residual compose.
+
 The bound carries the input sizes the growing parts add up to. Two operands that grow in two
 different parameters state the sum of the two lengths, so
 `func Two(a, b []int) int { return Leaf(sum(a)) + sum(b) }` takes **Θ(1 + n + m)** with

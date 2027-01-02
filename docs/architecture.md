@@ -260,6 +260,13 @@ After all files contribute their diagnostics, the
 [straight-line range proof](analysis/loops.md#converting-scalar-elements)
 uses the same shadow evidence as the final reports. It checks copies of the
 conversion and statement bounds, leaving cached assumptions intact for other rules.
+The conversion rule reads the same evidence for its own step when it composes a
+growing operand: a conditional growing bound is not the shape the settlement
+promotes, so the intact set discharges that one type key at the composition and
+the settled evidence travels with the conversion, while a constant conversion
+keeps the assumption and the settlement that replaces it. The operand keeps
+whatever premises it arrived with, so a `len` the operand rests on stays a
+residual however clean the directory is.
 The claim covers the active non-test files the loader selected, not compiler-generated
 files. `AnalyzePackage` keeps the unchecked-sibling wording, because its caller may
 supply an arbitrary subset.
@@ -395,10 +402,10 @@ equivalence, per the [replacement process](development.md#retire-and-consolidate
 
 The first increment of that direction is one shared straight-line combination,
 not a summary per callable yet. It states the cost of an assignment, a short
-declaration, a `var` declaration, a return, one fixed-width arithmetic step and
-the eager fixed-width scalar unary step and comparison from the costs of the
-parts it evaluates, and each of those reads it instead of deciding on its own
-what a proved part contributes. Two call routes feed it
+declaration, a `var` declaration, a return, one fixed-width arithmetic step,
+the eager fixed-width scalar unary step and comparison, and one fixed-width
+scalar conversion step from the costs of the parts it evaluates, and each of
+those reads it instead of deciding on its own what a proved part contributes. Two call routes feed it
 and neither duplicates it. A call of a [proven slice
 scan](analysis/functions.md#returning-the-result-of-a-slice-scan) helper reads
 the same [scan helper index](#package-type-evidence) the specialized forwarding
