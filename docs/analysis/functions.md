@@ -660,15 +660,24 @@ bound it earned on its own.
 
 One further premise covers every part that grows. A bound states work every
 invocation pays for, so a composed operation refuses a growing claim when a part
-may not run to completion: a division or remainder that may divide by zero, a
-shift whose count may be negative, an index that may fall outside the storage it
-reads or an access through a nil pointer. A negative runtime shift count can
-panic, so this proof conservatively excludes every shift, even a safe constant
-one. A direct call of a [constant-table read](#one-call-one-constant-table-read)
-is refused the same way: the index its body writes is not proved safe, and even a
-safe one cannot be vouched for here, so the trap sits inside the callee and not in
-the caller's own syntax. The parts that did run keep the bounds they earned on
-their own.
+may not run to completion: a division or remainder whose divisor is not a
+strictly positive integer constant, a shift whose count is not a nonnegative
+integer constant, an index that may fall outside the storage it reads or an
+access through a nil pointer. This proof accepts integer literals and names of
+checked integer constants, including parentheses around either. It excludes
+inline arithmetic such as (1+1). A negative signed runtime count can panic. The
+proof conservatively excludes all runtime counts, including unsigned counts, and
+safe negative constant divisors. So `sum(values) >> 1`, `sum(values) >> Step`
+for a declared `const Step = 2` and `sum(values) / 2` each state **Θ(1 + n)**,
+the fixed-width step adding only its own constant; a zero shift count is
+accepted, while a quotient or a remainder needs a strictly positive constant
+divisor. The reading applies only to a well typed binary integer operation, and
+the operands are still walked, so a trap inside either — an index, a
+dereference or a refused call — refuses the whole operation. A direct call of a
+[constant-table read](#one-call-one-constant-table-read) is refused the same
+way: the index its body writes is not proved safe, and even a safe one cannot be
+vouched for here, so the trap sits inside the callee and not in the caller's own
+syntax. The parts that did run keep the bounds they earned on their own.
 The scan rules keep their own narrower guards; this is the wider premise the
 shared combination applies. Constant work is untouched, since `x / y` and
 `k * 2 + 1` stay Θ(1) as they were.

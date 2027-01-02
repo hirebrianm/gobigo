@@ -90,13 +90,20 @@ func wantComposition(t *testing.T, label string, result analysis.Result) {
 
 // TestStraightLineComposition covers the shapes the composition admits: a proved scan
 // handed straight back, one stored into a local and returned by either declaration
-// form, one wrapped in a fixed scalar leaf, an ordinary reassignment of a local and
-// arithmetic around a nested argument under a different name.
+// form, one wrapped in a fixed scalar leaf, an ordinary reassignment of a local,
+// arithmetic around a nested argument under a different name and the constant-operand
+// forms the completion premise reads: a shift by a nonnegative constant count, zero
+// included, and a quotient or remainder by a strictly positive one.
 //
 // Every shape states the caller's own size and nothing else, and every shape reaches
 // the scan through an ordinary expression rather than a whole-body recognizer.
 func TestStraightLineComposition(t *testing.T) {
-	for _, tc := range []struct{ name, caller string }{
+	for _, tc := range []struct {
+		name, caller string
+		// constants holds the named declarations the constant-operand forms read,
+		// prefixed to the source beside the caller so no other case carries them.
+		constants string
+	}{
 		{
 			name:   "the scan is returned directly",
 			caller: "func Direct(x []int) int { return Sum(x) }",
@@ -186,9 +193,48 @@ func TestStraightLineComposition(t *testing.T) {
 			name:   "the scan is ordered above zero",
 			caller: "func AboveZero(x []int) bool { return Sum(x) > 0 }",
 		},
+		// The constant-operand forms the completion premise reads. The named
+		// constants sit beside the caller and no other case carries them.
+		{
+			constants: constantOperandsHead,
+			name:      "a shift by a literal count",
+			caller:    "func Shifted(x []int) int { return Sum(x) >> 1 }",
+		},
+		{
+			constants: constantOperandsHead,
+			name:      "a shift by a parenthesized named constant",
+			caller:    "func Stepped(x []int) int { return Sum(x) << (Step) }",
+		},
+		{
+			constants: constantOperandsHead,
+			name:      "a quotient by a named constant",
+			caller:    "func Quotient(x []int) int { return Sum(x) / Step }",
+		},
+		{
+			constants: constantOperandsHead,
+			name:      "a remainder by a literal",
+			caller:    "func Remained(x []int) int { return Sum(x) % 2 }",
+		},
+		{
+			constants: constantOperandsHead,
+			name:      "a shift by a zero named constant",
+			caller:    "func Zeroed(x []int) int { return Sum(x) >> Zero }",
+		},
+		{
+			constants: constantOperandsHead,
+			name:      "a quotient by one",
+			caller:    "func Ones(x []int) int { return Sum(x) / 1 }",
+		},
+		{
+			// Both Sum(x) calls traverse x. Each costs Θ(1 + n), and their sum
+			// is still Θ(1 + n) because both use the same input size.
+			constants: constantOperandsHead,
+			name:      "two scans over the same slice",
+			caller:    "func TwiceOver(x []int) int { return Sum(x) / 2 + Sum(x) >> 2 }",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			src := compositionSource(tc.caller)
+			src := compositionSource(tc.constants + tc.caller)
 			report, _ := analyzeSource(t, src)
 			if report.IllTyped {
 				t.Fatalf("invalid fixture: %v", report.TypeErrors)
@@ -448,6 +494,92 @@ func TestCompositionRefusesWorkThatMayNotFinish(t *testing.T) {
 				return
 			}
 			wantUnknown(t, declared, tc.reason)
+		})
+	}
+}
+
+// constantOperandsHead states the named constants the constant-operand forms of
+// TestStraightLineComposition read, spelled the way the milestone states them and
+// joined to the caller the way compositionSource joins the helpers to it.
+const constantOperandsHead = "const Step = 2\n\nconst Zero = 0\n\n"
+
+// TestConstantOperandRefusals keeps the refused neighbours beside the admitted
+// constant-operand forms. Each shape breaks a premise the reading needs: a runtime
+// count even when it is unsigned, a negative constant divisor, a zero divisor, a
+// constant the checker rejected beside a healthy one, or a trap inside an operand
+// the traversal still walks.
+func TestConstantOperandRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		name, caller, reason string
+		// head holds extra declarations beside the helpers.
+		head string
+		// healthy holds a second declaration beside the refused one that keeps the
+		// bound the reading earns.
+		healthy string
+		// broken marks a fixture whose source the checker rejects, which is the
+		// premise the case is about and not an invalid fixture.
+		broken bool
+	}{
+		{
+			name:   "a runtime shift count stays refused even when unsigned",
+			caller: "func ShiftVar(x []int, k uint) int { return Sum(x) >> k }",
+			reason: "the operation may not run to completion",
+		},
+		{
+			name:   "a runtime divisor stays refused",
+			caller: "func DivVar(x []int, k int) int { return Sum(x) / k }",
+			reason: "the operation may not run to completion",
+		},
+		{
+			name:   "a negative constant divisor stays refused",
+			caller: "func NegQuotient(x []int) int { return Sum(x) / Neg }",
+			reason: "the operation may not run to completion",
+			head:   "const Neg = -1",
+		},
+		{
+			// The checker itself rejects this source: a quotient by a zero constant
+			// is invalid Go, so the case holds the invalid-source refusal and the
+			// reason it states is an earlier rejection, not evidence that the
+			// sign check over the divisor ever fired.
+			name:   "a zero named-constant divisor stays refused",
+			caller: "func ZeroQuotient(x []int) int { return Sum(x) / Zero }",
+			reason: "the call to Sum is not a supported operation",
+			head:   "const Zero = 0",
+			broken: true,
+		},
+		{
+			// The duplicate leaves go/types holding a usable value for Step, so the
+			// broken-constant index is what refuses the read of the count, and the
+			// healthy constant beside it keeps its form.
+			name: "a constant the checker rejected stays refused beside a healthy one",
+			head: "const Step = 2\n\nconst Step = 3\n\nconst Good = 2",
+			caller: `func Recovered(x []int) int { return Sum(x) >> Step }
+
+func Healthy(x []int) int { return Sum(x) >> Good }`,
+			reason:  "rests on a name the type checker rejected",
+			healthy: "Healthy",
+			broken:  true,
+		},
+		{
+			// The shift's constant count is sound, so the refusal can only be the
+			// walk reaching the runtime-divisor quotient under it: the operands are
+			// walked as before and the trap inside one still refuses the whole.
+			name:   "a trap inside an operand still refuses",
+			caller: "func Trapped(x []int, k int) int { return (20/k)>>1 + Sum(x) }",
+			reason: "the operation may not run to completion",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := compositionSource(tc.head + "\n\n" + tc.caller)
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped != tc.broken {
+				t.Fatalf("invalid fixture: ill typed = %v, want %v: %v",
+					report.IllTyped, tc.broken, report.TypeErrors)
+			}
+			wantUnknown(t, declarationOf(t, report, compositionName(tc.caller)), tc.reason)
+			if tc.healthy != "" {
+				wantComposition(t, tc.healthy, declarationOf(t, report, tc.healthy))
+			}
 		})
 	}
 }
@@ -1058,6 +1190,9 @@ func TestStraightLineCompositionOverTwoIndependentSizes(t *testing.T) {
 		// wholeBody marks the two fixtures whose whole body is the one return shape the
 		// scan sum publishes, which keeps its own evidence and names its own calls.
 		wholeBody bool
+		// call names the scan call the form holds when its first parameter already
+		// carries the composition's own size, which the shared call assertion reads.
+		call string
 	}{
 		{
 			name:   "the two scans are added directly",
@@ -1152,6 +1287,16 @@ func TestStraightLineCompositionOverTwoIndependentSizes(t *testing.T) {
 			caller: "func SelfCompared(a []int) bool { return Sum(a) == Sum(a) }",
 			sizes:  [2]analysis.Dimension{size("a", "n")},
 		},
+		{
+			// The constant-operand reading composes the same pair sum: a quotient by
+			// a strictly positive constant and a shift by a constant count each run
+			// to completion, so the two scans add to the one two-size bound and the
+			// scan call keeps the bound it earned on its own.
+			name:   "two constant operations over two scans",
+			caller: "func Both(x, y []int) int { return Sum(x) / 2 + Sum(y) >> 2 }",
+			sizes:  [2]analysis.Dimension{size("x", "n"), size("y", "m")},
+			call:   "Sum(x)",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := compositionSource(tc.caller)
@@ -1235,6 +1380,10 @@ func TestStraightLineCompositionOverTwoIndependentSizes(t *testing.T) {
 							declared.Time.Evidence)
 					}
 				}
+			}
+			if tc.call != "" {
+				call := onlyResultAt(t, report, src, tc.call, analysis.TargetExpression, "forwards")
+				wantComposition(t, "the scan", call)
 			}
 			// A time bound says nothing about storage, and nothing here claims the
 			// elements a scan traverses were left as they were.

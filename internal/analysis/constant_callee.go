@@ -39,9 +39,11 @@ type guardedAdmission struct {
 	// callee's own bound, which a call of it states beside this route's clause.
 	settled []string
 	// completes reports whether the shared completion premise holds over the whole
-	// body. The premise is conservative — a division, a shift, an index, a
-	// dereference and an indirect selection each refuse it — so a table read and
-	// an indexed callee never earn it.
+	// body. The premise is conservative — a division or remainder by anything but
+	// a strictly positive constant divisor, a shift by anything but a nonnegative
+	// constant count, an index, a dereference and an indirect selection each
+	// refuse it — so a table read and an indexed callee never earn it, and a body
+	// earns it only when nothing else in it refuses the premise.
 	completes bool
 	// keepsStoresLocal reports whether every direct store lands in storage the
 	// declaration owns, which is the question the wrapper gate asks of its own

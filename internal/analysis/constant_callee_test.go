@@ -694,6 +694,57 @@ func TestConstantCalleeRejectsBrokenTypeNames(t *testing.T) {
 	}
 }
 
+// TestConstantCalleePropagatesConstantOperands holds the completion propagation the
+// constant-operand reading has for this route. A guarded callee over a constant shift
+// now earns the shared completion premise, so a call of it with a growing actual
+// composes into the caller's size. Two neighbours keep the premise honest: a callee
+// whose body divides by a runtime value still refuses completion, and a callee reading
+// through a conversion keeps the conversion's shadow premise — the route admits an
+// unconditional Θ(1) only, so the isolated caller stays unknown until the directory
+// settles that premise and only that.
+func TestConstantCalleePropagatesConstantOperands(t *testing.T) {
+	const shifted = "func Shifted(x int) int { if x < 0 { return 0 }; return x >> 1 }"
+	const converted = "func Converted(x int) int { if x < 0 { return 0 }; return int(x >> 1) }"
+	const divided = "func Divided(x int) int { if x < 0 { return 0 }; return 20 / x }"
+	const callers = "func Grown(xs []int) int { return Shifted(Sum(xs)) }\n\n" +
+		"func Guarded(xs []int) int { return Converted(Sum(xs)) }\n\n" +
+		"func Unsafe(xs []int) int { return Divided(Sum(xs)) }"
+	src := decl(compositionHelpers, shifted, converted, divided, callers)
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("invalid fixture: %v", report.TypeErrors)
+	}
+	// The constant-shift body completes, so the growing actual composes and the call
+	// states this route's reason beside the scan's bound.
+	call := onlyResultAt(t, report, src, "Shifted(Sum(xs))", analysis.TargetExpression, constantCalleeReason)
+	if got := describeBound(call); got != linearBound {
+		t.Errorf("the call is %s, want %s\n  reason: %s", got, linearBound, call.Reason)
+	}
+	grown := declarationOf(t, report, "Grown")
+	if got := describeBound(grown); got != linearBound {
+		t.Errorf("Grown reports %s, want %s\n  reason: %s", got, linearBound, grown.Reason)
+	}
+	if grown.Time.Dimension != constantCalleeSize {
+		t.Errorf("Grown states %+v, want %+v", grown.Time.Dimension, constantCalleeSize)
+	}
+	// The conversion keeps its shadow premise, so the route admits no invocation in
+	// the isolated file and the caller keeps the unknown.
+	wantUnknown(t, declarationOf(t, report, "Guarded"), "not a supported operation")
+	// The runtime divisor still refuses the completion.
+	wantUnknown(t, declarationOf(t, report, "Unsafe"), "may not run to completion")
+
+	// The checked directory settles the conversion's premise and only that, so the
+	// guarded caller earns the bound its call carries while the trap stays.
+	pins := packageInput("pins.go", strings.Join([]string{
+		compositionHelpers, shifted, converted, divided, callers}, "\n\n")+"\n")
+	settled := directoryReport(t, directoryLoad(t, pins), "pins.go")
+	guarded := declarationOf(t, settled, "Guarded")
+	if got := describeBound(guarded); got != linearBound {
+		t.Errorf("the settled Guarded reports %s, want %s\n  reason: %s", got, linearBound, guarded.Reason)
+	}
+	wantUnknown(t, declarationOf(t, settled, "Unsafe"), "may not run to completion")
+}
+
 // TestConstantCalleeLeavesTheWrapperRouteAlone holds the boundary between the two
 // declaration-bound routes: the wrapper route reads straight-line bodies and this one
 // reads guarded ones, so no declaration is a candidate for both and the wrapper proofs

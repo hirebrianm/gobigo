@@ -127,8 +127,10 @@ func TestWordTransformCallCostsEachCallSeparately(t *testing.T) {
 // fixtures store into their own parameter, so the shape qualifies and the refusal can
 // only be the chain reaching a declaration it is already proving. A store that leaves
 // the declaration's own parameter, a shift count the source does not state as a
-// constant, a conversion, a signed parameter, a local type declaration, a fresh local
-// and a method each fail one gate of their own.
+// constant, a signed parameter, a local type declaration, a fresh local and a method
+// each fail one gate of their own. A conversion inside the body is no longer a refusal
+// here: the body now composes through the wrapper route, which
+// TestConversionInsideBodyComposesViaWrapperOnly holds in place.
 func TestWordTransformCallRefusesAnUnprovedCallee(t *testing.T) {
 	for _, test := range []struct {
 		name string
@@ -159,12 +161,6 @@ func TestWordTransformCallRefusesAnUnprovedCallee(t *testing.T) {
 			name: "a shift whose count is not a constant",
 			src: decl("var step = 2",
 				"func Fold(x uint32) uint32 { x = x >> step\n\treturn x }",
-				"func Use(x uint32) uint32 { return Fold(x) }"),
-			call: "Fold(x)",
-		},
-		{
-			name: "a conversion inside the transform",
-			src: decl("func Fold(x uint32) uint32 { x = uint32(x>>1)\n\treturn x }",
 				"func Use(x uint32) uint32 { return Fold(x) }"),
 			call: "Fold(x)",
 		},
@@ -208,6 +204,60 @@ func TestWordTransformCallRefusesAnUnprovedCallee(t *testing.T) {
 			wantUnknown(t, onlyResultAt(t, report, test.src, test.call, analysis.TargetExpression, ""),
 				"not a scalar leaf")
 		})
+	}
+}
+
+// TestConversionInsideBodyComposesViaWrapperOnly keeps the input the transform gate
+// refuses as a transform — `x = uint32(x>>1)` is not word work — in place now that the
+// completion premise reads constant shift counts. The body is straight-line work over
+// one checked conversion into the declaration's own parameter, so the wrapper route is
+// what answers the call. The wrapper reason is sensitive to exactly that:
+// classifyLeafCall in calls.go settles the transform chain first and reaches the
+// wrapper route only in the absence of a transform proof, so a call stating the
+// wrapper clause is one the transform gate never admitted, and the assertion below
+// that no transform clause rides the call cannot pass on an admitted transform. The
+// conversion's own type-shadow premise rides onto the call: the isolated file keeps
+// it conditional on that premise, and the checked directory settles it.
+func TestConversionInsideBodyComposesViaWrapperOnly(t *testing.T) {
+	const fold = "func Fold(x uint32) uint32 { x = uint32(x>>1)\n\treturn x }"
+	const use = "func Use(x uint32) uint32 { return Fold(x) }"
+	src := decl(fold, use)
+	isolated, _ := analyzeSource(t, src)
+	if isolated.IllTyped {
+		t.Fatalf("invalid fixture: %v", isolated.TypeErrors)
+	}
+	call := onlyResultAt(t, isolated, src, "Fold(x)", analysis.TargetExpression, "free-function wrapper")
+	if got := describeBound(call); got != conditionalBound {
+		t.Errorf("the isolated call is %s, want %s\n  reason: %s", got, conditionalBound, call.Reason)
+	}
+	if !slices.Equal(call.Time.Assumptions, []string{uint32Shadow}) {
+		t.Errorf("the call keeps assumptions %q, want the conversion's own premise", call.Time.Assumptions)
+	}
+	if strings.Contains(call.Reason, "unsigned word transform") {
+		t.Errorf("the call states a transform route the transform gate refuses: %s", call.Reason)
+	}
+	// Fold is no transform: its own declaration keeps the bound the ordinary rules
+	// earn for it, conditional on the conversion's premise in this isolated file.
+	if got := describeBound(declarationOf(t, isolated, "Fold")); got != conditionalBound {
+		t.Errorf("Fold is %s, want %s\n  reason: %s", got, conditionalBound,
+			declarationOf(t, isolated, "Fold").Reason)
+	}
+	// The checked directory settles the shadow premise and only that, so the call and
+	// its caller are established there.
+	pins := packageInput("fold.go", fold+"\n\n"+use)
+	loaded := directoryLoad(t, pins)
+	settled := directoryReport(t, loaded, "fold.go")
+	if settled.IllTyped {
+		t.Fatalf("invalid fixture: %v", settled.TypeErrors)
+	}
+	settledCall := onlyResultAt(t, settled, string(pins.Data), "Fold(x)", analysis.TargetExpression,
+		"free-function wrapper")
+	if got := describeBound(settledCall); got != establishedBound {
+		t.Errorf("the settled call is %s, want %s\n  reason: %s", got, establishedBound, settledCall.Reason)
+	}
+	if got := describeBound(declarationOf(t, settled, "Use")); got != establishedBound {
+		t.Errorf("the settled caller is %s, want %s\n  reason: %s", got, establishedBound,
+			declarationOf(t, settled, "Use").Reason)
 	}
 }
 

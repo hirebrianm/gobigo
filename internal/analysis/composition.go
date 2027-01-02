@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"go/ast"
+	gobconstant "go/constant"
 	"go/token"
 	"go/types"
 )
@@ -225,27 +226,29 @@ func (a *analyzer) completes(operation ast.Node) bool {
 }
 
 // haltedBy reports whether one node is a shape the completion premise refuses on its
-// own: a division or a remainder whose divisor may be zero, a shift whose count nothing
-// here bounds, an index which may fall outside the storage it reads, a dereference
-// that panics on a nil pointer — spelled or not, since `p.N` dereferences `p` without
-// writing it and the checker's own selection says so — or a call of a declaration the
-// table chain proved to be a constant-table read, or of an established constant callee
-// whose own body refuses this premise. Every selector on a path is read this way, so a
-// field two hops away refuses on the hop through the pointer, while the same field of a
-// value refuses nothing.
+// own: a division or a remainder whose divisor is not a strictly positive integer
+// constant, a shift whose count is not a nonnegative integer constant, an index which
+// may fall outside the storage it reads, a dereference that panics on a nil pointer —
+// spelled or not, since `p.N` dereferences `p` without writing it and the checker's
+// own selection says so — or a call of a declaration the table chain proved to be a
+// constant-table read, or of an established constant callee whose own body refuses
+// this premise. Every selector on a path is read this way, so a field two hops away
+// refuses on the hop through the pointer, while the same field of a value refuses
+// nothing.
 //
-// A compound assignment keeps the accumulating tokens and no other. The premise is
-// conservative on purpose: a literal divisor and a shift by a literal count are refused
-// with the rest. A negative runtime shift count can panic, so this proof conservatively
-// excludes every shift, even a safe constant one. The same conservatism covers a safe
-// table index: nothing here proves one index in bounds, so the call refuses like the
-// index it hides.
+// A compound assignment keeps the accumulating tokens and no other, so a compound
+// division, remainder or shift stays refused whatever its right-hand side is. The
+// right operand of an admitted operation is read only in constantOperandCompletes
+// below; the caller's traversal still walks every child, and whether the stores in a
+// body stay local is a separate premise this one never reads.
 func (a *analyzer) haltedBy(node ast.Node) bool {
 	switch typed := node.(type) {
 	case *ast.BinaryExpr:
 		switch typed.Op {
-		case token.QUO, token.REM, token.SHL, token.SHR:
-			return true
+		case token.QUO, token.REM:
+			return !a.constantOperandCompletes(typed, true)
+		case token.SHL, token.SHR:
+			return !a.constantOperandCompletes(typed, false)
 		}
 	case *ast.AssignStmt:
 		return !isAccumulatingAssign(typed.Tok)
@@ -258,6 +261,36 @@ func (a *analyzer) haltedBy(node ast.Node) bool {
 		return selection != nil && selection.Indirect()
 	}
 	return false
+}
+
+// constantOperandCompletes reports whether one shift or divide/remainder always runs
+// to completion because its count or divisor is a constant the checker vouched for.
+//
+// A shift halts only on a negative count, so a nonnegative integer constant count —
+// zero included — completes whatever the count is. A quotient or a remainder halts on
+// a zero divisor, so the same constant must be strictly positive. The right operand
+// is read here with wordConstant, which refuses a runtime count even when it is
+// unsigned, a negative constant, a constant the broken index reaches and one whose
+// value the checker never resolved, and the operation's own recovered result must be
+// an integer, so the premise reads the checker's type and not the source's spelling.
+// The positive lookup reads the value off the unparenthesizing the same read used.
+//
+// The left operand is not read here: the caller's traversal walks the children as
+// before, so a trap inside either operand — an index, a dereference, a halting call —
+// still refuses the whole operation.
+func (a *analyzer) constantOperandCompletes(binary *ast.BinaryExpr, positive bool) bool {
+	if !isInteger(a.evidence.typeOf(binary)) {
+		return false
+	}
+	plain := ast.Unparen(binary.Y)
+	if !a.wordConstant(plain) {
+		return false
+	}
+	if !positive {
+		return true
+	}
+	value := a.evidence.types[plain].Value
+	return value != nil && gobconstant.Sign(value) > 0
 }
 
 // tableReadCallHalts reports whether one call is of a declaration the table chain
