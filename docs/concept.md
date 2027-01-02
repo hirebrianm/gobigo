@@ -319,9 +319,13 @@ checker-bound unsupported built-in, added no new proof or policy, and closed its
 engineering review at `5984938`. The reassessment below covers the implementation
 at `5984938`. The owner review is pending and the milestone carries no
 acceptance, integration, readiness or release claim.
-[M39.1](#m391--reusing-the-verified-guarded-copy) follows the M39 reassessment
-and plans to reuse the verified guarded copy shape for `bytes.Clone`; it has not
-started.
+[M39.1](#m391--reusing-the-verified-guarded-copy) to
+[M39.3](#m393--reusing-typed-fixed-string-comparison-in-a-range-search-returning-the-index)
+reuse the verified foundations the reassessment lists for `bytes.Clone`, the
+guarded byte slice and `jsonparser.wildcardIndex`, and
+[M39.4](#m394--full-string-counters) is predeclared before M40. The table below
+carries the current state of each, and none of the sub-milestones carries owner
+acceptance, integration, readiness or release claim.
 The
 [2027-01-01 reconciliation](#post-m36-reconciliation-of-2027-01-01) records what
 the pinned population holds after M36 and proposes a revised order for the work
@@ -349,8 +353,8 @@ with its mandatory reassessment recorded there, M37's engineering review is clos
 at `e18897a`, M38's at `3ec6927` with the owner approval recorded at `8a5d3d9`
 and M38.1's at `f096cb2` and M38.2's at `5c2b5cb`, both approved by the owner,
 M38.3 stays deferred under its dependency assessment, M39 is complete with the
-reassessment below and M39.1 stays unstarted, and M40 is
-separately authorized only in future.
+reassessment below, the table below states the current state of each M39
+sub-milestone, and M40 is separately authorized only in future.
 Approving the direction starts no work automatically and authorizes no candidate
 or release.
 
@@ -407,7 +411,10 @@ or release.
 | M38.2 | [Value identity and multidimensional costs](#m382--value-identity-and-multidimensional-costs), carrying the identity of each input size through the shared straight-line combination, so four forms of two independent completed scans state Θ(1 + n + m) over unchanged plain `[]int` parameters, each scan charged once and no more, while a store, a swap or an address of a parameter withdraws the facts that rested on its old length and element contents need not be preserved. Independently accepted at `5c2b5cb`; owner approved. | [M38.2](#m382--value-identity-and-multidimensional-costs) |
 | M38.3 | [Narrow package evidence and `len` settlement](#m383--narrow-package-evidence-and-len-settlement), the former M37 scope, taken only where a proof needs it and it may be pulled forward. Deferred by its dependency assessment, with every task unchecked. | — |
 | M39 | [Explanations and optimization guidance](#m39--explanations-and-optimization-guidance) with defensible alternatives, delivered with each increment: the equal-pair frequency map states its additional space and a checker-bound unsupported built-in is explained as missing time evidence, with no new proof or policy. Engineering review closed at `5984938`; owner review pending. | [M39](#m39--explanations-and-optimization-guidance) |
-| M39.1 | [Reusing the verified guarded copy](#m391--reusing-the-verified-guarded-copy), planning to reuse the guarded copy shape, assumptions and consumers already verified for `bytes.Clone` for one new conditional bound, with no new recognizer and no other declaration change. Not started. | — |
+| M39.1 | [Reusing the verified guarded copy](#m391--reusing-the-verified-guarded-copy): the guarded copy shape already verified for `bytes.Clone` reused for one new conditional bound of Θ(1 + n) over n bytes, with no new recognizer and no other declaration change. Engineering review closed at `bc3d816`; owner review pending. | [M39.1](#m391--reusing-the-verified-guarded-copy) |
+| M39.2 | [Extending the shared trim proof to the guarded byte slice](#m392--extending-the-shared-trim-proof-to-the-guarded-byte-slice): the trailing `len` guard admitted on the existing trim path, so `bytes.trimLeftByte` states conditional best Θ(1) and worst Θ(1 + n) cases over n bytes beside one established per-execution reslice. Engineering review closed at `9c3a39e`; owner review pending. | [M39.2](#m392--extending-the-shared-trim-proof-to-the-guarded-byte-slice) |
+| M39.3 | [Reusing typed fixed-string comparison in a range search returning the index](#m393--reusing-typed-fixed-string-comparison-in-a-range-search-returning-the-index): `jsonparser.wildcardIndex` states one established case pair and constant additional and output space, its single bound staying unknown. Engineering review closed at `2f3573c`; owner review pending. | [M39.3](#m393--reusing-typed-fixed-string-comparison-in-a-range-search-returning-the-index) |
+| M39.4 | [Full string counters](#m394--full-string-counters), predeclared before M40: extend the string count proof to indexed bytes and guarded byte and rune counts. Not started, every task unchecked. | — |
 | M40 | [Independent validation and release readiness](#m40--independent-validation-and-release-readiness) on fresh unseen inputs, and it needs separate owner authorization. | — |
 
 The [analysis topics](analysis.md#the-supported-rules) group the supported patterns,
@@ -536,7 +543,8 @@ M39's. The planned sections after M39 follow the order the
 carries forward the [2027-01-01 reconciliation](#post-m36-reconciliation-of-2027-01-01)
 priority. M38.3 remains conditional on a demonstrated dependency and has not
 started, and none of the M38.1 or M38.2 proofs, nor the M39 guidance obligation,
-needs it. M39.1 is unstarted. Every future task below stays unchecked. Each
+needs it. The table above records progress through the M39 sub-milestones.
+Every future task below stays unchecked. Each
 increment delivers a useful explanation beside its evidence, so the M39
 obligations were worked throughout rather than saved for the end, and the
 reassessment checkpoint before M40 stands below.
@@ -1994,33 +2002,105 @@ developer `make qa` passed.
 
 #### M39.3 — Reusing typed fixed-string comparison in a range search returning the index
 
-This is a new focused milestone, predeclared and not started. Every task below
-stays unchecked.
+This was a predeclared focused milestone. It closed as an engineering increment
+at `2f3573c`. It carries no owner acceptance, integration, readiness or release
+claim.
 
-Group 3's `jsonparser.wildcardIndex` (`wildcard.go:151`) reports `unknown`
-although a fixed-string comparison is already established locally. The existing
-string selection returns element against literal, while the ordinary range
-index search expects a key parameter, so neither path admits this shape today.
+At `e3132d5`, Group 3's `jsonparser.wildcardIndex` (`wildcard.go:151`) lacked
+cases despite its established fixed-string comparison. The selection returned
+an element and the ordinary range index search expected a key parameter.
 
-- [ ] Extend the shared single string-slice traversal and reuse the existing
+- [x] Extend the shared single string-slice traversal and reuse the existing
   typed fixed comparison evidence, the first-match result, the validated
   `SearchRange` and fixed local storage. Add no parallel recognizer.
-- [ ] Admit one plain `[]string` with a fresh index and element compared against
+- [x] Admit one plain `[]string` with a fresh index and element compared against
   a string literal or a sound named string constant in either order, where
   equality returns the index, or the inverse for a skip, and a miss returns -1.
-- [ ] For n elements, state best Θ(1) for nil or empty input and for a first
+- [x] For n elements, state best Θ(1) for nil or empty input and for a first
   match and worst Θ(1 + n) for a last or absent match, with all positive sizes
   attainable, the finite range, the string descriptor and fixed text bound, and
   constant additional and output space.
-- [ ] Controls: typed constants, the literal form, shadowing, dynamic or broken
+- [x] Controls: typed constants, the literal form, shadowing, dynamic or broken
   constant dependencies, extra effects, a wrong object, and the unchanged
   selection and neighboring search as positives.
-- [ ] Expect one new established case pair with the single staying unknown, two
+- [x] Expect one new established case pair with the single staying unknown, two
   established storage rows and no other pinned shift, with frozen
   classifications unchanged.
-- [ ] Require the guide, independent verification, `make qa` and measurements.
+- [x] Require the guide, independent verification, `make qa` and measurements.
   Reuse the existing paths, change no policy, and stop on unsoundness,
   unexplained withdrawals, a contract change or disproportionate expansion.
+
+The prediction held exactly. The only pinned movement is `jsonparser.wildcardIndex`
+in Group 3: one new established case pair and two established storage rows for
+constant additional and output space, with the single bound staying unknown. No
+time count, statement classification, verdict or other declaration moved, and
+nothing was withdrawn.
+
+**Pinned comparison.** The comparison follows the M39 protocol and pin, at
+`e3132d5` before and `2f3573c` after, on the same Go 1.27.4 Darwin arm64 pin,
+with the corpus pinned at `28de361` and the M32 fingerprints and the external M10
+equivalence assumed, and the repeats are deterministic. The stock is 254
+established, 135 conditional and 3,126 unknown of 3,515, including eight
+case-only results inside unknown at 0, 5 and 3 by group; 4,887 of 25,734
+statements are bounded; and 51 storage rows sit on 24 declarations. Against the
+audited M10 at `e004d9b` the gains are 27 established, 22 conditional and 7
+case-only results, 662 established and 626 conditional statements and 21 storage
+rows, with no withdrawals. The 40 frozen internal classifications, both public
+modes and the repeated streams are unchanged since M39.2.
+
+Group 3 measured `9c3a39e` before and `2f3573c` after under the M39 timing
+protocol, one warmup and then the median of three timed fresh processes: 60 ms
+for `check` and 90 ms for `explain`, both unchanged, with median maximum RSS from
+40.45 and 35.06 to 39.61 and 35.44 MiB and stdout of 728,394 and 3,668,679 to
+728,367 and 3,670,315 bytes. No trend is claimed. Net Go lines grew by 149 for
+production and 315 for tests, a significant cost for one pinned hit. The work
+shared the existing selection traversal and its validation tests, with no new
+lift and no retired baseline path.
+
+The independent controls passed, covering the prior production overlay's
+regression sensitivity, broken cross-file constants in both orders, and
+annotation refresh and byte-exact strip, and the developer `make qa` passed.
+
+#### M39.4 — Full string counters
+
+This is a predeclared plan, not started. Every task below stays unchecked. It
+takes the [rolling opportunity](#m39--explanations-and-optimization-guidance)
+that full string counters follow the isolated searches, since broader reusable
+counters are preferred over more narrow ones.
+
+The current unconditional rune counting misses both indexed byte counts and
+guarded matches, which leaves that evidence absent separately from the
+comparator's missing string support named above. The increment is to extend
+`composeStringRange` and reuse the typed storage, returns, `strictLoopHeader`,
+`indexedLengthGuard`, `conditionalBody`, `counterStep`, checked literal and byte
+dimensions, adding no parallel recognizer.
+
+- [ ] Admit one unchanged plain string with a zero `int` counter that counts all
+  indexed bytes, or guards a single increment by equality of the current byte or
+  a ranged rune against a representable literal, in either operand order.
+- [ ] For n bytes, state Θ(1 + n) including setup and full traversal with n byte
+  steps against the ceil(n/4) to n rune steps of a full string range, where
+  invalid UTF-8 advances one byte, and zero to one increment per step with no
+  wrap even at `MaxInt`.
+- [ ] Require the built-in `len` for indexed safety and completion. Reuse the
+  existing active-set settlement on the constant guard alone as `rangeConstant`
+  does, and otherwise carry the residual premise. No broader settlement.
+- [ ] Establish the indexed loop and declaration on clean complete package
+  controls. Keep indexed time conditional in isolation and refuse an actual
+  shadow. Ranging over a string needs no len assumption, even in isolation.
+  Expect constant additional and output storage on established controls, and
+  explain a direct built-in len alternative only for exact all-byte counting.
+- [ ] Preserve the plain rune counts and their validation. Controls: empty input,
+  invalid UTF-8, a mismatched index, shadowing, effects, an inclusive limit and
+  collisions.
+- [ ] Predict no pinned movements. In complete package mode, expect three frozen
+  sides to move from unknown to established linear time, over the constant
+  budget. These are the after side of pair 08 and both sides of pair 31. Expect
+  the internal comparator to continue abstaining on both pairs pending a
+  separate consumer review.
+- [ ] Change no frozen expectation, public policy or gate. Require independent
+  verification, the guide, `make qa` and measurements, and stop on leakage,
+  consumer disagreement, unaccounted losses or excessive complexity.
 
 #### M40 — Independent validation and release readiness
 
