@@ -320,9 +320,9 @@ engineering review at `5984938`. The reassessment below covers the implementatio
 at `5984938`. The owner review is pending and the milestone carries no
 acceptance, integration, readiness or release claim.
 [M39.1](#m391--reusing-the-verified-guarded-copy) to
-[M39.11](#m3911--binding-comparison-units-to-parameter-types)
-are its sub-milestones, the latest closing at `c52033b` with the owner review
-pending, and [M39.12](#m3912--mixed-traversal-guard-evidence) is predeclared
+[M39.12](#m3912--mixed-traversal-guard-evidence)
+are its sub-milestones, the latest closing at `4aa9483` with the owner review
+pending, and [M39.13](#m3913--constant-operands-and-completion) is predeclared
 and not started; the table below carries the current state of each.
 None of the sub-milestones carries owner acceptance, integration, readiness or
 release claim.
@@ -422,7 +422,8 @@ or release.
 | M39.9 | [Checked scalar conversions in wrapper bodies](#m399--checked-scalar-conversions-in-wrapper-bodies): admit checked fixed-width scalar conversions, conversion-only bodies included, through the existing scalar conversion validation and the wrapper summary, completion, actual and formal mapping, with no broadened settlement, no new whole lift and no public change. Engineering review closed at `1b3d67e`; owner review pending. | [M39.9](#m399--checked-scalar-conversions-in-wrapper-bodies) |
 | M39.10 | [Constant string results on function receivers](#m3910--constant-string-results-on-function-receivers): admit one value receiver whose named type's underlying type is a function for the constant string rule alone, reusing the local named receiver identity, `callbackSignatureOf` with semantic validity and the existing function-copy premise, and predict Θ(1) conditional on copying that receiver including a nil callback that is never invoked, with no other rule broadened, no new whole lift and no public change. Engineering review closed at `b248708`; owner review pending. | [M39.10](#m3910--constant-string-results-on-function-receivers) |
 | M39.11 | [Binding comparison units to parameter types](#m3911--binding-comparison-units-to-parameter-types): enforce the comparison's unit per charged formal against the validated bounds, reusing the `complexityqa` dimension predicates at both positions, so a report whose bound unit contradicts its parameter type is refused with a cause, with no public contract, QA gate, scoring policy on valid inputs or analyzer change. Engineering review closed at `c52033b`; owner review pending. | [M39.11](#m3911--binding-comparison-units-to-parameter-types) |
-| M39.12 | [Mixed traversal guard evidence](#m3912--mixed-traversal-guard-evidence): discharge the shadow premise `composeMixedTraversal` reintroduces unconditionally on the declaration and both loops by reusing the object checks in `indexedHeader`, the strict termination checks, the fixed work proof and the existing settlement on the actual guard, only where the premise is discharged for the intact active checked set, stating Θ(1 + n·(1 + m)) over n = len(a) and m = len(b) including empty lengths, with M38.3 left deferred, no broad settlement and no new package machinery. Predeclared, not started, every task unchecked. | — |
+| M39.12 | [Mixed traversal guard evidence](#m3912--mixed-traversal-guard-evidence): discharged the shadow premise `composeMixedTraversal` reintroduced unconditionally on the declaration and both loops by reusing the object checks in `indexedHeader`, the strict termination checks, the fixed work proof and the existing settlement on the actual guard, only where the premise was discharged for the intact active checked set, stating Θ(1 + n·(1 + m)) over n = len(a) and m = len(b) including empty lengths, with M38.3 left deferred, no broad settlement and no new package machinery. Engineering review closed at `4aa9483`; owner review pending. | [M39.12](#m3912--mixed-traversal-guard-evidence) |
+| M39.13 | [Constant operands and completion](#m3913--constant-operands-and-completion): admit constant-count binary integer operations over proved work by reusing the shared `completes` and `haltedBy` facts and the checker-backed `wordConstant`, with a sound nonnegative integer literal or named constant count and a strictly positive such divisor for quotient and remainder, predicting established Θ(1 + n) for one constant operation over an n-element scan and Θ(1 + n + m) for the two-slice form including empty inputs, with no new lift, no policy or public change and compact reuse. Predeclared, not started, every task unchecked. | — |
 | M40 | [Independent validation and release readiness](#m40--independent-validation-and-release-readiness) on fresh unseen inputs, and it needs separate owner authorization. | — |
 
 The [analysis topics](analysis.md#the-supported-rules) group the supported patterns,
@@ -2564,7 +2565,9 @@ No additional commitments.
 
 #### M39.12 — Mixed traversal guard evidence
 
-This is a predeclared plan, not started. Every task below stays unchecked.
+This was a predeclared focused milestone. It closed as an engineering increment
+at `4aa9483`, covering the range from `e2d073a`. The owner review is pending, and the
+milestone carries no owner acceptance, integration, readiness or release claim.
 
 At `c52033b` an independent multiplication accumulator over distinct `[]int`
 parameters `a` and `b` shows an intact package has an established Θ(1) indexed
@@ -2577,28 +2580,89 @@ its checklist untouched, and the triangular candidate priority there is
 qualified as historical within its remaining deferred work. No broad settlement
 and no new package machinery.
 
-- [ ] Reuse the object checks in `indexedHeader` and the strict termination
+- [x] Reuse the object checks in `indexedHeader` and the strict termination
   checks, the fixed work proof and the existing settlement on the actual guard,
   and only with the premise discharged for the intact active checked set remove
   it consistently for the declaration and both loops and carry the evidence,
   predicting Θ(1 + n·(1 + m)) over n = len(a) and m = len(b), with one inner
   entry Θ(1 + m), including empty lengths.
-- [ ] Preserve file and unsettled behavior and the shadow, mutation, type and
+- [x] Preserve file and unsettled behavior and the shadow, mutation, type and
   changed-set safeguards, the pure pairs and the other consumers, keep M38.3
   deferred with its checklist untouched, and build no broad settlement and no
-  new package machinery.
-- [ ] Forecast four equivalent controls and zero pinned movement. Among the 40
+  new package machinery. No general settlement expansion followed.
+- [x] Forecast four equivalent controls and zero pinned movement. Among the 40
   frozen pairs expect only the after side of pair 36 to move from conditional to
   established over budget (check exit 3 → 2). Predict internal equivalence
   (6/10 equivalent, 5/16 directional, 29 abstentions) and a persistent violation
   (public compare exit 3 → 0 in both modes). Preserve pairs 15, 09, 12, 33 and 34
   with their derivations and advice where present. Verify any unexpected
   movement.
-- [ ] Require regression sensitivity, the guide, the developer `make qa`, the
+- [x] Require regression sensitivity, the guide, the developer `make qa`, the
   independent review, round trips, the annotations and both comparison modes,
   with no new contract and no scoring change.
-- [ ] Stop for leakage, a premature proof, an unexplained shift or
+- [x] Stop for leakage, a premature proof, an unexplained shift or
   disproportionate growth.
+
+The exact forecast was met. All four independent multiplication comparisons are
+equivalent. Separately the three bounds were established for an intact clean set
+and a field named `len`, conditional with a local `len`, a type gap, truncation
+or reordering, and unsupported with an actual package shadow. Six excluded body
+variants kept the declaration unknown. Three focused suites failed against the
+prior production implementation and pass now. File-mode summary and educational
+annotations refreshed repeatedly and stripped byte exactly for LF and CRLF, and the cross-version JSON compare in
+both public modes, the guide, the developer `make qa` and the independent review
+passed. Net Go lines grew by 27 for production and 166 for tests. There is zero
+movement in pinned Groups 1 to 3.
+
+Of the 40 frozen pairs only pair 36 changed: its after side moved from
+conditional to established over budget, with its check exit moving 3 → 2, while
+its before side stayed established over budget unchanged, and the pair is
+internally equivalent; the public persistent violation now exits 0 in both
+modes, from 3. Internally the trial reports 3 of 8 increases, 2 of 8
+reductions, 6 of 10 equivalent and 29 abstentions with no false claim, and both
+public modes exit 0, 2 and 3 on 12, 7 and 21 pairs. Pairs 15, 09, 12, 33 and 34
+are preserved. M38.3 stays deferred with its checklist untouched.
+
+Constant operands and completion is the next candidate and is predeclared below.
+No additional commitments.
+
+#### M39.13 — Constant operands and completion
+
+This is a predeclared plan, not started. Every task below stays unchecked, and
+the predictions below are recorded as originally stated and stay unchanged.
+
+At `4aa9483` an ordinary total `Sum(x)` over a plain `[]int` parameter states an
+established linear bound, but eight independent returns of constant
+shift, divide and remainder forms over that total are unknown in both file and
+package modes.
+
+Predeclared predictions. For `const Step = 2` and `const Zero = 0` and
+`n = len(x)`, predict established Θ(1 + n) for each of `Sum(x)>>1`,
+`Sum(x)<<(Step)`, `Sum(x)/Step`, `Sum(x)%2`, `Sum(x)>>Zero`, `Sum(x)/1` and
+`Sum(x)/2 + Sum(x)>>2`, and additive established Θ(1 + n + m) over
+`m = len(y)` for `Sum(x)/2 + Sum(y)>>2`, each including empty inputs. Predict
+zero pinned or frozen movement.
+
+The proposal reuses the shared `completes` and `haltedBy` facts and the
+checker-backed `wordConstant` for binary integer operations with a sound
+nonnegative integer literal or named constant count, and a strictly positive
+such divisor for quotient and remainder. Each fixed-width operation adds
+constant work; the increment discards no operand effect, type or dependency
+gate and adds no new lift. Wrapper and constant callee propagation are checked
+separately, including the conversion assumptions. An existing `Fold` with
+`x = uint32(x>>1)` may then compose via the wrapper only; the exact input and
+the word-transform-specific refusal are preserved.
+
+- [ ] Reuse the shared `completes` and `haltedBy` facts and the checker-backed
+  `wordConstant` to admit constant-count binary integer operations as stated
+  above, with the realizations matching the predeclared predictions.
+- [ ] Preserve dynamic counts even when unsigned, as conservative refusals, and
+  dynamic or zero divisors, negative counts, invalid or recovered dependencies
+  and the earlier traps, with the range, compound and word restrictions intact.
+- [ ] Require independent controls and regression sensitivity, the guide, the
+  developer `make qa` and both comparison modes, with compact reuse, no policy
+  or public changes.
+- [ ] Stop for leakage, an unexplained shift or disproportionate growth.
 
 No further commitments.
 
