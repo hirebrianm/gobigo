@@ -1927,38 +1927,100 @@ passed.
 
 #### M39.2 — Extending the shared trim proof to the guarded byte slice
 
-The problem is concrete: Group 2's `bytes.trimLeftByte`
-(`bytes/bytes.go:1023`, `(s []byte, c byte) []byte`) reports `unknown` although
-`trimSearchFacts` already proves the same shrinking traversal and refuses only
+The problem was concrete: Group 2's `bytes.trimLeftByte`
+(`bytes/bytes.go:1023`, `(s []byte, c byte) []byte`) reported `unknown` although
+`trimSearchFacts` already proved the same shrinking traversal and refused only
 the extra `if len(s) == 0 { return nil }` check that follows the loop. At
 `bytes/bytes.go:1023-1032` the loop runs first, then
 `if len(s) == 0 { return nil }`, then `return s`: that nil return catches both
 the initially empty input and the input fully consumed by the traversal, and a
 positive remaining length reaches `return s`. A leading guard would change
-behavior on exhaustion. Every task below is unchecked.
+behavior on exhaustion. This plan closed as an engineering increment at
+`9c3a39e`. It carries no owner acceptance, integration, readiness or release
+claim.
 
-- [ ] Extend the shared trim proof to admit the trailing guard of exactly that
+- [x] Extend the shared trim proof to admit the trailing guard of exactly that
   form between the unchanged loop and the final return, at both ends of a plain
   `[]byte` only. Reuse the typed checks, the `SearchTrim` case validation, the
   package restatement, `trimUpdate` and its consumers. Add no parallel
   recognizer.
-- [ ] Require the built-in `len` and the predeclared `nil` in the guard, validate
+- [x] Require the built-in `len` and the predeclared `nil` in the guard, validate
   the assumptions that adds, and state accurate exits for the guard, both cases
   and the final return.
-- [ ] For n input bytes, n = 0 is safe, an immediate mismatch at positive n is
+- [x] For n input bytes, n = 0 is safe, an immediate mismatch at positive n is
   best Θ(1) and all matching is worst Θ(1 + n), with the n updates and the n + 1
   loop tests counted mathematically and the separate constant exit check counted
   apart. The guarded one-byte shrink still terminates.
-- [ ] Controls in both directions: the old plain string and slice forms unchanged,
+- [x] Controls in both directions: the old plain string and slice forms unchanged,
   the formerly excluded input as a positive, and near misses that must refuse for
   a wrong object, shadowing, extra effects and invalid evidence.
-- [ ] Expect one new conditional case pair, not a single bound, at
+- [x] Expect one new conditional case pair, not a single bound, at
   `bytes.trimLeftByte`, plus one established per-execution reslice statement, and
   no frozen classification, storage, verdict or single shift. Require
   documentation, `make qa`, independent controls and measurements before
   acceptance.
-- [ ] Stop on unsoundness, unexplained losses, a public contract change or
+- [x] Stop on unsoundness, unexplained losses, a public contract change or
   disproportionate complexity.
+
+The prediction held. `bytes.trimLeftByte` gained conditional best and worst
+cases. On n matches the loop tests its guard n + 1 times. A separate `len`
+check after the loop returns `nil` on empty input or exhaustion. A mismatch
+leaves a positive length and returns the residual slice. The leading reslice
+at `bytes/bytes.go:1025:3` is established Θ(1) per execution. No single bound,
+storage row, verdict or frozen classification moved.
+
+**Pinned comparison.** The comparison follows the M39 protocol and pin, at
+`0645172` before and `9c3a39e` after, on the same Go 1.27.4 Darwin arm64 pin,
+with the corpus pinned at `28de361` and the M32 fingerprints and the external M10
+equivalence assumed, and the repeats are deterministic. The stock is 254
+established, 135 conditional and 3,126 unknown of 3,515, including seven
+case-only results inside unknown at 0, 5 and 2 by group; 4,887 of 25,734
+statements are bounded; and 49 storage rows sit on 23 declarations. Against the
+audited M10 at `e004d9b` the gains are 27 established, 22 conditional and 6
+case-only results, 662 established and 626 conditional statements and 19 storage
+rows, with no withdrawals. The 40 frozen internal classifications, both public
+modes and the repeated streams are unchanged since M39.1.
+
+Group 3 measured `bc3d816` before and `9c3a39e` after under the M39 timing
+protocol, one warmup and then the median of three timed fresh processes: 60 ms
+for `check` and 90 ms for `explain`, both unchanged, as were the stdout byte
+counts, with median maximum RSS from 39.97 and 36.17 to 40.45 and 35.06 MiB. No
+trend is claimed. Net Go lines grew by 83 for production and 147 for tests,
+extending the shared trim path, with no path retired.
+
+The independent controls passed, covering both ends, sibling shadowing, the old
+trim overlay, the CLI, annotation refresh and byte-exact strip, and the
+developer `make qa` passed.
+
+#### M39.3 — Reusing typed fixed-string comparison in a range search returning the index
+
+This is a new focused milestone, predeclared and not started. Every task below
+stays unchecked.
+
+Group 3's `jsonparser.wildcardIndex` (`wildcard.go:151`) reports `unknown`
+although a fixed-string comparison is already established locally. The existing
+string selection returns element against literal, while the ordinary range
+index search expects a key parameter, so neither path admits this shape today.
+
+- [ ] Extend the shared single string-slice traversal and reuse the existing
+  typed fixed comparison evidence, the first-match result, the validated
+  `SearchRange` and fixed local storage. Add no parallel recognizer.
+- [ ] Admit one plain `[]string` with a fresh index and element compared against
+  a string literal or a sound named string constant in either order, where
+  equality returns the index, or the inverse for a skip, and a miss returns -1.
+- [ ] For n elements, state best Θ(1) for nil or empty input and for a first
+  match and worst Θ(1 + n) for a last or absent match, with all positive sizes
+  attainable, the finite range, the string descriptor and fixed text bound, and
+  constant additional and output space.
+- [ ] Controls: typed constants, the literal form, shadowing, dynamic or broken
+  constant dependencies, extra effects, a wrong object, and the unchanged
+  selection and neighboring search as positives.
+- [ ] Expect one new established case pair with the single staying unknown, two
+  established storage rows and no other pinned shift, with frozen
+  classifications unchanged.
+- [ ] Require the guide, independent verification, `make qa` and measurements.
+  Reuse the existing paths, change no policy, and stop on unsoundness,
+  unexplained withdrawals, a contract change or disproportionate expansion.
 
 #### M40 — Independent validation and release readiness
 
