@@ -47,6 +47,12 @@ const (
 // matching byte at the guarded end. The direction of the guard fixes the
 // direction of the update, and every len occurrence must be the built-in over
 // the same parameter.
+//
+// A plain []byte may also carry that guarded exit between the unchanged loop and
+// the final return, which catches the initially empty input and the one the
+// traversal consumed. It follows the loop, because a check placed before it would
+// miss the exhausted remainder, and it adds the predeclared nil to the pair's
+// preconditions beside the built-in len the loop guard already states.
 func (a *analyzer) trimSearchFacts(declaration *ast.FuncDecl) (SearchCases, bool) {
 	// A blank name provides no callable binding for the cases to attach to.
 	if !a.searchDeclarationReady(declaration) || declaration.Name.Name == "_" {
@@ -57,7 +63,9 @@ func (a *analyzer) trimSearchFacts(declaration *ast.FuncDecl) (SearchCases, bool
 		return SearchCases{}, false
 	}
 	body := declaration.Body.List
-	if len(body) != 2 {
+	// The body is the loop and the final return, with the optional guarded nil exit
+	// of a plain []byte between them.
+	if len(body) != 2 && len(body) != 3 {
 		return SearchCases{}, false
 	}
 	loop, ok := body[0].(*ast.ForStmt)
@@ -66,12 +74,49 @@ func (a *analyzer) trimSearchFacts(declaration *ast.FuncDecl) (SearchCases, bool
 	}
 	update := loop.Body.List[0]
 	end, ok := a.trimLoop(loop, values, key, update)
-	if !a.trimReturn(body[1], values) || !ok {
+	if !a.trimReturn(body[len(body)-1], values) || !ok {
+		return SearchCases{}, false
+	}
+	// The exit admits a slice alone: only a slice has the nil it returns.
+	guarded := len(body) == 3
+	if guarded && (!trimByteSlice(values) || !a.trimNilExit(body[1], values)) {
 		return SearchCases{}, false
 	}
 	symbol := searchSymbolFor(values.Name(), key.Name())
 	a.trimUpdate(update, end == trimTrailing)
-	return trimCases(values, symbol), true
+	cases := trimCases(values, symbol, guarded)
+	if guarded {
+		cases.NilReturn = true
+		cases.Assumptions = append(cases.Assumptions, nilShadowAssumption)
+	}
+	return cases, true
+}
+
+// trimByteSlice reports whether the input is a byte slice rather than a string,
+// which is the only input the guarded exit admits.
+func trimByteSlice(values *types.Var) bool {
+	_, isSlice := types.Unalias(values.Type()).(*types.Slice)
+	return isSlice
+}
+
+// trimNilExit checks the optional statement between the loop and the final return:
+// one if with no initializer and no else whose guard tests the built-in len of the
+// same parameter against zero and whose body is exactly one return of the
+// predeclared nil. It catches the initially empty input and the input the traversal
+// consumed, and leaves a positive remaining length to the final return.
+func (a *analyzer) trimNilExit(statement ast.Stmt, values *types.Var) bool {
+	guard, ok := statement.(*ast.IfStmt)
+	if !ok || guard.Init != nil || guard.Else != nil || guard.Body == nil ||
+		len(guard.Body.List) != 1 {
+		return false
+	}
+	condition, ok := guard.Cond.(*ast.BinaryExpr)
+	if !ok || condition.Op != token.EQL || !a.indexedLengthGuard(condition.X, values) ||
+		!zeroLiteral(condition.Y) {
+		return false
+	}
+	exit, ok := guard.Body.List[0].(*ast.ReturnStmt)
+	return ok && len(exit.Results) == 1 && a.isNilLiteral(exit.Results[0])
 }
 
 // trimResult requires one unnamed result whose plainly spelled type matches the
@@ -194,29 +239,49 @@ func (a *analyzer) trimUpdate(update ast.Stmt, trailing bool) {
 		"the update reslices away one leading byte in constant time")
 }
 
-func trimCases(values *types.Var, symbol string) SearchCases {
+// trimCases builds the pair of one proved trim. The guarded form keeps the same
+// size, the same two cases and the same two reasons, and only names the extra exit
+// its evidence states beside the loop's own guard.
+func trimCases(values *types.Var, symbol string, guarded bool) SearchCases {
 	return searchCasesPair(SearchTrim, byteLengthDimension(values, symbol),
-		SearchCase{Evidence: trimBestEvidence(),
+		SearchCase{Evidence: trimBestEvidence(guarded),
 			Reason: "an empty input or an immediate mismatch ends the loop before any update"},
 		SearchCase{Growth: GrowthLinear, Expression: linearExpression(symbol),
-			Evidence: trimWorstEvidence(symbol),
+			Evidence: trimWorstEvidence(symbol, guarded),
 			Reason:   "every byte at the tested end matches, so the loop updates once per byte"})
 }
 
-func trimBestEvidence() []string {
-	return []string{
+func trimBestEvidence(guarded bool) []string {
+	evidence := []string{
 		"the guard reads the length before any byte, so an empty input performs no indexing",
 		"an input whose first tested byte differs stops after one guard check and one comparison",
 	}
+	if !guarded {
+		return evidence
+	}
+	return append(evidence,
+		"after the loop, one separate length check returns the predeclared nil on an empty "+
+			"remainder, including an initially empty input",
+		"a mismatch at a positive remaining length skips that exit and reaches the final "+
+			"return with the residual slice")
 }
 
-func trimWorstEvidence(symbol string) []string {
-	return []string{
+func trimWorstEvidence(symbol string, guarded bool) []string {
+	evidence := []string{
 		"each successful iteration reslices away exactly one byte at the tested end, so " +
 			symbol + " matches take " + symbol + " updates",
 		"the guard is then checked " + symbol + " + 1 times, one more than the updates. This " +
 			"mathematical count can exceed the largest int, but the loop never computes it",
-		"the trailing form subtracts one from the length only at positive length, and the final " +
-			"return copies one fixed-size descriptor",
 	}
+	if guarded {
+		return append(evidence,
+			"the check after the loop is a guard of its own and adds one further constant "+
+				"length test, which those "+symbol+" + 1 in-loop guard tests do not count",
+			"an all-matching input leaves no byte, so the guarded exit returns the predeclared nil "+
+				"and skips the final return of the residual slice",
+			"the trailing form subtracts one from the length only at positive length")
+	}
+	return append(evidence,
+		"the trailing form subtracts one from the length only at positive length, and the final "+
+			"return copies one fixed-size descriptor")
 }

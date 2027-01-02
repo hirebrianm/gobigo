@@ -1,6 +1,7 @@
 package analysis_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -47,8 +48,7 @@ func TrimLeading(data []byte, cut byte) []byte {
 }
 `
 
-// The byte slice's left-end helper, which carries an extra nil guard outside
-// the loop and stays excluded.
+// The byte slice's left-end helper, which carries the nil guard outside the loop.
 const trimLeftBytesSource = `package demo
 func TrimLeading(data []byte, cut byte) []byte {
  for len(data) > 0 && data[0] == cut {
@@ -61,19 +61,36 @@ func TrimLeading(data []byte, cut byte) []byte {
 }
 `
 
+// The same guarded helper at the trailing end.
+const trimRightBytesGuardSource = `package demo
+func TrimTrailing(data []byte, cut byte) []byte {
+ for len(data) > 0 && data[len(data)-1] == cut {
+  data = data[:len(data)-1]
+ }
+ if len(data) == 0 {
+  return nil
+ }
+ return data
+}
+`
+
 // TestTrimCases covers both directions and both input types: the declaration
 // states the two conditional cases over its size in bytes, the reslice update
 // is the one newly bounded statement, and the declaration and its loop keep no
-// single bound.
+// single bound. The guarded rows add the nil exit between the loop and the
+// return, which states its own constant check beside the two cases.
 func TestTrimCases(t *testing.T) {
 	for _, tc := range []struct {
 		name, src, param, update, ret string
-		trailing                      bool
+		trailing, guarded             bool
 	}{
-		{"a leading string trim", trimLeftSource, "text", "text = text[1:]", "return text", false},
-		{"a trailing string trim", trimRightStringSource, "text", "text = text[:len(text)-1]", "return text", true},
-		{"a trailing byte trim", trimRightBytesSource, "data", "data = data[:len(data)-1]", "return data", true},
-		{"a leading byte trim", trimLeftPlainBytesSource, "data", "data = data[1:]", "return data", false},
+		{"a leading string trim", trimLeftSource, "text", "text = text[1:]", "return text", false, false},
+		{"a trailing string trim", trimRightStringSource, "text", "text = text[:len(text)-1]", "return text", true, false},
+		{"a trailing byte trim", trimRightBytesSource, "data", "data = data[:len(data)-1]", "return data", true, false},
+		{"a leading byte trim", trimLeftPlainBytesSource, "data", "data = data[1:]", "return data", false, false},
+		{"a guarded leading byte trim", trimLeftBytesSource, "data", "data = data[1:]", "return data", false, true},
+		{"a guarded trailing byte trim", trimRightBytesGuardSource, "data", "data = data[:len(data)-1]",
+			"return data", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			report, _ := analyzeSource(t, tc.src)
@@ -82,12 +99,32 @@ func TestTrimCases(t *testing.T) {
 			}
 			fn := resultAt(t, report, tc.src, "func ")
 			pair := fn.Cases()
+			assumptions := []string{scanLenPrecondition}
+			if tc.guarded {
+				assumptions = append(assumptions, scanNilPrecondition)
+			}
 			if pair == nil || pair.Strategy != analysis.SearchTrim || fn.Time.Supported() ||
-				pair.Certainty != analysis.CertaintyConditional || len(pair.Assumptions) != 1 ||
-				pair.Assumptions[0] != scanLenPrecondition ||
+				pair.Certainty != analysis.CertaintyConditional ||
+				!slices.Equal(pair.Assumptions, assumptions) || pair.NilReturn != tc.guarded ||
 				pair.Size.Definition != "n = len("+tc.param+") in bytes" ||
 				pair.Best.Expression != "1" || pair.Worst.Expression != "1 + n" {
 				t.Fatalf("unexpected trim cases: %s", dumpResults(report))
+			}
+			if tc.guarded {
+				// The guarded exit is one constant check apart from the in-loop guard
+				// tests, and it is what an empty remainder returns.
+				best := strings.Join(pair.Best.Evidence, " ")
+				if !strings.Contains(best, "returns the predeclared nil") ||
+					!strings.Contains(best, "initially empty") || !strings.Contains(best, "residual slice") {
+					t.Errorf("the guarded best case misstates its exit: %s", best)
+				}
+				worst := strings.Join(pair.Worst.Evidence, " ")
+				if !strings.Contains(worst, "one further constant length test") ||
+					!strings.Contains(worst, "returns the predeclared nil") {
+					t.Errorf("the guarded worst case miscounts its exit: %s", worst)
+				}
+			} else if strings.Contains(strings.Join(pair.Worst.Evidence, " "), "constant length test") {
+				t.Errorf("an unguarded pair states the guarded exit: %s", pair.Worst.Evidence)
 			}
 			if !pair.Valid() {
 				t.Error("the stated pair does not validate")
@@ -208,9 +245,70 @@ func TestTrimCasesValidityGate(t *testing.T) {
 	}
 }
 
+// TestTrimGuardedValidityGate covers the gate for the guarded pair, whose two
+// preconditions are read in the order the analysis states them: the nil flag admits
+// the file's pair and the package's pair, neither mixed and no other strategy, while
+// a plain pair carries the flag on nothing.
+func TestTrimGuardedValidityGate(t *testing.T) {
+	const packageLen = "no file outside the checked set shadows the predeclared len"
+	const packageNil = "no file outside the checked set shadows the predeclared nil"
+	report, _ := analyzeSource(t, trimLeftBytesSource)
+	pair := resultAt(t, report, trimLeftBytesSource, "func ").Cases()
+	if pair == nil || !pair.Valid() {
+		t.Fatalf("the proved guarded pair does not validate: %s", dumpResults(report))
+	}
+	for name, forge := range map[string]func(*analysis.SearchCases){
+		"no nil assumption": func(f *analysis.SearchCases) {
+			f.Assumptions = f.Assumptions[:1]
+		},
+		"no length assumption": func(f *analysis.SearchCases) {
+			f.Assumptions = f.Assumptions[1:]
+		},
+		"an unrelated second assumption": func(f *analysis.SearchCases) {
+			f.Assumptions = []string{scanLenPrecondition, "an unrelated precondition"}
+		},
+		"a third assumption": func(f *analysis.SearchCases) {
+			f.Assumptions = []string{scanLenPrecondition, scanNilPrecondition, scanLenPrecondition}
+		},
+		"an established pair": func(f *analysis.SearchCases) {
+			f.Certainty = analysis.CertaintyEstablished
+		},
+		"the flag cleared": func(f *analysis.SearchCases) { f.NilReturn = false },
+		"another strategy": func(f *analysis.SearchCases) { f.Strategy = analysis.SearchByteSetRange },
+		"a scoped length": func(f *analysis.SearchCases) {
+			f.Assumptions = []string{packageLen, scanNilPrecondition}
+		},
+		"a scoped nil": func(f *analysis.SearchCases) {
+			f.Assumptions = []string{scanLenPrecondition, packageNil}
+		},
+	} {
+		// Each forgery replaces the assumption slice rather than writing into the
+		// proved pair's own, so the map's order cannot change what a later forgery
+		// reads.
+		forged := *pair
+		forge(&forged)
+		if forged.Valid() {
+			t.Errorf("accepted %s", name)
+		}
+	}
+	// The package scope restates both preconditions together, so the pair still
+	// validates once the wording is scoped on both sides at once.
+	scoped := *pair
+	scoped.Assumptions = []string{packageLen, packageNil}
+	if !scoped.Valid() {
+		t.Error("a package-scoped guarded pair does not validate")
+	}
+	// A plain pair carries no nil read, so the flag refuses it however well stated.
+	plain, _ := analyzeSource(t, trimLeftSource)
+	flagged := *resultAt(t, plain, trimLeftSource, "func ").Cases()
+	flagged.NilReturn = true
+	if flagged.Valid() {
+		t.Error("accepted the nil read on a pair with no guarded exit")
+	}
+}
+
 // TestTrimRefusals covers the near misses: a wrong type, object, operator,
-// direction, index or bound, an extra statement, a shadowed length and the
-// byte slice's left-end helper with its extra nil guard.
+// direction, index or bound, an extra statement and a shadowed length.
 func TestTrimRefusals(t *testing.T) {
 	const extras = "package demo\nvar alt string\nvar altBytes []byte\nvar k byte\n" +
 		"type Host int\ntype Alias = string\ntype Bytes = []byte\n"
@@ -259,7 +357,52 @@ func TestTrimRefusals(t *testing.T) {
 	} {
 		checkTrimRefusal(t, trimRightBytesSource, c.old, c.new, extras)
 	}
-	checkNoSearch(t, strings.Replace(trimLeftBytesSource, "package demo", extras, 1))
+}
+
+// TestTrimGuardedRefusals covers the near misses beside the admitted guarded exit:
+// a wrong guard operand, operator or effect, an initializer on the check, an
+// aliased input, the predeclared nil shadowed by a legal declaration, a shadowed
+// len, and the old hazard of any other statement between the loop and the return.
+func TestTrimGuardedRefusals(t *testing.T) {
+	const extras = "package demo\nvar alt string\nvar altBytes []byte\nvar k byte\n" +
+		"type Host int\ntype Bytes = []byte\n"
+	for _, base := range []string{trimLeftBytesSource, trimRightBytesGuardSource} {
+		for _, c := range []struct{ old, new string }{
+			{"if len(data) == 0 {", "if len(altBytes) == 0 {"},
+			{"if len(data) == 0 {", "if len(data) == 1 {"},
+			{"if len(data) == 0 {", "if len(data) != 0 {"},
+			{"if len(data) == 0 {", "if 0 == len(data) {"},
+			{"if len(data) == 0 {", "if data == nil {"},
+			{"if len(data) == 0 {", "if cut == 0 {"},
+			{"if len(data) == 0 {", "if len(string(data)) == 0 {"},
+			{"if len(data) == 0 {", "if altBytes = nil; len(data) == 0 {"},
+			{"if len(data) == 0 {", "for len(data) == 0 {"},
+			{"  return nil\n }", "  alt = string(data)\n  return nil\n }"},
+			{"  return nil\n }", "  return nil\n} else {\n }"},
+			{"  return nil\n }", "  return altBytes\n }"},
+			{"if len(data) == 0 {\n  return nil\n }\n return data", "alt = string(data)\n return data"},
+		} {
+			checkTrimRefusal(t, base, c.old, c.new, extras)
+		}
+	}
+	// Bytes is an alias of []byte, not a string: the exit admits the plain spelling
+	// every byte rule requires and no aliased one.
+	checkTrimRefusal(t, trimLeftBytesSource, "data []byte", "data Bytes", extras)
+	// The exit has to follow the loop: moved before it, the same check would miss
+	// the remainder the traversal consumed and leave that input to the final return.
+	checkTrimRefusal(t, trimLeftBytesSource,
+		"for len(data) > 0 && data[0] == cut {\n  data = data[1:]\n }\n if len(data) == 0 {\n  return nil\n }",
+		"if len(data) == 0 {\n  return nil\n }\n for len(data) > 0 && data[0] == cut {\n  data = data[1:]\n }",
+		extras)
+	// A shadowed len resolves to a function rather than the built-in, so neither the
+	// loop guard nor the exit guard proves.
+	for _, base := range []string{trimLeftBytesSource, trimRightBytesGuardSource} {
+		checkTrimRefusal(t, base, "package demo",
+			"package demo\nfunc len(x []byte) int { return 4 }\n", extras)
+	}
+	// A package-level nil is a legal declaration that shadows the predeclared nil,
+	// so the exit's nil names that variable and not the value the proof assumes.
+	checkTrimRefusal(t, trimLeftBytesSource, "package demo", "package demo\nvar nil []byte\n", extras)
 }
 
 func checkTrimRefusal(t *testing.T, base, old, new, extras string) {

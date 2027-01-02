@@ -155,6 +155,18 @@ func (f SearchCases) Valid() bool {
 	if f.LengthRead && f.Strategy != SearchByteSetRange {
 		return false
 	}
+	// A guarded trim exit reads the built-in len after the loop and returns the
+	// predeclared nil, so the pair carries the two preconditions in the order the
+	// analysis states them. Only the file's pair and the package's pair exist, so a
+	// pair that mixes the two wordings matches neither. No other strategy states a
+	// nil exit, so the flag admits no other proof.
+	if f.NilReturn {
+		if f.Strategy != SearchTrim || f.Certainty != CertaintyConditional || len(f.Assumptions) != 2 {
+			return false
+		}
+		return (f.Assumptions[0] == lenNamedShadowAssumption && f.Assumptions[1] == nilShadowAssumption) ||
+			(f.Assumptions[0] == packageLenNamedShadowAssumption && f.Assumptions[1] == packageNilShadowAssumption)
+	}
 	// A byte set range reads the descriptor itself, so it joins the established
 	// family unless its exhaustion fallback reads the built-in len, which puts it
 	// with the conditional ones. The recorded read and the stated precondition

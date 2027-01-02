@@ -411,9 +411,49 @@ declaration state no single bound and no iteration count. A blank function
 name, an extra statement, a loop initializer or post, a comparison at another
 index or against another key, a reslice with a third index, a nonprogressing
 update, a named or type-mismatched result, an aliased or non-plain type, a
-method or a generic, a declaration the checker diagnosed, and the byte
-slice's left-end helper `trimLeftByte`, which carries an extra nil guard
-outside the loop, all fall outside this rule.
+method or a generic and a declaration the checker diagnosed all fall outside
+this rule.
+
+A `[]byte` helper may also carry one further statement between the loop and
+the final return, as the standard library's left-end byte helper does:
+
+```go
+package demo
+
+func TrimLeading(data []byte, cut byte) []byte {
+    for len(data) > 0 && data[0] == cut {
+        data = data[1:]
+    }
+    if len(data) == 0 {
+        return nil
+    }
+    return data
+}
+```
+
+The check has to sit after the loop: a check before it would miss the
+remainder the traversal consumed and leave that input to the final return. Its
+guard must be the built-in `len` of the same parameter compared with `0`, and
+its body exactly one return of the predeclared `nil`. After the loop, one
+separate test checks whether the remaining length is zero. It returns `nil` on
+initially empty input or exhaustion. A mismatch leaves a nonempty slice for the
+final return.
+
+For `n = len(data)` bytes the two cases stay Θ(1) and **Θ(1 + n)**, so `n = 0`
+is safe. The `n` updates and the `n + 1` in-loop guard checks of the worst path
+are counted as before. The check after the loop is a guard of its own and one
+further constant test those `n + 1` do not include: for an input of all `n`
+matches the loop guard is evaluated `n + 1` times and the check after the loop
+is one separate evaluation on top, while on an immediate mismatch the loop
+evaluates its guard once and this check is one separate test. An all-matching
+input leaves no byte, so that path returns `nil` and skips the final return of
+the residual slice. Both bounds are conditional
+on the built-in `len` and now also on the predeclared `nil`, and the
+constant-time budget remains inconclusive because the declaration has two
+cases. A `string` input has no nil to return, so the exit admits a slice alone,
+and any other statement in that position, an initializer or an `else` on the
+check, a different operand or operator, a shadowed `len` and a package-level
+declaration of `nil` all keep the declaration outside the rule.
 
 ## Halving the search interval
 

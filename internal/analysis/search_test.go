@@ -20,6 +20,10 @@ const (
 const scanLenPrecondition = "the predeclared len is not shadowed by a declaration in another file of the " +
 	"same package, which this analysis cannot read"
 
+// scanNilPrecondition is the second one a guarded trim's nil exit adds.
+const scanNilPrecondition = "the predeclared nil is not shadowed by a declaration in another file of the " +
+	"same package, which this analysis cannot read"
+
 // scanFixture is the canonical first-match scan, with each case's substitutions applied
 // in order.
 func scanFixture(options ...nestedFixtureOption) string {

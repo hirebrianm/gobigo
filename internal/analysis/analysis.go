@@ -543,6 +543,12 @@ type SearchCases struct {
 	// it, so the gate reads it to keep the one len precondition and the pair's
 	// certainty tied to the read that motivates them.
 	LengthRead bool
+	// NilReturn states that a trimming loop is followed by a constant check of the
+	// built-in len of the same parameter against zero, which returns the predeclared
+	// nil on an empty remainder. Only a trim over a plain []byte sets it, so the gate
+	// reads it to tie the second precondition, the unshadowed predeclared nil, to
+	// exactly that read and to refuse it on every other strategy.
+	NilReturn bool
 }
 
 // SearchCase describes one extreme over all inputs of a given size.
