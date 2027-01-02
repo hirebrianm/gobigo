@@ -216,8 +216,12 @@ func TestRangeKeyRefusals(t *testing.T) {
 		{name: "the key mutated", src: rangeBodySource("for i := range xs", "i++\n\t\ttotal += xs[i]")},
 		{name: "the slice rebound", src: rangeBodySource("for i := range xs", "xs = nil\n\t\ttotal += xs[i]")},
 		{name: "the key shadowed", src: rangeBodySource("for i := range xs", "i := i\n\t\ttotal += xs[i]")},
-		{name: "a division of the element", src: rangeBodySource("for i := range xs", "total += xs[i] / 2")},
-		{name: "a shift of the element", src: rangeBodySource("for i := range xs", "total += xs[i] << 1")},
+		// The constant divisor and count in these two shapes prove (see
+		// TestConstantOperandUpdates), so the refusal slots hold the one-premise
+		// hazards instead: the loop's own runtime key as divisor and as shift
+		// count, which no constant reading can vouch for.
+		{name: "a division by the key", src: rangeBodySource("for i := range xs", "total += xs[i] / i")},
+		{name: "a shift by the key", src: rangeBodySource("for i := range xs", "total += xs[i] << i")},
 		{
 			name: "a call over the element",
 			src: rangeBodySource("for i := range xs", "total += read(xs[i])") +

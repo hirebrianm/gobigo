@@ -132,10 +132,13 @@ func (a *analyzer) soleProvedLoop(statements []ast.Stmt) (int, *ast.RangeStmt, b
 // body, and for the same two reasons. A result the rules classify as constant per
 // execution can still panic — a division, a remainder, or a variable shift by a value
 // the traversal produced is the ordinary case — so the classification alone does not
-// say the invocation ends cleanly. And a result that reads the slice the loop ranges
-// over, or reaches it through an index, contradicts the fact the lift rests on: the
-// claim that nothing outside the loop touches that slice would be false, and the one
-// index the allowlist admits stays inside the proved body, never in a return.
+// say the invocation ends cleanly. The constant-operand permission belongs to the
+// direct body alone, so a quotient, a remainder or a shift by a checked constant is
+// refused here too, however sound its divisor or count reads. And a result that reads
+// the slice the loop ranges over, or reaches it through an index, contradicts the
+// fact the lift rests on: the claim that nothing outside the loop touches that slice
+// would be false, and the one index the allowlist admits stays inside the proved
+// body, never in a return.
 //
 // A statement that is not a return is refused, so this is never reached for a shape
 // the caller did not already establish as the body's last statement.

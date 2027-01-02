@@ -213,12 +213,16 @@ func Summed(values []int) int {
 	return total
 }
 `,
-		"a division in the body": `package demo
+		// The quotient by the literal 2 in this shape proves (see
+		// TestConstantOperandUpdates), so the refusal slot holds the one-premise
+		// hazard instead: a runtime divisor the value itself states, which no
+		// constant reading can vouch for.
+		"a division by the value itself": `package demo
 
 func Halved(values []int) int {
 	total := 0
 	for _, v := range values {
-		total += v / 2
+		total += v / v
 	}
 	return total
 }

@@ -126,7 +126,9 @@ type traversal struct {
 	// read only over the state this loop's own body was checked with, so a call nowhere
 	// near a proved body earns no clause.
 	guardedCall bool
-	// Only the direct body may use scalar conversions in this allowlist.
+	// Only the direct body may use scalar conversions in this allowlist, and only
+	// the direct body carries the constant-operand permission for a quotient, a
+	// remainder or a shift that binaryCompletes reads.
 	inRangeBody bool
 }
 
@@ -759,10 +761,13 @@ func (a *analyzer) declarationHasProblems(declaration *ast.FuncDecl) bool {
 // operandIsScalar reports whether an expression is straight-line fixed-width scalar
 // work over storage the rules recognize.
 //
-// Division, remainder, and every shift are refused: an operation the rules classify as
-// constant per execution can still panic, so it may not complete the iteration. A call,
-// a dereference, a selector, a composite literal, and a function value
-// are refused by the same test — none of them is on the allowlist. A call carries two
+// A division, a remainder and a shift complete only on the shared constant-operand
+// premise binaryCompletes states: a checked integer literal or named constant divisor
+// or count, strictly positive for `/` and `%` and nonnegative for a shift, with a
+// runtime count refused even where unsigned. An operation the rules classify as
+// constant per execution can still panic, so it may not complete the iteration on
+// its own. A call, a dereference, a selector, a composite literal, and a function
+// value are refused by the same test — none of them is on the allowlist. A call carries two
 // exceptions, both confined to the direct body being checked: the scalar conversion the
 // conversion gate reads, and a direct call of an established constant callee whose own
 // body the route already holds to run to its end. An index is refused
@@ -842,13 +847,21 @@ func isNumericLiteral(literal *ast.BasicLit) bool {
 
 // binaryCompletes reports whether a binary expression is fixed-width scalar arithmetic
 // or comparison over storage the rules recognize.
+//
+// A quotient, a remainder and a shift complete only inside the direct range body
+// (state.inRangeBody) and only on the constant-operand premise operandIsScalar
+// states; the recursive operand checks, the width class and every other gate below
+// still run, so the permission reaches the constant reading alone and never a trap
+// inside an operand.
 func (a *analyzer) binaryCompletes(binary *ast.BinaryExpr, state *traversal) bool {
 	if !isComparison(binary.Op) && !isArithmetic(binary.Op) {
 		return false
 	}
 	switch binary.Op {
 	case token.QUO, token.REM, token.SHL, token.SHR:
-		return false
+		if !state.inRangeBody || a.haltedBy(binary) {
+			return false
+		}
 	}
 	if !a.operandIsScalar(binary.X, state) || !a.operandIsScalar(binary.Y, state) {
 		return false

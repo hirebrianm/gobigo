@@ -929,7 +929,7 @@ func IndexesInBody(values []int) int {
 func DividesInBody(values []int) int {
 	total := 0
 	for _, v := range values {
-		total += v / 2
+		total += v / v
 	}
 	return total
 }
@@ -937,7 +937,7 @@ func DividesInBody(values []int) int {
 func ShiftsInBody(values []int) int {
 	total := 0
 	for _, v := range values {
-		total += v << 1
+		total += v << v
 	}
 	return total
 }

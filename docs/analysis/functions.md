@@ -679,8 +679,10 @@ way: the index its body writes is not proved safe, and even a safe one cannot be
 vouched for here, so the trap sits inside the callee and not in the caller's own
 syntax. The parts that did run keep the bounds they earned on their own.
 The scan rules keep their own narrower guards; this is the wider premise the
-shared combination applies. Constant work is untouched, since `x / y` and
-`k * 2 + 1` stay Θ(1) as they were.
+shared combination applies, and one straight-line
+[range body](loops.md#straight-line-range-eligibility) reads its updates under
+the same constant-operand decision. Constant work is untouched, since `x / y`
+and `k * 2 + 1` stay Θ(1) as they were.
 
 #### A helper proved over two passes
 

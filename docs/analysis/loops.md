@@ -98,13 +98,22 @@ needs its own proof. Other rules cover [nested ranges](#nested-slice-ranges),
 - **Completion.** The body must finish with straight-line scalar operations.
   This excludes early exits, branches, calls other than the ones the rules
   below admit, blocking operations, `defer`,
-  `go`, indexing, dereferencing, division, remainder and shifts. The one
+  `go`, indexing and dereferencing. The one
   exception for indexing is access at the loop's own range key. See
   [indexing with the range key](#indexing-with-the-range-key).
   On fixed-width scalars, `+=`, `-=`, `*=`, `&=`, `|=`, `^=` and `&^=` qualify.
-  A zero divisor or a negative shift count can panic, so the proof excludes
-  `/=`, `%=`, `<<=` and `>>=`. The bit-clear expression `v &^ 0x0F` clears
-  the low four bits of `v`.
+  A division, a remainder or a shift qualifies when its divisor or shift count
+  is a checked integer literal or the name of a checked integer constant,
+  parentheses around either included: the divisor of `/` and `%` must be
+  strictly positive and a shift count only nonnegative, so `total += v / 2`,
+  `total += v % Step` for a checked `const Step = 2` and `total += v >> 0`
+  qualify. A runtime divisor or count is conservatively refused even where the
+  type is unsigned, because nothing here can vouch for its value, so
+  `total += v / v` and `total += v << delta` do not. Each operand is still
+  walked, so a trap inside one refuses the operation. A zero divisor or a
+  negative shift count can panic, so the proof excludes
+  `/=`, `%=`, `<<=` and `>>=` whatever the right-hand side reads. The
+  bit-clear expression `v &^ 0x0F` clears the low four bits of `v`.
 - **Type evidence.** A type error anywhere in the declaration prevents this
   proof. Independent declarations can still qualify.
 
@@ -248,9 +257,13 @@ The access must be the declaration's own ranged parameter at the loop's own
 fresh key, matched by object identity and constant per execution. The key
 stays in bounds, and nothing in the body can change the key or the length the
 count names. `xs[i+1]`, `xs[0]`, another slice, the value as index, a blank
-key, a reassigned slice variable, a shadowed key, division, shifts, calls outside
+key, a reassigned slice variable, a shadowed key, a division or shift whose
+divisor or count is not a checked constant, calls outside
 the [guarded function rule](#calling-a-guarded-function-from-a-range-body), early
-exits and branches all fall outside this rule. The exception reaches
+exits and branches all fall outside this rule. A division, remainder or shift
+with a checked constant divisor or count does qualify here, on the same reading
+[straight-line range eligibility](#straight-line-range-eligibility) states, so
+`total += xs[i] / 2` and `total += xs[i] << 1` keep this bound. The exception reaches
 neither nested ranges nor fixed-count bodies, nor statements around the loop,
 and it never licenses an index outside this loop. A call the guarded rule admits
 stands on that rule: `total += Choose(xs[i]) + v` over
