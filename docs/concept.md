@@ -321,7 +321,9 @@ at `5984938`. The owner review is pending and the milestone carries no
 acceptance, integration, readiness or release claim.
 [M39.1](#m391--reusing-the-verified-guarded-copy) to
 [M39.11](#m3911--binding-comparison-units-to-parameter-types)
-are its sub-milestones, and the table below carries the current state of each.
+are its sub-milestones, the latest closing at `c52033b` with the owner review
+pending, and [M39.12](#m3912--mixed-traversal-guard-evidence) is predeclared
+and not started; the table below carries the current state of each.
 None of the sub-milestones carries owner acceptance, integration, readiness or
 release claim.
 The
@@ -419,7 +421,8 @@ or release.
 | M39.8 | [Composing a fixed-width scalar conversion over proved scan work](#m398--composing-a-fixed-width-scalar-conversion-over-proved-scan-work): carry an input size through the existing conversion step by adding that step to the shared straight-line composition, with its own type-shadow key that the step alone can discharge, and with no broadened `len` settlement, no new whole lift, no new wrapper eligibility and no public change. Engineering review closed at `c2c39e5`; owner review pending. | [M39.8](#m398--composing-a-fixed-width-scalar-conversion-over-proved-scan-work) |
 | M39.9 | [Checked scalar conversions in wrapper bodies](#m399--checked-scalar-conversions-in-wrapper-bodies): admit checked fixed-width scalar conversions, conversion-only bodies included, through the existing scalar conversion validation and the wrapper summary, completion, actual and formal mapping, with no broadened settlement, no new whole lift and no public change. Engineering review closed at `1b3d67e`; owner review pending. | [M39.9](#m399--checked-scalar-conversions-in-wrapper-bodies) |
 | M39.10 | [Constant string results on function receivers](#m3910--constant-string-results-on-function-receivers): admit one value receiver whose named type's underlying type is a function for the constant string rule alone, reusing the local named receiver identity, `callbackSignatureOf` with semantic validity and the existing function-copy premise, and predict Θ(1) conditional on copying that receiver including a nil callback that is never invoked, with no other rule broadened, no new whole lift and no public change. Engineering review closed at `b248708`; owner review pending. | [M39.10](#m3910--constant-string-results-on-function-receivers) |
-| M39.11 | [Binding comparison units to parameter types](#m3911--binding-comparison-units-to-parameter-types): enforce the comparison's unit per charged formal against the validated bounds, reusing the `complexityqa` dimension predicates at both positions, so a report whose bound unit contradicts its parameter type is refused with a cause, with no public contract, QA gate, scoring policy on valid inputs or analyzer change. Predeclared, not started, every task unchecked. | — |
+| M39.11 | [Binding comparison units to parameter types](#m3911--binding-comparison-units-to-parameter-types): enforce the comparison's unit per charged formal against the validated bounds, reusing the `complexityqa` dimension predicates at both positions, so a report whose bound unit contradicts its parameter type is refused with a cause, with no public contract, QA gate, scoring policy on valid inputs or analyzer change. Engineering review closed at `c52033b`; owner review pending. | [M39.11](#m3911--binding-comparison-units-to-parameter-types) |
+| M39.12 | [Mixed traversal guard evidence](#m3912--mixed-traversal-guard-evidence): discharge the shadow premise `composeMixedTraversal` reintroduces unconditionally on the declaration and both loops by reusing the object checks in `indexedHeader`, the strict termination checks, the fixed work proof and the existing settlement on the actual guard, only where the premise is discharged for the intact active checked set, stating Θ(1 + n·(1 + m)) over n = len(a) and m = len(b) including empty lengths, with M38.3 left deferred, no broad settlement and no new package machinery. Predeclared, not started, every task unchecked. | — |
 | M40 | [Independent validation and release readiness](#m40--independent-validation-and-release-readiness) on fresh unseen inputs, and it needs separate owner authorization. | — |
 
 The [analysis topics](analysis.md#the-supported-rules) group the supported patterns,
@@ -1770,9 +1773,12 @@ consumers listed below before widening this scope.
 - [ ] Build no broad import machinery and claim no baseline failure from these
   results.
 
-A resolvable `len` in the triangular equal-pair scan stays the candidate to
-examine first inside this scope, since its time rule is conditional today, while
-ordinary nested slice ranges need no `len`.
+A resolvable `len` in the triangular equal-pair scan stays a historical
+candidate priority within this scope's remaining deferred work, since its time
+rule is conditional today, while ordinary nested slice ranges need no `len`.
+The mixed traversal guard dependency demonstrated at `c52033b` is tracked in
+[M39.12](#m3912--mixed-traversal-guard-evidence) as a specific consumer
+dependency without widening this scope, which stays deferred.
 
 #### M39 — Explanations and optimization guidance
 
@@ -2515,7 +2521,9 @@ predeclared below. No additional commitments.
 
 #### M39.11 — Binding comparison units to parameter types
 
-This is a predeclared plan, not started. Every task below stays unchecked.
+This was a predeclared focused milestone. It closed as an engineering increment
+at `c52033b`. The owner review is pending, and the milestone carries no owner
+acceptance, integration, readiness or release claim.
 
 In an independent disposable overlay at `b248708`, the internal `CompareGrowth`
 accepted seven inconsistent reviewer-supplied report/source pairings as increases
@@ -2530,16 +2538,67 @@ the slice versus integer mismatch.
 The fix reuses the `complexityqa` dimension predicates on the validated bounds to
 enforce the unit per charged formal at both positions.
 
-- [ ] Reuse the `complexityqa` dimension predicates on the validated bounds to
+- [x] Reuse the `complexityqa` dimension predicates on the validated bounds to
   enforce the comparison's unit per charged formal at both positions, refusing
   all seven inconsistent pairings with a cause.
-- [ ] Retain the proper int count and logarithmic and slice/string scores, the
+- [x] Retain the proper int count and logarithmic and slice/string scores, the
   ordered roles and the existing refusals, with no change to the public
   contract, the QA gates, the scoring policy on valid inputs or the analyzer.
-- [ ] Expect zero pinned or frozen changes and verify any unexpected movement.
-- [ ] Require a compact shared fix, controls in both directions, regression
+- [x] Expect zero pinned or frozen changes and verify any unexpected movement.
+- [x] Require a compact shared fix, controls in both directions, regression
   sensitivity, the guide, the developer `make qa` and independent review, and
   stop on leakage, an incompatible change or an unexplained withdrawal.
+
+From `4b22286` to `c52033b` the seven original synthetic false increases are
+refused with causes, checked in both comparison directions. Twenty-four
+regression negatives, six families across two domains on both sides, fail
+against the prior production implementation and pass now, while the valid and
+sequential neighbors are retained. Net Go lines grew by 30 for production and
+70 for tests. The developer `make qa`, the guide and the independent review
+passed. There is zero movement in pinned Groups 1 to 3, and the 40 frozen
+results are unchanged in both public modes, with 5/16 directional, 5/10
+equivalent and 30 abstain internally.
+
+Mixed traversal guard evidence is the next candidate and is predeclared below.
+No additional commitments.
+
+#### M39.12 — Mixed traversal guard evidence
+
+This is a predeclared plan, not started. Every task below stays unchecked.
+
+At `c52033b` an independent multiplication accumulator over distinct `[]int`
+parameters `a` and `b` shows an intact package has an established Θ(1) indexed
+guard and `len`, but `composeMixedTraversal` unconditionally reintroduces the
+shadow premise on the declaration and both loops. Against two ranges, the
+internal trial refuses equivalence on assumptions for both loop orders — the
+index outside or inside, with `a` always outer — in both comparison directions.
+This is a specific consumer dependency under M38.3. M38.3 stays deferred with
+its checklist untouched, and the triangular candidate priority there is
+qualified as historical within its remaining deferred work. No broad settlement
+and no new package machinery.
+
+- [ ] Reuse the object checks in `indexedHeader` and the strict termination
+  checks, the fixed work proof and the existing settlement on the actual guard,
+  and only with the premise discharged for the intact active checked set remove
+  it consistently for the declaration and both loops and carry the evidence,
+  predicting Θ(1 + n·(1 + m)) over n = len(a) and m = len(b), with one inner
+  entry Θ(1 + m), including empty lengths.
+- [ ] Preserve file and unsettled behavior and the shadow, mutation, type and
+  changed-set safeguards, the pure pairs and the other consumers, keep M38.3
+  deferred with its checklist untouched, and build no broad settlement and no
+  new package machinery.
+- [ ] Forecast four equivalent controls and zero pinned movement. Among the 40
+  frozen pairs expect only the after side of pair 36 to move from conditional to
+  established over budget (check exit 3 → 2). Predict internal equivalence
+  (6/10 equivalent, 5/16 directional, 29 abstentions) and a persistent violation
+  (public compare exit 3 → 0 in both modes). Preserve pairs 15, 09, 12, 33 and 34
+  with their derivations and advice where present. Verify any unexpected
+  movement.
+- [ ] Require regression sensitivity, the guide, the developer `make qa`, the
+  independent review, round trips, the annotations and both comparison modes,
+  with no new contract and no scoring change.
+- [ ] Stop for leakage, a premature proof, an unexplained shift or
+  disproportionate growth.
 
 No further commitments.
 
