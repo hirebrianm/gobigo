@@ -52,8 +52,9 @@ const growthTrialCorpus = "../../tools/measure/testdata/m32.tsv"
 // for re-review.
 const growthTrialSourceDigest = "892fbe18f8ee5f8dc364c7db1c9bfb3f90ec1ade91fa4b8ea76c05a53d998d8a"
 
-// growthTrialLenAssumption is the one residual assumption the after bounds of the
-// shared m32-15/m32-36 assertion keep: an indexed length read in package mode.
+// growthTrialLenAssumption is the one residual assumption the after bound of the
+// m32-15 assertion keeps: a package-mode length read outside the mixed pair, which
+// the guard settlement does not reach.
 const growthTrialLenAssumption = "no unchecked source shadows the built-in slice length operation"
 
 // growthTrialPairCount is the frozen row count the six-category denominators are
@@ -252,8 +253,12 @@ func TestGrowthTrialScoresTheFrozenCorpus(t *testing.T) {
 	// plain string at position 0 and the independent review above covered them.
 	wantIncreased := map[string]bool{"m32-01": true, "m32-02": true, "m32-08": true}
 	wantReduced := map[string]bool{"m32-10": true, "m32-13": true}
+	// The mixed pair joined the equivalent controls when the intact active set
+	// settled the indexed guard's length premise: m32-36's range form and indexed
+	// form state the same established nested bound over the same two dimensions.
 	wantEquivalent := map[string]bool{
-		"m32-31": true, "m32-32": true, "m32-35": true, "m32-39": true, "m32-40": true,
+		"m32-31": true, "m32-32": true, "m32-35": true, "m32-36": true,
+		"m32-39": true, "m32-40": true,
 	}
 	// The four incomparable pairs refuse for the reasons the review attributed to
 	// them: a charged position that moved, a signature that changed arity, a unit
@@ -362,34 +367,51 @@ func TestGrowthTrialScoresTheFrozenCorpus(t *testing.T) {
 				t.Errorf("m32-14: before %s/%s, after %s/%s, want unknown before and established over after",
 					before.Time.Certainty, before.Time.Growth, after.Time.Certainty, after.Verdict)
 			}
-		case "m32-15", "m32-36":
+		case "m32-15":
 			// Established nested before, conditional after: the dimension roles
 			// stay in the order each bound states them and the one residual
 			// built-in length assumption stays stated, so the refusal names the
-			// assumptions instead of scoring a direction.
-			want := map[string]struct {
-				beforeRoles, afterRoles string
-				afterGrowth             string
-			}{
-				"m32-15": {"rounds, xs", "xs", "linear"},
-				"m32-36": {"xs, ys", "xs, ys", "nested"},
-			}[row.id]
+			// assumptions instead of scoring a direction. The after bound reads
+			// a length outside the mixed pair, so the guard settlement does not
+			// reach it and the premise stays.
 			if before.Time.Certainty != "established" || before.Time.Growth != "nested" ||
-				dimensionNames(before) != want.beforeRoles {
-				t.Errorf("%s: before %s %s over %q, want established nested over %q",
-					row.id, before.Time.Certainty, before.Time.Growth, dimensionNames(before), want.beforeRoles)
+				dimensionNames(before) != "rounds, xs" {
+				t.Errorf("m32-15: before %s %s over %q, want established nested over %q",
+					before.Time.Certainty, before.Time.Growth, dimensionNames(before), "rounds, xs")
 			}
 			if after.Time.Certainty != "conditional" || !slices.Equal(after.Time.Assumptions,
 				[]string{growthTrialLenAssumption}) {
-				t.Errorf("%s: after %s with assumptions %q, want the conditional bound keeping %q",
-					row.id, after.Time.Certainty, after.Time.Assumptions, growthTrialLenAssumption)
+				t.Errorf("m32-15: after %s with assumptions %q, want the conditional bound keeping %q",
+					after.Time.Certainty, after.Time.Assumptions, growthTrialLenAssumption)
 			}
-			if after.Time.Growth != want.afterGrowth || dimensionNames(after) != want.afterRoles {
-				t.Errorf("%s: after %s over %q, want %s over %q",
-					row.id, after.Time.Growth, dimensionNames(after), want.afterGrowth, want.afterRoles)
+			if after.Time.Growth != "linear" || dimensionNames(after) != "xs" {
+				t.Errorf("m32-15: after %s over %q, want linear over %q",
+					after.Time.Growth, dimensionNames(after), "xs")
 			}
 			if !strings.Contains(comparison.Reason, "rests on assumptions") {
-				t.Errorf("%s: reason = %q, want it to name the conditional bound", row.id, comparison.Reason)
+				t.Errorf("m32-15: reason = %q, want it to name the conditional bound", comparison.Reason)
+			}
+		case "m32-36":
+			// Established nested on both sides over the same two dimensions: the
+			// intact active set settles the indexed guard's length premise, the
+			// after side states the same established bound as the range form,
+			// both stay over the constant budget, and the comparison scores the
+			// equivalence the frozen rationale predicted.
+			if before.Time.Certainty != "established" || before.Time.Growth != "nested" ||
+				dimensionNames(before) != "xs, ys" {
+				t.Errorf("m32-36: before %s %s over %q, want established nested over %q",
+					before.Time.Certainty, before.Time.Growth, dimensionNames(before), "xs, ys")
+			}
+			if after.Time.Certainty != "established" || after.Time.Growth != "nested" ||
+				dimensionNames(after) != "xs, ys" || len(after.Time.Assumptions) != 0 {
+				t.Errorf("m32-36: after %s %s over %q with assumptions %q, "+
+					"want the established nested bound",
+					after.Time.Certainty, after.Time.Growth, dimensionNames(after),
+					after.Time.Assumptions)
+			}
+			if before.Verdict != "over" || after.Verdict != "over" {
+				t.Errorf("m32-36: verdicts %s and %s, want over then over",
+					before.Verdict, after.Verdict)
 			}
 		case "m32-21":
 			// Retained within: both verdicts stay within the budget.

@@ -867,6 +867,20 @@ the accumulator's setup and the return, which is the leading 1 and no part of `n
 inner slice still leaves the `n` inner setups and final control steps, so the pair costs Θ(1 + n) and
 never reads as Θ(1 + n·m).
 
+The bound rests on the built-in `len` the indexed header reads, the one premise an indexed length read
+carries, and the guard's own proved constant bound decides the pair's certainty. In file mode nothing
+rules out an unchecked sibling shadowing it, so the declaration and both loops stay conditional. Under
+[`--package`](../cli.md#package-analysis), when the intact active set passes the existing package
+safeguards and settles this `len` premise — no type-checking gap anywhere in the checked set, and no
+declaration binding the name `len` — the premise settles on a copy of that guard: the declaration, the
+outer loop and the inner loop become established, carrying the active-set evidence in place of the
+premise, with no assumption left and the dimensions and symbols exactly as the conditional form states
+them. A sibling declaration that binds the name `len` — a parameter is enough — keeps the name occupied,
+the len key's settlement is refused and the pair stays conditional under the package's restated premise,
+while a sibling that declares `len` as a function is a real shadow: the guard no longer reads the
+built-in and the pair states nothing. The settlement reaches only the guard's own constant bound: no
+growing bound settles anywhere here, no other consumer changes, and no record rides along.
+
 The roles follow the loops, never the spelling. The range loop ranges over one of the declaration's
 two `[]int` parameters and the indexed loop guards on the built-in `len` of the other, both matched by
 the checker's own object identity, and the outer loop is whichever of the two is the declaration's own
@@ -917,7 +931,12 @@ access uses the guarded index, and fixed-width arithmetic on the accumulator can
 loop's control.
 
 With a constant budget, `gobigo check --max-time=constant mixed.go` reports an inconclusive result and
-exits 3, because a conditional bound cannot certify a budget pass.
+exits 3, because a conditional bound cannot certify a budget pass. The same check under `--package`,
+where the intact active set settles the premise, states the established nested bound, and for this
+example — a directory holding no other declaration over budget and no diagnostic of its own — the
+established nested bound exceeds the constant budget, so the check exits 2. A set that keeps the
+premise unsettled leaves this declaration inconclusive, so this example alone still exits 3 as the
+file does.
 
 ### Adjacent swaps
 

@@ -1,10 +1,12 @@
 package analysis_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/hirebrianm/gobigo/internal/analysis"
+	"github.com/hirebrianm/gobigo/internal/source"
 )
 
 // The mixed pair composes the two existing two-slice proofs into one: a plain range
@@ -42,7 +44,7 @@ const (
 )
 
 // TestMixedTraversalStatesItsBound covers the positive half in both nesting orders and
-// in both parameter orders.
+// in both parameter orders, in both modes.
 //
 // Reasoning: the outer loop is a complete traversal of its slice's entry length, so it
 // starts exactly one inner traversal per visit; the inner traversal costs Θ(1 + its own
@@ -52,6 +54,13 @@ const (
 // ranged parameter is the outer size and the indexed parameter the inner one. The inner
 // loop states its own Θ(1 + m) per outer visit under the same one assumption, and no count,
 // cumulative record, storage record or record of either pure pair appears anywhere.
+//
+// Each fixture runs through analyzeSource and through the directory loader. File mode
+// keeps the three bounds conditional on that len; the intact active set the directory
+// loader attests discharges the guard's premise on a copy of its bound, so the same
+// three bounds state established carrying the settled clause, keeping no assumption and
+// stating the same dimensions, symbols and discovery order. The settlement touches no
+// record: no pair record rides along in either mode.
 func TestMixedTraversalStatesItsBound(t *testing.T) {
 	cases := map[string]struct {
 		options    []nestedFixtureOption
@@ -204,53 +213,15 @@ func TestMixedTraversalStatesItsBound(t *testing.T) {
 	for name, testCase := range cases {
 		t.Run(name, func(t *testing.T) {
 			src := mixedFixture(testCase.options...)
-			report, _ := analyzeSource(t, src)
 			outer, inner := testCase.dimensions.outerSym, testCase.dimensions.innerSym
-			bound := "Θ(" + analysis.NestedExpression(outer, inner) + ")/conditional"
 
+			report, _ := analyzeSource(t, src)
 			for _, anchor := range []string{"func Mixed(", testCase.outer} {
-				result := resultAt(t, report, src, anchor)
-				if got := describeBound(result); got != bound {
-					t.Errorf("%s: bound = %s, want %s\n  reason: %s", anchor, got, bound, result.Reason)
-				}
-				if result.Time.Growth != analysis.GrowthNestedRanges {
-					t.Errorf("%s: growth = %v, want the nested pair", anchor, result.Time.Growth)
-				}
-				if len(result.Time.Assumptions) != 1 ||
-					!strings.Contains(result.Time.Assumptions[0], "shadowed") {
-					t.Errorf("%s: assumptions = %v, want the one shadowing precondition",
-						anchor, result.Time.Assumptions)
-				}
-				if result.Time.Dimension != testCase.dimensions.of(true) ||
-					result.Time.InnerDimension != testCase.dimensions.of(false) {
-					t.Errorf("%s: dimensions = %+v and %+v, want %+v and %+v", anchor,
-						result.Time.Dimension, result.Time.InnerDimension,
-						testCase.dimensions.of(true), testCase.dimensions.of(false))
-				}
-				if len(result.Time.Evidence) == 0 {
-					t.Errorf("%s: supported bound carries no evidence", anchor)
-				}
-				if carriesAForeignFact(result) {
-					t.Errorf("%s carries a record: %+v", anchor, result)
-				}
+				checkMixedPairResult(t, resultAt(t, report, src, anchor), anchor,
+					testCase.dimensions, outer, inner, false)
 			}
-
-			innerResult := resultAt(t, report, src, testCase.inner)
-			if got := describeBound(innerResult); got != "Θ(1 + "+inner+")/conditional" {
-				t.Errorf("the inner loop: bound = %s, want Θ(1 + %s)/conditional", got, inner)
-			}
-			if innerResult.Time.Growth != analysis.GrowthLinear ||
-				innerResult.Time.Dimension != testCase.dimensions.of(false) {
-				t.Errorf("the inner loop states %+v inside %+v", innerResult.Time, innerResult.Time)
-			}
-			if len(innerResult.Time.Assumptions) != 1 {
-				t.Errorf("the inner loop: assumptions = %v, want the one shadowing precondition",
-					innerResult.Time.Assumptions)
-			}
-			if carriesAForeignFact(innerResult) {
-				t.Errorf("the inner loop carries a record: %+v", innerResult)
-			}
-
+			checkMixedInnerResult(t, resultAt(t, report, src, testCase.inner),
+				testCase.dimensions, inner, false)
 			for _, result := range report.Results {
 				if carriesAForeignFact(result) {
 					t.Errorf("the %s at line %d carries a record %+v", result.Kind,
@@ -258,7 +229,104 @@ func TestMixedTraversalStatesItsBound(t *testing.T) {
 				}
 			}
 			checkMixedDiscoveryOrder(t, report, src, testCase.outer, testCase.inner)
+
+			// The same fixture through the directory loader attests the intact active
+			// set: the settlement discharges the guard's len premise on a copy of its
+			// bound, so the same three bounds state established carrying the settled
+			// clause and keeping no assumption, in the same discovery order.
+			settledReport := directoryReport(t, directoryLoad(t,
+				source.Snapshot{Path: "/fixtures/mixed.go", Data: []byte(src)}), "mixed.go")
+			for _, anchor := range []string{"func Mixed(", testCase.outer} {
+				checkMixedPairResult(t, resultAt(t, settledReport, src, anchor), anchor,
+					testCase.dimensions, outer, inner, true)
+			}
+			checkMixedInnerResult(t, resultAt(t, settledReport, src, testCase.inner),
+				testCase.dimensions, inner, true)
+			checkMixedDiscoveryOrder(t, settledReport, src, testCase.outer, testCase.inner)
 		})
+	}
+}
+
+// checkMixedPairResult asserts one of the pair's two outer-side results — the
+// declaration or the outer loop — in one mode: conditional under the one shadowing
+// premise in file mode, or established carrying the settled len clause and keeping no
+// assumption once the intact active set discharges that premise. The bound, the growth
+// class, the dimensions and the absence of any record are the same in both modes.
+func checkMixedPairResult(t *testing.T, result analysis.Result, anchor string,
+	d dimensions, outer, inner string, settled bool,
+) {
+	t.Helper()
+	certainty := "conditional"
+	if settled {
+		certainty = "established"
+	}
+	want := "Θ(" + analysis.NestedExpression(outer, inner) + ")/" + certainty
+	if got := describeBound(result); got != want {
+		t.Errorf("%s: bound = %s, want %s\n  reason: %s", anchor, got, want, result.Reason)
+	}
+	if result.Time.Growth != analysis.GrowthNestedRanges {
+		t.Errorf("%s: growth = %v, want the nested pair", anchor, result.Time.Growth)
+	}
+	if settled {
+		if len(result.Time.Assumptions) != 0 {
+			t.Errorf("%s: assumptions = %v, want none once the active set settles len",
+				anchor, result.Time.Assumptions)
+		}
+		if !strings.Contains(strings.Join(result.Time.Evidence, " "), directorySettledLen) {
+			t.Errorf("%s: the established evidence never records the settled len: %q",
+				anchor, result.Time.Evidence)
+		}
+	} else {
+		if len(result.Time.Assumptions) != 1 ||
+			!strings.Contains(result.Time.Assumptions[0], "shadowed") {
+			t.Errorf("%s: assumptions = %v, want the one shadowing precondition",
+				anchor, result.Time.Assumptions)
+		}
+		if len(result.Time.Evidence) == 0 {
+			t.Errorf("%s: supported bound carries no evidence", anchor)
+		}
+	}
+	if result.Time.Dimension != d.of(true) || result.Time.InnerDimension != d.of(false) {
+		t.Errorf("%s: dimensions = %+v and %+v, want %+v and %+v", anchor,
+			result.Time.Dimension, result.Time.InnerDimension, d.of(true), d.of(false))
+	}
+	if carriesAForeignFact(result) {
+		t.Errorf("%s carries a record: %+v", anchor, result)
+	}
+}
+
+// checkMixedInnerResult asserts the inner loop's own result in one mode: Θ(1 + inner)
+// conditional under the one shadowing premise in file mode, or established carrying
+// the settled len clause and keeping no assumption once the intact active set
+// discharges that premise.
+func checkMixedInnerResult(t *testing.T, result analysis.Result, d dimensions,
+	inner string, settled bool,
+) {
+	t.Helper()
+	certainty := "conditional"
+	if settled {
+		certainty = "established"
+	}
+	if got := describeBound(result); got != "Θ(1 + "+inner+")/"+certainty {
+		t.Errorf("the inner loop: bound = %s, want Θ(1 + %s)/%s", got, inner, certainty)
+	}
+	if result.Time.Growth != analysis.GrowthLinear || result.Time.Dimension != d.of(false) {
+		t.Errorf("the inner loop states %+v", result.Time)
+	}
+	if settled {
+		if len(result.Time.Assumptions) != 0 {
+			t.Errorf("the inner loop: assumptions = %v, want none", result.Time.Assumptions)
+		}
+		if !strings.Contains(strings.Join(result.Time.Evidence, " "), directorySettledLen) {
+			t.Errorf("the inner loop: the established evidence never records the settled len: %q",
+				result.Time.Evidence)
+		}
+	} else if len(result.Time.Assumptions) != 1 {
+		t.Errorf("the inner loop: assumptions = %v, want the one shadowing precondition",
+			result.Time.Assumptions)
+	}
+	if carriesAForeignFact(result) {
+		t.Errorf("the inner loop carries a record: %+v", result)
 	}
 }
 
@@ -291,6 +359,56 @@ func checkMixedDiscoveryOrder(t *testing.T, report analysis.Report, src, outer, 
 		t.Errorf("discovery order is %d, %d, %d, want the declaration before the outer loop "+
 			"and the outer loop before the inner", declaration, outerAt, innerAt)
 	}
+}
+
+// TestMixedTraversalSettlementRefusals covers package-mode controls on the
+// settlement. A sibling declaration that binds the name len in a parameter occupies
+// the name for the settlement, so no len key settles even though the pair's own guard
+// still resolves to the built-in, and the pair keeps the conditional form and its
+// wording exactly, under the package's restated premise. A sibling that declares len
+// as a function is a real shadow: the pair's guard no longer reads the built-in, so
+// the pair states nothing at all.
+func TestMixedTraversalSettlementRefusals(t *testing.T) {
+	t.Run("a sibling binding the name len refuses the settlement", func(t *testing.T) {
+		src := mixedFixture()
+		report := directoryReport(t, directoryLoad(t,
+			source.Snapshot{Path: "/fixtures/mixed.go", Data: []byte(src)},
+			source.Snapshot{Path: "/fixtures/sibling.go",
+				Data: []byte("package demo\n\nfunc Identity(len int) int { return len }\n")}),
+			"mixed.go")
+		for _, anchor := range []string{"func Mixed(", mixedRangeOuter, mixedIndexedInner} {
+			result := resultAt(t, report, src, anchor)
+			if !result.Time.Supported() {
+				t.Fatalf("%s: the pair states nothing, want the conditional form: %s",
+					anchor, describeBound(result))
+			}
+			if !slices.Equal(result.Time.Assumptions, []string{directoryRestatedSlice}) {
+				t.Errorf("%s: assumptions = %v, want the restated len premise the set keeps",
+					anchor, result.Time.Assumptions)
+			}
+			if strings.Contains(strings.Join(result.Time.Evidence, " "), directorySettledLen) {
+				t.Errorf("%s: the conditional bound carries a settled clause it never earned: %q",
+					anchor, result.Time.Evidence)
+			}
+		}
+	})
+	t.Run("a sibling declaring len refuses the pair", func(t *testing.T) {
+		src := mixedFixture()
+		report := directoryReport(t, directoryLoad(t,
+			source.Snapshot{Path: "/fixtures/mixed.go", Data: []byte(src)},
+			source.Snapshot{Path: "/fixtures/shadow.go",
+				Data: []byte("package demo\n\nfunc len(xs []int) int { return 0 }\n")}),
+			"mixed.go")
+		declaration := declarationOf(t, report, "Mixed")
+		if declaration.Time.Supported() {
+			t.Errorf("the shadowed pair states %s", describeBound(declaration))
+		}
+		for _, anchor := range []string{mixedRangeOuter, mixedIndexedInner} {
+			if result := resultAt(t, report, src, anchor); result.Time.Supported() {
+				t.Errorf("%s states %s", anchor, describeBound(result))
+			}
+		}
+	})
 }
 
 // TestMixedTraversalRefusesAReceiver covers the declarations this rule leaves alone: the

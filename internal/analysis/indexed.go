@@ -147,11 +147,11 @@ func (a *analyzer) composeIndexed(declaration *ast.FuncDecl) (classification, bo
 //
 // The rule states free functions only: a receiver adds a value the proof never reads.
 //
-// The bound is conditional on the built-in len the indexed header reads, the one
-// premise the pure indexed pair carries, and no count, cumulative work, storage or
-// record of either pure pair rides along: the pair states its inclusive time on the
-// outer loop and the declaration and Θ(1 + inner) per outer visit on the inner loop,
-// and nothing else.
+// The bound rests on the built-in len the indexed header reads, the one premise the
+// pure indexed pair carries. No count, cumulative work, storage or record of either
+// pure pair rides along: the pair states its inclusive time on the outer loop and
+// the declaration and Θ(1 + inner) per outer visit on the inner loop, and nothing
+// else.
 func (a *analyzer) composeMixedTraversal(declaration *ast.FuncDecl, body []ast.Stmt) (classification, bool) {
 	if declaration.Body == nil || declaration.Recv != nil {
 		return classification{}, false
@@ -218,6 +218,22 @@ func (a *analyzer) composeMixedTraversal(declaration *ast.FuncDecl, body []ast.S
 	if !ok {
 		return classification{}, false
 	}
+	// The guard's own bound decides the pair's certainty, and only an actual
+	// discharge promotes: indexedHeader has already admitted the guard's supported
+	// Θ(1), so this takes a copy of its classification and settles that copy
+	// against the analyzer's active-set evidence. The pair states all three bounds
+	// established carrying the settlement's evidence only where settling discharges
+	// the guard's one len premise; an intact set that settles nothing, and a bound
+	// already established before any settlement, leave the conditional form and its
+	// wording exactly as they were.
+	guard := a.classifyExpr(indexedLoop.Cond).bound
+	settled := guard.Certainty == CertaintyConditional &&
+		len(guard.Assumptions) == 1 && guard.Assumptions[0] == lenShadowAssumption &&
+		a.settled != nil
+	if settled {
+		settleActiveSetAssumption(&guard, a.settled)
+		settled = guard.Certainty == CertaintyEstablished
+	}
 	// One state protects both sets of induction variables: the range header's own
 	// iteration variables plus the indexed counter, with the indexed slice and its
 	// index as the one element access the body may perform.
@@ -245,6 +261,17 @@ func (a *analyzer) composeMixedTraversal(declaration *ast.FuncDecl, body []ast.S
 	// The walk reaches both loops after this rule has run, and either loop's own rule
 	// would find a body it does not cover, so their results are recorded here by
 	// identity after the full proof and the walk keeps them.
+	if settled {
+		a.statements[outer] = nestedRanges(
+			append(mixedPairEvidence(symbols[0], symbols[1]), guard.Evidence...),
+			outerDim, innerDim, mixedLoopReason(symbols[0], symbols[1]))
+		a.statements[innerLoop] = linear(
+			append(mixedInnerEvidence(symbols[1]), guard.Evidence...), innerDim,
+			mixedInnerReason(symbols[1]))
+		return nestedRanges(
+			append(mixedDeclarationEvidence(symbols[0], symbols[1]), guard.Evidence...),
+			outerDim, innerDim, mixedDeclarationReason(symbols[0], symbols[1])), true
+	}
 	a.statements[outer] = conditionalNested(
 		mixedPairEvidence(symbols[0], symbols[1]), assumptions, outerDim, innerDim,
 		mixedLoopReason(symbols[0], symbols[1]))

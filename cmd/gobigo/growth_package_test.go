@@ -102,8 +102,9 @@ func Cross(xs []int) int { return 0 }
 
 // growthRangeSource and growthMixedSource are the same work proved two ways: the
 // pair of range traversals states an established bound, and the mixed indexed and
-// range form states the same bound conditionally, on the built-in length no
-// unchecked source shadows.
+// range form states the same bound on the built-in length — conditionally in file
+// mode, where nothing rules out an unchecked sibling shadowing it, and established
+// under --package once the intact active set settles that premise.
 const growthRangeSource = `package demo
 
 // Range sums every pair with two range traversals.
@@ -394,13 +395,16 @@ func TestCompareGrowthRefusesChangedInput(t *testing.T) {
 }
 
 // TestCompareGrowthRefusesAConditionalBound keeps the certainty control over one
-// piece of work proved two ways. The range pair states an established bound and
-// the mixed form states the same bound conditionally, so the trial refuses
-// instead of ranking a proof it does not have, whichever side the assumption is
-// on.
+// piece of work proved two ways. In file mode the range pair states an established
+// bound and the mixed form states the same bound conditionally, because no checked
+// set settles the built-in length the mixed form's guard rests on, so the trial
+// refuses instead of ranking a proof it does not have, whichever side the
+// assumption is on. Under --package the intact active set settles that premise and
+// the mixed form states the same established bound, so the two become equivalent
+// in both directions.
 func TestCompareGrowthRefusesAConditionalBound(t *testing.T) {
-	established := check(t, "range.go", growthRangeSource, true, checkNeedsImprovement)
-	conditional := check(t, "mixed.go", growthMixedSource, true, checkInconclusive)
+	established := check(t, "range.go", growthRangeSource, false, checkNeedsImprovement)
+	conditional := check(t, "mixed.go", growthMixedSource, false, checkInconclusive)
 
 	if settled := established.finding(t, "func Range"); settled.Time.Growth != "nested" ||
 		settled.Time.Certainty != "established" {
@@ -411,16 +415,35 @@ func TestCompareGrowthRefusesAConditionalBound(t *testing.T) {
 		t.Fatalf("Mixed = %+v, want the conditional nested bound", mixed)
 	}
 
+	// Under --package the intact single-file active set settles the length premise
+	// the mixed form's guard rests on, so both sides state the same established
+	// nested bound and the comparison scores equivalence in both directions.
+	packagedRange := check(t, "range.go", growthRangeSource, true, checkNeedsImprovement)
+	packagedMixed := check(t, "mixed.go", growthMixedSource, true, checkNeedsImprovement)
+	if mixed := packagedMixed.finding(t, "func Mixed"); mixed.Time.Growth != "nested" ||
+		mixed.Time.Certainty != "established" {
+		t.Fatalf("Mixed = %+v, want the established nested bound", mixed)
+	}
+
 	for _, pair := range []struct {
 		name                  string
 		before, after         growthRun
 		beforeName, afterName string
-		side                  string
+		want                  string
+		reasons               []string
 	}{
 		{name: "a conditional newer bound", before: established, after: conditional,
-			beforeName: "func Range", afterName: "func Mixed", side: "after"},
+			beforeName: "func Range", afterName: "func Mixed",
+			reasons: []string{"the after bound for ", "rests on assumptions"}},
 		{name: "a conditional older bound", before: conditional, after: established,
-			beforeName: "func Mixed", afterName: "func Range", side: "before"},
+			beforeName: "func Mixed", afterName: "func Range",
+			reasons: []string{"the before bound for ", "rests on assumptions"}},
+		{name: "the established newer bound", before: packagedRange, after: packagedMixed,
+			beforeName: "func Range", afterName: "func Mixed",
+			want: checkreport.GrowthEquivalent},
+		{name: "the established older bound", before: packagedMixed, after: packagedRange,
+			beforeName: "func Mixed", afterName: "func Range",
+			want: checkreport.GrowthEquivalent},
 	} {
 		t.Run(pair.name, func(t *testing.T) {
 			review := growthReviewed(true, pair.before.side(t, pair.beforeName),
@@ -429,13 +452,16 @@ func TestCompareGrowthRefusesAConditionalBound(t *testing.T) {
 			if err != nil {
 				t.Fatalf("CompareGrowth: %v", err)
 			}
-			if comparison.Direction != "" {
-				t.Errorf("direction = %q, want none (reason %q)", comparison.Direction, comparison.Reason)
+			if comparison.Direction != pair.want {
+				t.Errorf("direction = %q, want %q (reason %q)", comparison.Direction, pair.want, comparison.Reason)
 			}
-			want := "the " + pair.side + " bound for "
-			if !strings.Contains(comparison.Reason, want) ||
-				!strings.Contains(comparison.Reason, "rests on assumptions") {
-				t.Errorf("reason = %q, want it to name the %s conditional bound", comparison.Reason, pair.side)
+			for _, want := range pair.reasons {
+				if !strings.Contains(comparison.Reason, want) {
+					t.Errorf("reason = %q, want it to name %q", comparison.Reason, want)
+				}
+			}
+			if pair.want == checkreport.GrowthEquivalent && comparison.Reason != "" {
+				t.Errorf("the equivalent pair carries a reason: %q", comparison.Reason)
 			}
 		})
 	}
