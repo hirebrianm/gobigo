@@ -345,8 +345,10 @@ func firstFailedArgument(arguments []classification) (int, bool) {
 		if argument.failed() {
 			return position, true
 		}
-		if argument.growing() && !statableGrowth(argument) {
-			return position, true
+		if argument.growing() {
+			if _, stated := additiveSizes(argument); !stated {
+				return position, true
+			}
 		}
 	}
 	return 0, false
@@ -398,9 +400,10 @@ func (a *analyzer) scalarLeafCall(name string, call *ast.CallExpr, arguments []c
 // The leaf performs no work of its own beyond the invocation, and a constant wrapper
 // adds only the work its own declaration states, so the call is the invocation plus
 // the cost of evaluating its arguments, and the shared straight-line sum states
-// that: a constant argument list keeps the constant call it always had, and one
-// argument that grows with an input size makes the whole call grow with that same
-// size.
+// that: a constant argument list keeps the constant call it always had, an argument
+// that grows with an input size makes the whole call grow with that same size, and
+// two arguments that grow in two independent sizes make it grow in the sum of the two.
+// The callee still performs no scan of its own, so it never adds a size of its own.
 //
 // The call evaluates every argument, so an argument the rules can cost but not bound
 // unconditionally is composed like any other and the call keeps the precondition it
@@ -429,7 +432,7 @@ func (a *analyzer) provedConstantCalleeCall(name, object string, call *ast.CallE
 	// reads, so the sum starts from a copy of its own and never writes into the slice
 	// the chain memoized.
 	assumptions = appendAssumptions(slices.Clone(assumptions), sum.assumptions...)
-	if sum.dimension.Name == "" {
+	if len(sum.sizes) == 0 {
 		// Nothing grows, so the call is the constant its arguments made it: a
 		// conditional argument is a precondition the file could not settle and rides up
 		// onto the call, which then states it, and an unsupported one refused the sum
@@ -440,23 +443,20 @@ func (a *analyzer) provedConstantCalleeCall(name, object string, call *ast.CallE
 		}
 		return constant(evidence, reason)
 	}
+	sizes := sum.rendered()
 	evidence := a.resolvedCallee(name, object, clauses,
 		"the call evaluates every argument exactly once and then performs the callee's own constant work, so "+
 			"the arguments carry the growth and the invocation adds a constant to it")
-	evidence = append(evidence, straightPartsClause(sum.dimension))
-	grown := grownCalleeCallReason(reason, sum.dimension)
-	if len(assumptions) > 0 {
-		return conditionalLinear(evidence, assumptions, sum.dimension, grown)
-	}
-	return linear(evidence, sum.dimension, grown)
+	evidence = append(evidence, straightPartsClause(sizes))
+	grown := grownCalleeCallReason(reason, sizes)
+	return classifySizes(evidence, assumptions, sizes, grown)
 }
 
 // grownCalleeCallReason states the cost of one call of a constant callee whose
-// argument grows, in the size that argument's own bound states, by adding that size to
-// the reason the call already carries for its own constant work.
-func grownCalleeCallReason(reason string, dimension Dimension) string {
-	return reason + ", so the " +
-		"whole call costs Θ(" + linearExpression(dimension.Symbol) + ") where " + dimension.Definition
+// argument grows, in the sizes that argument's own bound states, by adding them to the
+// reason the call already carries for its own constant work.
+func grownCalleeCallReason(reason string, sizes []scanSize) string {
+	return reason + ", so the whole call costs " + straightBoundClause(sizes)
 }
 
 // calleeCallReason states the cost one supported call of a constant callee carries

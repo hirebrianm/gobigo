@@ -519,15 +519,27 @@ func TestCompositionRefusesADereferenceInOneExpression(t *testing.T) {
 }
 
 // TestCompositionKeepsTheCombinationCause holds the refusal one leaf call states when
-// its arguments do not add up. The combination names why — two input sizes, or work
+// its arguments do not add up. The combination names why — three input sizes, or work
 // that may not finish — and that statement is the call's cause, not a restatement of
 // what one argument has to be.
+//
+// The first fixture is the near miss the two-size rule leaves: two arguments over two
+// sizes compose, so the cause only survives a third distinct size, and the fixture that
+// used to state it over two sizes now states the bound the composition earns. The
+// discriminating case is therefore a third scan of a third parameter, which the second
+// size's own bound cannot absorb.
 func TestCompositionKeepsTheCombinationCause(t *testing.T) {
-	for _, tc := range []struct{ name, caller, anchor, cause string }{
+	for _, tc := range []struct{ name, caller, anchor, bound, cause string }{
 		{
 			name:   "two arguments growing in two sizes",
 			caller: "func Mixed(a, b []int) int { return Pair(Sum(a), Sum(b)) }",
 			anchor: "Pair(Sum(a), Sum(b))",
+			bound:  "Θ(1 + n + m)",
+		},
+		{
+			name:   "a third argument growing in a third size",
+			caller: "func Mixed(a, b, c []int) int { return Pair(Pair(Sum(a), Sum(b)), Sum(c)) }",
+			anchor: "Pair(Pair(Sum(a), Sum(b)), Sum(c))",
 			cause:  "grow in more than one input size",
 		},
 		{
@@ -544,6 +556,30 @@ func TestCompositionKeepsTheCombinationCause(t *testing.T) {
 				t.Fatalf("invalid fixture: %v", report.TypeErrors)
 			}
 			call := onlyResultAt(t, report, src, tc.anchor, analysis.TargetExpression, tc.cause)
+			if tc.bound != "" {
+				if got := describeBound(call); got != tc.bound+"/established" {
+					t.Errorf("%s is %s, want %s\n  reason: %s", tc.name, got, tc.bound, call.Reason)
+				}
+				if call.Time.Growth != analysis.GrowthSequentialRanges {
+					t.Errorf("%s growth = %v, want %v", tc.name, call.Time.Growth,
+						analysis.GrowthSequentialRanges)
+				}
+				want := [2]analysis.Dimension{
+					{Name: "a", Symbol: "n", Definition: "n = len(a)"},
+					{Name: "b", Symbol: "m", Definition: "m = len(b)"},
+				}
+				if call.Time.Dimension != want[0] || call.Time.InnerDimension != want[1] {
+					t.Errorf("%s dimensions = %+v and %+v, want %+v and %+v", tc.name,
+						call.Time.Dimension, call.Time.InnerDimension, want[0], want[1])
+				}
+				// The whole body is that one call, so the declaration states the same sum.
+				declared := declarationOf(t, report, compositionName(tc.caller))
+				if got := describeBound(declared); got != tc.bound+"/established" {
+					t.Errorf("%s declaration is %s, want %s\n  reason: %s",
+						tc.name, got, tc.bound, declared.Reason)
+				}
+				return
+			}
 			if call.Time.Supported() {
 				t.Errorf("%s is %s, want unknown", tc.name, describeBound(call))
 			}
@@ -760,5 +796,556 @@ func TestCompositionKeepsAConditionalPartConditional(t *testing.T) {
 	if got := describeBound(settled); got != "Θ(1 + n)/conditional" {
 		t.Errorf("the directory reading is %s, want the same conditional bound\n  reason: %s",
 			got, settled.Reason)
+	}
+}
+
+// TestCompositionKeepsAConditionalPartConditionalOverTwoSizes holds the same residual
+// premise over a sum that states two sizes. The conditional `len(a)` rides up onto the
+// two-size bound rather than being discharged by the established traversal beside it, so
+// the pair stays conditional on the shadowed-name premise and the directory control keeps
+// it conditional: settlement promotes a conditional Θ(1) whose assumptions the checked set
+// discharges, and a conditional growing bound is not that shape at one size or two.
+func TestCompositionKeepsAConditionalPartConditionalOverTwoSizes(t *testing.T) {
+	const caller = `func Mixed(a, b []int) int { return Sum(a) + len(a) + Sum(b) }
+`
+	src := compositionSource(caller)
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("invalid fixture: %v", report.TypeErrors)
+	}
+	declared := declarationOf(t, report, "Mixed")
+	if got := describeBound(declared); got != "Θ(1 + n + m)/conditional" {
+		t.Errorf("Mixed is %s, want Θ(1 + n + m)/conditional\n  reason: %s", got, declared.Reason)
+	}
+	if declared.Time.Growth != analysis.GrowthSequentialRanges {
+		t.Errorf("Mixed growth = %v, want %v", declared.Time.Growth, analysis.GrowthSequentialRanges)
+	}
+	if len(declared.Time.Assumptions) == 0 {
+		t.Error("Mixed carries no assumption, want the shadowed-name premise")
+	}
+	if declared.Time.Dimension != compositionSizeOf("a", "n") {
+		t.Errorf("Mixed dimension = %+v, want %+v", declared.Time.Dimension, compositionSizeOf("a", "n"))
+	}
+	if declared.Time.InnerDimension != compositionSizeOf("b", "m") {
+		t.Errorf("Mixed inner dimension = %+v, want %+v",
+			declared.Time.InnerDimension, compositionSizeOf("b", "m"))
+	}
+	loaded := directoryLoad(t, packageInput("a.go", compositionHelpers+caller))
+	settled := declarationOf(t, directoryReport(t, loaded, "a.go"), "Mixed")
+	if got := describeBound(settled); got != "Θ(1 + n + m)/conditional" {
+		t.Errorf("the directory reading is %s, want the same conditional bound\n  reason: %s",
+			got, settled.Reason)
+	}
+}
+
+// compositionSizeOf states one input size over a caller's own slice parameter, in the
+// symbol the composition assigns it.
+func compositionSizeOf(name, symbol string) analysis.Dimension {
+	return analysis.Dimension{Name: name, Symbol: symbol, Definition: symbol + " = len(" + name + ")"}
+}
+
+// twoSizeBound is how describeBound renders a sum over two independent sizes.
+const twoSizeBound = "Θ(1 + n + m)/established"
+
+// TestStraightLineCompositionOverTwoIndependentSizes covers the four forms one sum
+// states: a direct addition of two proved scans over two parameters, the same two scans
+// saved to locals and then added, that sum plus one, and a fixed scalar leaf around one
+// scan added to the other. The first is the shape the whole-body scan sum already
+// published, so the other three have to agree with it rather than state a second bound
+// for the same work.
+//
+// Reasoning: one execution of any of them performs exactly one traversal of `a` and one
+// of `b`, so the parts add to Θ(1 + n + m) over n = len(a) and m = len(b). A scan saved
+// to a local is charged at the store that performed it, so the later reads and the saved
+// addition are the constant work they are and `x + x` does not run the scan twice; a leaf
+// over a fixed completed argument performs no second scan of its own; and the two lengths
+// stay independent even where the two parameters would share backing storage.
+//
+// The controls beside the four forms keep the identity typed rather than spelled: the
+// order the return names the operands in is the order the sizes are named in, parameters
+// that already occupy the symbols a pair would pick state theirs in the next free ones,
+// and one object read twice is one length however many parts read it.
+func TestStraightLineCompositionOverTwoIndependentSizes(t *testing.T) {
+	size := compositionSizeOf
+	for _, tc := range []struct {
+		name, caller string
+		// sizes states the declaration's sizes in the order the parts spell them: two
+		// entries for a sum over two independent sizes and one for a single size.
+		sizes [2]analysis.Dimension
+		// wholeBody marks the two fixtures whose whole body is the one return shape the
+		// scan sum publishes, which keeps its own evidence and names its own calls.
+		wholeBody bool
+	}{
+		{
+			name:   "the two scans are added directly",
+			caller: "func Direct(a, b []int) int { return Sum(a) + Sum(b) }",
+			sizes:  [2]analysis.Dimension{size("a", "n"), size("b", "m")},
+			// The whole body is the one shape the scan sum publishes, which states its own
+			// evidence and names its own calls rather than the shared composition's.
+			wholeBody: true,
+		},
+		{
+			name: "the two scans are saved to locals and then added",
+			caller: `func Saved(a, b []int) int {
+	x := Sum(a)
+	y := Sum(b)
+	return x + y
+}`,
+			sizes: [2]analysis.Dimension{size("a", "n"), size("b", "m")},
+		},
+		{
+			name: "the saved sum is added to a constant",
+			caller: `func SavedPlusOne(a, b []int) int {
+	x := Sum(a)
+	y := Sum(b)
+	return x + y + 1
+}`,
+			sizes: [2]analysis.Dimension{size("a", "n"), size("b", "m")},
+		},
+		{
+			name:   "a scalar leaf sits around one scan",
+			caller: "func ViaLeaf(a, b []int) int { return Leaf(Sum(a)) + Sum(b) }",
+			sizes:  [2]analysis.Dimension{size("a", "n"), size("b", "m")},
+		},
+		{
+			name:   "the direct sum is parenthesized",
+			caller: "func Parenthesized(a, b []int) int { return (Sum(a) + Sum(b)) + 1 }",
+			sizes:  [2]analysis.Dimension{size("a", "n"), size("b", "m")},
+		},
+		{
+			name:      "the operands are named in the other order",
+			caller:    "func Reversed(a, b []int) int { return Sum(b) + Sum(a) }",
+			sizes:     [2]analysis.Dimension{size("b", "n"), size("a", "m")},
+			wholeBody: true,
+		},
+		{
+			name: "the parameters already occupy the pair's symbols",
+			caller: `func Collided(n, m []int) int {
+	x := Sum(n)
+	y := Sum(m)
+	return x + y
+}`,
+			sizes: [2]analysis.Dimension{size("n", "p"), size("m", "q")},
+		},
+		{
+			// One object read by two parts is one length: the second read is constant
+			// and does not repeat the scan, so the sum states one size and carries no
+			// second term.
+			name: "one saved scan is added to itself",
+			caller: `func Doubled(a []int) int {
+	x := Sum(a)
+	return x + x + 1
+}`,
+			sizes: [2]analysis.Dimension{size("a", "n")},
+		},
+		{
+			name:   "one scan is added to itself directly",
+			caller: "func Twice(a []int) int { return Sum(a) + Sum(a) }",
+			sizes:  [2]analysis.Dimension{size("a", "n")},
+		},
+		{
+			// Reading the saved scan a second time performs no second traversal, so the
+			// declaration still states the two lengths it earned and not a doubled one.
+			name: "a saved scan is added to itself and to the other saved scan",
+			caller: `func SavedDoubled(a, b []int) int {
+	x := Sum(a)
+	y := Sum(b)
+	return x + x + y + 1
+}`,
+			sizes: [2]analysis.Dimension{size("a", "n"), size("b", "m")},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := compositionSource(tc.caller)
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped {
+				t.Fatalf("invalid fixture: %v", report.TypeErrors)
+			}
+			declared := declarationOf(t, report, compositionName(tc.caller))
+			inner := tc.sizes[1]
+			paired := tc.sizes[1] != (analysis.Dimension{})
+			if !paired {
+				inner = analysis.Dimension{}
+			}
+			// The bound is rendered in the symbols the fixture's sizes carry, so a
+			// fixture whose parameters already occupy n and m states its own pair.
+			want := "Θ(1)/established"
+			growth := analysis.GrowthNone
+			switch {
+			case paired:
+				want = "Θ(" + analysis.SequentialExpression(tc.sizes[0].Symbol, inner.Symbol) + ")/established"
+				growth = analysis.GrowthSequentialRanges
+			case tc.sizes[0] != (analysis.Dimension{}):
+				want = "Θ(1 + " + tc.sizes[0].Symbol + ")/established"
+				growth = analysis.GrowthLinear
+			}
+			if got := describeBound(declared); got != want {
+				t.Errorf("the declaration is %s, want %s\n  reason: %s", got, want, declared.Reason)
+			}
+			if declared.Time.Growth != growth {
+				t.Errorf("the declaration growth = %v, want %v", declared.Time.Growth, growth)
+			}
+			if declared.Time.Dimension != tc.sizes[0] || declared.Time.InnerDimension != inner {
+				t.Errorf("the declaration dimensions = %+v and %+v, want %+v and %+v",
+					declared.Time.Dimension, declared.Time.InnerDimension, tc.sizes[0], inner)
+			}
+			if declared.Time.Certainty != analysis.CertaintyEstablished {
+				t.Errorf("the declaration certainty = %v, want established", declared.Time.Certainty)
+			}
+			if len(declared.Time.Assumptions) != 0 {
+				t.Errorf("the declaration carries assumptions %v, want none", declared.Time.Assumptions)
+			}
+			// Both sizes are named in the bound, each over the parameter it counts.
+			if !strings.Contains(declared.Reason, tc.sizes[0].Definition) {
+				t.Errorf("the declaration does not define %s: %s", tc.sizes[0].Definition, declared.Reason)
+			}
+			if paired && !strings.Contains(declared.Reason, inner.Definition) {
+				t.Errorf("the declaration does not define %s: %s", inner.Definition, declared.Reason)
+			}
+			if paired {
+				// The two lengths stay independent, and the boundary the rule states is the
+				// case the two lengths actually leave: an input empty in one size still
+				// leaves the other length to traverse, so only an input empty in both
+				// reduces to the constant the setups and the operation add up to.
+				if !containsEvidence(declared.Time.Evidence, "share backing storage") {
+					t.Errorf("the two-size bound does not state the independence fact: %v",
+						declared.Time.Evidence)
+				}
+				if tc.wholeBody {
+					// The scan sum keeps its own evidence, which states the setup each of
+					// its two calls pays and names the two calls it publishes.
+					if !containsEvidence(declared.Time.Evidence,
+						"each call still pays its own setup when the slice it forwards is nil or empty") {
+						t.Errorf("the scan sum does not state the fixed-setup fact: %v",
+							declared.Time.Evidence)
+					}
+				} else {
+					boundary := "an input empty in " + tc.sizes[0].Name + " still leaves the part that counts " +
+						inner.Name + " to pay Θ(1 + " + inner.Symbol + ")"
+					if !containsEvidence(declared.Time.Evidence, boundary) {
+						t.Errorf("the two-size bound does not state the boundary it leaves: want %q in %v",
+							boundary, declared.Time.Evidence)
+					}
+					if !containsEvidence(declared.Time.Evidence, "an input empty in both sizes") {
+						t.Errorf("the two-size bound does not state the both-empty case: %v",
+							declared.Time.Evidence)
+					}
+					// Each evaluation is charged where it runs and once, so a saved scan
+					// read again is not performed again and each length enters the sum once.
+					if !containsEvidence(declared.Time.Evidence, "each evaluation is charged once where it runs") {
+						t.Errorf("the two-size bound does not say where it charges each evaluation: %v",
+							declared.Time.Evidence)
+					}
+				}
+			}
+			// A time bound says nothing about storage, and nothing here claims the
+			// elements a scan traverses were left as they were.
+			if carriesAForeignFact(declared) {
+				t.Error("the declaration carries a count, a storage measure or an advice record")
+			}
+			for _, clause := range declared.Time.Evidence {
+				if strings.Contains(clause, "element") {
+					t.Errorf("the declaration claims something about the elements: %q", clause)
+				}
+			}
+		})
+	}
+}
+
+// TestStraightLineCompositionChargesEachScanOnce checks where a two-size sum charges the
+// work it adds up. Each traversal is charged at the call that performs it, the store into
+// a local is charged at the store, and every read after it is the constant read of a
+// local — so the saved form and the direct form charge the same two traversals once each.
+func TestStraightLineCompositionChargesEachScanOnce(t *testing.T) {
+	src := compositionSource(`func Saved(a, b []int) int {
+	x := Sum(a)
+	y := Sum(b)
+	return x + y + 1
+}`)
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("invalid fixture: %v", report.TypeErrors)
+	}
+	for _, step := range []struct {
+		anchor, reason string
+		kind           analysis.TargetKind
+		bound          string
+	}{
+		{"Sum(a)", "forwards", analysis.TargetExpression, linearBound},
+		{"Sum(b)", "forwards", analysis.TargetExpression, linearBound},
+		{"x := Sum(a)", "short declaration", analysis.TargetStatement, linearBound},
+		{"y := Sum(b)", "short declaration", analysis.TargetStatement, linearBound},
+		// Every read after the two stores is the constant read of a local, so the
+		// return states a constant and the declaration states the sum the stores earned.
+		{"x + y", "", analysis.TargetExpression, "Θ(1)/established"},
+		{"return x + y + 1", "return of supported", analysis.TargetStatement, "Θ(1)/established"},
+	} {
+		result := onlyResultAt(t, report, src, step.anchor, step.kind, step.reason)
+		if got := describeBound(result); got != step.bound {
+			t.Errorf("%s is %s, want %s\n  reason: %s", step.anchor, got, step.bound, result.Reason)
+		}
+	}
+	// Reading a saved scan a second time performs no second traversal, so the return that
+	// reads x twice and y once states a constant like the first one does, and the declaration
+	// states the two lengths it earned once each and not a doubled one.
+	again := compositionSource(`func Saved(a, b []int) int {
+	x := Sum(a)
+	y := Sum(b)
+	return x + x + y + 1
+}`)
+	second, _ := analyzeSource(t, again)
+	if second.IllTyped {
+		t.Fatalf("invalid fixture: %v", second.TypeErrors)
+	}
+	returned := onlyResultAt(t, second, again, "return x + x + y + 1", analysis.TargetStatement,
+		"return of supported")
+	if got := describeBound(returned); got != "Θ(1)/established" {
+		t.Errorf("%s is %s, want Θ(1)/established\n  reason: %s", "return x + x + y + 1", got, returned.Reason)
+	}
+	declared := declarationOf(t, second, "Saved")
+	if got := describeBound(declared); got != twoSizeBound {
+		t.Errorf("reading a saved scan twice states %s, want %s\n  reason: %s", got, twoSizeBound,
+			declared.Reason)
+	}
+}
+
+// TestStraightLineCompositionRefusesAThirdSize holds the limit of the two-size sum: a
+// third distinct size is one a bound carrying two lengths cannot state, so the whole
+// operation refuses rather than reporting a partial sum as the whole's bound.
+//
+// Reasoning: the refusal is over the third *scan*, not over a third parameter. A
+// declaration that takes a third slice nothing traverses states no third size and keeps
+// the sum it earned, which the fixture beside these three shows.
+func TestStraightLineCompositionRefusesAThirdSize(t *testing.T) {
+	for _, tc := range []struct{ name, caller string }{
+		{
+			name:   "a third scan joins the two directly",
+			caller: "func Three(a, b, c []int) int { return Sum(a) + Sum(b) + Sum(c) }",
+		},
+		{
+			name: "a third saved scan joins the two",
+			caller: `func ThreeSaved(a, b, c []int) int {
+	x := Sum(a)
+	y := Sum(b)
+	z := Sum(c)
+	return x + y + z
+}`,
+		},
+		{
+			name:   "a third size sits behind a scalar leaf",
+			caller: "func ThreeLeaf(a, b, c []int) int { return Leaf(Sum(a)) + Sum(b) + Sum(c) }",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := compositionSource(tc.caller)
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped {
+				t.Fatalf("invalid fixture: %v", report.TypeErrors)
+			}
+			wantUnknown(t, declarationOf(t, report, compositionName(tc.caller)),
+				"more than one input size")
+		})
+	}
+	// A third parameter nothing traverses states no third size, so the sum stands.
+	src := compositionSource("func Unused(a, b, c []int) int { return Sum(a) + Sum(b) + 1 }")
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("invalid fixture: %v", report.TypeErrors)
+	}
+	declared := declarationOf(t, report, "Unused")
+	if got := describeBound(declared); got != twoSizeBound {
+		t.Errorf("Unused is %s, want %s\n  reason: %s", got, twoSizeBound, declared.Reason)
+	}
+	if declared.Time.Dimension != compositionSizeOf("a", "n") {
+		t.Errorf("Unused is stated in %+v, want the caller's a", declared.Time.Dimension)
+	}
+}
+
+// scanCallRefusal is the framing the scan rule states for one call it cannot admit, which
+// is what names a refused call at a position the enclosing expression also begins at.
+const scanCallRefusal = "the call to Sum is not a supported operation"
+
+// compositionHolder is the pointer shape a competing write reaches a parameter through:
+// it stores a pointer to the caller's slice parameter and a pointer method writes through
+// it, so the write is real and the source never assigns the parameter.
+const compositionHolder = `type Holder struct{ p *[]int }
+
+func (h *Holder) Reset() { *h.p = nil }
+`
+
+// compositionHolderSource joins the helpers, the holder shape and one caller.
+func compositionHolderSource(caller string) string {
+	return "package demo\n\n" + compositionHelpers + "\n\n" + compositionHolder + "\n\n" + caller + "\n"
+}
+
+// TestCompositionWithdrawsAFactAWriteReaches checks that a write or an alias withdraws
+// the facts that rested on the old value, and that it withdraws them at the call that
+// depends on it and nowhere else.
+//
+// Reasoning: a scan bound is the length its parameter held at function entry, so a store
+// into that parameter, an address taken of it or a write that reaches it through a pointer
+// states no length a later call may be charged. The invalidation is per parameter, so the
+// scan over the parameter nothing touched keeps the bound it earned while the declaration
+// that adds the two stays unknown — which is the check that separates a withdrawn fact
+// from a declaration refused by some earlier unsupported statement.
+//
+// The dependent call has to refuse rather than merely fail to earn a proof, since no
+// supported result at a position could pass a check that only looks for one: a call that
+// vanished from the source would leave the position empty and the check would hold. So
+// each dependent is required to state a refusal of its own, which the scan rule's own
+// reason names and a position alone cannot, because the enclosing addition begins at its
+// left operand. The swap fixture states both calls, so both refusals are required.
+//
+// The tracking reads the whole body and not the order the statements run in, so an escape
+// that follows the scan still withdraws it. A branch is the separate limit: it keeps the
+// return's own sum while the declaration over it stays unknown, because what a body with a
+// branch costs is not this composition's decision.
+func TestCompositionWithdrawsAFactAWriteReaches(t *testing.T) {
+	for _, tc := range []struct {
+		name, caller string
+		// dependents are the calls that read a parameter the write reached, each of which
+		// has to refuse. healthy is the scan over the parameter nothing touched, empty
+		// where the write reached both.
+		dependents           []string
+		healthy, healthySize string
+	}{
+		{
+			name: "a pointer method writes through the parameter",
+			caller: `func Combined(a, b []int) int {
+	r := Holder{&a}
+	r.Reset()
+	return Sum(a) + Sum(b) + 1
+}`,
+			dependents:  []string{"Sum(a)"},
+			healthy:     "Sum(b)",
+			healthySize: "b",
+		},
+		{
+			name: "the parameter is written directly",
+			caller: `func Combined(a, b []int) int {
+	a = nil
+	return Sum(a) + Sum(b) + 1
+}`,
+			dependents:  []string{"Sum(a)"},
+			healthy:     "Sum(b)",
+			healthySize: "b",
+		},
+		{
+			// The write reaches the neighbour, so the neighbour is the one that loses its
+			// proof and the untouched parameter keeps its own.
+			name: "a write reaches the other parameter",
+			caller: `func Combined(a, b []int) int {
+	b = a
+	return Sum(a) + Sum(b) + 1
+}`,
+			dependents:  []string{"Sum(b)"},
+			healthy:     "Sum(a)",
+			healthySize: "a",
+		},
+		{
+			// The swap rewrites both, so neither scan keeps a proof and both refuse.
+			name: "the two parameters are swapped",
+			caller: `func Combined(a, b []int) int {
+	a, b = b, a
+	return Sum(a) + Sum(b) + 1
+}`,
+			dependents: []string{"Sum(a)", "Sum(b)"},
+		},
+		{
+			// The escape follows the scan, and the withdrawal does not read order.
+			name: "the address is taken after the scan",
+			caller: `func Combined(a, b []int) int {
+	x := Sum(a)
+	r := Holder{&a}
+	r.Reset()
+	y := Sum(b)
+	return x + y + 1
+}`,
+			dependents:  []string{"Sum(a)"},
+			healthy:     "Sum(b)",
+			healthySize: "b",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := compositionHolderSource(tc.caller)
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped {
+				t.Fatalf("invalid fixture: %v", report.TypeErrors)
+			}
+			// The declaration adds a scan whose length no longer holds, so it states none.
+			wantUnknown(t, declarationOf(t, report, "Combined"), "not a supported")
+			// Each dependent call refuses where it stands: the scan over the length the
+			// write reached states no bound, and nothing at that position earned the proof
+			// the withdrawn sum would have published. A position alone does not name the
+			// call, since the enclosing addition begins at its left operand, so the refusal
+			// is the one the scan rule states in its own reason.
+			for _, dependent := range tc.dependents {
+				line, column := positionOf(t, src, dependent)
+				var reasons []string
+				refused := false
+				for _, result := range report.Results {
+					start := result.Target.Range.Start
+					if result.Kind != analysis.TargetExpression ||
+						start.Line != line || start.Column != column {
+						continue
+					}
+					if result.Time.Supported() {
+						t.Errorf("%s earned %s\n  reason: %s", dependent, describeBound(result), result.Reason)
+					}
+					reasons = append(reasons, describeBound(result)+": "+result.Reason)
+					if strings.HasPrefix(result.Reason, scanCallRefusal) {
+						refused = true
+					}
+				}
+				if !refused {
+					t.Errorf("%s states no refusal of its own; the position holds %v", dependent, reasons)
+				}
+			}
+			if tc.healthy == "" {
+				// Both parameters were rewritten, so no scan in the body keeps a proof.
+				for _, result := range report.Results {
+					if result.Kind == analysis.TargetExpression && strings.Contains(result.Reason, "forwards") {
+						t.Errorf("a scan kept %s\n  reason: %s", describeBound(result), result.Reason)
+					}
+				}
+				return
+			}
+			// The scan over the parameter nothing touched keeps the bound it earned on
+			// its own, stated over that parameter and nothing else.
+			neighbour := onlyResultAt(t, report, src, tc.healthy, analysis.TargetExpression, "forwards")
+			if got := describeBound(neighbour); got != linearBound {
+				t.Errorf("%s is %s, want %s\n  reason: %s", tc.healthy, got, linearBound, neighbour.Reason)
+			}
+			if neighbour.Time.Dimension.Name != tc.healthySize {
+				t.Errorf("%s is stated in %+v, want the caller's %s",
+					tc.healthy, neighbour.Time.Dimension, tc.healthySize)
+			}
+		})
+	}
+}
+
+// TestCompositionRefusesATwoSizeSumBehindABranch holds the limit beside the withdrawal:
+// a branch keeps the composition out of the declaration even where the return itself
+// states the two-size sum, because a body that may leave early never pays work its last
+// statement charges.
+func TestCompositionRefusesATwoSizeSumBehindABranch(t *testing.T) {
+	const caller = `func Guarded(a, b []int) int {
+	if len(a) == 0 {
+		return 0
+	}
+	return Sum(a) + Sum(b) + 1
+}
+`
+	src := compositionSource(caller)
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("invalid fixture: %v", report.TypeErrors)
+	}
+	wantUnknown(t, declarationOf(t, report, "Guarded"), "combines branch costs")
+	// The return's own sum is proved; what the body around it costs is not this rule's.
+	returned := onlyResultAt(t, report, src, "return Sum(a) + Sum(b) + 1", analysis.TargetStatement,
+		"return of supported")
+	if got := describeBound(returned); got != twoSizeBound {
+		t.Errorf("the return is %s, want %s\n  reason: %s", got, twoSizeBound, returned.Reason)
 	}
 }

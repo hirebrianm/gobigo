@@ -142,7 +142,10 @@ slice in the list and never over a matching spelling. That actual has to denote,
 checker's own object, an unchanged plain `[]int` parameter of the declaration that holds
 the call. A call may carry any number of arguments, and each one is charged once where
 the call evaluates it: an actual the wrapper never reads is still charged, and one that
-grows in the same size adds to the bound beside it. `Span` below hands `values` to
+grows in the same size adds to the bound beside it. An actual that grows in a second
+independent size states the sum of the two lengths, and the wrapper's own work is then
+stated in the symbol the composed bound renders that size in, which may differ from the
+symbol a single size over the same object would use. `Span` below hands `values` to
 `Count`, which forwards the scan helper of [Returning the result of a slice
 scan](#returning-the-result-of-a-slice-scan), and all three state **Θ(1 + n)** in their
 own parameter:
@@ -173,8 +176,8 @@ A reslice, a derived slice, a package variable, a field and a rewritten paramete
 unchanged plain `[]int` parameter the wrapper's size is stated over, so the length correspondence
 that size would need is unproved for them whatever length they happen to hold, and a body that
 stores through a shape that is not its own local or the blank identifier, or that names a
-package variable, states no bound here, so the call stays unknown. So does another argument that
-grows in a second input size, which is a sum no single bound here states, and so does an
+package variable, states no bound here, so the call stays unknown. So does a third argument that
+grows in a third input size, since the bound can carry only two distinct lengths, and so does an
 argument the rules cannot cost. So does a body that may not reach its own end or returns before
 its last statement, however constant the declaration's own bound looks: a caller reads a bound
 as work every invocation pays for.
@@ -600,11 +603,19 @@ is a residual this rule leaves, not one it promotes; directory settlement promot
 a conditional constant only, so the bound stays conditional in a checked directory
 as well as in a file.
 
-The bound stays the caller's own size. Two operands that grow in two different
-parameters state no single bound here, and the declaration stays unknown, because
-the cost of two distinct sizes is a sum no one bound states. So does a body that
-holds a loop: what such a body costs is the decision of the loop rules, which read
-the statements around the loop.
+The bound carries the input sizes the growing parts add up to. Two operands that grow in two
+different parameters state the sum of the two lengths, so
+`func Two(a, b []int) int { return Leaf(sum(a)) + sum(b) }` takes **Θ(1 + n + m)** with
+`n = len(a)` and `m = len(b)`, and a body that saves the two scans to locals and then adds
+them states that same bound. Whether two parts state one size or two is read off the
+parameter object each counts and never off the symbol either renders, so one object read by
+two parts is one length however many parts read it, and two parameters that happen to share
+a symbol stay two sizes. A sum over two sizes takes the first two symbols in `n, m, p, q`
+that differ from both parameter names, in the order the parts spell them. A third operand
+that grows in a third parameter is a size no rendered bound carries a term for, and the
+declaration stays unknown rather than stating one of its sizes and dropping the other. So
+does a body that holds a loop: what such a body costs is the decision of the loop rules,
+which read the statements around the loop.
 
 The premises are the ones the call already needs. The argument has to be the
 caller's own slice parameter handed over unchanged, so a subslice, an `append`
@@ -822,20 +833,30 @@ The declaration must be a non-generic free function with one or two distinct nam
 parameters and one unnamed `int` result, and its whole body must be one return of one
 addition whose two operands are direct calls, each handing one of those parameters over
 unchanged to a proved scan helper. Each operand picks its own helper, so `sum` and `pair`
-may fill either slot and either helper may fill both. Nothing else may join the two calls.
-Two parameters state two independent lengths, so both have to be scanned, and
-`sum(a) + pair(a)` over `func Combined(a, b []int)` stays unknown because it says nothing
-about `b`.
+may fill either slot and either helper may fill both. Nothing else may join the two calls in
+this rule's own shape, and the wider bodies it refuses belong to
+[the scan inside ordinary work](#the-scan-inside-ordinary-work), which composes the parts of
+the body it can prove and states the same two sizes for them. Two parameters state two
+independent lengths, so this rule scans both, and `sum(a) + pair(a)` over
+`func Combined(a, b []int)` is not this rule's sum at all: the declaration still takes
+**Θ(1 + n)**, because both operands traverse one length and `b` is never scanned, so it
+states no length of its own.
 
 Each helper is matched by the checker's own object and never by name, and each of its
-traversals has to be established. A conditional pass, a helper that only forwards, a call
-through a package variable that holds the helper, a derived argument, a subtraction, a third
-operand, a method, a named result and a third parameter each leave the declaration unknown.
-Nothing in the record claims the elements are left as they were, since a proved helper may
-store into them, and nothing claims the numeric value of the result. The helpers may sit in
-sibling files of the same package, and a selection that holds only one of the two leaves the
-declaration unknown. When the parameters are themselves named `n` or `m`, the same symbol
-pair applies in the order the return spells them.
+traversals has to be established. This rule refuses a conditional pass, a helper that only
+forwards, a call through a package variable that holds the helper, a derived argument, a
+subtraction, a third operand, a method, a named result and a third parameter, and a refusal
+here names only this rule. The shared composition states the sum for most of those anyway:
+`sum(b) - pair(a)`, `sum(b) + pair(a) + 1`, a named result, a third parameter nothing scans
+and a forwarding helper the wrapper rule admits each take **Θ(1 + n + m)** in the same order
+the return spells them. What no two-size bound carries stays unknown: a third scan of a
+third parameter, an operand the rules cannot cost, a derived argument, a foreign slice, a
+variadic, generic, method or aliased parameter, a call through a package variable and a
+conditional pass. Nothing in the record claims the elements are left as they were, since a
+proved helper may store into them, and nothing claims the numeric value of the result. The
+helpers may sit in sibling files of the same package, and a selection that holds only one of
+the two leaves the declaration unknown. When the parameters are themselves named `n` or `m`,
+the same symbol pair applies in the order the return spells them.
 
 Each of the three shapes above states one bound over the whole invocation and keeps the cost of
 one call apart from it.

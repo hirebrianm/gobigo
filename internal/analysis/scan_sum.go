@@ -45,7 +45,7 @@ func (a *analyzer) composeScanSum(declaration *ast.FuncDecl, closing *ast.Return
 	if parameters[1] != nil && operands[0].parameter == operands[1].parameter {
 		return classification{}, false
 	}
-	class, sizes := scanSumClass(operands)
+	class, sizes := a.scanSumClass(operands)
 	// The walk reaches the return, the addition and both calls after this rule runs, so
 	// each record is written here and the walk keeps it. Nothing is published before
 	// both operands are proved.
@@ -110,25 +110,34 @@ func (a *analyzer) scanSumParameters(declaration *ast.FuncDecl) ([2]*types.Var, 
 // carry, together with the size each operand's own scan is stated in: the pair's
 // collision-safe symbols in the order the return spells them, or the one size where
 // both operands forward the same parameter.
-func scanSumClass(operands [2]scanSumOperand) (classification, [2]Dimension) {
+//
+// Both halves carry the typed identity of the parameter each size counts, so an
+// operation that reads this bound back composes the two lengths as two independent sizes
+// and never reads the pair out of a rendered symbol.
+func (a *analyzer) scanSumClass(operands [2]scanSumOperand) (classification, [2]scanSize) {
 	paired := operands[0].parameter != operands[1].parameter
-	var sizes [2]Dimension
+	var sizes [2]scanSize
 	if paired {
-		symbols := NestedSymbols(operands[0].parameter.Name(), operands[1].parameter.Name())
-		sizes = [2]Dimension{
-			nestedDimension(operands[0].parameter, symbols[0]),
-			nestedDimension(operands[1].parameter, symbols[1]),
-		}
+		// The pair naming belongs to the shared composition, so this rule renders its two
+		// sizes the same way a sum over the same two objects does.
+		sizes = pairSizes(scanSize{parameter: operands[0].parameter}, scanSize{parameter: operands[1].parameter})
 	} else {
-		size := scanDimension(operands[0].parameter)
-		sizes = [2]Dimension{size, size}
+		size := a.scanSizeOf(operands[0].parameter)
+		sizes = [2]scanSize{size, size}
 	}
-	evidence := scanSumEvidence(operands, sizes, paired)
-	reason := scanSumReason(operands, sizes, paired)
-	if !paired {
-		return linear(evidence, sizes[0], reason), sizes
+	dimensions := [2]Dimension{sizes[0].dimension, sizes[1].dimension}
+	evidence := scanSumEvidence(operands, dimensions, paired)
+	reason := scanSumReason(operands, dimensions, paired)
+	if paired {
+		// The bound over two distinct lengths is the one the shared composition builds, and
+		// this rule carries no precondition of its own into it.
+		return classifySizes(evidence, nil, sizes[:], reason), sizes
 	}
-	return sequentialRanges(evidence, sizes[0], sizes[1], reason), sizes
+	// Both operands forward the one parameter, so the bound carries that one size and not
+	// the same size twice.
+	class := linear(evidence, dimensions[0], reason)
+	class.sizes = []scanSize{sizes[0]}
+	return class, sizes
 }
 
 // scanSumEvidence states the whole proof in the clauses all three scopes share: what

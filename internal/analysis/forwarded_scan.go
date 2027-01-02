@@ -272,12 +272,22 @@ func (a *analyzer) scanHelperForward(call *ast.CallExpr) (*types.Func, *types.Va
 // classifyScanHelperCall composes one direct call of a proved scan helper into the
 // cost of the expression that holds it, wherever the call sits, in the caller's own
 // size.
+//
+// The call carries the identity of that size too, so an enclosing straight-line
+// operation reads which object the length belongs to off the classification and never
+// off the symbol the single size happens to be rendered in.
 func (a *analyzer) classifyScanHelperCall(call *ast.CallExpr) (classification, bool) {
 	callee, parameter, passes, ok := a.scanHelperForward(call)
 	if !ok {
 		return classification{}, false
 	}
-	return a.forwardedScanClass(callee.Name(), scanDimension(parameter), passes), true
+	return a.forwardedScanClass(callee.Name(), a.scanSizeOf(parameter), passes), true
+}
+
+// scanSizeOf states one proved scan's input size over a slice parameter, beside the
+// typed identity of the object whose length that size counts.
+func (a *analyzer) scanSizeOf(parameter *types.Var) scanSize {
+	return scanSize{parameter: parameter, dimension: scanDimension(parameter)}
 }
 
 // enclosingScanParameter resolves the argument of one call to a plain []int
@@ -439,7 +449,7 @@ func (a *analyzer) composeSeededScanForward(declaration *ast.FuncDecl, closing *
 	if !ok {
 		return classification{}, false
 	}
-	class := a.seededScanClass(callee.Name(), call.Args[0], scanDimension(parameter))
+	class := a.seededScanClass(callee.Name(), call.Args[0], a.scanSizeOf(parameter))
 	// The walk visits the return and call after the declaration.
 	a.statements[closing] = class
 	a.expressions[call] = class
@@ -579,7 +589,8 @@ func (a *analyzer) seedConstant(seed ast.Expr) bool {
 }
 
 // seededScanClass states the cost of one seeded forward in the caller's own size.
-func (a *analyzer) seededScanClass(name string, seed ast.Expr, dimension Dimension) classification {
+func (a *analyzer) seededScanClass(name string, seed ast.Expr, size scanSize) classification {
+	dimension := size.dimension
 	evidence := []string{
 		"the call resolves to " + name + " in " + a.calleeScope(),
 		"the second argument " + dimension.Name + " is the caller's own slice parameter, and passing it copies " +
@@ -593,7 +604,9 @@ func (a *analyzer) seededScanClass(name string, seed ast.Expr, dimension Dimensi
 	reason := "the invocation hands " + describe(seed) + " over by value and forwards " + dimension.Name +
 		" to " + name + ", which " + forwardedScanPasses(scanPassesOnce) + ", so the whole call costs Θ(1 + " +
 		dimension.Symbol + ") where " + dimension.Definition
-	return linear(evidence, dimension, reason)
+	class := linear(evidence, dimension, reason)
+	class.sizes = []scanSize{size}
+	return class
 }
 
 // scanHelperCall checks one direct call to a proved scan helper whose one
@@ -755,7 +768,7 @@ func (a *analyzer) composeRepeatedScan(declaration *ast.FuncDecl) (classificatio
 		return classification{}, false
 	}
 	name := callee.Name()
-	callClass := a.forwardedScanClass(name, scanDimension(parameter), passes)
+	callClass := a.forwardedScanClass(name, a.scanSizeOf(parameter), passes)
 	dimension := callClass.bound.Dimension
 	iterations := strconv.FormatUint(header.count, 10)
 	scanned := name + " scans the entire slice " + parameter.Name() + " once"
@@ -856,7 +869,7 @@ func (a *analyzer) composeScanLoop(declaration *ast.FuncDecl) (classification, b
 	outer := nestedDimension(rounds, symbols[0])
 	inner := nestedDimension(values, symbols[1])
 	name := callee.Name()
-	callClass := a.forwardedScanClass(name, inner, passes)
+	callClass := a.forwardedScanClass(name, scanSize{parameter: values, dimension: inner}, passes)
 	iteration := scanLoopIteration(name, passes)
 	additionClass := linear([]string{
 		forwardedScanEvidence(name, passes),
@@ -1113,10 +1126,11 @@ func (header repeatedScanHeader) evidence(name, parameter, iterations string, pa
 }
 
 // forwardedScanClass states one forwarded scan's cost in the caller's own size:
-// the dimension the scanned slice parameter's size is stated in. A helper proved
-// over two passes keeps that bound and differs only in the clauses naming its
-// traversals.
-func (a *analyzer) forwardedScanClass(name string, dimension Dimension, passes int) classification {
+// the dimension the scanned slice parameter's size is stated in, carried with the
+// identity of the parameter it belongs to. A helper proved over two passes keeps that
+// bound and differs only in the clauses naming its traversals.
+func (a *analyzer) forwardedScanClass(name string, size scanSize, passes int) classification {
+	dimension := size.dimension
 	evidence := []string{
 		"the call resolves to " + name + " in " + a.calleeScope(),
 		"the argument " + dimension.Name + " is the caller's own slice parameter, and passing it copies " +
@@ -1126,7 +1140,9 @@ func (a *analyzer) forwardedScanClass(name string, dimension Dimension, passes i
 	reason := "the invocation forwards " + dimension.Name + " to " + name + ", which " +
 		forwardedScanPasses(passes) + ", so the whole call costs Θ(1 + " + dimension.Symbol +
 		") where " + dimension.Definition
-	return linear(evidence, dimension, reason)
+	class := linear(evidence, dimension, reason)
+	class.sizes = []scanSize{size}
+	return class
 }
 
 // scanDimension states the size one scan of a slice parameter grows in: the

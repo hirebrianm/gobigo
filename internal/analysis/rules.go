@@ -81,6 +81,13 @@ type classification struct {
 	// when the storage rules prove nothing. It is proved independently of the bound
 	// above, so a constant cost never stands for a constant storage.
 	space *Space
+	// sizes are the independent input sizes one growing bound states, in the order the
+	// bound renders them: one term for a bound that grows in a single size and two for
+	// one the rules proved over two of them. Every other target carries none — a
+	// constant, an unsupported target and every growth class whose sizes are not
+	// independent lengths a sum may add — so a composition reads size identity off
+	// these terms and never off a rendered symbol or definition.
+	sizes []scanSize
 }
 
 // supported reports whether the classification carries a supported bound.

@@ -269,7 +269,7 @@ func TestScanSumScope(t *testing.T) {
 }
 
 // TestScanSumRefusals keeps the admission narrow. Only the one shape earns the two-size
-// sum, so a partial match, a foreign object, an extra operation, an unused parameter and
+// sum from this rule, so a partial match, a foreign object, an unused parameter and
 // every attempted chain leave the declaration at the ordinary unknown.
 //
 // A refusal here says the pair does not state two independent lengths; it does not say
@@ -281,6 +281,15 @@ func TestScanSumScope(t *testing.T) {
 // operand at the unknown it had before composition, except where the operand is itself
 // a wrapper the wrapper rule admits: that call composes, the sum then grows in one
 // size, and the fixture names the bound in bound.
+//
+// The shared straight-line composition now states a sum over two independent sizes on
+// its own, so the fixtures that used to refuse over an extra operand, a subtraction, a
+// named result and a forwarding helper keep their original source and state the bound
+// that composition earns, in the sizes the two scanned parameters assign. What still
+// refuses is what no two-size bound can carry: a third scan of a third parameter, an
+// operand the rules cannot cost, a foreign slice, a derived argument, a variadic rest,
+// a generic, a method, a named or aliased slice parameter, a call through a package
+// variable, a self-call and a conditional pass.
 func TestScanSumRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		// extra holds the declarations a fixture adds beside the two helpers, and left
@@ -290,6 +299,9 @@ func TestScanSumRefusals(t *testing.T) {
 		// and operand names the parameter the left operand forwards when that operand
 		// earns a bound of its own.
 		bound, operand string
+		// sizes states the declaration's two sizes in the order the return spells them,
+		// for the fixtures the composition admits over two parameters.
+		sizes [2]analysis.Dimension
 		// clause names the clause that picks the operand out of the results sharing its
 		// position, and defaults to the forwarding clause a proved helper states.
 		clause string
@@ -322,16 +334,32 @@ func TestScanSumRefusals(t *testing.T) {
 			caller: "func Combined(a, b []int) int { return total(shared) + twice(a) }",
 		},
 		{
+			// The composition charges the extra addition once and keeps both scans, so
+			// this is the two-size sum and not a refusal.
 			name:    "an extra operation joins the two calls",
 			left:    "total(b)",
 			operand: "b",
+			bound:   scanSumBound,
+			sizes:   [2]analysis.Dimension{scanSumSize("b", "n"), scanSumSize("a", "m")},
 			caller:  "func Combined(a, b []int) int { return total(b) + twice(a) + 1 }",
 		},
 		{
+			// Costs add whatever the operator between them is, so a subtraction states
+			// the same sum. Nothing here claims the numeric value of the result.
 			name:    "the two calls are subtracted",
 			left:    "total(b)",
 			operand: "b",
+			bound:   scanSumBound,
+			sizes:   [2]analysis.Dimension{scanSumSize("b", "n"), scanSumSize("a", "m")},
 			caller:  "func Combined(a, b []int) int { return total(b) - twice(a) }",
+		},
+		{
+			// The near miss the two-size rule leaves: a third scan of a third parameter
+			// is a size no bound here carries, and an unused third parameter is not.
+			name:    "a third scan of a third parameter",
+			left:    "total(b)",
+			operand: "b",
+			caller:  "func Combined(a, b, c []int) int { return total(b) + twice(a) + total(c) }",
 		},
 		{
 			name:    "the second parameter is never scanned",
@@ -341,9 +369,12 @@ func TestScanSumRefusals(t *testing.T) {
 			caller:  "func Combined(a, b []int) int { return total(a) + twice(a) }",
 		},
 		{
+			// A third parameter nothing scans states no size of its own.
 			name:    "a third parameter",
 			left:    "total(b)",
 			operand: "b",
+			bound:   scanSumBound,
+			sizes:   [2]analysis.Dimension{scanSumSize("b", "n"), scanSumSize("a", "m")},
 			caller:  "func Combined(a, b, c []int) int { return total(b) + twice(a) }",
 		},
 		{
@@ -367,6 +398,8 @@ func TestScanSumRefusals(t *testing.T) {
 			name:    "a named result",
 			left:    "total(b)",
 			operand: "b",
+			bound:   scanSumBound,
+			sizes:   [2]analysis.Dimension{scanSumSize("b", "n"), scanSumSize("a", "m")},
 			caller:  "func Combined(a, b []int) (sum int) { return total(b) + twice(a) }",
 		},
 		{
@@ -387,12 +420,15 @@ func TestScanSumRefusals(t *testing.T) {
 			caller: "func Combined(xs Ints) int { return total(xs) + twice(xs) }",
 		},
 		{
+			// The wrapper rule admits the forwarding call, so both operands compose and
+			// the sum states the two sizes the scanned parameters assign.
 			name:    "a helper that only forwards",
 			extra:   "func wrap(items []int) int { return twice(items) }",
 			left:    "wrap(b)",
-			bound:   boundUnknown,
 			operand: "b",
 			clause:  "hands b over to wrap",
+			bound:   scanSumBound,
+			sizes:   [2]analysis.Dimension{scanSumSize("b", "n"), scanSumSize("a", "m")},
 			caller:  "func Combined(a, b []int) int { return wrap(b) + twice(a) }",
 		},
 		{
@@ -431,6 +467,16 @@ func TestScanSumRefusals(t *testing.T) {
 			if got := describeBound(declared); got != want {
 				t.Errorf("Combined is %s, want %s\n  reason: %s", got, want, declared.Reason)
 			}
+			if tc.sizes[0].Name != "" {
+				if declared.Time.Growth != analysis.GrowthSequentialRanges {
+					t.Errorf("Combined growth = %v, want %v", declared.Time.Growth,
+						analysis.GrowthSequentialRanges)
+				}
+				if declared.Time.Dimension != tc.sizes[0] || declared.Time.InnerDimension != tc.sizes[1] {
+					t.Errorf("Combined dimensions = %+v and %+v, want %+v and %+v",
+						declared.Time.Dimension, declared.Time.InnerDimension, tc.sizes[0], tc.sizes[1])
+				}
+			}
 			// A call on the left of an addition shares the addition's start, so a
 			// position alone does not name it here. Where the operand forwards one of
 			// the caller's own parameters the call is picked out by the clause its own
@@ -467,4 +513,10 @@ func TestScanSumRefusals(t *testing.T) {
 			}
 		})
 	}
+}
+
+// scanSumSize states one of the sum's two sizes over a caller parameter, in the symbol
+// the pair over the two parameter names assigns it.
+func scanSumSize(name, symbol string) analysis.Dimension {
+	return analysis.Dimension{Name: name, Symbol: symbol, Definition: symbol + " = len(" + name + ")"}
 }

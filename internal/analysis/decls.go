@@ -262,8 +262,9 @@ func (a *analyzer) classifyClosure(literal *ast.FuncLit) classification {
 // Every statement is a straight-line operation the rules proved, and the body is the
 // straight line of them, so the shared combination states the whole: constant statements
 // add a constant, and a statement whose own cost grows with an input size states that
-// bound for the body instead of losing it. An unknown statement, and a body whose
-// statements grow in more than one size, leaves the whole body unproved.
+// bound for the body instead of losing it. Two statements over two independent sizes
+// state the sum of the two lengths, and an unknown statement, and a body whose statements
+// grow in more sizes than one bound carries, leave the whole body unproved.
 //
 // A growing bound also has to describe work one invocation performs. A body that
 // returns before its last statement never runs the statements behind that return, so
@@ -287,7 +288,7 @@ func (a *analyzer) composeBody(body *ast.BlockStmt) classification {
 		children = append(children, a.classifyStatement(stmt))
 	}
 	sum, cause, ok := a.combineStraightLine(body, children)
-	if ok && sum.dimension.Name != "" && loops {
+	if ok && len(sum.sizes) > 0 && loops {
 		ok, cause = false, straightLoopCause
 	}
 	if !ok {
@@ -296,7 +297,7 @@ func (a *analyzer) composeBody(body *ast.BlockStmt) classification {
 			cause:  cause,
 		}
 	}
-	if sum.dimension.Name == "" {
+	if len(sum.sizes) == 0 {
 		evidence := "every statement in the body is a supported constant-time operation"
 		if skippedDecl {
 			evidence = "local types and constants add no runtime work. Every executable statement takes constant time"
@@ -343,32 +344,29 @@ func trailingReturn(statements []ast.Stmt) bool {
 	return true
 }
 
-// composeGrowingBody states one body whose statements add up to a bound that grows in a
-// single input size.
+// composeGrowingBody states one body whose statements add up to a bound that grows.
 //
 // The evidence states only what this composition settled: the shape it read, the class
 // its parts fall in, and the derivation from those parts to the sum. It says nothing
 // about how many parts grow or what the others cost, because the combination never
-// counted them and the bound does not need it — a part that grows in the same size adds
-// to the same Θ(1 + symbol), and a part that is constant adds a constant.
+// counted them and the bound does not need it — a part that grows in a size the sum
+// already carries adds to that same size, a part that is constant adds a constant, and
+// two parts over two independent sizes add the two lengths.
 func (a *analyzer) composeGrowingBody(sum straightLineSum) classification {
-	dimension := sum.dimension
-	symbol := dimension.Symbol
+	sizes := sum.rendered()
 	evidence := []string{
 		"the body holds no branch, loop, control transfer or call the rules did not prove, so every invocation " +
 			"reaches each statement in order and reaches none of them twice",
-		straightPartsClause(dimension),
-		"each part is charged once where it runs and pays a fixed setup of its own, so an empty input still " +
-			"costs Θ(1) and the bound holds there",
-		"no statement returns before the body's end and no part performs work that may not run to completion, " +
-			"so every invocation pays the whole sum",
 	}
+	// What the parts add up to and what the boundary costs are the facts every growing
+	// composition states, so the body states them once from there and adds only what its
+	// own shape settled.
+	evidence = append(evidence, straightGrowthEvidence(sizes)...)
+	evidence = append(evidence, "no statement returns before the body's end, so the statements behind one "+
+		"another are reached by every invocation")
 	reason := "the body is a straight line of supported operations, so its parts are charged once each where " +
-		"they run and add up to Θ(" + linearExpression(symbol) + ") where " + dimension.Definition
-	if len(sum.assumptions) > 0 {
-		return conditionalLinear(evidence, sum.assumptions, dimension, reason)
-	}
-	return linear(evidence, dimension, reason)
+		"they run and add up to " + straightBoundClause(sizes)
+	return classifySizes(evidence, sum.assumptions, sizes, reason)
 }
 
 // compileTimeDecl reports whether stmt is a local type or constant

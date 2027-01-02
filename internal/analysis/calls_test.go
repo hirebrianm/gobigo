@@ -381,13 +381,18 @@ func Use(xs []int) int { return Twice(len(xs)) }
 // constant callee honest about where the combination failed.
 //
 // Reasoning: the straight-line sum can refuse a call over the argument list and not
-// over any single argument — two arguments growing in two input sizes, or a growing
+// over any single argument — three arguments growing in three input sizes, or a growing
 // argument inside an operation that may not run to completion. Naming an argument and
 // asking for an established constant of it in that case blames an argument the call
 // could have carried, as a literal zero would, so the refusal states the combination
 // failure and names nobody. An argument the sum did fail on is still named, and named
 // as the one it is, which the third case shows against a conditional argument and a
 // constant ahead of it.
+//
+// Two arguments over two sizes compose, since a bound carries two independent lengths,
+// so the size refusal now needs a third distinct size and the first case states the sum
+// the two sizes add up to. The near miss beside it is a third scan of a third parameter,
+// which no two-size bound can absorb.
 func TestConstantCalleeCallRefusesACombination(t *testing.T) {
 	const src = `package demo
 
@@ -399,24 +404,39 @@ var next func() int
 
 func TwoSizes(x []int, y []int) int { return Three(0, Sum(x), Sum(y)) }
 
+func ThreeScans(x []int, y []int, z []int) int { return Three(Sum(x), Sum(y), Sum(z)) }
+
 func MayNotFinish(x []int, d int) int { return Three(0, 1/d, Sum(x)) }
 
 func Refused(x []int) int { return Three(len(x), 0, next()) }
 `
 	report, _ := analyzeSource(t, src)
-	for _, tc := range []struct{ name, call, want, cause, notWant string }{
-		{"two input sizes", "Three(0, Sum(x), Sum(y))",
+	for _, tc := range []struct{ name, call, bound, want, cause, notWant string }{
+		{"two input sizes", "Three(0, Sum(x), Sum(y))", "Θ(1 + n + m)", "", "", "argument "},
+		{"three input sizes", "Three(Sum(x), Sum(y), Sum(z))", "",
 			"its arguments do not add up to one bound the rules state",
 			"the parts of the operation grow in more than one input size", "argument "},
-		{"an operation that may not finish", "Three(0, 1/d, Sum(x))",
+		{"an operation that may not finish", "Three(0, 1/d, Sum(x))", "",
 			"its arguments do not add up to one bound the rules state",
 			"the operation may not run to completion", "argument "},
-		{"an argument the sum failed on", "Three(len(x), 0, next())",
+		{"an argument the sum failed on", "Three(len(x), 0, next())", "",
 			"argument 3 has no composable bound",
 			"call to next is not a supported operation", "argument 1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			call := onlyResultAt(t, report, src, tc.call, analysis.TargetExpression, "")
+			if tc.bound != "" {
+				if got := describeBound(call); got != tc.bound+"/established" {
+					t.Errorf("the call is %s, want %s\n  reason: %s", describeBound(call), tc.bound, call.Reason)
+				}
+				if call.Time.Growth != analysis.GrowthSequentialRanges {
+					t.Errorf("the call growth = %v, want %v", call.Time.Growth, analysis.GrowthSequentialRanges)
+				}
+				if strings.Contains(call.Reason, tc.notWant) {
+					t.Errorf("reason %q names an argument it should not", call.Reason)
+				}
+				return
+			}
 			if call.Time.Supported() {
 				t.Errorf("the call is %s, want unknown\n  reason: %s", describeBound(call), call.Reason)
 			}

@@ -153,7 +153,10 @@ func (a *analyzer) proveWrapper(function *types.Func, declaration *ast.FuncDecl)
 		}
 		return &wrapperSummary{bound: class}
 	case GrowthLinear:
-		if !statableGrowth(class) {
+		// The wrapper states one size of its own and the identity of that size is read off
+		// the actual the call maps onto it, so this gate reads the bound's own halves and
+		// never asks the callee's record for an identity.
+		if !linearGrowth(bound) {
 			return nil
 		}
 		formal, position, ok := a.wrapperFormal(function, bound.Dimension)
@@ -390,8 +393,8 @@ func (a *analyzer) wrapperCall(callee *types.Func, summary *wrapperSummary,
 // beside the callee's.
 //
 // The call is then the one straight-line sum the rest of the package shares over those
-// parts, which keeps a single size, gathers the preconditions of every part and refuses
-// the whole over an operation that may not run to completion.
+// parts, which keeps the sizes those parts state, gathers the preconditions of every part
+// and refuses the whole over an operation that may not run to completion.
 func (a *analyzer) wrapperScanCall(name string, callee *types.Func, summary *wrapperSummary,
 	arguments []classification, call *ast.CallExpr,
 ) classification {
@@ -404,7 +407,7 @@ func (a *analyzer) wrapperScanCall(name string, callee *types.Func, summary *wra
 	dimension := scanDimension(parameter)
 	// The shared pass already charged every actual once, so the one that stands in the
 	// size parameter is replaced by the size it denotes and the rest keep their charge.
-	arguments[summary.formalPosition] = wrapperSize(summary, dimension)
+	arguments[summary.formalPosition] = wrapperSize(summary, scanSize{parameter: parameter, dimension: dimension})
 	sum, cause, ok := a.combineStraightLine(call, arguments)
 	if !ok {
 		return unsupported(calleeCallRefusal(name, arguments), cause)
@@ -420,17 +423,25 @@ func (a *analyzer) wrapperScanCall(name string, callee *types.Func, summary *wra
 	evidence = append(evidence,
 		"the wrapper's own work is the bound its declaration states and the call charges it once, while paying "+
 			"the invocation and reading back the fixed-width result each add a constant, so the call keeps that "+
-			"bound and charges nothing twice",
-		straightPartsClause(dimension),
+			"bound and charges nothing twice")
+	// Use the symbol for the mapped parameter in this sum. The single-size symbol can
+	// denote a different length here.
+	own := sum.renderedOver(parameter)
+	sizes := sum.rendered()
+	evidence = append(evidence, straightPartsClause(sizes))
+	evidence = append(evidence,
 		"a call pays its setup even when the slice it is handed is nil or empty, so an empty "+parameter.Name()+
 			" still pays that setup and the whole body walks nothing, and the bound holds there")
-	reason := "the invocation hands " + parameter.Name() + " over to " + name + ", whose own inclusive cost is " +
-		"Θ(1 + " + dimension.Symbol + ") over the length the descriptor carries, so the whole call costs Θ(1 + " +
-		dimension.Symbol + ") where " + dimension.Definition
-	if len(sum.assumptions) > 0 {
-		return conditionalLinear(evidence, sum.assumptions, dimension, reason)
+	if len(sizes) == maxStraightSizes {
+		// The wrapper states one size and the call's other arguments may state another,
+		// so the sum names both and says where the second one came from.
+		evidence = append(evidence, "another actual of this call grows in a second size of its own, and the two "+
+			"are independent lengths, so the call adds them instead of charging the wrapper's size twice")
 	}
-	return linear(evidence, dimension, reason)
+	reason := "the invocation hands " + own.dimension.Name + " over to " + name + ", whose own inclusive cost is " +
+		"Θ(1 + " + own.dimension.Symbol + ") over the length the descriptor carries, so the whole call costs " +
+		straightBoundClause(sizes)
+	return classifySizes(evidence, sum.assumptions, sizes, reason)
 }
 
 // wrapperSize states the part of one call of a growing wrapper that the wrapper's own
@@ -438,13 +449,17 @@ func (a *analyzer) wrapperScanCall(name string, callee *types.Func, summary *wra
 // actual carries, and keeping the preconditions that bound carries so a call of a
 // wrapper that rests on one stays conditional. The call states the composed bound and
 // never this part's own reason.
-func wrapperSize(summary *wrapperSummary, dimension Dimension) classification {
+func wrapperSize(summary *wrapperSummary, size scanSize) classification {
 	reason := "the wrapper's own work is the bound its declaration states, over the length the mapped argument " +
 		"hands it"
+	var class classification
 	if len(summary.bound.assumptions) > 0 {
-		return conditionalLinear(nil, summary.bound.assumptions, dimension, reason)
+		class = conditionalLinear(nil, summary.bound.assumptions, size.dimension, reason)
+	} else {
+		class = linear(nil, size.dimension, reason)
 	}
-	return linear(nil, dimension, reason)
+	class.sizes = []scanSize{size}
+	return class
 }
 
 // handedArgument states the per-execution cost of one argument a call rule hands over.
