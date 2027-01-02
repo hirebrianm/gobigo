@@ -571,9 +571,8 @@ two measures with the size and the shared condition stated once.
 // gobigo| Function: CountEqualPairs
 // gobigo| Input size: d = number of distinct values in values, 0 <= d <= len(values)
 // gobigo| Time: unknown (CountEqualPairs is not a supported constant-time function: seen holds
-// gobigo+ storage that is not fixed-width; call to make is not a supported operation; the cost of a
-// gobigo+ call belongs to its callee, which this analysis does not read; the total cost of this
-// gobigo+ range loop is not established)
+// gobigo+ storage that is not fixed-width; no time bound is established here for the built-in make
+// gobigo+ as resolved in the checked source; the total cost of this range loop is not established)
 // gobigo| Additional space: Θ(1 + d) (conditional)
 // gobigo| Output space: Θ(1) (conditional)
 // gobigo| Assumptions: make resolves to the built-in; allocation succeeds

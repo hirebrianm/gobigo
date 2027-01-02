@@ -1099,6 +1099,13 @@ func (a *analyzer) classifyCall(call *ast.CallExpr) classification {
 	if class, ok := a.classifyLeafCall(ident, call); ok {
 		return class
 	}
+	// A built-in has no callee body to read, so the ordinary refusal misnames the
+	// gap. What is missing is a time bound for this use, and only for the binding
+	// the checker resolved in this file.
+	if a.evidence.isBuiltin(ident) {
+		return unknown(fmt.Sprintf("no time bound is established here for the built-in %s as resolved in "+
+			"the checked source", ident.Name))
+	}
 	return unknown(fmt.Sprintf("call to %s is not a supported operation; the cost of a call belongs to "+
 		"its callee, which this analysis does not read", ident.Name))
 }

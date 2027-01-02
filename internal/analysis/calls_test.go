@@ -584,6 +584,67 @@ func Use() int { return Leaf(next()) }
 	}
 }
 
+// A built-in call the rules do not model has no callee body, so the refusal must not
+// name a callee this analysis declined to read. What is missing is a time bound for
+// this use, and the claim covers only the binding the checker resolved here.
+//
+// The four fixtures vary one premise at a time. The first three keep the built-in
+// spelling and swap one built-in name for another; the fourth shadows the same
+// spelling with an ordinary parameter, which must keep the generic unread-callee
+// reason because a shadowed name has a callee after all. The healthy neighbour shows
+// the modeled len dispatch is untouched.
+func TestUnmodeledBuiltinCallRefusesWithoutACallee(t *testing.T) {
+	const missingBound = "no time bound is established here for the built-in "
+	// A built-in has no body to read, so nothing here may imply it does.
+	const noCallee = "the cost of a call belongs to its callee"
+
+	for _, test := range []struct{ name, call string }{
+		{"make", "make(map[int]int)"},
+		{"new", "new(int)"},
+		{"append", "append(xs, x)"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			src := "package demo\n\nfunc Use(xs []int, x int) { _ = " + test.call + " }\n"
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped || len(report.TypeErrors) != 0 {
+				t.Fatalf("the fixture does not type check: %v", report.TypeErrors)
+			}
+			call := onlyResultAt(t, report, src, test.call, analysis.TargetExpression, "")
+			wantUnknown(t, call, missingBound+test.name+" as resolved in the checked source")
+			if strings.Contains(call.Reason, noCallee) {
+				t.Errorf("reason %q names a callee the built-in does not have", call.Reason)
+			}
+		})
+	}
+
+	// The same spelling bound to an ordinary parameter is not a built-in, so it keeps
+	// the refusal that names a callee.
+	t.Run("shadowed by a parameter", func(t *testing.T) {
+		src := "package demo\n\nfunc Use(make func(int) int) int { return make(1) }\n"
+		report, _ := analyzeSource(t, src)
+		call := onlyResultAt(t, report, src, "make(1)", analysis.TargetExpression, "")
+		wantUnknown(t, call, "call to make is not a supported operation; the cost of a call belongs to "+
+			"its callee, which this analysis does not read")
+		if strings.Contains(call.Reason, missingBound) {
+			t.Errorf("reason %q claims a built-in the parameter does not denote", call.Reason)
+		}
+	})
+
+	// The modeled built-ins keep their own dispatch: len of a slice stays a
+	// conditional constant read and never reaches the fallback.
+	t.Run("healthy modeled neighbor", func(t *testing.T) {
+		src := "package demo\n\nfunc Use(xs []int) int { return len(xs) }\n"
+		report, _ := analyzeSource(t, src)
+		read := onlyResultAt(t, report, src, "len(xs)", analysis.TargetExpression, "")
+		if describeBound(read) != conditionalBound {
+			t.Errorf("len(xs) is %s, want the conditional descriptor read", describeBound(read))
+		}
+		if strings.Contains(read.Reason, missingBound) {
+			t.Errorf("reason %q reached the unmodeled built-in fallback", read.Reason)
+		}
+	})
+}
+
 // An arity error and an incompatible scalar each invalidate the call.
 func TestLeafCallRequiresMatchingArgument(t *testing.T) {
 	for _, test := range []struct{ call, reason string }{

@@ -496,9 +496,8 @@ Note: Bounds are inclusive: per invocation of a function or closure, and per exe
 pairs.go
   func CountEqualPairs, line 4: unknown
     CountEqualPairs is not a supported constant-time function: seen holds storage that
-    is not fixed-width; call to make is not a supported operation; the cost of a call
-    belongs to its callee, which this analysis does not read; the total cost of this
-    range loop is not established
+    is not fixed-width; no time bound is established here for the built-in make as
+    resolved in the checked source; the total cost of this range loop is not established
     size: d = number of distinct values in values, 0 <= d <= len(values), measured over
           one invocation of the declaration
     additional space: Θ(1 + d) (conditional) per invocation
@@ -631,9 +630,8 @@ following excerpt comes from `gobigo analyze reuse.go`.
 reuse.go
   func Reuse, line 4: unknown
     Reuse is not a supported constant-time function: tmp holds storage that is not
-    fixed-width; call to make is not a supported operation; the cost of a call belongs
-    to its callee, which this analysis does not read; the total cost of this range loop
-    is not established
+    fixed-width; no time bound is established here for the built-in make as resolved in
+    the checked source; the total cost of this range loop is not established
     size: n = len(values), measured over one invocation of the declaration
     additional space: Θ(1 + n) (conditional) per invocation
     output space: Θ(1) (conditional) per invocation
@@ -708,9 +706,8 @@ snapshot.go
     cumulative allocation: Θ(n) (conditional) per invocation
   func Clone, line 7: unknown
     Clone is not a supported constant-time function: GoBigO combines branch costs only
-    when it recognizes the surrounding function or loop; call to append is not a
-    supported operation; the cost of a call belongs to its callee, which this analysis
-    does not read
+    when it recognizes the surrounding function or loop; no time bound is established
+    here for the built-in append as resolved in the checked source
     size: n = len(b) in bytes, measured over one invocation of the declaration
     additional space: Θ(1) (conditional) per invocation
     output space: Θ(n) (conditional) per invocation
