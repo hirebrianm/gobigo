@@ -343,6 +343,15 @@ func Residual(xs []int) int64 { return int64(Sum(xs) + len(xs)) }
 	}
 }
 
+// TestConversionDoesNotEstablishStorageOrLeaf keeps the conversion route off the
+// storage and leaf records.
+//
+// Reasoning: a conversion-only body makes F a wrapper of its own, so the call of it
+// reads the bound that declaration states and the evidence names the wrapper route —
+// and nothing more. The conversion still establishes no space, and the nearby control
+// keeps the no-scalar-leaf obligation: a division ahead of the conversion refuses the
+// body's completion, so that declaration is no wrapper and the call of it keeps the
+// refusal the scalar-leaf rule states.
 func TestConversionDoesNotEstablishStorageOrLeaf(t *testing.T) {
 	src := decl("type Count int", "func F(v int)Count{return Count(v)}", "func Call(x int)Count{return F(x)}")
 	r, _ := analyzeSource(t, src)
@@ -350,5 +359,239 @@ func TestConversionDoesNotEstablishStorageOrLeaf(t *testing.T) {
 	if !f.Time.Supported() || f.Space != nil {
 		t.Fatal("a time proof alone cannot establish space")
 	}
-	wantUnknown(t, wantResult(t, r, src, analysis.TargetExpression, "F(x)"), "not a scalar leaf")
+	call := wantResult(t, r, src, analysis.TargetExpression, "F(x)")
+	if got := describeBound(call); got != establishedBound {
+		t.Errorf("the call is %s, want %s\n  reason: %s", got, establishedBound, call.Reason)
+	}
+	if !containsEvidence(call.Time.Evidence, "that declaration is a free-function wrapper") {
+		t.Errorf("the call evidence lacks the wrapper clause: %v", call.Time.Evidence)
+	}
+
+	trapped := decl("type Count int", "func G(v int)Count{ _ = 1 / v; return Count(v) }",
+		"func CallG(x int)Count{return G(x)}")
+	rt, _ := analyzeSource(t, trapped)
+	if rt.IllTyped {
+		t.Fatalf("invalid fixture: %v", rt.TypeErrors)
+	}
+	wantUnknown(t, wantResult(t, rt, trapped, analysis.TargetExpression, "G(x)"), "not a scalar leaf")
+}
+
+// TestConversionWrapperComposesAConstantBound covers the conversion-only body the
+// wrapper rule now admits: `uint(x)` is a checked fixed-width scalar conversion, so
+// Narrow is a declaration the ordinary rules already bound and a call of it reads that
+// bound like any other wrapper.
+//
+// Reasoning: the conversion to a predeclared name keeps the type shadow premise, so
+// the isolated read states a constant conditional on it, at the declaration and at the
+// call alike, and the call's evidence names the wrapper route. A clean active directory
+// settles that one premise and the same bound is established there.
+func TestConversionWrapperComposesAConstantBound(t *testing.T) {
+	const body = `func Narrow(x int64) uint { return uint(x) }
+
+func Via(x int64) uint { return Narrow(x) }
+`
+	const shadow = "no unchecked source shadows the predeclared type uint"
+	src := "package demo\n" + body
+	isolated, _ := analyzeSource(t, src)
+	if isolated.IllTyped {
+		t.Fatalf("invalid fixture: %v", isolated.TypeErrors)
+	}
+	for _, name := range []string{"Narrow", "Via"} {
+		result := declarationOf(t, isolated, name)
+		if describeBound(result) != conditionalBound ||
+			!slices.Equal(result.Time.Assumptions, []string{shadow}) {
+			t.Errorf("isolated %s: %s, assumptions %q", name, describeBound(result), result.Time.Assumptions)
+		}
+	}
+	call := wantResult(t, isolated, src, analysis.TargetExpression, "Narrow(x)")
+	if got := describeBound(call); got != conditionalBound {
+		t.Errorf("the isolated call is %s, want %s\n  reason: %s", got, conditionalBound, call.Reason)
+	}
+	if !containsEvidence(call.Time.Evidence, "that declaration is a free-function wrapper") {
+		t.Errorf("the isolated call evidence lacks the wrapper clause: %v", call.Time.Evidence)
+	}
+
+	directory := directoryReport(t, directoryLoad(t, packageInput("conv.go", body)), "conv.go")
+	if directory.IllTyped {
+		t.Fatalf("invalid fixture: %v", directory.TypeErrors)
+	}
+	for _, name := range []string{"Narrow", "Via"} {
+		result := declarationOf(t, directory, name)
+		if describeBound(result) != establishedBound || len(result.Time.Assumptions) != 0 {
+			t.Errorf("directory %s: %s, assumptions %q", name, describeBound(result), result.Time.Assumptions)
+		}
+	}
+}
+
+// TestConversionWrapperCarriesAGrowingActual covers a constant conversion wrapper
+// handed an actual whose own cost grows: the call is the invocation plus the cost of
+// every argument, so `F(Sum(xs))` states the scan's bound over the caller's own size.
+func TestConversionWrapperCarriesAGrowingActual(t *testing.T) {
+	src := compositionSource("type Count int\n\nfunc F(v int) Count { return Count(v) }\n\n" +
+		"func Use(xs []int) Count { return F(Sum(xs)) }")
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("invalid fixture: %v", report.TypeErrors)
+	}
+	if got := describeBound(declarationOf(t, report, "F")); got != establishedBound {
+		t.Errorf("F is %s, want %s\n  reason: %s", got, establishedBound,
+			declarationOf(t, report, "F").Reason)
+	}
+	call := wantResult(t, report, src, analysis.TargetExpression, "F(Sum(xs))")
+	if got := describeBound(call); got != linearBound {
+		t.Errorf("the call is %s, want %s\n  reason: %s", got, linearBound, call.Reason)
+	}
+	if !containsEvidence(call.Time.Evidence, "that declaration is a free-function wrapper") {
+		t.Errorf("the call evidence lacks the wrapper clause: %v", call.Time.Evidence)
+	}
+	if got := describeBound(declarationOf(t, report, "Use")); got != linearBound {
+		t.Errorf("Use is %s, want %s\n  reason: %s", got, linearBound,
+			declarationOf(t, report, "Use").Reason)
+	}
+}
+
+// TestConversionWrapperStatesTwoIndependentLengths covers a growing conversion wrapper
+// over two parameters: the wrapper's own size belongs to its slice parameter, so the
+// call maps the actual in that position and charges the other actual, which grows in
+// the caller's own size, beside it. A repeated object contributes one size, and the
+// bound is established in a clean active set, where the directory settles the
+// predeclared type name the conversion inside Wrap carries.
+func TestConversionWrapperStatesTwoIndependentLengths(t *testing.T) {
+	const wrap = "func Wrap(d int, x []int) int64 { return int64(Sum(x) + d) }"
+	const two = "func Use(xs, ys []int) int64 { return Wrap(Sum(xs), ys) }"
+	const one = "func Same(xs []int) int64 { return Wrap(Sum(xs), xs) }"
+	body := compositionHelpers + "\n\n" + wrap + "\n\n" + two + "\n\n" + one
+	src := decl(compositionHelpers, wrap, two, one)
+	isolated, _ := analyzeSource(t, src)
+	if isolated.IllTyped {
+		t.Fatalf("invalid fixture: %v", isolated.TypeErrors)
+	}
+	// Isolated, the conversion inside Wrap keeps the predeclared type premise, so the
+	// mapped call stays conditional on it beside the two lengths.
+	call := wantResult(t, isolated, src, analysis.TargetExpression, "Wrap(Sum(xs), ys)")
+	if got := describeBound(call); got != "Θ(1 + n + m)/conditional" {
+		t.Errorf("the isolated call is %s, want Θ(1 + n + m)/conditional\n  reason: %s",
+			got, call.Reason)
+	}
+
+	directory := directoryReport(t, directoryLoad(t, packageInput("wrap.go", body)), "wrap.go")
+	if directory.IllTyped {
+		t.Fatalf("invalid fixture: %v", directory.TypeErrors)
+	}
+	if got := describeBound(declarationOf(t, directory, "Wrap")); got != linearBound {
+		t.Errorf("Wrap is %s, want %s\n  reason: %s", got, linearBound,
+			declarationOf(t, directory, "Wrap").Reason)
+	}
+	twoSizes := wantResult(t, directory, "package p\n"+body, analysis.TargetExpression, "Wrap(Sum(xs), ys)")
+	if got := describeBound(twoSizes); got != "Θ(1 + n + m)/established" {
+		t.Errorf("the call is %s, want Θ(1 + n + m)/established\n  reason: %s", got, twoSizes.Reason)
+	}
+	size := compositionSizeOf
+	if twoSizes.Time.Dimension != size("xs", "n") || twoSizes.Time.InnerDimension != size("ys", "m") {
+		t.Errorf("the call dimensions = %+v and %+v, want %+v and %+v",
+			twoSizes.Time.Dimension, twoSizes.Time.InnerDimension, size("xs", "n"), size("ys", "m"))
+	}
+	if !containsEvidence(twoSizes.Time.Evidence, "that declaration is a free-function wrapper") {
+		t.Errorf("the call evidence lacks the wrapper clause: %v", twoSizes.Time.Evidence)
+	}
+	if !containsEvidence(twoSizes.Time.Evidence, "another actual of this call grows in a second size of its own") {
+		t.Errorf("the call does not name where its second size comes from: %v", twoSizes.Time.Evidence)
+	}
+	// The repeated object contributes one size: the sized actual denotes xs itself and
+	// the other actual grows in that same length.
+	same := wantResult(t, directory, "package p\n"+body, analysis.TargetExpression, "Wrap(Sum(xs), xs)")
+	if got := describeBound(same); got != linearBound {
+		t.Errorf("the repeated-object call is %s, want %s\n  reason: %s", got, linearBound, same.Reason)
+	}
+	if same.Time.Dimension != size("xs", "n") {
+		t.Errorf("the repeated-object call states %+v, want the one length of xs", same.Time.Dimension)
+	}
+}
+
+// TestConversionWrapperRefusesWhatItCannotCarry keeps the refusals beside the admitted
+// conversion wrappers.
+//
+// Reasoning: admitting the conversion syntax decides only that a body holds nothing
+// this rule refuses. A recursion that returns to the declaration being proved, a
+// recursive shadow of a predeclared type, a conversion to a name the checker rejected
+// and a wrapper whose own bound states two sizes each leave the candidate no summary.
+// An actual the rules cannot cost and a sized actual the caller rewrote before the
+// call keep the candidate's proved summary and refuse the call instead, and each
+// keeps the caller unknown.
+func TestConversionWrapperRefusesWhatItCannotCarry(t *testing.T) {
+	for _, tc := range []struct {
+		name, declarations, caller, reason string
+		broken                             bool
+		// callAnchor, when set, is the expression whose own refusal the case checks
+		// beside the caller's, with callReason the refusal it states.
+		callAnchor, callReason string
+	}{
+		{
+			name: "a recursion through the conversion body",
+			// The conversion operand calls the declaration being proved, so the chain
+			// reaches a proof already running and refuses it.
+			declarations: "type Count int\n\nfunc F(v int) Count { return Count(F(v)) }",
+			caller:       "func Use(x int) Count { return F(x) }",
+			reason:       "not a scalar leaf",
+		},
+		{
+			// The shadowing function calls itself by the name it shadows, so the
+			// chain reaches a proof already running, and no declaration behind the
+			// shadow earns a summary either.
+			name: "a recursive shadow of a predeclared type",
+			declarations: "func uint(x int64) int { return uint(x) }\n\n" +
+				"func Narrow(x int64) int { return uint(x) }",
+			caller: "func Via(x int64) int { return Narrow(x) }",
+			reason: "not a scalar leaf",
+		},
+		{
+			name: "a conversion to a type the checker rejected",
+			declarations: "type Broken = int32\n\ntype Broken = int32\n\n" +
+				"func F(v int) Broken { return Broken(v) }",
+			caller: "func Use(x int) Broken { return F(x) }",
+			reason: "not a scalar leaf",
+			broken: true,
+		},
+		{
+			// The declaration keeps the refusal the inner callee states, and the call
+			// of the wrapper frames the same actual as the argument it cannot compose.
+			name: "an actual the rules cannot cost",
+			declarations: "type Count int\n\nfunc F(v int) Count { return Count(v) }\n\n" +
+				"func Fetch(xs []int) int",
+			caller:     "func Use(xs []int) Count { return F(Fetch(xs)) }",
+			reason:     "call to Fetch is not a supported operation",
+			callAnchor: "F(Fetch(xs))",
+			callReason: "no composable bound",
+		},
+		{
+			// The caller rewrites ys before the call, so the wrapper keeps its own
+			// summary and the call refuses the rewritten actual.
+			name:         "a sized actual the caller rewrote",
+			declarations: "func Wrap(d int, x []int) int64 { return int64(Sum(x) + d) }",
+			caller:       "func Use(xs, ys []int) int64 { ys = append(ys, 1); return Wrap(Sum(xs), ys) }",
+			reason:       "does not denote an unchanged plain []int parameter",
+		},
+		{
+			name:         "a wrapper whose own bound states two sizes",
+			declarations: "func Wide(x, y []int) int64 { return int64(Sum(x) + Sum(y)) }",
+			caller:       "func Use(xs []int) int64 { return Wide(xs, xs) }",
+			reason:       "not a scalar leaf",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := decl(compositionHelpers, tc.declarations, tc.caller)
+			report, _ := analyzeSource(t, src)
+			if report.IllTyped != tc.broken {
+				t.Fatalf("invalid fixture: ill typed = %v, want %v: %v",
+					report.IllTyped, tc.broken, report.TypeErrors)
+			}
+			// Whether the candidate earns no summary or the call refuses the
+			// actual, the caller keeps the refusal that follows.
+			wantUnknown(t, declarationOf(t, report, compositionName(tc.caller)), tc.reason)
+			if tc.callAnchor != "" {
+				wantUnknown(t, wantResult(t, report, src, analysis.TargetExpression, tc.callAnchor),
+					tc.callReason)
+			}
+		})
+	}
 }

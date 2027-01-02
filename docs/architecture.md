@@ -448,9 +448,15 @@ The second increment is the first reusable callable summary, the wrapper chain.
 A [free-function wrapper](analysis/functions.md#one-call-one-wrapper) is a
 declaration the ordinary rules already bound whose straight-line body makes no
 call but one to a scalar leaf, a scalar value-receiver method leaf, a plain scan
-helper, another proved wrapper or the predeclared `len` or `cap`, assigns only to its
+helper, another proved wrapper, a checked fixed-width scalar conversion or the
+predeclared `len` or `cap`, assigns only to its
 own locals or to the blank identifier, references no package variable directly and
-reaches its own end. A method leaf is read the one way the method rule reads it, through
+reaches its own end. A conversion names a type and dispatches nothing, so the gate
+admits it by the checker's own identity and the shared conversion validation, while
+the enclosing walk still inspects every operand and the completion, broken-name and
+whole-declaration checks apply as they do to every candidate; a conversion-only body
+is a wrapper like any other. A method leaf is read the one way
+the method rule reads it, through
 the checker's own selection and the shared slot index, so a name the
 source declares twice over, a pointer or interface receiver and a method that is no
 leaf each stay refused. The chain settles each candidate lazily and at most once, by

@@ -262,8 +262,14 @@ func TestTableReadRefusals(t *testing.T) {
 		{"an array parameter table", decl(
 			`func Len8(x uint8, tab [4]byte) int { return int(tab[x]) }`,
 			`func A(x uint8, tab [4]byte) int { return 8 - Len8(x, tab) }`), "A"},
+		// The helper reads no table and holds a division, so no route admits it:
+		// the conversion-only body `return int(x)` this line held before is now a
+		// proved wrapper of its own — a conversion is CallExpr syntax, though it
+		// dispatches nothing — so the hazard needs a body the chains refuse, and
+		// TestTableReadNoTableReadIsAWrapper keeps the exact `return int(x)` shape
+		// as the positive control.
 		{"no table read", decl(tableReadTable,
-			`func Len8(x uint8) int { return int(x) }`, tableReadLead8), "LeadingZeros8"},
+			`func Len8(x uint8) int { return 16 / (int(x) + 1) }`, tableReadLead8), "LeadingZeros8"},
 		{"a variable read beside a constant one", decl(`const t = "abc"`, `var v = "abc"`,
 			`func H(x byte) byte { return t[x] + v[x] }`,
 			`func Use(x byte) byte { return H(x) }`), "Use"},
@@ -287,6 +293,46 @@ func TestTableReadRefusals(t *testing.T) {
 				t.Errorf("%s reports %s, want %s\n  reason: %s", tc.function, got, boundUnknown, result.Reason)
 			}
 		})
+	}
+}
+
+// TestTableReadNoTableReadIsAWrapper keeps the positive control the refusals table
+// held in its own name before the wrapper route admitted conversion-only bodies: the
+// exact shape reads no table, so the table route — settled first of the declaration-
+// bound routes — refuses it at the returned count, and the call keeps the wrapper
+// evidence it now earns and never a constant-table read. The caller keeps the
+// conditional bound the wrapper composes.
+func TestTableReadNoTableReadIsAWrapper(t *testing.T) {
+	src := decl(tableReadTable, `func Len8(x uint8) int { return int(x) }`, tableReadLead8)
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("the fixture should be well typed, but is not: %v\n  source: %s",
+			report.TypeErrors, src)
+	}
+	if got := describeBound(declarationOf(t, report, "Len8")); got != conditionalBound {
+		t.Fatalf("Len8 reports %s, want %s\n  reason: %s", got, conditionalBound,
+			declarationOf(t, report, "Len8").Reason)
+	}
+	invoked := wantResult(t, report, src, analysis.TargetExpression, "Len8(x)")
+	if got := describeBound(invoked); got != conditionalBound {
+		t.Fatalf("the call reports %s, want %s\n  reason: %s", got, conditionalBound, invoked.Reason)
+	}
+	if !slices.Equal(invoked.Time.Assumptions, tableReadOneAssumption) {
+		t.Errorf("the call assumptions = %q, want the type shadow alone", invoked.Time.Assumptions)
+	}
+	if !strings.Contains(strings.Join(invoked.Time.Evidence, " "),
+		"that declaration is a free-function wrapper") {
+		t.Errorf("the call evidence lacks the wrapper clause: %v", invoked.Time.Evidence)
+	}
+	proof := invoked.Reason + " " + strings.Join(invoked.Time.Evidence, " ")
+	for _, phrase := range []string{tableReadCallClause, tableReadCallReason} {
+		if strings.Contains(proof, phrase) {
+			t.Errorf("the proof carries %q:\n%s", phrase, proof)
+		}
+	}
+	if got := describeBound(declarationOf(t, report, "LeadingZeros8")); got != conditionalBound {
+		t.Errorf("LeadingZeros8 reports %s, want %s\n  reason: %s", got, conditionalBound,
+			declarationOf(t, report, "LeadingZeros8").Reason)
 	}
 }
 

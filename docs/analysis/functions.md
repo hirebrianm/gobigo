@@ -118,8 +118,19 @@ dispatch. A call through an interface names no declaration, so it is refused rat
 reasoned about.
 
 The calls a body may hold are the ones the rules already admit: a scalar leaf, a scalar
-value-receiver method leaf, a plain scan helper, another proved wrapper, or the predeclared
-`len` or `cap`. A method leaf is read the one way the method rule reads it — the checker's
+value-receiver method leaf, a plain scan helper, another proved wrapper, a checked
+fixed-width scalar conversion, or the predeclared `len` or `cap`. A conversion names a
+type and dispatches nothing, so the gate admits the syntax by the checker's own
+identity and the conversion rule's validation — both types fixed-width scalar, the
+operand resolved and the whole conversion inside no subtree the checker faulted —
+while the enclosing walk still inspects every operand the body holds, and the
+completion, broken-name and whole-declaration checks apply as they do to every
+candidate. A body that is only a conversion is a wrapper like any other:
+`Narrow(x int64) uint` returning `uint(x)` is a proved declaration, and
+`Via(x int64) uint` returning `Narrow(x)` composes it — a constant over constant
+actuals, conditional on the predeclared type name and established under a clean
+active package, and a growing actual keeps its own growth. A method leaf is read the one
+way the method rule reads it — the checker's
 own selection, the scalar value receiver and the shared slot index — so a name the source
 declares twice over, a pointer or interface receiver and a method that is no leaf stay
 refused. Admitting a callee says only that the body holds nothing this rule refuses; what

@@ -305,19 +305,28 @@ func wrapperStorageIsPackageWide(variable *types.Var) bool {
 
 // wrapperCalleeIsAdmitted reports whether one call inside a wrapper body resolves to a
 // scalar leaf, to a scalar value-receiver method leaf, to a plain scan helper the
-// index holds a traversal for, to another wrapper this chain has proved, or to the
-// predeclared len or cap over whatever storage they read.
+// index holds a traversal for, to another wrapper this chain has proved, to a checked
+// fixed-width scalar conversion, or to the predeclared len or cap over whatever
+// storage they read.
 //
-// The callee is the checker's own object, so a shadowing name, a function value, a
-// conversion and a call through an interface are each refused rather than reasoned
-// about. A selector is read the one way the method-call rule reads it, so the same
-// selection, receiver and slot gates answer here and there and no second copy of them
-// exists. The predeclared len and cap are the built-ins a body may read: the ordinary
-// rules already cost them from the descriptor they read the count from, and every claim
-// either makes keeps the shadow assumption it carries. A seeded byte scan is refused
-// with the rest of the seeded shapes, which hand over a second argument this rule does
-// not map. A call of the declaration being proved reaches the chain while that proof is
-// running and is refused there, so no cycle proves itself.
+// The callee is the checker's own object, so a name decides its route by what the
+// checker resolved it to and not by what it spells: a function value and a call
+// through an interface are refused rather than reasoned about, and a function that
+// shadows a predeclared type name is read as the function it is, kept only where the
+// ordinary rules already admit it. A conversion names a type and dispatches nothing,
+// and the gate admits it by that same checker identity and the shared scalar
+// conversion validation, but that validation alone is not the whole proof: the
+// enclosing walk still inspects every operand the body holds, and the completion,
+// broken-name and whole-declaration checks apply to the declaration as they do to
+// every other candidate. A selector is read the one way the method-call rule reads
+// it, so the same selection, receiver and slot gates answer here and there and no
+// second copy of them exists. The predeclared len and cap are the built-ins a body
+// may read: the ordinary rules already cost them from the descriptor they read the
+// count from, and every claim either makes keeps the shadow assumption it carries.
+// A seeded byte scan is refused with the rest of the seeded shapes, which hand over
+// a second argument this rule does not map. A call of the declaration being proved
+// reaches the chain while that proof is running and is refused there, so no cycle
+// proves itself.
 //
 // Admitting a callee here decides only that the body holds nothing this rule refuses.
 // What the declaration costs is the whole-declaration verdict the proof reads beside
@@ -337,6 +346,13 @@ func (a *analyzer) wrapperCalleeIsAdmitted(call *ast.CallExpr) bool {
 	}
 	callee, ok := a.evidence.object(ident).(*types.Func)
 	if !ok {
+		// The name denotes a type rather than a function: a checked fixed-width scalar
+		// conversion is a CallExpr even though it dispatches nothing and enters no
+		// callee, and the shared conversion validation answers for this node while
+		// the enclosing walk still reads every operand the body holds.
+		if a.scalarConversion(call) {
+			return true
+		}
 		return (ident.Name == "len" || ident.Name == "cap") && a.evidence.isBuiltin(ident)
 	}
 	if leaf, declared := a.scalarLeaves[callee]; declared && leaf {
