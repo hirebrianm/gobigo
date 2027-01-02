@@ -239,7 +239,7 @@ hashing assumptions the expected time requires. It leaves the implementation unc
 
 ## 7. Milestones
 
-**Completed through M37, with the owner review pending.** M30 repeated the
+**Completed through M38, with the owner review pending.** M30 repeated the
 usability review on the pinned projects
 and an independent sample. [M31](#m31--correctness-and-regression-review) audited
 proof correctness and regressions across the new rules and landed four fixes.
@@ -291,12 +291,19 @@ completion and effects beside that cost, proved whole callers by reusing an
 established constant bound on a same-package free function at one direct hop and
 composed a guarded range body from it, and closed its engineering review at
 `e18897a`; the owner review is pending and the milestone carries no owner
+acceptance, integration, readiness or release claim.
+[M38](#m38--complexity-change-detection) scored the tight growth of the same work
+over the 40 frozen pairs through one internal comparator that reads the recovered
+typed bound and the paired source together with the reviewer's explicit premises,
+took no pair ID, label or rationale as a ranking input and changed no public
+contract, and closed its engineering review at
+`3ec6927`; the owner review is pending and the milestone carries no owner
 acceptance, integration, readiness or release claim. The
 [2027-01-01 reconciliation](#post-m36-reconciliation-of-2027-01-01) records what
 the pinned population holds after M36 and proposes a revised order for the work
 that follows, which charges a call's actual evaluation and states completion and
 effects first in M37 and brings a limited internal change-detection trial in M38
-next. The M38 and later parts of that proposal await owner review and start no
+next. The M38.1 and later parts of that proposal await owner review and start no
 work. The [release decision](#release-decision) is separate. No candidate,
 date or version is assigned and the proposed benchmarks remain open.
 
@@ -311,9 +318,9 @@ independent engineering review is closed at `e9e2610`, with its pinned
 comparisons recorded in its record and the owner review pending. M35.4's
 readiness decision for M36 is recorded positive in its record, M36 is complete
 with its mandatory reassessment recorded there, M37's engineering review is closed
-at `e18897a` with the owner review pending, M38 and M39 stay pending under the
-revised order the reconciliation proposes and M40 is separately authorized only
-in future.
+at `e18897a` and M38's at `3ec6927`, both with the owner review pending, M39
+stays pending under the revised order the reconciliation proposes and M40 is
+separately authorized only in future.
 Approving the direction starts no work automatically and authorizes no candidate
 or release.
 
@@ -365,7 +372,7 @@ or release.
 | M35.4 | [Architectural consolidation and validation](#m354--architectural-consolidation-and-validation): evaluated every foundation on unseen combinations, retired the superseded operand, family and materialization machinery, weighed the burden against a narrow whole-declaration gain and recorded a positive M36 readiness decision for the owner. Accepted independently under the separate owner authority that authorized this evaluation; owner review pending. | [M35.4](#m354--architectural-consolidation-and-validation) |
 | M36 | [Loops, searches and traversals](#m36--loops-searches-and-traversals): a new mixed indexed and range traversal pair composing the M35 foundations, stated as Θ(1 + n·(m + 1)) over the declaration and outer loop with Θ(1 + m) inner work per outer entry, checked against the existing independent sequential Θ(1 + n + m) and pure nested Θ(1 + n·(m + 1)) pass controls, with no new storage or counts, and the mandatory reassessment is complete. Engineering review closed at `1156162`; owner review pending. | [M36](#m36--loops-searches-and-traversals) |
 | M37 | [Callable costs, normal completion and effects](#m37--callable-costs-normal-completion-and-effects): charge a call's actual evaluation once through one ordinary typed mechanism and state completion and effects beside the cost, proving whole callers by reusing an existing established constant bound on a same-package free function at one direct hop. Engineering review closed at `e18897a`; owner review pending. | [M37](#m37--callable-costs-normal-completion-and-effects) |
-| M38 | [Complexity change detection](#m38--complexity-change-detection) as a limited internal trial over the 40 frozen pairs, scoring the tight growth of the same work and changing no public contract. Immediately after M37. | — |
+| M38 | [Complexity change detection](#m38--complexity-change-detection) as a limited internal trial over the 40 frozen pairs, scoring the tight growth of the same work through one internal comparator and changing no public contract. Engineering review closed at `3ec6927`; owner review pending. | [M38](#m38--complexity-change-detection) |
 | M38.1 | [Composable paths and cases](#m381--composable-paths-and-cases), stating attainable front-hit and exhaustion families for the `jsonparser` `tokenEnd` and `nextTokenConfig` paths. After the M38 trial. | — |
 | M38.2 | [Value identity and multidimensional costs](#m382--value-identity-and-multidimensional-costs), composing two independent scans without double charging and invalidating facts on writes and aliases. After M38.1. | — |
 | M38.3 | [Narrow package evidence and `len` settlement](#m383--narrow-package-evidence-and-len-settlement), the former M37 scope, taken only where a proof needs it and it may be pulled forward. | — |
@@ -492,12 +499,12 @@ population, not readings of it. They are separate from the proposed reference
 points and the Go test coverage in the [release decision](#release-decision),
 and meeting or missing any figure here changes no verdict.
 
-M37 has been executed and its tasks below are checked. The planned sections
-after M37 follow the priority the [2027-01-01 reconciliation](#post-m36-reconciliation-of-2027-01-01)
+M38 has been executed and its tasks below are checked. The planned sections
+after M38 follow the priority the [2027-01-01 reconciliation](#post-m36-reconciliation-of-2027-01-01)
 proposes and await owner review, and none of them has started. Every future task
-below stays unchecked. The limited M38 trial comes first, then the M38.1 paths
-and the M38.2 values, then the M38.3 narrow settlement, which is taken only
-where a proof needs it and may be pulled forward. Each increment delivers a useful
+below stays unchecked. The M38.1 paths come first, then the M38.2 values, then
+the M38.3 narrow settlement, which is taken only where a proof needs it and may
+be pulled forward. Each increment delivers a useful
 explanation beside its evidence, so the M39 obligations are worked throughout
 rather than saved for the end and a reassessment checkpoint stands before M40.
 M40 stays last and needs separate owner authorization.
@@ -1354,25 +1361,25 @@ both sides and gives no signal. The current `compare` reports growth-class and
 constant-verdict changes and does not rank growth formulas, and the trial aims
 to establish the worsening inside those limits.
 
-- [ ] Score the tight growth of the same work over the same inputs, in the same
+- [x] Score the tight growth of the same work over the same inputs, in the same
   units, under the same typed dimension roles, domains, assumptions and cases,
   and never score display text, names or verdicts.
-- [ ] Score all 40 frozen pairs with one fixed analyzer, taking no label and no
+- [x] Score all 40 frozen pairs with one fixed analyzer, taking no label and no
   rationale as an input, and report all six M32 categories with misses and false
   claims counted separately in each direction. Justify each match from structured
   evidence for the declaration, the input quantity, the assumption and the
   execution case, keep uncertain evidence inconclusive and report a lost proof as
   incomplete coverage, never as a demonstrated slowdown.
-- [ ] Check the four budget crossings the M32 record reports, pairs 01 and 02
+- [x] Check the four budget crossings the M32 record reports, pairs 01 and 02
   within to over and pairs 10 and 13 over to within, two per direction, against
   the zero explicit growth directions on these pairs.
-- [ ] Require a fresh same-work example independent of pair 14 that changes
+- [x] Require a fresh same-work example independent of pair 14 that changes
   growth while the verdict stays unchanged, such as counting n² ordered
   positions by nested traversal of one slice against adding n per outer visit,
   over the same nonnegative size n with arithmetic that fits, where the trial
   must prove the quadratic form against the linear form with both proved over
   budget, before claiming more.
-- [ ] Keep the abstentions honest. Pair 27 changes the charged input, pair 29
+- [x] Keep the abstentions honest. Pair 27 changes the charged input, pair 29
   adds a dimension, pair 30 changes units and pair 37 swaps dimension roles, with
   opposite dominance at the empty boundaries. Require abstention on those
   unsupported matches. Pair 21 retention and pair 24 unknown on both sides are
@@ -1381,15 +1388,141 @@ to establish the worsening inside those limits.
   only over an explicit equal-length domain, under the built-in `len` and
   arithmetic premises, so the unrestricted claim abstains, and no direction
   comes from display text or a budget verdict.
-- [ ] Separate evidence loss and evidence gain, inconclusive results, budget
+- [x] Separate evidence loss and evidence gain, inconclusive results, budget
   events and operational failures from the direction result.
-- [ ] Add no per-function budget and change no public contract including
+- [x] Add no per-function budget and change no public contract including
   `gobigo.check/v1`, the report schema, exit codes or `--protect-proven`, unless
   the owner explicitly approves.
 
 The trial starts from 0 of 8 explicit increases and 0 of 8 explicit reductions on
 these pairs. Stop and reassess, and defer the wider rollout, if the trial cannot
 score a fresh same-work growth change with the verdict unchanged.
+
+**Engineering record.** Run the internal trial with
+`go test -v ./cmd/gobigo -run TestGrowthTrialScoresTheFrozenCorpus`.
+[`checkreport.CompareGrowth`](../internal/checkreport/growth.go) reuses the
+declaration index and recovers an `analysis.Bound` through `boundOf`.
+The decoder checks expressions and verdicts for consistency. The comparator
+orders typed growth over matched dimensions. Pair IDs, labels and rationales
+stay outside scoring. A digest of the two source columns guards the reviewed
+population. No proof rule was added or retired and no public contract changed.
+
+Reviewers establish that the two sources perform the same task, complete under
+one cost model, and correspond to the reports. They state a nonnegative domain
+with unbounded sizes and fitting word arithmetic. This requires source review.
+Both reports must use the same mode and each must cover one selected file with
+no imports or type gaps. Other declarations may share that file. The trial
+checks the unique free function on each side, unshadowed parameter types
+(`int`, `[]int` or `[]byte`), formal positions and ordered size roles.
+It ranks only established tight invocation times. Conditional bounds, signed
+magnitude sizes and case-only results lead to abstention. Storage is outside
+the trial. Invalid reports return a separate error.
+
+**Frozen corpus scoring.** On 2027-01-01 the 40 pairs frozen at `7b30583` ran
+against one fixed candidate for both sources, each side an isolated `case.go` in
+package `sample` under the relative target `.` per the
+[M32](#m32--analytical-effectiveness-baseline) procedure, and the M37 and M38
+public CLI ran twice on every side and every pair with identical stdout, stderr
+and exit status each time and no operational failure.
+
+Eight pairs receive a relation. Four have a direction, the expected increases at
+pairs 01 and 02 and the expected reductions at pairs 10 and 13, and four have
+equivalent growth at pairs 32, 35, 39 and 40, covering a doubled sum, two
+slice-sum spellings, a halving and a helper sum. An equivalence is never counted
+as a direction. Each of the three categories carries six misses against its
+denominator, 6 of 8 increases, 6 of 8 reductions and 6 of 10 equivalences, and
+each carries no incorrect claim: 0 of 2 increases, 0 of 2 reductions and 0 of 4
+equivalences. The other 32 pairs abstain: 22 refuse at an unknown single bound, 5
+at a conditional one, pair 21 at a parameter type the narrow reading refuses, and
+pairs 27, 29, 30 and 37 as incomparable, where 27 changes the charged input, 29
+adds an input, 30 changes units and 37 exchanges the nested roles with opposite
+empty-axis witnesses. Pair 04 asks about the worst case and pair 05 about the best
+case. The trial cannot score the worst-case change in 04 or the best-case change
+in 05. Both sides of 04 and the before side of 05 have only case evidence, and
+nothing is extrapolated past the pairs scored.
+
+The focal declaration's single time result stands 22 established, 3 conditional
+and 15 unknown before and 21, 4 and 15 after. Nine established proofs are lost,
+at pairs 03, 07, 08, 15, 17 through 20 and 36, and pairs 15 and 36 become
+conditional. For 15 the frozen reduction is an expectation only on equal lengths
+under built-in `len` and fitting arithmetic. The trial abstains. With `r` rounds
+and `x` elements, the earlier Θ(1 + r·(1 + x)) skips the scan at `r` = 0 while the
+later conditional Θ(1 + x) grows with `x`. At `x` = 0 and growing `r` the earlier
+time grows and the later stays constant. Pair 36 retains `xs` then `ys` but the
+residual built-in `len` assumption prevents an established comparison. Eight
+established gains arrive at pairs 05, 11, 14, 16, 22, 23, 25 and 26.
+Pairs 12 and 34 move conditional to unknown and pair 09 moves unknown to
+conditional. Of the five predicted losses four land at pairs 17 through 20 and
+pair 21 stays retained, and of the five predicted gains four land at pairs 22,
+23, 25 and 26 with pair 24 unknown on both sides.
+
+The public `compare` still reports no explicit direction, 0 of 8 in each
+direction, so its precision stays undefined. Its four conclusive budget crossings
+are the same four pairs the internal hits name, 01 and 02 within to over and 10
+and 13 in reverse, and pairs 05, 14, 22 and 26 move inconclusive to over
+separately, with pair 14 an expected reduction. Both the plain and the protected
+comparison exit 0, 2 and 3 on 10, 6 and 24 pairs, and the protected run names
+nine of the lost focal proofs plus the removed helper at pair 40. No operational
+failure occurred in either mode.
+
+**Fresh same-work example.** Independent of pair 14, the trial scores summing
+every `x*y` over `xs` and `ys` against the product of two separately computed
+sums, one piece of work under distributivity with every intermediate `int`
+fitting, and with both loops complete. Both sides are established over the
+constant budget, so the verdict stays unchanged while the growth does not: over
+lengths `n` and `m` the nested form states Θ(1 + n·(m + 1)) and the distributed
+form Θ(1 + n + m). On the reviewed domain `n = m`, including zero, the trial
+detects the quadratic to linear reduction and the reverse increase. Independent
+lengths admit no such ordering because `n` can stay zero
+while `m` grows or both can grow together. No case or special recognition produces
+it. The tests exercise the cost model and the stated task, declaration identity, aliases and
+shadowing, the position and quantity roles, a reversed and a self comparison,
+invalid reports and a healthy neighbour that keeps its own result.
+
+**Pinned comparison.** The same driver and protocol as
+[M37](#m37--callable-costs-normal-completion-and-effects): M37 at `6c4aa3a` and
+the audited M10 at `e004d9b` against `3ec6927`, on pin `28de361`, Go 1.27.4,
+Darwin arm64, with each stream repeated identically. The G1 to G3 fingerprints
+match M32, and no historical M10 digest confirms the external G2 and G3 inputs, so
+their equality with the recorded inputs stays the assumption the driver states, as
+in [M37](#m37--callable-costs-normal-completion-and-effects). Nothing moves
+between M37 and M38 on any group, `check` exits 2, 3 and 3 with `explain` at 0 on
+all three and no gain or withdrawal by identity, and M10 `check` stays 3, 3 and 3. Established,
+conditional and unknown stay G1 67/92/1535, G2 69/4/403 and G3 118/38/1189, 254
+established and 134 conditional of 3,515 with 3,127 unknown, and the M10
+differences stay +7 and +1, +16 and 0, and +4 and +20, every gain from unknown.
+Of the 254 established, 252 are constant and the two growers `hashLine` and
+`foldHash` sit in group 1, with no established growing bound in either external
+group, while of the conditional bounds 61 grow in group 1 and the TOML `Key.add`
+method is the only grower outside it. The growth and case stock, the 4,885 of
+25,734 statements, the 5,530 of 26,627 expressions and the 49 storage rows on 23
+declarations all match [M37](#m37--callable-costs-normal-completion-and-effects), as do the four
+case-only declarations inside the unknown singles, and against M10 the gains stay
+1,286 statements, 67 expressions and 19 storage rows with three case-only
+declarations and no withdrawal.
+
+**Tool cost and burden.** On G3 under the same one-warmup-plus-three-timed
+protocol the M37 to M38 medians hold at 60 ms for `check` and 90 ms for
+`explain`, with maximum RSS 38.88 to 39.67 and 34.28 to 34.91 MiB and stdout
+identical at 732,563 and 3,693,405 bytes. No trend is claimed. The trial adds 590
+production Go lines and 1,738 Go test lines, a heavy test burden for a comparison
+that reads one bound per side. `make build` and `make test-cover` pass at 94.2%
+overall and 94.6% for `checkreport`. Developer `make qa` passed on the code.
+Independent CLI checks verified deterministic JSON, verdict precedence, idempotent
+LF and CRLF refresh and byte-exact removal.
+
+**Three jobs and the next limits.** For Understand, the comparator names which of
+two bounds over one reviewed input grows faster, which a constant verdict cannot
+show. For Improve, it shows a distributive rewrite the verdict cannot see without
+offering that rewrite as an alternative. For Protect, it separates a real growth
+move from a lost proof, a changed input and a changed unit, and it refuses rather
+than guesses on the four incomparable pairs. The limits are the ones this narrow
+reading carries: one free function per side over `int`, `[]int` and `[]byte`, an
+established tight invocation bound, a reviewer attestation no report can supply,
+and no order over independent inputs without an explicitly reviewed domain. The
+M38.1 paths, the M38.2 values and the M38.3 settlement are unstarted and await
+owner review, the wider public rollout stays deferred, and no owner acceptance,
+integration or release claim attaches.
 
 #### M38.1 — Composable paths and cases
 

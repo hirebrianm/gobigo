@@ -520,14 +520,13 @@ specialized math proofs and the existing protections stay where their terminatio
 and case premises differ.
 
 Methods, the mathematical rules, the wider eligibility and the `composeScanSum`
-special handling stay preserved until equivalence is shown. Typed value
-identities, write and alias invalidation and structured comparison stay future
-work the landed route does not implement: typed value identities are meant to
-retain independent terms and invalidate stale ones, so each completed scan keeps
-its own term and a write or an alias withdraws the facts that rested on the old
-value, and structured comparison is meant to distinguish correspondence from
-verdicts, so shared evidence is matched on the declaration, the input quantity,
-the assumption and the execution case and not on display text or a budget verdict.
+special handling stay preserved until equivalence is shown. Typed value identities
+and write and alias invalidation stay future work the landed route does not
+implement: they are meant to retain independent terms and invalidate stale ones,
+so each completed scan keeps its own term and a write or an alias withdraws the
+facts that rested on the old value. The [M38 trial](concept.md#m38--complexity-change-detection) compares
+established invocation times internally. Typed value identity and the
+composition of case evidence remain open.
 The eligibility and guard checks the scalar leaf, the wrapper chain and the scan
 proofs repeat, and
 the `composeScanSum` special handling that sums a scan's addends, remain
@@ -806,6 +805,14 @@ checks the schema, validates each bound through the same typed budget rules and 
 the aggregate counts. The [comparison](../internal/checkreport/compare.go) indexes
 each side by file and receiver-qualified name and sorts only changed or ambiguous
 entries. It never opens a path taken from the report.
+
+[`CompareGrowth`](../internal/checkreport/growth.go) is an internal trial used by
+tests. It reuses the declaration index and the decoder's `analysis.Bound`. The
+decoder checks expressions and verdicts for consistency. Only typed growth and
+corresponding dimensions determine the order once the source checks and
+[review premises](concept.md#m38--complexity-change-detection) hold. Invalid reports return
+errors. Insufficient evidence yields a reason for abstaining. No CLI command
+uses the trial.
 
 An excluded declaration is reported separately. A statement exclusion limits evaluation
 to the remaining direct statements and marks coverage as partial. Neither exclusion
