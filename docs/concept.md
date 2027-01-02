@@ -239,7 +239,7 @@ hashing assumptions the expected time requires. It leaves the implementation unc
 
 ## 7. Milestones
 
-**Completed through M38.2, with the owner review of M38.1 and M38.2 complete.**
+**Completed through M39, with the owner review of M38.1 and M38.2 complete.**
 M30 repeated the
 usability review on the pinned projects
 and an independent sample. [M31](#m31--correctness-and-regression-review) audited
@@ -313,6 +313,15 @@ of a parameter withdraws the facts that rested on its old length. It was
 independently accepted at `5c2b5cb`, recorded at `99135d5`; the owner has
 approved it and the milestone carries no integration or readiness or release
 claim.
+[M39](#m39--explanations-and-optimization-guidance) explained the equal-pair
+frequency map's Θ(1 + d) additional space and the missing time evidence of a
+checker-bound unsupported built-in, added no new proof or policy, and closed its
+engineering review at `5984938`. The reassessment below covers the implementation
+at `5984938`. The owner review is pending and the milestone carries no
+acceptance, integration, readiness or release claim.
+[M39.1](#m391--reusing-the-verified-guarded-copy) follows the M39 reassessment
+and plans to reuse the verified guarded copy shape for `bytes.Clone`; it has not
+started.
 The
 [2027-01-01 reconciliation](#post-m36-reconciliation-of-2027-01-01) records what
 the pinned population holds after M36 and proposes a revised order for the work
@@ -339,8 +348,8 @@ readiness decision for M36 is recorded positive in its record, M36 is complete
 with its mandatory reassessment recorded there, M37's engineering review is closed
 at `e18897a`, M38's at `3ec6927` with the owner approval recorded at `8a5d3d9`
 and M38.1's at `f096cb2` and M38.2's at `5c2b5cb`, both approved by the owner,
-M38.3 stays deferred under its dependency assessment, M39 stays pending under
-the revised order the reconciliation proposes and M40 is
+M38.3 stays deferred under its dependency assessment, M39 is complete with the
+reassessment below and M39.1 stays unstarted, and M40 is
 separately authorized only in future.
 Approving the direction starts no work automatically and authorizes no candidate
 or release.
@@ -397,7 +406,8 @@ or release.
 | M38.1 | [Composable paths and cases](#m381--composable-paths-and-cases), stating attainable front-hit and exhaustion families for the `jsonparser` `tokenEnd` and `nextTokenConfig` paths through typed guards over all 256 byte outcomes, giving a tight Θ(1) best and Θ(1 + n) worst in bytes for each named scan with no new storage or counts. Engineering review closed at `f096cb2`; owner approved. | [M38.1](#m381--composable-paths-and-cases) |
 | M38.2 | [Value identity and multidimensional costs](#m382--value-identity-and-multidimensional-costs), carrying the identity of each input size through the shared straight-line combination, so four forms of two independent completed scans state Θ(1 + n + m) over unchanged plain `[]int` parameters, each scan charged once and no more, while a store, a swap or an address of a parameter withdraws the facts that rested on its old length and element contents need not be preserved. Independently accepted at `5c2b5cb`; owner approved. | [M38.2](#m382--value-identity-and-multidimensional-costs) |
 | M38.3 | [Narrow package evidence and `len` settlement](#m383--narrow-package-evidence-and-len-settlement), the former M37 scope, taken only where a proof needs it and it may be pulled forward. Deferred by its dependency assessment, with every task unchecked. | — |
-| M39 | [Explanations and optimization guidance](#m39--explanations-and-optimization-guidance) with defensible alternatives, delivered with each increment. | — |
+| M39 | [Explanations and optimization guidance](#m39--explanations-and-optimization-guidance) with defensible alternatives, delivered with each increment: the equal-pair frequency map states its additional space and a checker-bound unsupported built-in is explained as missing time evidence, with no new proof or policy. Engineering review closed at `5984938`; owner review pending. | [M39](#m39--explanations-and-optimization-guidance) |
+| M39.1 | [Reusing the verified guarded copy](#m391--reusing-the-verified-guarded-copy), planning to reuse the guarded copy shape, assumptions and consumers already verified for `bytes.Clone` for one new conditional bound, with no new recognizer and no other declaration change. Not started. | — |
 | M40 | [Independent validation and release readiness](#m40--independent-validation-and-release-readiness) on fresh unseen inputs, and it needs separate owner authorization. | — |
 
 The [analysis topics](analysis.md#the-supported-rules) group the supported patterns,
@@ -520,13 +530,16 @@ population, not readings of it. They are separate from the proposed reference
 points and the Go test coverage in the [release decision](#release-decision),
 and meeting or missing any figure here changes no verdict.
 
-M38.2 has been executed and its tasks below are checked, as are M38.1's. The planned
-sections after M38.2 follow the priority the [2027-01-01 reconciliation](#post-m36-reconciliation-of-2027-01-01)
-proposes. M38.3 remains conditional on a demonstrated dependency and has not
+M38.2 has been executed and its tasks below are checked, as are M38.1's and
+M39's. The planned sections after M39 follow the order the
+[M39 reassessment](#m39--explanations-and-optimization-guidance) proposes, which
+carries forward the [2027-01-01 reconciliation](#post-m36-reconciliation-of-2027-01-01)
+priority. M38.3 remains conditional on a demonstrated dependency and has not
 started, and none of the M38.1 or M38.2 proofs, nor the M39 guidance obligation,
-needs it. Every future task below stays unchecked. Each increment delivers a useful
-explanation beside its evidence, so the M39 obligations are worked throughout
-rather than saved for the end and a reassessment checkpoint stands before M40.
+needs it. M39.1 is unstarted. Every future task below stays unchecked. Each
+increment delivers a useful explanation beside its evidence, so the M39
+obligations were worked throughout rather than saved for the end, and the
+reassessment checkpoint before M40 stands below.
 M40 stays last and needs separate owner authorization.
 
 Acceptance for each future increment extends the
@@ -1753,7 +1766,7 @@ ordinary nested slice ranges need no `len`.
 Delivered with each increment rather than saved for the end, and its obligations
 are unchanged.
 
-- [ ] Explain the dominant cost or the unresolved dependency, then offer one
+- [x] Explain the dominant cost or the unresolved dependency, then offer one
   defensible alternative only when a concrete case justifies it. In the
   [equal-pair example](analysis.md#equal-pair-scan) the nested scan makes
   exactly n·(n - 1)/2 pair comparisons for n elements, zero when n is 0 or 1,
@@ -1763,14 +1776,121 @@ are unchanged.
   expectation and not a guarantee. It needs Θ(1 + d) additional space for d
   distinct values, assuming the built-in `make` and successful allocation. State
   the conditions, limitations and behavioral trade-offs with the suggestion.
-- [ ] Preserve order, mutation, ownership, aliases, effects, input
+- [x] Preserve order, mutation, ownership, aliases, effects, input
   characteristics and Go semantics, reuse that example, withhold unsupported
   advice and rewrite no source automatically.
-- [ ] Before M40, run the reassessment checkpoint. Review the architecture and
+- [x] Before M40, run the reassessment checkpoint. Review the architecture and
   reuse, the duplication retired and remaining, the real-world reach by project,
   the practical relevance, the code, test and maintenance burden, and the
   analyzer's own runtime, peak memory and output. Stop and refer to the owner if
   the benefit is narrow or the cost disproportionate.
+
+**Engineering completion.** The review closed at `5984938`. The reassessment
+below covers the implementation at `5984938`. The owner review is pending, and
+the milestone carries no owner acceptance, integration, readiness or release
+claim.
+
+At `82523c0` the `explain` and educational renders of the equal-pair example state
+a fresh frequency map's logical Θ(1 + d) auxiliary space for `d` distinct values,
+chosen to avoid size and name collisions, over a stable input count only, with
+the final `int` the same even on overflow and no timing guarantee. The original
+exact comparisons, expected cost and conditions stay in the checklist above. At
+`5984938` a checker-bound unsupported built-in is explained as missing time
+evidence rather than implying an unread callee body. Neither revision adds a new
+proof or policy.
+
+The independent sensitivity checks failed correctly at `99135d5`. The shadow,
+inequality and name-collision controls, repeated refresh and strip over both LF
+and CRLF, and cross-version JSON in both public modes passed, and the developer
+`make qa` passed.
+
+**Pinned comparison.** The [M38.2](#m382--value-identity-and-multidimensional-costs)
+protocol at `5984938` against the approved `99135d5` and the audited M10 at
+`e004d9b`, on the same Go 1.27.4 Darwin arm64 pin with the corpus pinned at
+`28de361`, the M32 fingerprints and the external M10 equivalence assumed, and
+repeats were deterministic. Against `99135d5` no bound, verdict, case, storage
+row or statement classification moved. Only the reason field moved, in 84, 30 and
+139 declaration findings by group, 253 in total, and the `explain` wording
+changed with it, while diagnostics and exit statuses stayed stable. The stock is
+254 established, 134 conditional and 3,127 unknown of 3,515, including six
+case-only results inside unknown at 0, 4 and 2 by group; 4,885 of 25,734
+statements are bounded; and 49 storage rows sit on 23 declarations. The gains
+over the audited M10 are larger: 27 established, 21 conditional and 5 case-only
+results, 661 established and 625 conditional statements and 19 storage rows,
+with no withdrawals. Group 3 compared `99135d5` with `5984938`, taking one
+warmup and then the median of three timed fresh processes: 60 ms for `check` and
+90 ms for `explain` at both tips, median maximum RSS from 40.47 and 34.86 to
+38.61 and 35.44 MiB, and stdout from 732,512 and 3,696,745 to 728,394 and
+3,668,679 bytes. No trend is claimed.
+
+Over the 40 pairs frozen at `7b30583`, with the scoring unchanged from M38.2, the
+repeat CLI streams changed only explain stdout, on pair 20 after and 34 before,
+across versions. Internally there were 2 of 8 increases, 2 of 8 reductions, 4 of
+10 equivalent and
+32 abstentions, including all four incomparable pairs, with no false direction.
+Predicted losses and gains were each 4 of 5 realized. Both public modes exit 0, 2
+and 3 on 10, 6 and 24 pairs and state no explicit direction.
+
+**Reassessment.** Established, conditional and unknown counts by project are:
+GoBigO 67/92/1535, bytes 11/2/104, encoding/json 3/1/52, math/bits 39/0/10,
+slices 0/0/47, sort 8/0/29, strconv 1/0/51, strings 7/1/110, TOML 21/7/184,
+jsonparser 8/0/129, uuid 5/2/64, cobra 15/3/220 and pflag 69/26/592. Only two
+established growing single bounds exist in total, and both are internal to
+GoBigO, `foldHash` and `hashLine`. None of the 1,821 external declarations has
+an established growing single bound. The only external conditional growing
+declaration is TOML's `Key.add`. Net Go lines for production and tests grew by 29
+and 99 in M39, and by 5,542 and 11,773 since M32 at `531d666`. That growth is
+what produced the eight established and two conditional single bounds net since
+M32, and not eight growing bounds. 46 ordered lifts remain, with the M38.1 shared
+guard checks and the M38.2 shared dimension identity, and no path was retired in
+M39. A screen of unknown single reasons containing the substring "call to " or
+"call through " returns 475, 180 and 751, and no projection of recoverable calls
+is made. Reuse is preferred over new whole-declaration recognizers because the
+46 ordered rules already carry most of the reach, whole gains cost many lines,
+and one shared admission path avoids parallel ones. Further work stops before
+disproportionate expansion. M40 is held.
+
+Against the three jobs, Understand carries limited transfer through narrow shape
+gates. Improve offers useful but tightly gated advice. Protect finds pair 38 with
+two established case pairs that the single-time comparator cannot reach, while
+pair 08 lacks indexed string count evidence and comparator string support; the
+two must not be conflated.
+
+**Rolling opportunities, in order.** First reuse the verified guarded copy, which
+[M39.1](#m391--reusing-the-verified-guarded-copy) plans. Then compose fixed-cost
+exits with existing traversals, as `bytes.trimLeftByte` would. Then reuse
+fixed-string equality in range cases, as `jsonparser.wildcardIndex` would. Then
+take full string counters, followed by an independently reviewed byte-domain
+comparison. Case consumers follow a typed correspondence, and broader callable
+reuse is conditional on safe dispatch and demonstrated reach. None changes the
+public contract. These are candidates, not commitments.
+
+#### M39.1 — Reusing the verified guarded copy
+
+This plan is generic for the verified guarded byte-copy shape, with `bytes.Clone`
+the pinned target. It follows the M39 reassessment, and is still unstarted, with
+every task unchecked.
+
+- [ ] Reuse the verified guarded copy shape, `appendCloneAssumptions` and the
+  existing time and space consumers for `bytes.Clone`, with no new recognizer.
+- [ ] Positive controls: both destination spellings and the reversed comparison,
+  the unchanged direct and `string` neighbors, and the old unknown hazard kept as
+  a near miss.
+- [ ] Negative controls that must refuse: `!=`, shadowing, extra effects and a
+  non-fresh destination.
+- [ ] Require every consumer to agree, take the measurements, run `make qa` and
+  obtain independent review. Stop on leakage, unexplained withdrawals, a contract
+  change or disproportionate complexity.
+
+`appendCloneFamily` already verifies the nil guard and copy for storage, but
+`composeAppendClone` excludes the guarded form. Reuse keeps the checks together
+and changes no interface. Expect one new conditional whole bound in Groups 1 to 3,
+`bytes.Clone`, with conditional time also on the closing return and append call
+per execution. For n input bytes the invocation costs Θ(1 + n). A nil input skips
+the copy at n = 0. A non-nil empty input reaches it and still pays setup. Require
+the predeclared `append`, `byte` and `nil` and the existing byte-copy model with
+successful, representable append when reached. Expect no change in storage,
+verdicts, frozen classifications or other declaration bounds.
 
 #### M40 — Independent validation and release readiness
 
