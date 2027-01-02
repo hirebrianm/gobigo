@@ -51,10 +51,13 @@ go run ./cmd/gobigo explain examples/pairs.go
 go run ./cmd/gobigo annotate --dry-run --detail=summary examples/pairs.go
 ```
 
-`CountEqualPairs` compares each element with every element to its right.
-For four elements, that gives six comparisons and ten inner guard checks.
-The number of increments ranges from zero for distinct values to six for
-identical values.
+`CountEqualPairs` compares each element with every element to its right, for
+exactly `n·(n - 1)/2` pair comparisons. For four elements, that gives six
+pair comparisons and ten inner guard checks. For `n` of 0 or 1 there are no
+pairs, so the number of pair comparisons is zero. The function still pays its
+setup and its guard tests, so the total work is not zero either. The guarded
+increment ranges from zero for all-distinct input to `n·(n - 1)/2` for
+all-equal input, so the four-element example spans zero to six increments.
 
 | Operation | Per outer iteration `i` | Over the entire traversal |
 | --- | --- | --- |
@@ -87,13 +90,17 @@ for the counts and derivation at each detail level.
 
 `CountEqualPairsMap` counts earlier occurrences of each value. The three
 copies of `7` in `[7, 2, 7, 7]` contribute zero, one and two new pairs.
-Both functions return zero for empty inputs and both counters can overflow.
+Both functions return zero for empty or single-element inputs, and both
+counters can overflow.
 
-The first function uses constant working storage. The second stores one entry
-per distinct value, using `Θ(1 + d)` additional space for `d` distinct values
-if `make` is the built-in and allocation succeeds. Expected `O(1 + n)` time
-assumes uniform hashing and expected amortized constant-time map operations.
-GoBigO explains this trade-off on the first function and reports
+The first function uses constant working storage but compares every pair:
+exactly `n·(n - 1)/2` pair comparisons, even when every value is distinct. The
+second trades that storage for a single pass: it stores one entry per distinct
+value, using `Θ(1 + d)` additional space for `d` distinct values. The extra
+storage is conditional on `make` being the built-in and allocation succeeding;
+expected `O(1 + n)` time assumes uniform hashing and expected amortized
+constant-time map operations. GoBigO explains this trade-off on the first
+function and reports
 [conditional storage](analysis/storage.md#conditional-storage-for-the-frequency-map)
 with unknown time on the second.
 

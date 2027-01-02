@@ -22,8 +22,8 @@ func TestOptimizationAdviceStatesTheGuidance(t *testing.T) {
 	}
 	for text, required := range map[string][]string{
 		advice.Improvement:   {"frequency map", "expected O(1 + n)", "uniform hashing", "amortized", "prior frequency", "before incrementing", "every matching pair once"},
-		advice.Tradeoff:      {"constant storage", "one entry per distinct value", "overflow", "no worst-case", "guaranteed speedup"},
-		advice.Prerequisites: {"only for the count", "built-in len and make", "successful allocation", "fresh table", "unchanged", "return zero"},
+		advice.Tradeoff:      {"constant storage", "one entry per distinct value", "Θ(1 + d) auxiliary storage", "number of distinct input values", "Each stored frequency fits", "The same int result is returned even if the pair total overflows", "no worst-case", "guaranteed speedup"},
+		advice.Prerequisites: {"only for the count", "built-in len and make", "successful allocation", "fresh table", "reads the same stable input in order", "unchanged", "no mutation through an alias", "no side effect to preserve", "single-element", "return zero"},
 	} {
 		for _, want := range required {
 			if !strings.Contains(text, want) {
@@ -53,16 +53,35 @@ func TestOptimizationAdviceStatesTheGuidance(t *testing.T) {
 	}
 }
 
-// Use the declared size in both costs and avoid a new symbol for distinct keys.
+// triangularNamed is the reference declaration with the parameter and the size local
+// renamed. Only the size local's declaration and both guards are rewritten; a bare n
+// would also match the words around it.
+func triangularNamed(parameter, size string) string {
+	return strings.NewReplacer("values", parameter, "n :=", size+" :=", "< n;", "< "+size+";").
+		Replace(triangularFixture())
+}
+
+// The size local is d, so the guidance must not reuse d for the distinct count.
+var triangularSizeIsD = triangularNamed("values", "d")
+
+// The parameter is d and the size local is k, so both letters the guidance would
+// reach for are taken and it must fall back to a third.
+var triangularBothDK = triangularNamed("d", "k")
+
+// Use the declared size in the time bound and a distinct, uncollided symbol in the
+// auxiliary storage bound, so one letter never names two different quantities.
 func TestOptimizationAdviceFollowsTheSourceSymbol(t *testing.T) {
 	cases := []struct {
-		name   string
-		src    string
-		symbol string
+		name     string
+		src      string
+		symbol   string
+		distinct string
 	}{
-		{name: "the size local is renamed", src: triangularRenamed, symbol: "total"},
-		{name: "the parameter owns n", src: triangularOwnsN, symbol: "size"},
-		{name: "the names are not ascii", src: triangularUnicode, symbol: "长度"},
+		{name: "the size local is renamed", src: triangularRenamed, symbol: "total", distinct: "d"},
+		{name: "the parameter owns n", src: triangularOwnsN, symbol: "size", distinct: "d"},
+		{name: "the names are not ascii", src: triangularUnicode, symbol: "长度", distinct: "d"},
+		{name: "the size local is d", src: triangularSizeIsD, symbol: "d", distinct: "k"},
+		{name: "both d and k are taken", src: triangularBothDK, symbol: "k", distinct: "m"},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -79,6 +98,15 @@ func TestOptimizationAdviceFollowsTheSourceSymbol(t *testing.T) {
 			// The reference spelling must not leak into a declaration that does not use it.
 			if strings.Contains(advice.Improvement, "O(1 + n)") {
 				t.Errorf("the improvement keeps the reference symbol:\n%s", advice.Improvement)
+			}
+			if !strings.Contains(advice.Tradeoff, "Θ(1 + "+testCase.distinct+")") {
+				t.Errorf("the tradeoff does not state the distinct storage bound Θ(1 + %s):\n%s", testCase.distinct, advice.Tradeoff)
+			}
+			// When the size symbol differs from the distinct symbol, the storage bound
+			// must not restate the size symbol, which would name two quantities at once.
+			if testCase.symbol != testCase.distinct &&
+				strings.Contains(advice.Tradeoff, "Θ(1 + "+testCase.symbol+")") {
+				t.Errorf("the tradeoff collides with the size symbol %s:\n%s", testCase.symbol, advice.Tradeoff)
 			}
 		})
 	}
@@ -171,6 +199,12 @@ func Count(values []int) int {
 		{
 			name: "the comparison reads a length",
 			src:  triangularFixture(replace("values[j]", "values[n]")),
+		},
+		{
+			// One premise changed: the guard tests inequality, so this counts pairs that
+			// differ, and the equal-pair advice no longer describes the declaration.
+			name: "the comparison is inequality, not equality",
+			src:  triangularFixture(replace("values[i] == values[j]", "values[i] != values[j]")),
 		},
 		{name: "the accumulator is not returned", src: triangularFixture(replace("return count", "return n"))},
 		{name: "len is shadowed by the package", src: triangularFixture(

@@ -35,6 +35,8 @@ func TestExplainStatesTheAdvisoryGuidance(t *testing.T) {
 		"A one-pass frequency map takes expected O(1 + n)",
 		"Go promises no worst-case map bound",
 		"one entry per distinct value",
+		"Θ(1 + d) auxiliary storage",
+		"number of distinct input values",
 		"successful allocation of a fresh table",
 	} {
 		if !strings.Contains(entry, want) {
@@ -93,13 +95,15 @@ func TestEducationalAnnotationCarriesTheGuidance(t *testing.T) {
 			fields[label] = strings.TrimSpace(value)
 		}
 	}
-	for label, want := range map[string]string{
-		"Improvement":   "A one-pass frequency map takes expected O(1 + n)",
-		"Trade-off":     "one entry per distinct value",
-		"Prerequisites": "successful allocation of a fresh table",
+	for label, wants := range map[string][]string{
+		"Improvement":   {"A one-pass frequency map takes expected O(1 + n)"},
+		"Trade-off":     {"one entry per distinct value", "Θ(1 + d) auxiliary storage", "number of distinct input values"},
+		"Prerequisites": {"successful allocation of a fresh table", "reads the same stable input in order"},
 	} {
-		if !strings.Contains(fields[label], want) {
-			t.Errorf("the %s field lacks %q:\n%s", label, want, block)
+		for _, want := range wants {
+			if !strings.Contains(fields[label], want) {
+				t.Errorf("the %s field lacks %q:\n%s", label, want, block)
+			}
 		}
 	}
 }

@@ -58,17 +58,35 @@ func (g Optimization) Valid() bool {
 		strings.TrimSpace(g.Prerequisites) != ""
 }
 
+// guidanceThirdSymbol is the last-resort distinct symbol for the guidance, used only
+// when the source already spends both d and k on the parameter and the size local.
+const guidanceThirdSymbol = "m"
+
 // The caller has verified both the comparison count and the time bound.
 func optimizationGuidance(fact Triangular, declaration *ast.FuncDecl) Optimization {
 	return Optimization{
 		Size:          fact.Size,
 		Improvement:   optimizationImprovement(fact.Size.Symbol),
-		Tradeoff:      optimizationTradeoff(),
+		Tradeoff:      optimizationTradeoff(guidanceDistinctSymbol(fact.Size.Name, fact.Size.Symbol)),
 		Prerequisites: optimizationPrerequisites(),
 		Assumptions:   []string{triangularAssumption},
 		Evidence:      optimizationEvidence(),
 		decl:          declaration,
 	}
+}
+
+// guidanceDistinctSymbol names the distinct count the guidance states its auxiliary
+// storage in. It reuses the map proof's d-then-k convention, but the guidance also
+// sees the size local beside the parameter, so it avoids that name too and falls back
+// once more when the source already spends both d and k, so one letter never names two
+// different quantities at once.
+func guidanceDistinctSymbol(parameterName, sizeSymbol string) string {
+	for _, symbol := range []string{mapDimensionSymbol, mapFallbackSymbol, guidanceThirdSymbol} {
+		if symbol != parameterName && symbol != sizeSymbol {
+			return symbol
+		}
+	}
+	return guidanceThirdSymbol
 }
 
 func optimizationImprovement(symbol string) string {
@@ -77,14 +95,18 @@ func optimizationImprovement(symbol string) string {
 		"before incrementing it to count every matching pair once."
 }
 
-func optimizationTradeoff() string {
-	return "Instead of constant storage, the map needs one entry per distinct value. " +
-		"Either count can overflow. Go promises no worst-case map bound or guaranteed speedup."
+func optimizationTradeoff(symbol string) string {
+	return "Instead of the original's constant storage, the map holds one entry per distinct value: " +
+		"Θ(1 + " + symbol + ") auxiliary storage, where " + symbol + " = the number of distinct input values. " +
+		"Each stored frequency fits. The same int result is returned even if the pair total overflows. " +
+		"Go promises no worst-case map bound or guaranteed speedup."
 }
 
 func optimizationPrerequisites() string {
 	return "Use this only for the count, with built-in len and make, enough memory and " +
-		"successful allocation of a fresh table. The input stays unchanged. Nil and empty inputs return zero."
+		"successful allocation of a fresh table. It reads the same stable input in order and leaves it " +
+		"unchanged, with no mutation through an alias and no side effect to preserve. " +
+		"Nil, empty, and single-element inputs return zero."
 }
 
 // optimizationEvidence names the facts the equivalence claims rest on, one clause per fact.
