@@ -239,7 +239,7 @@ hashing assumptions the expected time requires. It leaves the implementation unc
 
 ## 7. Milestones
 
-**Completed through M38, with the owner review pending.** M30 repeated the
+**Completed through M38.1, with the owner review pending.** M30 repeated the
 usability review on the pinned projects
 and an independent sample. [M31](#m31--correctness-and-regression-review) audited
 proof correctness and regressions across the new rules and landed four fixes.
@@ -296,14 +296,19 @@ acceptance, integration, readiness or release claim.
 over the 40 frozen pairs through one internal comparator that reads the recovered
 typed bound and the paired source together with the reviewer's explicit premises,
 took no pair ID, label or rationale as a ranking input and changed no public
-contract, and closed its engineering review at
-`3ec6927`; the owner review is pending and the milestone carries no owner
-acceptance, integration, readiness or release claim. The
+contract, closed its engineering review at
+`3ec6927` and carries the owner approval recorded at `8a5d3d9`.
+[M38.1](#m381--composable-paths-and-cases) composed typed pure literal guards
+over all 256 byte outcomes for the two pinned `jsonparser` paths, stating a
+tight Θ(1) best and Θ(1 + n) worst in bytes for each named scan with no new
+storage and no new counts, and closed its engineering review at `f096cb2`; the
+owner review is pending and the milestone carries no owner acceptance,
+integration, readiness or release claim. The
 [2027-01-01 reconciliation](#post-m36-reconciliation-of-2027-01-01) records what
 the pinned population holds after M36 and proposes a revised order for the work
 that follows, which charges a call's actual evaluation and states completion and
 effects first in M37 and brings a limited internal change-detection trial in M38
-next. The M38.1 and later parts of that proposal await owner review and start no
+next. The M38.2 and the dependent M38.3 are now authorized and have started no
 work. The [release decision](#release-decision) is separate. No candidate,
 date or version is assigned and the proposed benchmarks remain open.
 
@@ -318,8 +323,9 @@ independent engineering review is closed at `e9e2610`, with its pinned
 comparisons recorded in its record and the owner review pending. M35.4's
 readiness decision for M36 is recorded positive in its record, M36 is complete
 with its mandatory reassessment recorded there, M37's engineering review is closed
-at `e18897a` and M38's at `3ec6927`, both with the owner review pending, M39
-stays pending under the revised order the reconciliation proposes and M40 is
+at `e18897a`, M38's at `3ec6927` with the owner approval recorded at `8a5d3d9`
+and M38.1's at `f096cb2` with its owner review pending, M39 stays pending under
+the revised order the reconciliation proposes and M40 is
 separately authorized only in future.
 Approving the direction starts no work automatically and authorizes no candidate
 or release.
@@ -372,8 +378,8 @@ or release.
 | M35.4 | [Architectural consolidation and validation](#m354--architectural-consolidation-and-validation): evaluated every foundation on unseen combinations, retired the superseded operand, family and materialization machinery, weighed the burden against a narrow whole-declaration gain and recorded a positive M36 readiness decision for the owner. Accepted independently under the separate owner authority that authorized this evaluation; owner review pending. | [M35.4](#m354--architectural-consolidation-and-validation) |
 | M36 | [Loops, searches and traversals](#m36--loops-searches-and-traversals): a new mixed indexed and range traversal pair composing the M35 foundations, stated as Θ(1 + n·(m + 1)) over the declaration and outer loop with Θ(1 + m) inner work per outer entry, checked against the existing independent sequential Θ(1 + n + m) and pure nested Θ(1 + n·(m + 1)) pass controls, with no new storage or counts, and the mandatory reassessment is complete. Engineering review closed at `1156162`; owner review pending. | [M36](#m36--loops-searches-and-traversals) |
 | M37 | [Callable costs, normal completion and effects](#m37--callable-costs-normal-completion-and-effects): charge a call's actual evaluation once through one ordinary typed mechanism and state completion and effects beside the cost, proving whole callers by reusing an existing established constant bound on a same-package free function at one direct hop. Engineering review closed at `e18897a`; owner review pending. | [M37](#m37--callable-costs-normal-completion-and-effects) |
-| M38 | [Complexity change detection](#m38--complexity-change-detection) as a limited internal trial over the 40 frozen pairs, scoring the tight growth of the same work through one internal comparator and changing no public contract. Engineering review closed at `3ec6927`; owner review pending. | [M38](#m38--complexity-change-detection) |
-| M38.1 | [Composable paths and cases](#m381--composable-paths-and-cases), stating attainable front-hit and exhaustion families for the `jsonparser` `tokenEnd` and `nextTokenConfig` paths. After the M38 trial. | — |
+| M38 | [Complexity change detection](#m38--complexity-change-detection) as a limited internal trial over the 40 frozen pairs, scoring the tight growth of the same work through one internal comparator and changing no public contract. Engineering review closed at `3ec6927`; owner approved at `8a5d3d9`. | [M38](#m38--complexity-change-detection) |
+| M38.1 | [Composable paths and cases](#m381--composable-paths-and-cases), stating attainable front-hit and exhaustion families for the `jsonparser` `tokenEnd` and `nextTokenConfig` paths through typed guards over all 256 byte outcomes, giving a tight Θ(1) best and Θ(1 + n) worst in bytes for each named scan with no new storage or counts. Engineering review closed at `f096cb2`; owner review pending. | [M38.1](#m381--composable-paths-and-cases) |
 | M38.2 | [Value identity and multidimensional costs](#m382--value-identity-and-multidimensional-costs), composing two independent scans without double charging and invalidating facts on writes and aliases. After M38.1. | — |
 | M38.3 | [Narrow package evidence and `len` settlement](#m383--narrow-package-evidence-and-len-settlement), the former M37 scope, taken only where a proof needs it and it may be pulled forward. | — |
 | M39 | [Explanations and optimization guidance](#m39--explanations-and-optimization-guidance) with defensible alternatives, delivered with each increment. | — |
@@ -499,11 +505,12 @@ population, not readings of it. They are separate from the proposed reference
 points and the Go test coverage in the [release decision](#release-decision),
 and meeting or missing any figure here changes no verdict.
 
-M38 has been executed and its tasks below are checked. The planned sections
-after M38 follow the priority the [2027-01-01 reconciliation](#post-m36-reconciliation-of-2027-01-01)
-proposes and await owner review, and none of them has started. Every future task
-below stays unchecked. The M38.1 paths come first, then the M38.2 values, then
-the M38.3 narrow settlement, which is taken only where a proof needs it and may
+M38.1 has been executed and its tasks below are checked. The planned sections
+after M38.1 follow the priority the [2027-01-01 reconciliation](#post-m36-reconciliation-of-2027-01-01)
+proposes. The M38.2 values and the dependent M38.3 are authorized and have
+started no work. Every future task below stays unchecked. The M38.2 values come
+first, then the M38.3 narrow
+settlement, which is taken only where a proof needs it and may
 be pulled forward. Each increment delivers a useful
 explanation beside its evidence, so the M39 obligations are worked throughout
 rather than saved for the end and a reassessment checkpoint stands before M40.
@@ -1530,23 +1537,74 @@ After the M38 trial. This extends the M36 traversal work to the two pinned
 `jsonparser` paths that stay unknown, composing the existing foundations instead
 of special-casing either function.
 
-- [ ] State attainable front-hit and exhaustion families for `tokenEnd`, which
+- [x] State attainable front-hit and exhaustion families for `tokenEnd`, which
   hits a space from the front, skips repeated letters and returns the built-in
   `len` on exhaustion, and for `nextTokenConfig`, which ignores its `Config`,
   hits a letter and exhausts over spaces to `-1`, giving a tight Θ(1) best and
   Θ(1 + n) worst in bytes over n for each named scan on reachable return or
   continue paths with witnesses at growing lengths, and leaving the single
   unknown even when both cases are proved.
-- [ ] Cover an empty input, a first element, a last element and no hit, plus
+- [x] Cover an empty input, a first element, a last element and no hit, plus
   contradictory guards, which state no cases, and mutation, panic and callbacks
   as near misses.
-- [ ] Keep every M36 control, including the sequential, nested and mixed
+- [x] Keep every M36 control, including the sequential, nested and mixed
   traversals, the empty, overflow and progress cases and the frozen corpus
   controls, and retire only through the equivalence-gated candidates the
   [architecture](architecture.md#callable-costs-completion-and-effects) names.
 
 Stop and reassess if a family needs a bespoke recognition of one delimiter set or
 one result value to hold.
+
+**Engineering record.** On 2027-01-01 the [byte range
+proof](../internal/analysis/byte_set_range.go) composed pure literal comparisons
+over all 256 byte values. Both the skip and hit sets must be nonempty. No
+delimiter or sentinel is special. The shared `guardBody` checks the plain guard,
+return and optional bare continue for indexed revalidation, first-match searches
+and this proof. It replaces duplicate checks and `isUnlabeledContinue`. The
+operator, operand and identity checks remain. No mathematical proof was removed.
+
+In `jsonparser` the scan in `tokenEnd` at parser.go:55 hits a front space and
+exhausts on repeated letters. Its closing `len(data)` leaves both cases
+conditional on the built-in `len` even in package mode. In `nextTokenConfig` at
+parser.go:241 the unused `Config` leaves both cases established. A front letter
+hits and repeated spaces exhaust to `-1`. For either scan a hit can come first or
+last at every positive length. Each step visits one byte and costs constant work.
+The range terminates on return or exhaustion. Empty input pays setup and the
+closing return. Thus the [cases](analysis/search.md#skipping-a-set-of-bytes) are
+tight Θ(1) best and Θ(1 + n) worst for n input bytes. Neither scan earns a single
+bound, a storage claim or an exact comparison count. A mixed guard over 0, 255
+and tab with fallback 7 exercises reuse. Contradictory and universal guards,
+unsupported short-circuit terms, mutation, traps and callbacks stay refused. The
+M36 and keyed controls stand. The proof explains the cost. It gives no reason to
+recommend a rewrite or change the budget verdict.
+
+**Pinned comparison.** The [M38](#m38--complexity-change-detection) method,
+driver and protocol, with M38 at `8a5d3d9` and the audited M10 at `e004d9b`
+against `f096cb2` on pin `28de361`, Go 1.27.4, Darwin arm64, matching the M32
+group 1 to 3 fingerprints; no historical M10 digest exists for the external
+inputs, so their correspondence stays the assumption the driver states. Repeated
+streams and statuses are deterministic. Only two group 3 case gains arrive by
+identity against M38, and groups 1 and 2 are unchanged. Case-only totals move to
+0, 4 and 2 from 0, 4 and 0 within the 3,127 unknown singles, with no withdrawal.
+Every other stock the M38 record names, growth by project included, is unchanged,
+with no single, statement or call gain. Gains outside cases match M38.
+Case-only gains against M10 total five, three in group 2 and two in group 3.
+There were no withdrawals. On group 3 under the one-warmup-plus-three-timed
+protocol the `check` and `explain` medians hold at 60 and 90 ms, median maximum
+RSS moves 39.28 to 38.34 and 35.09 to 35.09 MiB, and stdout moves 732,563 to
+732,512 and 3,693,405 to 3,696,745 bytes. No trend is claimed.
+
+**Frozen pairs and verification.** All 40 frozen pairs repeated with CLI streams
+and statuses identical to M38: 2 of 8 increases and 2 of 8 reductions internal,
+4 of 10 equivalent, 32 abstentions and no false claim. Pair 04 has conditional
+worst cases, logarithmic then linear. Pair 05 has an established constant best
+case before and an established linear single after. The internal trial scores
+neither direction and public `compare` reports no direction. The summary and
+educational refresh repeated twice and stripped byte exactly for LF and CRLF, and
+a cross-version JSON compare passed in both modes. The increment adds 384
+production Go lines, 429 added and 45 removed, and 427 Go test lines, weighed as
+that maintenance cost against the benefit above. Developer `make qa` passed.
+M38.2 and M38.3 remain unstarted.
 
 #### M38.2 — Value identity and multidimensional costs
 

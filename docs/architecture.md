@@ -525,8 +525,12 @@ and write and alias invalidation stay future work the landed route does not
 implement: they are meant to retain independent terms and invalidate stale ones,
 so each completed scan keeps its own term and a write or an alias withdraws the
 facts that rested on the old value. The [M38 trial](concept.md#m38--complexity-change-detection) compares
-established invocation times internally. Typed value identity and the
-composition of case evidence remain open.
+established invocation times internally. The [M38.1](concept.md#m381--composable-paths-and-cases)
+case composition now reaches the two pinned `jsonparser` paths, where typed pure
+literal guards over all 256 byte outcomes state a tight Θ(1) best and Θ(1 + n)
+worst in bytes for each named scan, and the single bound stays unknown when both
+cases are proved. Typed value identity and the composition of case evidence
+beyond those families remain open.
 The eligibility and guard checks the scalar leaf, the wrapper chain and the scan
 proofs repeat, and
 the `composeScanSum` special handling that sums a scan's addends, remain
