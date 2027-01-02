@@ -320,12 +320,10 @@ engineering review at `5984938`. The reassessment below covers the implementatio
 at `5984938`. The owner review is pending and the milestone carries no
 acceptance, integration, readiness or release claim.
 [M39.1](#m391--reusing-the-verified-guarded-copy) to
-[M39.9](#m399--checked-scalar-conversions-in-wrapper-bodies)
+[M39.11](#m3911--binding-comparison-units-to-parameter-types)
 are its sub-milestones, and the table below carries the current state of each.
-M39.9 closed its engineering review at `1b3d67e` and
-[M39.10](#m3910--constant-string-results-on-function-receivers)
-is predeclared after it. None of the sub-milestones carries owner acceptance,
-integration, readiness or release claim.
+None of the sub-milestones carries owner acceptance, integration, readiness or
+release claim.
 The
 [2027-01-01 reconciliation](#post-m36-reconciliation-of-2027-01-01) records what
 the pinned population holds after M36 and proposes a revised order for the work
@@ -420,7 +418,8 @@ or release.
 | M39.7 | [Composing fixed-width scalar work over proved scans](#m397--composing-fixed-width-scalar-work-over-proved-scans): extend `classifyUnary` and `classifyComparison` through the shared straight-line composition for eager fixed-width scalar work over proved scan results, with no new lift and no public change. Engineering review closed at `575de0f`; owner review pending. | [M39.7](#m397--composing-fixed-width-scalar-work-over-proved-scans) |
 | M39.8 | [Composing a fixed-width scalar conversion over proved scan work](#m398--composing-a-fixed-width-scalar-conversion-over-proved-scan-work): carry an input size through the existing conversion step by adding that step to the shared straight-line composition, with its own type-shadow key that the step alone can discharge, and with no broadened `len` settlement, no new whole lift, no new wrapper eligibility and no public change. Engineering review closed at `c2c39e5`; owner review pending. | [M39.8](#m398--composing-a-fixed-width-scalar-conversion-over-proved-scan-work) |
 | M39.9 | [Checked scalar conversions in wrapper bodies](#m399--checked-scalar-conversions-in-wrapper-bodies): admit checked fixed-width scalar conversions, conversion-only bodies included, through the existing scalar conversion validation and the wrapper summary, completion, actual and formal mapping, with no broadened settlement, no new whole lift and no public change. Engineering review closed at `1b3d67e`; owner review pending. | [M39.9](#m399--checked-scalar-conversions-in-wrapper-bodies) |
-| M39.10 | [Constant string results on function receivers](#m3910--constant-string-results-on-function-receivers): admit one value receiver whose named type's underlying type is a function for the constant string rule alone, reusing the local named receiver identity, `callbackSignatureOf` with semantic validity and the existing function-copy premise, and predict Θ(1) conditional on copying that receiver including a nil callback that is never invoked, with no other rule broadened, no new whole lift and no public change. Predeclared, not started, every task unchecked. | — |
+| M39.10 | [Constant string results on function receivers](#m3910--constant-string-results-on-function-receivers): admit one value receiver whose named type's underlying type is a function for the constant string rule alone, reusing the local named receiver identity, `callbackSignatureOf` with semantic validity and the existing function-copy premise, and predict Θ(1) conditional on copying that receiver including a nil callback that is never invoked, with no other rule broadened, no new whole lift and no public change. Engineering review closed at `b248708`; owner review pending. | [M39.10](#m3910--constant-string-results-on-function-receivers) |
+| M39.11 | [Binding comparison units to parameter types](#m3911--binding-comparison-units-to-parameter-types): enforce the comparison's unit per charged formal against the validated bounds, reusing the `complexityqa` dimension predicates at both positions, so a report whose bound unit contradicts its parameter type is refused with a cause, with no public contract, QA gate, scoring policy on valid inputs or analyzer change. Predeclared, not started, every task unchecked. | — |
 | M40 | [Independent validation and release readiness](#m40--independent-validation-and-release-readiness) on fresh unseen inputs, and it needs separate owner authorization. | — |
 
 The [analysis topics](analysis.md#the-supported-rules) group the supported patterns,
@@ -2438,7 +2437,9 @@ candidate and is predeclared below. No additional commitments.
 
 #### M39.10 — Constant string results on function receivers
 
-This is a predeclared plan, not started. Every task below stays unchecked.
+This was a predeclared focused milestone. It closed as an engineering increment
+at `b248708`. The owner review is pending, and the milestone carries no owner
+acceptance, integration, readiness or release claim.
 
 At `1b3d67e` a method whose receiver's named type has a function as its
 underlying type keeps an unknown declaration although its statement is proved.
@@ -2450,27 +2451,95 @@ struct. The pinned `pflag` `funcValue.Type` and `boolfuncValue.Type` hold the
 same value-receiver shape, and `composeStringConst` carries no premise for
 copying a function-valued receiver.
 
-The plan reuses the local named receiver identity and `callbackSignatureOf` with
-its semantic validity, together with the existing `functionCopyAssumption` for
-copying an already-created value independently of any capture. Only this consumer
-admits this one new conditional receiver: `fixedCostReceiver` is not broadened
-for the other rules and no new whole lift is added.
+The increment reuses the local named receiver identity and `callbackSignatureOf`
+with its semantic validity, together with the existing `functionCopyAssumption`
+for copying an already-created value independently of any capture. Only this
+consumer admits this one new conditional receiver: `fixedCostReceiver` is not
+broadened for the other rules and no new whole lift is added.
 
-- [ ] Admit a value receiver whose named type's underlying type is a function in
+- [x] Admit a value receiver whose named type's underlying type is a function in
   `composeStringConst` alone, reusing the local named receiver identity,
   `callbackSignatureOf` with semantic validity and the existing
   `functionCopyAssumption`, and leave every other receiver rule unchanged.
-- [ ] Predict Θ(1) conditional on copying that receiver for a string-literal
+- [x] Predict Θ(1) conditional on copying that receiver for a string-literal
   return, including a nil callback that is never invoked, and keep the statement,
   the storage and the call dispatch unchanged.
-- [ ] Preserve the established pointer neighbor, and refuse a recursive or dynamic
+- [x] Preserve the established pointer neighbor, and refuse a recursive or dynamic
   call, a variadic, generic or broken signature and an invalid dependency.
 - [ ] Predict exactly two new Group 3 conditional singles, the two pinned `pflag`
   `Type` methods, and no other pinned or frozen shift; verify any unexpected
   movement.
-- [ ] Require focused controls, the guide, regression sensitivity, the developer
+- [x] Require focused controls, the guide, regression sensitivity, the developer
   `make qa` and independent review and measurements, with a modest shared change.
-- [ ] Stop on leakage, an unexplained loss, excessive cost or a contract change.
+- [x] Stop on leakage, an unexplained loss, excessive cost or a contract change.
+
+The two predicted methods gained conditional Θ(1) at the declaration.
+`composeStringConst` uses the factored `localNamedReceiver`,
+`callbackSignatureOf` and `functionCopyAssumption`. The receiver can be nil
+because the method never invokes it. The statement, storage and call dispatch
+stay unchanged, and the pointer neighbor stays established. Recursive and
+dynamic calls and variadic, generic or broken signatures remain outside this
+proof. The shared outer `declarationValidity` rejects invalid dependencies,
+including the duplicate alias in either physical file order. Repeating that
+check locally obscured the dependency reason, so the duplicate check was
+removed. No baseline proof was retired.
+
+The forecast of exactly two new Group 3 conditional singles was missed: four
+arrived. Alongside the two predicted `pflag` `Type` methods, `funcValue.String`
+and `boolfuncValue.String`, both returning an empty string on a
+`func(string) error` value receiver at line 10 of `func.go` and `bool_func.go`,
+gained the same conditional Θ(1) under the function-copy premise. The initial
+screen missed those two; the movement verification caught them. There was no
+other pinned or frozen movement or withdrawal, so the exact count prediction
+stays unchecked while the movement verification completed.
+
+Three regression suites failed against the previous production implementation and
+pass now. Both physical file orders of the duplicate alias, annotation refresh
+and byte-exact removal under LF and CRLF, and the developer `make qa` passed.
+
+**Pinned comparison.** The comparison follows the M39 protocol and pin, at
+`6d39b21` before and `b248708` after, Groups 1 to 3. Of 3515 declarations, 254
+are established, 139 conditional and 3122 unknown, ten case-only results within
+the unknown; 4887 of 25734 statements are bounded and 51 storage rows stand on 24
+declarations. Against the audited M10 baseline the gains are +27 established,
++26 conditional and +9 case-only, +662 and +626 established and conditional
+statements and +21 storage, with no losses. All 40 frozen classifications and the
+repeated CLI streams and exits are unchanged from M39.9. Group 3 timing at
+`575de0f` before and `b248708` after shows the median check and explain at 60/90
+ms unchanged, the median maximum RSS from 40.02/35.61 to 38.25/39.89 MiB and
+stdout from 728304/3673448 to 730744/3675928 bytes, with no trend. Net Go lines
+grew by 43 for production and 136 for tests.
+
+Binding the comparison's units to parameter types is the next candidate and is
+predeclared below. No additional commitments.
+
+#### M39.11 — Binding comparison units to parameter types
+
+This is a predeclared plan, not started. Every task below stays unchecked.
+
+In an independent disposable overlay at `b248708`, the internal `CompareGrowth`
+accepted seven inconsistent reviewer-supplied report/source pairings as increases
+against constant controls: an int count over `[]int`, a slice length over an
+`int` and a logarithmic integer size over `[]int`, each with `EqualLengths`
+false and true, and a nested length over a second `int` formal with
+`EqualLengths` true. Each report is individually valid and the signatures match
+within each pair. These are synthetic mismatches, not claims about production
+analyzer outputs. `bindInputs` verifies string bytes and positions but misses
+the slice versus integer mismatch.
+
+The fix reuses the `complexityqa` dimension predicates on the validated bounds to
+enforce the unit per charged formal at both positions.
+
+- [ ] Reuse the `complexityqa` dimension predicates on the validated bounds to
+  enforce the comparison's unit per charged formal at both positions, refusing
+  all seven inconsistent pairings with a cause.
+- [ ] Retain the proper int count and logarithmic and slice/string scores, the
+  ordered roles and the existing refusals, with no change to the public
+  contract, the QA gates, the scoring policy on valid inputs or the analyzer.
+- [ ] Expect zero pinned or frozen changes and verify any unexpected movement.
+- [ ] Require a compact shared fix, controls in both directions, regression
+  sensitivity, the guide, the developer `make qa` and independent review, and
+  stop on leakage, an incompatible change or an unexplained withdrawal.
 
 No further commitments.
 
