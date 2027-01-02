@@ -126,10 +126,16 @@ type traversal struct {
 	// read only over the state this loop's own body was checked with, so a call nowhere
 	// near a proved body earns no clause.
 	guardedCall bool
-	// Only the direct body may use scalar conversions in this allowlist, and only
-	// the direct body carries the constant-operand permission for a quotient, a
-	// remainder or a shift that binaryCompletes reads.
+	// Only the direct body may use scalar conversions in this allowlist, and the
+	// direct body carries the constant-operand permission for a quotient, a
+	// remainder or a shift that binaryCompletes reads; a traversal lift's closing
+	// return carries the same constant reading through constantReturnOperands.
 	inRangeBody bool
+	// Set by returnedOperandsComplete on a local copy of a state holding a real
+	// loop, so a traversal lift's closing return alone reads quotients, remainders
+	// and shifts under the body's constant-operand decision: no key, call,
+	// conversion or index, and no other statement, consumer or state.
+	constantReturnOperands bool
 }
 
 // rangeFacts establishes what one range loop can state: the exact number of times
@@ -848,18 +854,19 @@ func isNumericLiteral(literal *ast.BasicLit) bool {
 // binaryCompletes reports whether a binary expression is fixed-width scalar arithmetic
 // or comparison over storage the rules recognize.
 //
-// A quotient, a remainder and a shift complete only inside the direct range body
-// (state.inRangeBody) and only on the constant-operand premise operandIsScalar
-// states; the recursive operand checks, the width class and every other gate below
-// still run, so the permission reaches the constant reading alone and never a trap
-// inside an operand.
+// A quotient, a remainder and a shift complete only where the rules carry the
+// constant-operand permission — inside the direct range body (state.inRangeBody) or
+// in the operands of a traversal lift's closing return (state.constantReturnOperands)
+// — and only on the constant-operand premise operandIsScalar states; the recursive
+// operand checks, the width class and every other gate below still run, so the
+// permission reaches the constant reading alone and never a trap inside an operand.
 func (a *analyzer) binaryCompletes(binary *ast.BinaryExpr, state *traversal) bool {
 	if !isComparison(binary.Op) && !isArithmetic(binary.Op) {
 		return false
 	}
 	switch binary.Op {
 	case token.QUO, token.REM, token.SHL, token.SHR:
-		if !state.inRangeBody || a.haltedBy(binary) {
+		if (!state.inRangeBody && !state.constantReturnOperands) || a.haltedBy(binary) {
 			return false
 		}
 	}

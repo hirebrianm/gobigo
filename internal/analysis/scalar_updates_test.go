@@ -455,13 +455,10 @@ func Healthy(xs []int) int {
 	}
 }
 
-// TestConstantOperandReturnAfterTheLoop pins the surrounding return's unchanged
-// permission: the closing return sits outside the body, so the body's
-// constant-operand permission never reaches it and the lift keeps refusing every
-// quotient, remainder and shift there, whatever the divisor. The declaration stays
-// unknown, and the loop keeps the proof it earned on its own.
-func TestConstantOperandReturnAfterTheLoop(t *testing.T) {
-	const src = `package demo
+// halvedPositive is the M39.14 control source, shared by the file and directory
+// modes: a body dividing by a checked constant and a closing return halving the
+// sum.
+const halvedPositive = `package demo
 
 func Halved(values []int) int {
 	total := 0
@@ -471,22 +468,244 @@ func Halved(values []int) int {
 	return total / 2
 }
 `
-	report, _ := analyzeSource(t, src)
-	declaration := declarationOf(t, report, "Halved")
-	if declaration.Supported() {
-		t.Errorf("the declaration lifted a bound past a quotient in the return: %s (%s)",
-			describeBound(declaration), declaration.Reason)
+
+// TestConstantOperandReturnAfterTheLoop pins the closing return's constant-operand
+// reading: the lift checks its terminal return under the body's own decision, so
+// the shared control proves while the one-premise hazard, a runtime divisor, still
+// refuses. Each declaration keeps the loop's own established proof and states no
+// assumptions and no storage claim.
+func TestConstantOperandReturnAfterTheLoop(t *testing.T) {
+	const runtimeDivisor = `package demo
+
+func Halved(values []int, scale int) int {
+	total := 0
+	for _, v := range values {
+		total += v / 2
 	}
-	if len(declaration.Time.Assumptions) != 0 {
-		t.Errorf("the unknown declaration lists assumptions: %v", declaration.Time.Assumptions)
+	return total / scale
+}
+`
+	for _, tt := range []struct {
+		name, src string
+		proved    bool
+	}{
+		{"a constant divisor in the return proves", halvedPositive, true},
+		{"a runtime divisor still refuses", runtimeDivisor, false},
+	} {
+		for _, report := range []analysis.Report{
+			analyzeUpdate(t, tt.src, false), directoryReportFor(t, tt.src),
+		} {
+			declaration := declarationOf(t, report, "Halved")
+			if tt.proved {
+				if got := describeBound(declaration); got != "Θ(1 + n)/established" {
+					t.Errorf("%s: bound = %s, want Θ(1 + n)/established (reason: %s)",
+						tt.name, got, declaration.Reason)
+				}
+			} else if declaration.Supported() {
+				t.Errorf("%s: the declaration lifted a bound past a runtime divisor in the return: %s (%s)",
+					tt.name, describeBound(declaration), declaration.Reason)
+			}
+			if declaration.Space != nil {
+				t.Errorf("%s: the declaration states a storage claim:\n%s", tt.name, dumpResults(report))
+			}
+			if len(declaration.Time.Assumptions) != 0 {
+				t.Errorf("%s: the declaration lists assumptions: %v", tt.name, declaration.Time.Assumptions)
+			}
+			loop := findLoop(t, report, tt.src, "for _, v := range values {")
+			if loop.Time.Growth != analysis.GrowthLinear {
+				t.Errorf("%s: the loop reports growth %d, want the linear class it proved for itself", tt.name, loop.Time.Growth)
+			}
+			if loop.Trips == nil || loop.Trips.Certainty != analysis.CertaintyEstablished {
+				t.Errorf("%s: the loop lost the exact body count it established", tt.name)
+			}
+		}
 	}
-	loop := findLoop(t, report, src, "for _, v := range values {")
-	if loop.Time.Growth != analysis.GrowthLinear {
-		t.Errorf("the loop reports growth %d, want the linear class it proved for itself", loop.Time.Growth)
+}
+
+// TestConstantOperandTraversalReturns covers the predeclared positive forecasts of
+// constant operands in traversal returns — a quotient, a shift and a zero shift over
+// the summed total, a forwarding caller of the quotient declaration and two
+// sequential ranges returned reduced — in both the file analysis and the directory
+// load of the same bytes. Each declaration states its established bound and its
+// ordered dimension definitions, and none states a storage claim.
+func TestConstantOperandTraversalReturns(t *testing.T) {
+	const (
+		single = "for _, v := range values"
+		sum    = "total += v"
+	)
+	tests := []struct {
+		name, src, declaration, want string
+		defines                      []string
+	}{
+		{
+			name:        "a quotient over the summed total",
+			src:         rangeFunctionSource("values []int", "", single, sum, "total / 2", ""),
+			declaration: "Total", want: "Θ(1 + n)/established",
+			defines: []string{"n = len(values)"},
+		},
+		{
+			// Go places file-level declarations in any order, so the checked
+			// constant rides in the fixture's tail.
+			name:        "a shift by a named constant",
+			src:         rangeFunctionSource("values []int", "", single, sum, "total >> Step", "\nconst Step = 2\n"),
+			declaration: "Total", want: "Θ(1 + n)/established",
+			defines: []string{"n = len(values)"},
+		},
+		{
+			name:        "a zero shift count",
+			src:         rangeFunctionSource("values []int", "", single, sum, "total << 0", ""),
+			declaration: "Total", want: "Θ(1 + n)/established",
+			defines: []string{"n = len(values)"},
+		},
+		{
+			name: "a forwarding caller of the unchanged slice",
+			src: rangeFunctionSource("values []int", "", single, sum, "total / 2",
+				"\n// Forwarded hands the slice on unchanged.\nfunc Forwarded(values []int) int {\n\treturn Total(values)\n}\n"),
+			declaration: "Forwarded", want: "Θ(1 + n)/established",
+			defines: []string{"n = len(values)"},
+		},
+		{
+			name: "two sequential ranges returned reduced",
+			src: rangeFunctionSource("xs, ys []int", "", "for _, v := range xs",
+				sum+"\n\t}\n\tfor _, w := range ys {\n\t\ttotal += w", "total % 2", ""),
+			declaration: "Total", want: "Θ(1 + n + m)/established",
+			defines: []string{"n = len(xs)", "m = len(ys)"},
+		},
 	}
-	if loop.Trips == nil || loop.Trips.Certainty != analysis.CertaintyEstablished {
-		t.Error("the loop lost the exact body count it established")
+	for _, tt := range tests {
+		for _, mode := range []struct {
+			label  string
+			report analysis.Report
+		}{
+			{"the file analysis", analyzeUpdate(t, tt.src, false)},
+			{"the directory load", directoryReportFor(t, tt.src)},
+		} {
+			result := declarationOf(t, mode.report, tt.declaration)
+			if got := describeBound(result); got != tt.want {
+				t.Errorf("%s: %s: %s: bound = %s, want %s (reason: %s)",
+					tt.name, mode.label, tt.declaration, got, tt.want, result.Reason)
+			}
+			defined := []string{result.Time.Dimension.Definition}
+			if result.Time.InnerDimension.Definition != "" {
+				defined = append(defined, result.Time.InnerDimension.Definition)
+			}
+			if got, want := strings.Join(defined, ", "), strings.Join(tt.defines, ", "); got != want {
+				t.Errorf("%s: %s: dimensions = %s, want %s", mode.label, tt.declaration, got, want)
+			}
+			if result.Space != nil {
+				t.Errorf("%s: %s states a storage claim the return rule does not earn:\n%s",
+					mode.label, tt.declaration, dumpResults(mode.report))
+			}
+		}
 	}
+}
+
+// TestConstantOperandReturnRefusals holds one-premise refusals beside the proved
+// forms: each differs from a proved form by exactly the one premise the terminal
+// return does not carry. The permission reaches the closing return's constant
+// reading alone, and each refused declaration keeps the loop proof it earned on
+// its own.
+func TestConstantOperandReturnRefusals(t *testing.T) {
+	const (
+		single = "for _, v := range values"
+		sum    = "total += v"
+	)
+	tests := []struct {
+		name, src string
+		broken    bool
+		// healthy names a declaration beside the refused one that keeps the bound
+		// the reading earns.
+		healthy string
+	}{
+		{
+			name: "a division by the total itself",
+			src:  rangeFunctionSource("values []int", "", single, sum, "total / total", ""),
+		},
+		{
+			name: "an unsafe operand behind the admitted divisor",
+			src:  rangeFunctionSource("values []int", "", single, sum, "values[0] / 2", ""),
+		},
+		{
+			name: "a conversion in the return",
+			src:  rangeFunctionSource("values []int", "", single, sum, "Count(total / 2)", "\ntype Count = int\n"),
+		},
+		{
+			name: "a call of an admitted constant callee in the return",
+			src: rangeFunctionSource("values []int", "", single, sum, "Choose(total / 2)",
+				"\n"+constantCalleeChoose+"\n"),
+		},
+		{
+			name: "a runtime shift count",
+			src:  rangeFunctionSource("values []int, delta uint", "", single, sum, "total << delta", ""),
+		},
+		{
+			// The duplicate leaves go/types holding a usable value for Step, so the
+			// broken-constant divisor is what refuses the return's read. Go places
+			// file-level declarations in any order, so the constants and the healthy
+			// neighbor ride in the fixture's tail.
+			name: "a constant the checker rejected beside a healthy one",
+			src: rangeFunctionSource("values []int", "", single, sum, "total / Step",
+				"\nconst Step = 2\n\nconst Step = 3\n\nconst Good = 2\n\nfunc Healthy(values []int) int {\n"+
+					"\ttotal := 0\n\tfor _, v := range values {\n\t\ttotal += v\n\t}\n\treturn total / Good\n}\n"),
+			broken:  true,
+			healthy: "Healthy",
+		},
+		{
+			name: "the same quotient as an adjacent assignment",
+			src: `package demo
+
+func Total(values []int) int {
+	total := 0
+	for _, v := range values {
+		total += v
+	}
+	total = total / 2
+	return total
+}
+`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			report := analyzeUpdate(t, tt.src, tt.broken)
+			declaration := declarationOf(t, report, "Total")
+			if declaration.Supported() {
+				t.Errorf("the declaration lifted a bound past the refused return: %s (%s)",
+					describeBound(declaration), declaration.Reason)
+			}
+			if declaration.Space != nil {
+				t.Errorf("the refused declaration states a storage claim:\n%s", dumpResults(report))
+			}
+			if tt.healthy != "" {
+				if got := describeBound(declarationOf(t, report, tt.healthy)); got != "Θ(1 + n)/established" {
+					t.Errorf("the healthy declaration is %s, want Θ(1 + n)/established", got)
+				}
+			}
+			loop := findLoop(t, report, tt.src, "for _, v := range values {")
+			if loop.Trips == nil || loop.Trips.Certainty != analysis.CertaintyEstablished {
+				t.Error("the loop lost the exact body count it established")
+			}
+		})
+	}
+	// The scalar-space check keeps refusing the division there: the scalar
+	// declaration keeps its own constant-time proof and states no storage claim.
+	t.Run("a scalar return gains no space", func(t *testing.T) {
+		const src = `package demo
+
+func Halved(x int) int {
+	return x / 2
+}
+`
+		report := analyzeUpdate(t, src, false)
+		declaration := declarationOf(t, report, "Halved")
+		if got := describeBound(declaration); got != "Θ(1)/established" {
+			t.Errorf("the scalar declaration is %s, want Θ(1)/established (reason: %s)", got, declaration.Reason)
+		}
+		if declaration.Space != nil {
+			t.Errorf("the scalar declaration states a storage claim the unchanged space check refuses:\n%s",
+				dumpResults(report))
+		}
+	})
 }
 
 func TestScalarUpdateCumulativeScope(t *testing.T) {

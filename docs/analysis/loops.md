@@ -110,8 +110,18 @@ needs its own proof. Other rules cover [nested ranges](#nested-slice-ranges),
   qualify. A runtime divisor or count is conservatively refused even where the
   type is unsigned, because nothing here can vouch for its value, so
   `total += v / v` and `total += v << delta` do not. Each operand is still
-  walked, so a trap inside one refuses the operation. A zero divisor or a
-  negative shift count can panic, so the proof excludes
+  walked, so a trap inside one refuses the operation. The same reading reaches a
+  lifted declaration's closing return: when the body holds one proved range loop
+  or two sequential ones and ends in one ordinary return, that last statement's
+  operands read under this same constant-operand decision. One traversal
+  returning `total / 2` states **Θ(1 + n)** for the declaration; two sequential
+  traversals over distinct parameters, `n = len(xs)` and `m = len(ys)`,
+  returning `total % 2` state **Θ(1 + n + m)**, while two traversals over one
+  parameter still state **Θ(1 + n)**. The permission reaches that terminal
+  return alone: the same operation written as a statement around the loop, a
+  runtime divisor or count, a call, a conversion and an index in the return all
+  keep refusing, and the scalar-space rule is unchanged. A
+  zero divisor or a negative shift count can panic, so the proof excludes
   `/=`, `%=`, `<<=` and `>>=` whatever the right-hand side reads. The
   bit-clear expression `v &^ 0x0F` clears the low four bits of `v`.
 - **Type evidence.** A type error anywhere in the declaration prevents this

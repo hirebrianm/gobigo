@@ -15,18 +15,21 @@ import (
 // rules proved, and every other direct statement must be a straight-line fixed-width
 // scalar operation the rules also bound — with at most one ordinary return, and only
 // as the body's last statement, handing back only the operands the same allowlist
-// admits. One plain `var total int` declaration ahead of the traversals is the one
-// exception: fixed-width storage the rules bound unconditionally constant, summed or
-// not. A pair of nested ranges is lifted by the same route, over both of its sizes.
+// admits, its quotients, remainders and shifts read under the same constant-operand
+// decision the body's updates use. One plain `var total int` declaration ahead of
+// the traversals is the one exception: fixed-width storage the rules bound
+// unconditionally constant, summed or not. A pair of nested ranges is lifted by
+// the same route, over both of its sizes.
 //
 // Everything else refuses the lift and the declaration keeps whatever its ordinary
 // composition reports, even where the loop itself has a per-entry result: a second
 // loop, a loop whose time is not proved, a conditional, a call, a branch, a labeled
 // or control-transferring statement, a return before the range, an index, a
-// dereference, a division, a remainder, a variable shift, a store into or a read of
-// a slice the loop traverses, a generic declaration, or a declaration the checker
-// reported a problem anywhere in. The loop's own body is not re-checked here: the
-// range rule proved it, and the one indexed access it admits stays inside that body.
+// dereference, a division, a remainder or a shift the constant-operand reading does
+// not vouch for, a store into or a read of a slice the loop traverses, a generic
+// declaration, or a declaration the checker reported a problem anywhere in. The
+// loop's own body is not re-checked here: the range rule proved it, and the one
+// indexed access it admits stays inside that body.
 //
 // Only a named declaration is lifted. A function literal is composed by composeBody
 // alone, so a loop inside one never reaches here and never lifts its closure.
@@ -129,16 +132,24 @@ func (a *analyzer) soleProvedLoop(statements []ast.Stmt) (int, *ast.RangeStmt, b
 // as straight-line non-panicking work over storage the rules recognize.
 //
 // The closing return is held to the same allowlist as every other statement of the
-// body, and for the same two reasons. A result the rules classify as constant per
+// body, and for the same reasons. A result the rules classify as constant per
 // execution can still panic — a division, a remainder, or a variable shift by a value
 // the traversal produced is the ordinary case — so the classification alone does not
-// say the invocation ends cleanly. The constant-operand permission belongs to the
-// direct body alone, so a quotient, a remainder or a shift by a checked constant is
-// refused here too, however sound its divisor or count reads. And a result that reads
-// the slice the loop ranges over, or reaches it through an index, contradicts the
-// fact the lift rests on: the claim that nothing outside the loop touches that slice
-// would be false, and the one index the allowlist admits stays inside the proved
-// body, never in a return.
+// say the invocation ends cleanly. On the constant-operand premise, though, a
+// quotient, a remainder or a shift by a checked constant divisor or count is admitted
+// exactly as it is inside a proved body: the operation completes only where its own
+// operands complete, and the recursive operand checks still run, so a traversal lift
+// checks its closing return's operands under that same decision. The permission
+// rides on a local copy of the state and only where the state holds a real loop, so
+// it reaches the terminal return's constant reading alone: no range key, call,
+// conversion or index enters a return through it, a statement around the loop earns
+// nothing, and a consumer that holds no loop — the scalar-space check — keeps
+// refusing every quotient, remainder and shift there.
+//
+// And a result that reads the slice the loop ranges over, or reaches it through an
+// index, contradicts the fact the lift rests on: the claim that nothing outside the
+// loop touches that slice would be false, and the one index the allowlist admits
+// stays inside the proved body, never in a return.
 //
 // A statement that is not a return is refused, so this is never reached for a shape
 // the caller did not already establish as the body's last statement.
@@ -147,8 +158,12 @@ func (a *analyzer) returnedOperandsComplete(statement ast.Stmt, state *traversal
 	if !ok {
 		return false
 	}
+	// The copy carries the permission to the constant reading alone; the caller's
+	// own state keeps none, so nothing else the state serves changes.
+	scope := *state
+	scope.constantReturnOperands = state.loop != nil
 	for _, result := range returnStatement.Results {
-		if !a.operandIsScalar(result, state) {
+		if !a.operandIsScalar(result, &scope) {
 			return false
 		}
 	}
