@@ -9,7 +9,9 @@ import (
 )
 
 // composeStringConst proves Θ(1) for a declaration whose whole body is one return of a compile-time string.
-// A method qualifies when its single receiver passes at fixed cost.
+// A method qualifies when its single receiver passes at fixed cost, or — for this
+// rule alone — when it is one named function value with a signature the callback
+// check covers, which makes the bound conditional on copying that value.
 func (a *analyzer) composeStringConst(declaration *ast.FuncDecl) (classification, bool) {
 	if declaration.Body == nil || len(declaration.Body.List) != 1 {
 		return classification{}, false
@@ -28,8 +30,23 @@ func (a *analyzer) composeStringConst(declaration *ast.FuncDecl) (classification
 		return classification{}, false
 	}
 	method := signature.Recv() != nil
-	if method && !a.fixedCostReceiver(declaration, function) {
-		return classification{}, false
+	// The function-value receiver is admitted for this rule alone, and only
+	// where the fixed-cost predicate has already refused: no other consumer
+	// reads it. The resolved receiver is read once; callbackSignatureOf takes
+	// the receiver's own signature and refuses a pointer, a variadic, a generic
+	// and an unresolved signature, so the shape needs no further check.
+	functionReceiver := false
+	if method {
+		resolved := a.localNamedReceiver(declaration, function)
+		if resolved == nil {
+			return classification{}, false
+		}
+		if !a.fixedCostResolvedReceiver(resolved) {
+			functionReceiver = callbackSignatureOf(signature.Recv())
+			if !functionReceiver {
+				return classification{}, false
+			}
+		}
 	}
 	results := declaration.Type.Results
 	if results == nil || len(results.List) != 1 || len(results.List[0].Names) != 0 ||
@@ -62,6 +79,15 @@ func (a *analyzer) composeStringConst(declaration *ast.FuncDecl) (classification
 	}
 	if method {
 		subject = "method"
+		if functionReceiver {
+			return conditionalConstant(append(evidence,
+				"the receiver is one named function value of a local non-generic type whose signature "+
+					"the callback check covers",
+				"the single return neither invokes the receiver nor traverses anything the value holds, "+
+					"so a nil receiver reaches the same return"),
+				[]string{functionCopyAssumption},
+				"the method returns "+outcome+" with no other work, so each invocation takes Θ(1)"), true
+		}
 		evidence = append(evidence, receiverCopyEvidence(signature.Recv().Type()))
 	}
 	return constant(evidence, "the "+subject+" returns "+outcome+" with no other work, so each invocation takes Θ(1)"), true
@@ -98,22 +124,39 @@ func (a *analyzer) literalStringReturnProof(node *syntax.Node, stmt ast.Stmt) (c
 	}, "returning a string literal copies one fixed-size descriptor, so the statement takes Θ(1) per execution"), true
 }
 
+// localNamedReceiver reads the method's single receiver field against the
+// receiver the signature reports: the checker must have resolved the declared
+// type to exactly that type, one non-generic named type of the method's own
+// package, read through any pointer. It returns the resolved receiver type, or
+// nil when the two disagree or the name is not one the receiver rules can stand
+// on.
+func (a *analyzer) localNamedReceiver(declaration *ast.FuncDecl, function *types.Func) types.Type {
+	if declaration.Recv == nil || len(declaration.Recv.List) != 1 {
+		return nil
+	}
+	resolved := types.Unalias(a.evidence.typeOf(declaration.Recv.List[0].Type))
+	if resolved == nil || !types.Identical(resolved, function.Signature().Recv().Type()) {
+		return nil
+	}
+	if named := receiverNamedType(resolved); named == nil || named.Obj().Pkg() != function.Pkg() {
+		return nil
+	}
+	return resolved
+}
+
 // fixedCostReceiver checks the receiver against the declared type and the method
 // signature: an ordinary non-generic named type this package declares, passed as
 // a pointer, a fixed-width scalar, or a struct value with a spec the checker
 // accepted.
 func (a *analyzer) fixedCostReceiver(declaration *ast.FuncDecl, function *types.Func) bool {
-	if declaration.Recv == nil || len(declaration.Recv.List) != 1 {
-		return false
-	}
-	field := declaration.Recv.List[0]
-	resolved := types.Unalias(a.evidence.typeOf(field.Type))
-	if resolved == nil || !types.Identical(resolved, function.Signature().Recv().Type()) {
-		return false
-	}
-	if named := receiverNamedType(resolved); named == nil || named.Obj().Pkg() != function.Pkg() {
-		return false
-	}
+	resolved := a.localNamedReceiver(declaration, function)
+	return resolved != nil && a.fixedCostResolvedReceiver(resolved)
+}
+
+// fixedCostResolvedReceiver reports whether one resolved receiver type passes at
+// fixed cost: a pointer, a fixed-width scalar, or a struct value with a spec the
+// checker accepted.
+func (a *analyzer) fixedCostResolvedReceiver(resolved types.Type) bool {
 	if _, ok := resolved.(*types.Pointer); ok {
 		return true
 	}

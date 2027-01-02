@@ -1210,6 +1210,31 @@ Passing `Failure` copies one string descriptor, regardless of the message length
 The [direct return rule](#direct-returns-of-existing-values) also accounts for
 returning `e.msg`, so `Error` takes Θ(1) time.
 
+A value receiver can also be a local, non-generic named type whose underlying type is
+a function. The checker must have resolved the declared receiver type to exactly the
+receiver the signature reports, and the function's signature must be one the callback
+rule covers: not variadic, without type parameters, with every parameter and result a
+resolved fixed-width scalar or descriptor, and with no non-blank name repeated
+across the parameters and results. The declaration must also be free of any dependency the type
+checker rejected — a receiver type declared twice over or built on a rejected name
+proves nothing, even when the checker recovered a usable signature.
+
+```go
+type Handler func(string) error
+
+func (h Handler) Kind() string { return "request accepted" }
+```
+
+`Kind` is conditional `Θ(1)` under the assumption that copying an already-created
+function value costs constant time whatever the value captures. The single return
+neither invokes the receiver nor traverses anything the value holds, so a nil
+receiver reaches the same return. The bound covers the copy of the receiver the call
+passes and the return of one string descriptor; it says nothing about creating the
+function value or about dispatching the call, and it claims nothing about the
+value's representation. This shape is admitted by the constant-string rule alone.
+Other receiver rules keep their existing eligibility. A variadic, generic or
+unresolved signature stays outside the rule.
+
 GoBigO checks even unused fields. A nested struct, array, function or unresolved
 field type falls outside this rule. A type error in the struct declaration also
 prevents the proof, even if the checker recovered some fields. The rule excludes
@@ -1961,7 +1986,8 @@ The same reasoning applies to an existing string, map, channel, pointer or inter
 value. The only statement must return a variable or a resolved field path. Its type
 must match the single unnamed result exactly. The function must be non-generic and
 non-variadic. Each parameter must have fixed scalar or descriptor cost. Methods follow
-the [same receiver restrictions](#constant-string-returns) as constant-string returns.
+the same [fixed-cost receiver restrictions](#constant-string-returns) as constant-string
+returns, without the named function value receiver that rule alone admits.
 
 A method that returns one direct field of its pointer receiver also states a storage
 record when the field and result are each a predeclared scalar or `string`, or one

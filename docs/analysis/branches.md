@@ -714,8 +714,9 @@ func (q *Queue) Size() int {
 
 `Size` takes `Θ(1)` time per invocation. Passing the pointer and reading either
 field take constant time. Every return must qualify, even if one is rarely used.
-This rule accepts the same [receiver types](functions.md#constant-string-returns) as the
-constant string return rule, plus a value receiver of one locally defined string
+This rule accepts the same [fixed-cost receiver types](functions.md#constant-string-returns)
+as the constant string return rule — without the named function value receiver that rule
+alone admits — plus a value receiver of one locally defined string
 type (see [guarded defined string returns](#guarded-defined-string-returns)).
 Calls through a method selector still have unknown cost at the call site.
 

@@ -344,6 +344,142 @@ func TestLiteralStringReturnIllTypedDeclaration(t *testing.T) {
 	}
 }
 
+// The constant-string method admits one value receiver whose named type's
+// underlying type is a function. The bound is conditional on copying that
+// already-created value — the receiver may even be nil, since the single return
+// never invokes it — and the copy assumption is the whole residual premise: no
+// nil-shadow premise, no space measure and no literal text enter the record.
+// The pointer neighbor keeps its established bound beside it, an alias
+// reads as the concrete signature it resolves to, and a recursive call stays
+// unknown beside the admitted shapes.
+func TestStringConstFunctionValueReceivers(t *testing.T) {
+	const src = `package demo
+
+type Handler func(string) error
+type Alias = Handler
+type Variadic func(...string) error
+type Generic[T any] func(T) error
+type Stringer func(string) string
+
+func (h Handler) Kind() string { return "abc" }
+func (h *Handler) Named() string { return "abc" }
+func (a Alias) Label() string { return "abc" }
+func (v Variadic) Kind() string { return "abc" }
+func (g Generic[T]) Kind() string { return "abc" }
+func (s Stringer) Run() string { return s("x") }
+func (h Handler) Recursive() string { return h.Recursive() }
+`
+	report, _ := analyzeSource(t, src)
+	if report.IllTyped {
+		t.Fatalf("the fixture should be well typed, but is not: %v", report.TypeErrors)
+	}
+	for _, tt := range []struct{ name, anchor, want string }{
+		{"Value", "func (h Handler) Kind", conditionalBound},
+		{"PointerNeighbor", "func (h *Handler) Named", establishedBound},
+		{"Alias", "func (a Alias) Label", conditionalBound},
+		{"Variadic", "func (v Variadic) Kind", boundUnknown},
+		{"Generic", "func (g Generic[T]) Kind", boundUnknown},
+		{"Call", "func (s Stringer) Run", boundUnknown},
+		{"Recursive", "func (h Handler) Recursive", boundUnknown},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			result := wantResult(t, report, src, analysis.TargetFunction, tt.anchor)
+			if got := describeBound(result); got != tt.want {
+				t.Fatalf("bound = %s, want %s\n  reason: %s", got, tt.want, result.Reason)
+			}
+			if tt.want == boundUnknown {
+				return
+			}
+			if result.Space != nil {
+				t.Errorf("unexpected space measure: %+v", result)
+			}
+			text := result.Reason + " " + strings.Join(result.Time.Evidence, " ")
+			if strings.Contains(text, "abc") || strings.ContainsAny(text, "\r\n") {
+				t.Errorf("leaked literal text or line breaks: %s", text)
+			}
+			switch tt.want {
+			case conditionalBound:
+				if got := result.Time.Assumptions; len(got) != 1 || got[0] != importedCallbackCopyAssumption() {
+					t.Errorf("assumptions = %q, want the function copy assumption alone", got)
+				}
+				evidence := strings.Join(result.Time.Evidence, " ")
+				if !strings.Contains(evidence, "neither invokes the receiver") {
+					t.Errorf("the proof does not state that the return leaves the receiver uninvoked: %s", evidence)
+				}
+				if !strings.Contains(result.Reason, "one string literal") {
+					t.Errorf("reason %q does not name the literal outcome", result.Reason)
+				}
+			case establishedBound:
+				if len(result.Time.Assumptions) != 0 {
+					t.Errorf("the pointer neighbor carries assumptions: %q", result.Time.Assumptions)
+				}
+			}
+		})
+	}
+}
+
+// A checker-recovered receiver signature proves nothing on its own: the broken
+// receiver type's method stays unknown beside a healthy twin that keeps its
+// conditional bound, because the refusal stays scoped to the declaration that
+// reads the rejected name.
+func TestStringConstFunctionReceiverRefusesBrokenDependency(t *testing.T) {
+	const src = `package demo
+
+type Handler func(string) error
+type Broken func(Gone) error
+
+func (h Handler) Kind() string { return "abc" }
+func (b Broken) Kind() string { return "abc" }
+`
+	report, _ := analyzeSource(t, src)
+	if !report.IllTyped {
+		t.Fatal("the fixture should be ill typed, but is not")
+	}
+	healthy := wantResult(t, report, src, analysis.TargetFunction, "func (h Handler) Kind")
+	if got := describeBound(healthy); got != conditionalBound {
+		t.Errorf("the healthy twin reports %s, want %s\n  reason: %s", got, conditionalBound, healthy.Reason)
+	}
+	broken := wantResult(t, report, src, analysis.TargetFunction, "func (b Broken) Kind")
+	if got := describeBound(broken); got != boundUnknown {
+		t.Errorf("the broken receiver's method reports %s, want unknown\n  reason: %s", got, broken.Reason)
+	}
+}
+
+// The duplicate alias pair is the sensitive broken-dependency control: the
+// checker recovers a usable signature for a name the source declares twice
+// over, and callbackSignatureOf accepts it, so only the shared validity premise
+// refuses the method, while a single alias of the same shape keeps its
+// conditional bound and the refusal stays scoped to the declaration that reads
+// the faulty name.
+func TestStringConstFunctionReceiverRefusesRecoveredDuplicateAlias(t *testing.T) {
+	const src = `package demo
+
+type A = string
+type A = string
+type Single = string
+type Recovered func(A) error
+type Healthy func(Single) error
+
+func (r Recovered) Kind() string { return "abc" }
+func (h Healthy) Kind() string { return "abc" }
+`
+	report, _ := analyzeSource(t, src)
+	if !report.IllTyped {
+		t.Fatal("the fixture should be ill typed, but is not")
+	}
+	recovered := wantResult(t, report, src, analysis.TargetFunction, "func (r Recovered) Kind")
+	if got := describeBound(recovered); got != boundUnknown {
+		t.Fatalf("the recovered duplicate alias's method reports %s, want unknown\n  reason: %s", got, recovered.Reason)
+	}
+	if !strings.Contains(recovered.Reason, "rests on a name the type checker rejected") {
+		t.Errorf("the refusal does not name the rejected dependency it rests on: %s", recovered.Reason)
+	}
+	healthy := wantResult(t, report, src, analysis.TargetFunction, "func (h Healthy) Kind")
+	if got := describeBound(healthy); got != conditionalBound {
+		t.Errorf("the single alias's method reports %s, want %s\n  reason: %s", got, conditionalBound, healthy.Reason)
+	}
+}
+
 // Each fixture isolates the receiver and method from errors in other cases.
 func TestStringConstMethodReceivers(t *testing.T) {
 	const header = `package demo
