@@ -131,7 +131,8 @@ func (f SearchCases) Valid() bool {
 	}
 	if f.Strategy == SearchRuneRange || f.Strategy == SearchPalindrome ||
 		f.Strategy == SearchByteScan || f.Strategy == SearchByteRange ||
-		f.Strategy == SearchByteSetRange || f.Strategy == SearchTrim {
+		f.Strategy == SearchByteSetRange || f.Strategy == SearchByteSetReverse ||
+		f.Strategy == SearchTrim {
 		if !validByteLengthDimension(f.Size) {
 			return false
 		}
@@ -142,7 +143,7 @@ func (f SearchCases) Valid() bool {
 	var expression string
 	switch f.Strategy {
 	case SearchScan, SearchRange, SearchRuneRange, SearchPalindrome, SearchByteScan, SearchByteRange,
-		SearchByteSetRange, SearchTrim, SearchGuardedScan:
+		SearchByteSetRange, SearchByteSetReverse, SearchTrim, SearchGuardedScan:
 		growth, expression = GrowthLinear, linearExpression(f.Size.Symbol)
 	case SearchBisect:
 		growth, expression = GrowthLogarithmic, binarySearchWorstExpression(f.Size.Symbol)
@@ -170,7 +171,9 @@ func (f SearchCases) Valid() bool {
 	// A byte set range reads the descriptor itself, so it joins the established
 	// family unless its exhaustion fallback reads the built-in len, which puts it
 	// with the conditional ones. The recorded read and the stated precondition
-	// therefore have to agree in both directions.
+	// therefore have to agree in both directions. A reverse byte set scan reads the
+	// built-in len in its own header, so it takes the conditional family this last
+	// check states and records no length read of its own.
 	if f.Strategy.readsDescriptorDirectly() || (f.Strategy == SearchByteSetRange && !f.LengthRead) {
 		return f.Certainty == CertaintyEstablished && len(f.Assumptions) == 0
 	}
@@ -223,11 +226,8 @@ func (a *analyzer) searchCase(declaration *ast.FuncDecl) (classification, bool) 
 		class.space = fixedLocalSpace(rangeSearchSpaceFact)
 		return class, true
 	}
-	if fact, ok := a.byteSetRangeFacts(declaration); ok {
-		// The range reason, and not one of this rule's own: the pair is established
-		// for a literal fallback and conditional for a len one, and the reason is
-		// printed beside both.
-		return searchClassification(fact, rangeSearchReason, byteSetRangeCause), true
+	if class, ok := a.byteSetFacts(declaration); ok {
+		return class, true
 	}
 	// One entry carries both first-match string rules: the selection handing
 	// back an existing string and the index search handing back a position,

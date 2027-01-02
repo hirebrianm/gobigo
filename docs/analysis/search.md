@@ -164,6 +164,88 @@ performs a number of comparisons the byte decides, and every step is costed as
 constant work instead. The rule states no statement counts and no space record;
 the first-match range above states constant logical storage for its own scans.
 
+### Scanning down from the last byte
+
+One guard can skip a whole set of bytes while the scan walks the input from the
+last position down. Save this as `delims_down.go` and run `gobigo explain delims_down.go`.
+
+```go
+package demo
+
+func TokenStart(data []byte) int {
+    for i := len(data) - 1; i >= 0; i-- {
+        c := data[i]
+        if c != '!' && c != 10 {
+            continue
+        }
+        return i
+    }
+    return -1
+}
+```
+
+`TokenStart([]byte("hi!"))` returns the index **2**. `TokenStart([]byte("hi"))`
+skips every byte and hands back **-1**. Let `n` count the bytes at entry.
+GoBigO states two cases.
+
+- **Best Θ(1).** If the guard admits the last byte, the scan returns in the first
+  step at every positive length, whatever precedes it. A nil or empty slice takes
+  no step at all and still pays the setup and the closing return.
+- **Worst Θ(1 + n).** Every byte is skipped until the first one, which the guard
+  admits, or no byte is admitted and the closing return runs. One step is one
+  position, so an exhausted scan takes exactly `n` of them.
+
+Neither case covers every input, so the declaration states no single bound and
+`gobigo check --max-time=constant delims_down.go` exits 3. Both witnesses sit at
+every positive length: an arbitrarily long skipped run only lengthens the worst
+scan, and a byte the guard admits at the last position ends it in one step.
+
+**The header.** The loop is the reverse indexed scan's own. The fresh index starts
+at exactly the built-in `len` of the same parameter minus the literal one, its
+guard admits exactly the nonnegative integers in either spelling, `i >= 0` and
+`0 <= i`, and each pass steps that same index down by one, written `i--`, `i -= 1`
+or `i = i - 1`, at constant cost. The index is signed storage, so it reaches `-1`
+from zero and the scan stops. An offset such as `len(data) - 2`, the bare length,
+the length of another object, another step and any other guard fall outside this
+rule.
+
+**Certainty.** The header reads the built-in `len`, so both cases are conditional
+on one named precondition: a declaration in another file could shadow the name.
+The same precondition survives `--package`, where it is restated as naming the
+checked files, and nothing here settles it. The closing return has to be a plain
+integer literal, negated or not, such as `return -1`, because only the integer
+literal fallback is supported in this direction. A `len` read there is refused,
+and so are an index, a call, a conversion or a variable.
+
+**The guard.** [The same guard](#skipping-a-set-of-bytes) applies: `==` or `!=`
+between the freshly read byte and an integer or rune literal the checker resolves
+to a constant inside the byte range, combined with `&&` or `||` under parentheses,
+on either side of the comparison. Both sets of byte values must be nonempty, so a
+guard that skips every byte or admits every byte states a single family and falls
+outside this rule. Any other term refuses the shape even behind a short circuit.
+
+**The scan.** The body holds exactly three statements: one fresh byte read of
+`data[i]` under a name that is neither the parameter's nor the index's, then that
+guard, whose own branch is a bare unlabeled `continue`, with `return i`
+immediately after it. A guard that returns inside itself, a second statement
+inside the guard, a store into the input, a statement before the loop, an `else`,
+a labeled `continue` and a wrong index fall outside this rule.
+
+**The signature.** The declaration is a clean nonblank free function with
+exactly one parameter: a plainly spelled `[]byte` under one nonblank name and no
+other field of any type, so a formal cannot shadow the `len` the header reads.
+The result is a plain unnamed `int`, and the `int` must be the predeclared type
+itself, so a package declaration reusing the name refuses the rule. A
+blank declaration or parameter name, a second name in the one field and an extra
+parameter each refuse the rule, as do the shapes the shared gates refuse: a named
+slice type, a shadowed `byte`, a named result, a method, a generic and a
+declaration the checker diagnosed.
+
+Like the range above, the record claims no comparison count, because the guard
+short circuits and one step performs a number of comparisons the byte decides. It
+states no statement counts and no space record, and no statement of the declaration
+carries one.
+
 ### Selecting an existing string
 
 Save this as `choose.go` and run `gobigo analyze choose.go`.

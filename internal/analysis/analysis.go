@@ -516,6 +516,14 @@ const (
 	// range in the declaration's own body or one call to a helper the rules
 	// proved over one traversal or a pair of them, and the evidence says which.
 	SearchGuardedScan
+	// SearchByteSetReverse indexes one plain []byte downward from the built-in len
+	// minus one and skips every byte one membership guard names, handing back the
+	// index of the rightmost byte the guard does not name. The guard is built from
+	// literals over the freshly read byte alone, so its two reachable byte sets are
+	// what make the last position hit and the exhaustion the two cases. The scan
+	// reads no key parameter, claims no comparison count and reads the built-in len
+	// in its own header, so both cases are conditional.
+	SearchByteSetReverse
 )
 
 // SearchCases gives tight best and worst times for one input size.

@@ -42,71 +42,99 @@ func (s byteSet) bothReachable() bool {
 	return skips && admits
 }
 
-// byteSetRangeFacts proves the two cases of one byte range whose guard skips a set of
-// byte values and hands back the index of the first byte it does not name.
+// byteSetFacts proves the two cases of one byte set scan. The direction is read from
+// the loop that opens the body, a range walk or a reverse indexed walk, and everything
+// after the traversal is shared: the skip shape handing back the index, the guard's
+// partition of the byte values, the fallback and the size symbol.
 //
-// Both outcomes are witnessed at every positive length, which is what makes the two
-// families independent of the input: a skipped prefix of any length only lengthens the
-// worst scan, and a front hit ends the scan in one step at any length. An empty input
-// pays the setup and the closing return, which the best case states with them.
-//
-// One proof covers every guard of this shape, because neither the delimiters, nor the
-// operator each guard is written with, nor the value the closing return hands back
-// takes part in it. What the proof reads is the partition the guard makes of the byte
-// values, the fact that the scan walks each byte of this one parameter exactly once,
-// and the one built-in read the closing return may make.
-//
-// Every premise is checked on this declaration. It is a free function without a
-// receiver or type parameters that the checker reported no problem inside, with one
-// plainly spelled []byte parameter the range's own expression denotes by object, a
-// fresh index and a fresh byte element that bear neither that parameter's name, and one
-// result written as plain int. The body is that range and one closing return, the
-// range's body is the shared skip shape handing back that very index, and its guard
-// partitions the byte values and is also costed as a constant per execution. Further
-// parameters are allowed, including an unused callback, because nothing the proof reads
-// can reach them; a loop variable may bear the name of one of those unused fields,
-// because the range declares it fresh and the proof reads only its own objects.
-func (a *analyzer) byteSetRangeFacts(declaration *ast.FuncDecl) (SearchCases, bool) {
+// A range walk states an established pair unless its exhaustion reads the built-in
+// len, which is that direction's own second certainty. A reverse walk reads the
+// built-in len in its own header, so it is conditional on that read even in package
+// mode and admits only a literal fallback. Both directions witness their two outcomes
+// at every positive length, and neither claims a comparison count because the guard
+// short circuits.
+func (a *analyzer) byteSetFacts(declaration *ast.FuncDecl) (classification, bool) {
 	if !a.searchDeclarationReady(declaration) || !a.resultIsPlainInt(declaration) {
-		return SearchCases{}, false
+		return classification{}, false
 	}
 	body := declaration.Body.List
 	if len(body) != 2 {
-		return SearchCases{}, false
+		return classification{}, false
 	}
-	loop, ok := body[0].(*ast.RangeStmt)
-	if !ok || loop.Tok != token.DEFINE || loop.Key == nil || loop.Value == nil {
-		return SearchCases{}, false
-	}
-	values, ok := a.byteSetRangeInput(declaration, loop)
+	scan, ok := a.byteSetTraversal(declaration, body)
 	if !ok {
-		return SearchCases{}, false
-	}
-	// The element kind comes from the byte range strategy; the pair itself is proved
-	// here and not by that rule, whose keyed shape this guard is not.
-	index, element, ok := a.rangeSearchVariables(loop, SearchByteRange)
-	if !ok || index.Name() == values.Name() || element.Name() == values.Name() {
-		return SearchCases{}, false
+		return classification{}, false
 	}
 	// The bare continue is what makes this the skip shape: the guard's own branch is
 	// the continue, and the return that follows it is the match.
-	guard, branch, match, ok := guardBody(loop.Body)
-	if !ok || branch == nil || a.objectOf(match.Results[0]) != index {
-		return SearchCases{}, false
+	if a.objectOf(scan.match.Results[0]) != scan.index {
+		return classification{}, false
 	}
-	sets, ok := a.guardByteSet(guard.Cond, element)
-	if !ok || !sets.bothReachable() || !constantPerExecution(a.classifyExpr(guard.Cond)) {
-		return SearchCases{}, false
+	sets, ok := a.guardByteSet(scan.guard.Cond, scan.element)
+	if !ok || !sets.bothReachable() || !constantPerExecution(a.classifyExpr(scan.guard.Cond)) {
+		return classification{}, false
 	}
-	readsLength, ok := a.byteSetFallback(body[1], values)
+	// Only the range's own second certainty reads the built-in len in the fallback;
+	// the reverse direction already carries that read in its header.
+	readsLength, ok := a.byteSetFallback(body[1], scan.values)
+	if !ok || (scan.reverse && readsLength) {
+		return classification{}, false
+	}
+	symbol, ok := byteSetSymbol(declaration, scan.index, scan.element)
 	if !ok {
-		return SearchCases{}, false
+		return classification{}, false
 	}
-	symbol, ok := byteSetSymbol(declaration, index, element)
-	if !ok {
-		return SearchCases{}, false
+	if scan.reverse {
+		return searchClassification(byteSetReverseCases(scan.values, symbol), byteSetReverseReason,
+			byteSetReverseCause), true
 	}
-	return byteSetRangeCases(values, symbol, readsLength), true
+	// The range reason, and not one of this rule's own: the pair is established
+	// for a literal fallback and conditional for a len one, and the reason is
+	// printed beside both.
+	return searchClassification(byteSetRangeCases(scan.values, symbol, readsLength), rangeSearchReason,
+		byteSetRangeCause), true
+}
+
+// byteSetScan is the traversal a byte set proof opens with: the parameter the scan
+// reads, the guard's element, the index the match hands back, the skip guard and the
+// return that follows it, and whether the walk runs downward from the built-in len.
+type byteSetScan struct {
+	values, element, index *types.Var
+	guard                  *ast.IfStmt
+	match                  *ast.ReturnStmt
+	reverse                bool
+}
+
+// byteSetTraversal reads the loop that opens a byte set body and reports the objects
+// the shared proof needs from it. Each direction keeps its own setup: a range pairs a
+// fresh index and element and denotes its []byte parameter by the range's own
+// expression, allowing further fields the proof cannot reach, while a reverse walk
+// requires the exact signature its header's length read cites.
+func (a *analyzer) byteSetTraversal(declaration *ast.FuncDecl, body []ast.Stmt) (byteSetScan, bool) {
+	switch loop := body[0].(type) {
+	case *ast.RangeStmt:
+		if loop.Tok != token.DEFINE || loop.Key == nil || loop.Value == nil {
+			return byteSetScan{}, false
+		}
+		values, ok := a.byteSetRangeInput(declaration, loop)
+		if !ok {
+			return byteSetScan{}, false
+		}
+		// The element kind comes from the byte range strategy; the pair itself is
+		// proved here and not by that rule, whose keyed shape this guard is not.
+		index, element, ok := a.rangeSearchVariables(loop, SearchByteRange)
+		if !ok || index.Name() == values.Name() || element.Name() == values.Name() {
+			return byteSetScan{}, false
+		}
+		guard, branch, match, ok := guardBody(loop.Body)
+		if !ok || branch == nil {
+			return byteSetScan{}, false
+		}
+		return byteSetScan{values: values, element: element, index: index, guard: guard, match: match}, true
+	case *ast.ForStmt:
+		return a.byteSetReverseTraversal(declaration, loop)
+	}
+	return byteSetScan{}, false
 }
 
 // byteSetRangeInput resolves the parameter one byte set scan ranges over: the one
@@ -345,4 +373,164 @@ func byteSetBestReason() string {
 
 func byteSetWorstReason() string {
 	return "a hit at the last byte or no hit at all requires a full scan of the input"
+}
+
+// One reverse indexed scan reads the byte at its own index, starting one below the
+// built-in len and stepping down, and the same membership guard decides whether that
+// byte ends the scan or the index steps one further down. The two families are the ones
+// the guard partitions the byte values into, read from the far end this time: a byte the
+// guard admits at the last position ends the scan at once, and skipped bytes each cost
+// one fixed step until the index runs below zero and the closing return runs.
+const byteSetReverseCause = "a reverse byte scan can stop at the first byte its guard admits from the end, so " +
+	"the declaration has separate best and worst cases"
+
+// byteSetReverseReason states the same refusal the range states in its own words: the
+// scan stops where the guard first admits a byte, so the inclusive time depends on
+// where that byte sits and no single tight bound covers every input.
+const byteSetReverseReason = "the rightmost byte the guard admits can stop the scan early, so no single tight " +
+	"bound covers every input"
+
+// byteSetReverseTraversal reads the reverse walk's own setup. The signature is the
+// exact one the header cites: one plainly spelled []byte field under one nonblank
+// name and one plain int result the predeclaredIntResult check pins by object
+// identity, so the size the cases cite has a name to cite and neither the built-in
+// the header reads nor the type of the result it hands back can be shadowed. The
+// header is the reverse indexed sum's own, which proves the fresh index starts at
+// exactly the built-in len of this one parameter minus the literal one, that its
+// guard admits exactly the nonnegative integers and that each pass steps that same
+// index down by one at constant cost. The signedness is this direction's own
+// premise: only signed storage reaches -1 from zero and stops.
+func (a *analyzer) byteSetReverseTraversal(declaration *ast.FuncDecl, loop *ast.ForStmt) (byteSetScan, bool) {
+	if declaration.Name.Name == "_" || loop.Body == nil || !a.predeclaredIntResult(declaration) {
+		return byteSetScan{}, false
+	}
+	values, ok := a.byteSetReverseInput(declaration)
+	if !ok {
+		return byteSetScan{}, false
+	}
+	index, ok := a.indexedInclusiveHeader(loop, values)
+	if !ok || index.Name() == values.Name() || !isSignedInteger(index.Type()) {
+		return byteSetScan{}, false
+	}
+	element, guard, match, ok := a.reverseSkipBody(loop.Body, values, index)
+	if !ok {
+		return byteSetScan{}, false
+	}
+	return byteSetScan{values: values, element: element, index: index, guard: guard, match: match,
+		reverse: true}, true
+}
+
+// byteSetReverseInput resolves the one parameter a reverse byte set scan indexes:
+// the exact single field the header's length read cites, a plainly spelled []byte
+// under one nonblank name. A named slice type, an alias and an extra field of any
+// type are each refused.
+func (a *analyzer) byteSetReverseInput(declaration *ast.FuncDecl) (*types.Var, bool) {
+	fields := declaration.Type.Params.List
+	if len(fields) != 1 || !a.isPlainByteSlice(fields[0].Type) {
+		return nil, false
+	}
+	variable, ok := a.searchParameter(fields[0])
+	if !ok || variable.Name() == "_" {
+		return nil, false
+	}
+	return variable, true
+}
+
+// predeclaredIntResult reports whether the declaration's one result is written as
+// plain int whose spelling denotes the universe's own int object.
+//
+// The shared result check unaliases the resolved type instead of looking the
+// spelling up, so the spelling alone would also carry a declaration that reuses
+// the int name. This direction hands the countdown index back as its result, so
+// the object is looked up by its literal name in the universe, which refuses a
+// same-package declaration substituting the name, the way the plain byte
+// spellings do.
+func (a *analyzer) predeclaredIntResult(declaration *ast.FuncDecl) bool {
+	results := declaration.Type.Results
+	if results == nil || len(results.List) != 1 || len(results.List[0].Names) != 0 {
+		return false
+	}
+	ident, ok := results.List[0].Type.(*ast.Ident)
+	return ok && ident.Name == "int" && a.evidence.object(ident) == types.Universe.Lookup("int")
+}
+
+// reverseSkipBody reads the body of one reverse byte set scan: the shared fresh byte
+// read of this pass's byte, followed by the shared guardBody decision over the
+// statements that follow it, which has to be the skip form. The guard's own branch is
+// the bare continue, so a skipped byte steps the index down and the return that
+// follows the guard is the hit.
+func (a *analyzer) reverseSkipBody(body *ast.BlockStmt, input, index *types.Var) (*types.Var, *ast.IfStmt,
+	*ast.ReturnStmt, bool) {
+	list := body.List
+	if len(list) < 2 || len(list) > 3 {
+		return nil, nil, nil, false
+	}
+	element, ok := a.freshIndexedByte(list[0], body, input, index)
+	if !ok {
+		return nil, nil, nil, false
+	}
+	// The fresh read is the body's own first statement, and the shared structural
+	// decision reads only the statements it is handed, so it runs over the rest of
+	// the body verbatim rather than over a rewrite of it.
+	guard, branch, match, ok := guardBody(&ast.BlockStmt{List: list[1:]})
+	if !ok || branch == nil {
+		return nil, nil, nil, false
+	}
+	return element, guard, match, true
+}
+
+// byteSetReverseCases states the two cases of one proved reverse byte set scan.
+//
+// The header reads the built-in len, so the pair is the conditional family searchCasesPair
+// states by default and carries that one precondition. Nothing here records a length
+// read of its own: the read is the scan's own starting point, not a separate fact about
+// one path.
+func byteSetReverseCases(values *types.Var, symbol string) SearchCases {
+	return searchCasesPair(SearchByteSetReverse, byteLengthDimension(values, symbol),
+		SearchCase{Evidence: byteSetReverseBestEvidence(values.Name()), Reason: byteSetReverseBestReason()},
+		SearchCase{Growth: GrowthLinear, Expression: linearExpression(symbol),
+			Evidence: byteSetReverseWorstEvidence(values.Name(), symbol), Reason: byteSetReverseWorstReason()})
+}
+
+// byteSetReverseBestEvidence names the facts behind the hit at the last position and
+// behind the empty input: the fixed setup of the header, the first step a last-position
+// hit costs, and the closing return a nil or empty input still runs. No clause calls
+// one input cheaper than another, counts comparisons, or states the scan's direction.
+func byteSetReverseBestEvidence(input string) []string {
+	return []string{
+		"the header reads the built-in len of the " + input + " once, and that one fixed setup is paid at every " +
+			"length",
+		"if the guard admits the last byte the scan hands that index back in the first step, whatever precedes it",
+		"a nil or empty input runs no step at all and still runs the closing return, which is constant work",
+	}
+}
+
+// byteSetReverseWorstEvidence names the facts behind the exhaustion: the two witnesses,
+// the countdown that makes one step one position and bounds an exhausted scan, the
+// constant work of one step and the precondition the header's len read states. The
+// direction and the exact step count belong here and only here, because they explain
+// why the exhaustion is linear.
+func byteSetReverseWorstEvidence(input, symbol string) []string {
+	return []string{
+		"the guard skips some byte values, so an input of nothing but skipped bytes runs one step per position and " +
+			"reaches the closing return at every length",
+		"the guard admits some byte values too, so if only the first position is admitted, the scan reaches it " +
+			"after one step per position",
+		"the signed index starts at the predeclared len(" + input + ") - 1 and steps down by one, so every read is " +
+			"in bounds and exhaustion takes exactly " + symbol + " steps to reach -1, including zero steps on " +
+			"empty input",
+		"one step is one guard over one byte joined by a fixed number of constant-width comparisons, so every step " +
+			"costs constant work and no exact comparison count is claimed",
+		"the header's built-in len read of this same " + input + " is the one name both cases depend on, and " +
+			"nothing here settles it",
+	}
+}
+
+func byteSetReverseBestReason() string {
+	return "if the guard admits the last byte the scan returns in the first step, and a nil or empty input runs " +
+		"no step at all"
+}
+
+func byteSetReverseWorstReason() string {
+	return "a hit only at the first byte or no hit at all requires a full scan of the input"
 }

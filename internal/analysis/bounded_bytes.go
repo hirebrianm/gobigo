@@ -436,25 +436,41 @@ func (a *analyzer) boundedBytesBody(body *ast.BlockStmt, index, input *types.Var
 		return false
 	}
 	if len(list) == 2 {
-		assign, ok := list[0].(*ast.AssignStmt)
-		if !ok || assign.Tok != token.DEFINE || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
-			return false
-		}
-		// A fresh read spelled like the parameter or the index shadows it, so
-		// the name must differ even though object identity is checked too.
-		target, ok := assign.Lhs[0].(*ast.Ident)
-		if !ok || target.Name == "_" || target.Name == input.Name() || target.Name == index.Name() {
-			return false
-		}
-		read, isRead := assign.Rhs[0].(*ast.IndexExpr)
-		fresh := a.objectOf(target)
-		if fresh == nil || !isRead || !a.boundedByteLocal(fresh, body) ||
-			a.objectOf(read.X) != input || a.objectOf(read.Index) != index {
+		fresh, ok := a.freshIndexedByte(list[0], body, input, index)
+		if !ok {
 			return false
 		}
 		return a.boundedBytesRejection(list[1], fresh, input, index)
 	}
 	return a.boundedBytesRejection(list[0], nil, input, index)
+}
+
+// freshIndexedByte checks the one statement a byte pass opens with: a short
+// declaration of one fresh byte local, read from exactly the input at exactly the
+// loop's own index, and it reports that local. The name has to differ from both the
+// input's and the index's, so a fresh read cannot spell either of them, and the local
+// has to be byte storage this very body declares, so neither the parameter nor an
+// outer local stands in for the read. The object identity is checked beside the
+// spelling.
+func (a *analyzer) freshIndexedByte(statement ast.Stmt, body *ast.BlockStmt,
+	input, index *types.Var) (*types.Var, bool) {
+	assign, ok := statement.(*ast.AssignStmt)
+	if !ok || assign.Tok != token.DEFINE || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
+		return nil, false
+	}
+	// A fresh read spelled like the parameter or the index shadows it, so
+	// the name must differ even though object identity is checked too.
+	target, ok := assign.Lhs[0].(*ast.Ident)
+	if !ok || target.Name == "_" || target.Name == input.Name() || target.Name == index.Name() {
+		return nil, false
+	}
+	read, isRead := assign.Rhs[0].(*ast.IndexExpr)
+	fresh := a.objectOf(target)
+	if fresh == nil || !isRead || !a.boundedByteLocal(fresh, body) ||
+		a.objectOf(read.X) != input || a.objectOf(read.Index) != index {
+		return nil, false
+	}
+	return fresh, true
 }
 
 // boundedBytesRejection requires one plain if with no initializer or else whose
