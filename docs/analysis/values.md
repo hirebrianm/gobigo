@@ -969,6 +969,105 @@ exceeds `len(s)`, which stays within `MaxInt` even for invalid UTF-8, and no pas
 adds logical output. A [constant-time budget](../check.md) flags this declaration
 and exits 2.
 
+### Counting every byte or matching rune of a string
+
+The counter need not increment on every step. An indexed loop over the built-in
+`len` counts every byte, and a range with a blank key and a fresh rune value can
+guard its single increment behind an equality:
+
+```go
+package demo
+
+func ByteCount(s string) int {
+    n := 0
+    for i := 0; i < len(s); i++ {
+        n++
+    }
+    return n
+}
+func MarkedByteCount(s string) int {
+    n := 0
+    for i := 0; i < len(s); i++ {
+        if s[i] == 'x' {
+            n++
+        }
+    }
+    return n
+}
+func MarkedRuneCount(s string) int {
+    n := 0
+    for _, r := range s {
+        if r == 'x' {
+            n++
+        }
+    }
+    return n
+}
+```
+
+Save this as `counters.go` and run `gobigo explain counters.go`.
+
+For the size in bytes `m` the loops and their functions take Θ(1 + m), setup
+included: the counter `n` owns the `n` symbol, so the rule reports the byte
+length in `m`. The indexed loops perform exactly `m` byte steps — index
+advances, not byte reads — one per index value from zero to `len(s) - 1`. The
+unguarded indexed body reads no byte at all, and the guarded form reads the byte
+at each index in bounds. The ranged loop performs rune steps: between
+`ceil(m / 4)` and `m` of them, where an invalid UTF-8 encoding advances by one
+byte. The counter gains at most one increment per step, between zero and `m`,
+and only the unguarded byte count is guaranteed to increment `m` times: a
+guarded increment may match on every step, while no rule claims every literal
+matches. The strict comparison stops the index before it would pass `MaxInt`, so
+the increment cannot wrap, and the setup still runs for an empty string.
+
+The indexed form requires the built-in `len` for safety and for completion, so
+its bound is conditional on the predeclared `len` not being shadowed, exactly as
+a string `len` read is. Under [`--package`](../cli.md#package-analysis) with the
+complete active set the premise settles and the indexed loop and function become
+established; a type-checking gap or an incomplete active set leaves the premise
+unsettled and the bound conditional, and a user-defined `len` is not the built-in
+and refuses the proof. Ranging over a string reads no built-in, so the ranged
+counter stays established even in isolated analysis.
+
+An established declaration also states Θ(1) additional and output space per
+invocation: the range keeps only a bounded decoder state and every pass reuses
+its one fixed-width `int` counter in place, while the indexed form keeps one
+`int` index and one `int` counter live across its steps; the count never exceeds
+the string's byte length within `MaxInt`, and no pass adds logical output. An
+unresolved indexed declaration states no storage.
+
+For the exact all-byte count the built-in already returns the same value: a
+declaration returning `len(s)` directly would do the same work in constant time
+under the same premise. GoBigO explains this and rewrites no source.
+
+The [rune count](#counting-runes-in-a-string) restrictions carry over: one plain
+`string` parameter, one plain `int` result and a closing `return` of that same
+counter — a declaration that never hands the counter back stays unknown for
+every loop shape. The plain range keeps proving its count under a blank function
+name, as it did before the counter forms; the two counter forms added beside it
+refuse that name, which provides no callable binding. The counter starts at
+zero with `count := 0` or `var count int`; a range loop may instead count into
+the declaration's named `int` result and return it bare. An
+indexed loop always requires the zeroed local counter, though a named result
+beside it is fine when the closing `return` hands back that counter. The indexed
+header must be the strict `for i := 0; i < len(s); i++` shape over that very
+parameter: an inclusive bound, a stride that is not one, another object in the
+length and a shadowed or aliased parameter stay outside the rule. The body must
+be the single increment, or one `if` with no init and no else whose condition is
+a single equality — `==` only — between the byte at the loop's own index or the
+step's rune and a character or integer literal the operand's type represents, in
+either operand order. A dynamic operand, an out-of-range literal, an extra
+statement, a write to the range variable, a mismatched index, a keyed header, a
+rune named like the parameter, a non-equality operator and a declaration the
+checker reported a problem in stay unknown. The size symbol avoids the parameter,
+the counter and the loop variable, and a declaration that occupies both permitted
+symbols stays unknown. Under a [constant-time budget](../check.md) an established
+count is a proved violation and the check exits 2: a file holding an established
+ranged count exits 2 in file mode, and a package checked with `--package` exits 2
+once the complete active set settles the indexed premise. A file holding only the
+indexed forms stays conditional in file mode, so the check exits 3 and establishes
+no violation.
+
 ### Checking every rune of a string
 
 The same range also proves a complete validation scan linear. Its loop body is
