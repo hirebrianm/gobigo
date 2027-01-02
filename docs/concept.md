@@ -1868,29 +1868,97 @@ public contract. These are candidates, not commitments.
 #### M39.1 — Reusing the verified guarded copy
 
 This plan is generic for the verified guarded byte-copy shape, with `bytes.Clone`
-the pinned target. It follows the M39 reassessment, and is still unstarted, with
-every task unchecked.
+the pinned target. It follows the M39 reassessment, and closed as an engineering
+increment at `bc3d816`. It carries no owner acceptance, integration, readiness or
+release claim.
 
-- [ ] Reuse the verified guarded copy shape, `appendCloneAssumptions` and the
+- [x] Reuse the verified guarded copy shape, `appendCloneAssumptions` and the
   existing time and space consumers for `bytes.Clone`, with no new recognizer.
-- [ ] Positive controls: both destination spellings and the reversed comparison,
+- [x] Positive controls: both destination spellings and the reversed comparison,
   the unchanged direct and `string` neighbors, and the old unknown hazard kept as
   a near miss.
-- [ ] Negative controls that must refuse: `!=`, shadowing, extra effects and a
+- [x] Negative controls that must refuse: `!=`, shadowing, extra effects and a
   non-fresh destination.
-- [ ] Require every consumer to agree, take the measurements, run `make qa` and
+- [x] Require every consumer to agree, take the measurements, run `make qa` and
   obtain independent review. Stop on leakage, unexplained withdrawals, a contract
   change or disproportionate complexity.
 
-`appendCloneFamily` already verifies the nil guard and copy for storage, but
-`composeAppendClone` excludes the guarded form. Reuse keeps the checks together
-and changes no interface. Expect one new conditional whole bound in Groups 1 to 3,
-`bytes.Clone`, with conditional time also on the closing return and append call
-per execution. For n input bytes the invocation costs Θ(1 + n). A nil input skips
-the copy at n = 0. A non-nil empty input reaches it and still pays setup. Require
-the predeclared `append`, `byte` and `nil` and the existing byte-copy model with
-successful, representable append when reached. Expect no change in storage,
-verdicts, frozen classifications or other declaration bounds.
+`appendCloneFamily` already verified the nil guard and copy for storage, while
+`composeAppendClone` excluded the guarded form. The increment extends that one
+existing path instead of adding a lift or retiring any: the family reports the
+guard in the shape it already reads, the time rule composes the verified constant
+nil exit with the verified copy, and the storage record and its consumers state
+the same shape unchanged. The checks stay together and no interface changes.
+
+The prediction held as written. One new conditional whole bound appears in
+Groups 1 to 3, `bytes.Clone`, with conditional time also on the closing return
+and on the append call per execution, the latter outside the statement tally. For
+n input bytes the invocation costs Θ(1 + n). A nil input skips the copy at n = 0.
+A non-nil empty input reaches it and still pays setup. The bound requires the
+predeclared `append`, `byte` and `nil` and the existing byte-copy model with
+successful, representable append when reached. No storage row, verdict, frozen
+classification or other declaration bound changed, and nothing was withdrawn.
+
+**Pinned comparison.** The comparison follows the M39 protocol and pin, at
+`a69322a` before and `bc3d816` after, on the same Go 1.27.4 Darwin arm64 pin,
+with the corpus pinned at `28de361` and the M32 fingerprints and the external M10
+equivalence assumed, and the repeats are deterministic. The only movement is `bytes.Clone` in Group 2: the single
+bound from unknown to conditional linear, the closing return from unknown to
+conditional per execution, and the append expression classified per execution
+outside the statement tally. Storage, verdicts and the six case-only results are
+unchanged. The stock is 254 established, 135 conditional and 3,126 unknown of
+3,515, including those six case-only results inside unknown at 0, 4 and 2 by
+group; 4,886 of 25,734 statements are bounded; and 49 storage rows sit on 23
+declarations. Against the audited M10 at `e004d9b` the gains are 27 established,
+22 conditional and 5 case-only results, 661 established and 626 conditional
+statements and 19 storage rows, with no withdrawals. The 40 frozen internal pairs
+and both public modes are unchanged from M39 and the repeated streams are stable.
+
+Group 3 measured `5984938` before and `bc3d816` after under the M39 timing
+protocol, one warmup and then the median of three timed fresh processes: 60 ms for
+`check` and 90 ms for `explain` and stdout of 728,394 and 3,668,679 bytes, both
+unchanged, with median maximum RSS from 38.61 and 35.44 to 39.97 and 36.17 MiB.
+No trend is claimed. Net Go lines grew by 45 for production and 100 for tests,
+extending the existing append clone path, with no new lift and no retired path.
+
+The independent controls passed, covering the shadow, both destination spellings
+and orders, repeated refresh and byte-exact strip, and the developer `make qa`
+passed.
+
+#### M39.2 — Extending the shared trim proof to the guarded byte slice
+
+The problem is concrete: Group 2's `bytes.trimLeftByte`
+(`bytes/bytes.go:1023`, `(s []byte, c byte) []byte`) reports `unknown` although
+`trimSearchFacts` already proves the same shrinking traversal and refuses only
+the extra `if len(s) == 0 { return nil }` check that follows the loop. At
+`bytes/bytes.go:1023-1032` the loop runs first, then
+`if len(s) == 0 { return nil }`, then `return s`: that nil return catches both
+the initially empty input and the input fully consumed by the traversal, and a
+positive remaining length reaches `return s`. A leading guard would change
+behavior on exhaustion. Every task below is unchecked.
+
+- [ ] Extend the shared trim proof to admit the trailing guard of exactly that
+  form between the unchanged loop and the final return, at both ends of a plain
+  `[]byte` only. Reuse the typed checks, the `SearchTrim` case validation, the
+  package restatement, `trimUpdate` and its consumers. Add no parallel
+  recognizer.
+- [ ] Require the built-in `len` and the predeclared `nil` in the guard, validate
+  the assumptions that adds, and state accurate exits for the guard, both cases
+  and the final return.
+- [ ] For n input bytes, n = 0 is safe, an immediate mismatch at positive n is
+  best Θ(1) and all matching is worst Θ(1 + n), with the n updates and the n + 1
+  loop tests counted mathematically and the separate constant exit check counted
+  apart. The guarded one-byte shrink still terminates.
+- [ ] Controls in both directions: the old plain string and slice forms unchanged,
+  the formerly excluded input as a positive, and near misses that must refuse for
+  a wrong object, shadowing, extra effects and invalid evidence.
+- [ ] Expect one new conditional case pair, not a single bound, at
+  `bytes.trimLeftByte`, plus one established per-execution reslice statement, and
+  no frozen classification, storage, verdict or single shift. Require
+  documentation, `make qa`, independent controls and measurements before
+  acceptance.
+- [ ] Stop on unsoundness, unexplained losses, a public contract change or
+  disproportionate complexity.
 
 #### M40 — Independent validation and release readiness
 
