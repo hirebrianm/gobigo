@@ -322,8 +322,10 @@ acceptance, integration, readiness or release claim.
 [M39.1](#m391--reusing-the-verified-guarded-copy) to
 [M39.9](#m399--checked-scalar-conversions-in-wrapper-bodies)
 are its sub-milestones, and the table below carries the current state of each.
-None of the sub-milestones carries owner acceptance, integration, readiness or
-release claim.
+M39.9 closed its engineering review at `1b3d67e` and
+[M39.10](#m3910--constant-string-results-on-function-receivers)
+is predeclared after it. None of the sub-milestones carries owner acceptance,
+integration, readiness or release claim.
 The
 [2027-01-01 reconciliation](#post-m36-reconciliation-of-2027-01-01) records what
 the pinned population holds after M36 and proposes a revised order for the work
@@ -417,7 +419,8 @@ or release.
 | M39.6 | [Reverse indexed scan over a plain byte slice](#m396--reverse-indexed-scan-over-a-plain-byte-slice): extend the byte-set search path to one reverse indexed scan over a plain `[]byte` parameter, so `jsonparser.tokenStart` and `lastToken` state conditional best Θ(1) and worst Θ(1 + n) cases, with no new whole lift and no public change. Engineering review closed at `f3d6285`; owner review pending. | [M39.6](#m396--reverse-indexed-scan-over-a-plain-byte-slice) |
 | M39.7 | [Composing fixed-width scalar work over proved scans](#m397--composing-fixed-width-scalar-work-over-proved-scans): extend `classifyUnary` and `classifyComparison` through the shared straight-line composition for eager fixed-width scalar work over proved scan results, with no new lift and no public change. Engineering review closed at `575de0f`; owner review pending. | [M39.7](#m397--composing-fixed-width-scalar-work-over-proved-scans) |
 | M39.8 | [Composing a fixed-width scalar conversion over proved scan work](#m398--composing-a-fixed-width-scalar-conversion-over-proved-scan-work): carry an input size through the existing conversion step by adding that step to the shared straight-line composition, with its own type-shadow key that the step alone can discharge, and with no broadened `len` settlement, no new whole lift, no new wrapper eligibility and no public change. Engineering review closed at `c2c39e5`; owner review pending. | [M39.8](#m398--composing-a-fixed-width-scalar-conversion-over-proved-scan-work) |
-| M39.9 | [Checked scalar conversions in wrapper bodies](#m399--checked-scalar-conversions-in-wrapper-bodies): admit checked fixed-width scalar conversions, conversion-only bodies included, through the existing scalar conversion validation and the wrapper summary, completion, actual and formal mapping, with no broadened settlement, no new whole lift and no public change. Predeclared, not started, every task unchecked. | — |
+| M39.9 | [Checked scalar conversions in wrapper bodies](#m399--checked-scalar-conversions-in-wrapper-bodies): admit checked fixed-width scalar conversions, conversion-only bodies included, through the existing scalar conversion validation and the wrapper summary, completion, actual and formal mapping, with no broadened settlement, no new whole lift and no public change. Engineering review closed at `1b3d67e`; owner review pending. | [M39.9](#m399--checked-scalar-conversions-in-wrapper-bodies) |
+| M39.10 | [Constant string results on function receivers](#m3910--constant-string-results-on-function-receivers): admit one value receiver whose named type's underlying type is a function for the constant string rule alone, reusing the local named receiver identity, `callbackSignatureOf` with semantic validity and the existing function-copy premise, and predict Θ(1) conditional on copying that receiver including a nil callback that is never invoked, with no other rule broadened, no new whole lift and no public change. Predeclared, not started, every task unchecked. | — |
 | M40 | [Independent validation and release readiness](#m40--independent-validation-and-release-readiness) on fresh unseen inputs, and it needs separate owner authorization. | — |
 
 The [analysis topics](analysis.md#the-supported-rules) group the supported patterns,
@@ -2366,40 +2369,108 @@ additional commitments.
 
 #### M39.9 — Checked scalar conversions in wrapper bodies
 
-This is a predeclared plan, not started. Every task below stays unchecked.
+This was a predeclared focused milestone. It closed as an engineering increment
+at `1b3d67e`. The owner review is pending, and the milestone carries no owner
+acceptance, integration, readiness or release claim.
 
 At `c2c39e5` a clean active directory establishes `Narrow(x int64) uint` returning
 `uint(x)` as a constant, while `Via(x int64) uint` returning `Narrow(x)` stays
 unknown. Likewise `Wrap(d int, x []int) int64` returning `int64(Sum(x) + d)` is
 established linear, but `Wrap(Sum(xs), ys)` stays unknown.
 `wrapperCalleeIsAdmitted` rejects conversion syntax, although that syntax names a
-type and dispatches nothing. The plan admits checked fixed-width scalar
+type and dispatches nothing. The increment admits checked fixed-width scalar
 conversions, including conversion-only bodies, through the existing
 `scalarConversion` validation and the wrapper summary, completion, actual and
 formal mapping, with no broad settlement and no public change.
 
-- [ ] Admit checked fixed-width scalar conversions, conversion-only bodies
+- [x] Admit checked fixed-width scalar conversions, conversion-only bodies
   included, through the existing `scalarConversion` validation and the wrapper
   summary, completion, actual and formal mapping.
-- [ ] Predict that `Via(x int64) uint` states a constant conditional on the
+- [x] Predict that `Via(x int64) uint` states a constant conditional on the
   `uint` conversion in isolation and an established constant in a clean complete
   directory, and that for a defined `Count int` with `F(v int) Count` returning
   `Count(v)`, `F(Sum(xs))` is established linear.
-- [ ] Expect `Wrap(Sum(xs), ys)` at Θ(1 + n + m) over the two independent
+- [x] Expect `Wrap(Sum(xs), ys)` at Θ(1 + n + m) over the two independent
   lengths, established in a clean active set, a repeated object contributing one
   size, and each actual charged once.
-- [ ] Preserve the original `F(x)` regression source and the no-storage and
+- [x] Preserve the original `F(x)` regression source and the no-storage and
   no-scalar-leaf requirements by checking wrapper evidence, and add one nearby
   unsupported control.
-- [ ] Keep the trap refusals, including shifts, and the refusals for unsupported
+- [x] Keep the trap refusals, including shifts, and the refusals for unsupported
   arguments, broken names, recursive shadows, mutation and multi-size callees,
   and preserve the leaf, word and table paths.
-- [ ] Predict no pinned or frozen classification shift, and verify any unexpected
+- [x] Predict no pinned or frozen classification shift, and verify any unexpected
   movement.
-- [ ] Require a small shared change, the guide, regression sensitivity, the
+- [x] Require a small shared change, the guide, regression sensitivity, the
   developer `make qa` and independent review and measurements, and stop on
   leakage, unaccounted evidence loss, a contract change or disproportionate
   complexity.
+
+The predicted bounds held. One shared `scalarConversion` check now admits the
+conversion syntax inside a wrapper body, while the enclosing walk still inspects
+every operand the body holds and the completion, broken-name and
+whole-declaration checks still apply to the declaration. `Via(x int64) uint` is
+conditional on the predeclared `uint` name in isolation and established in a
+clean active directory, and `F(Sum(xs))` is established linear.
+`Wrap(Sum(xs), ys)` states the two independent lengths, with a repeated object
+contributing one size and each actual charged once. The nearby control keeps the
+no-scalar-leaf obligation, since a division ahead of the conversion refuses the
+body's completion, and the original conversion-only `F(x)` and `Len8(x)` sources
+stay as wrapper proofs that read neither a scalar leaf nor a table. A recursion
+that returns to the declaration being proved and a recursive shadow of a
+predeclared type each leave the candidate without a summary. No baseline proof
+was retired.
+
+Six regression suites failed against the previous production implementation and
+pass now. Both physical shadow file orders, annotation refresh and byte-exact
+removal under LF and CRLF, and the developer `make qa` passed.
+
+**Pinned comparison.** The comparison follows the M39 protocol and pin, at
+`baf6934` before and `1b3d67e` after. There is no movement on the pinned
+Groups 1 to 3: the stock and the historical M10 gains are the same as recorded
+for M39.8, with no withdrawals and no classification shifts. No fresh timings
+are claimed. Net Go lines grew by 16 for production and 289 for tests. All 40
+frozen classifications and the repeated CLI streams and exits are unchanged from
+M39.8.
+
+A constant string result reached through a function-valued receiver is the next
+candidate and is predeclared below. No additional commitments.
+
+#### M39.10 — Constant string results on function receivers
+
+This is a predeclared plan, not started. Every task below stays unchecked.
+
+At `1b3d67e` a method whose receiver's named type has a function as its
+underlying type keeps an unknown declaration although its statement is proved.
+With `type Handler func(string) error`, `func (h Handler) Kind() string`
+returning `"abc"` states the literal return while the declaration stays unknown,
+and the pointer neighbor `func (h *Handler) Kind() string` is established, since
+`fixedCostReceiver` admits only a pointer, a fixed-width scalar or a fixed-cost
+struct. The pinned `pflag` `funcValue.Type` and `boolfuncValue.Type` hold the
+same value-receiver shape, and `composeStringConst` carries no premise for
+copying a function-valued receiver.
+
+The plan reuses the local named receiver identity and `callbackSignatureOf` with
+its semantic validity, together with the existing `functionCopyAssumption` for
+copying an already-created value independently of any capture. Only this consumer
+admits this one new conditional receiver: `fixedCostReceiver` is not broadened
+for the other rules and no new whole lift is added.
+
+- [ ] Admit a value receiver whose named type's underlying type is a function in
+  `composeStringConst` alone, reusing the local named receiver identity,
+  `callbackSignatureOf` with semantic validity and the existing
+  `functionCopyAssumption`, and leave every other receiver rule unchanged.
+- [ ] Predict Θ(1) conditional on copying that receiver for a string-literal
+  return, including a nil callback that is never invoked, and keep the statement,
+  the storage and the call dispatch unchanged.
+- [ ] Preserve the established pointer neighbor, and refuse a recursive or dynamic
+  call, a variadic, generic or broken signature and an invalid dependency.
+- [ ] Predict exactly two new Group 3 conditional singles, the two pinned `pflag`
+  `Type` methods, and no other pinned or frozen shift; verify any unexpected
+  movement.
+- [ ] Require focused controls, the guide, regression sensitivity, the developer
+  `make qa` and independent review and measurements, with a modest shared change.
+- [ ] Stop on leakage, an unexplained loss, excessive cost or a contract change.
 
 No further commitments.
 
